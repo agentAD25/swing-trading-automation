@@ -289,12 +289,12 @@ def format_runtime_inspection(result: RuntimeInspection) -> str:
 def mailbox_commitment(mailbox: str, pepper: bytes) -> str:
     """Return a non-identifying mailbox binding. It is not a raw address hash."""
 
-    import hmac
+    from swingtrade.group4_email import gmail_readonly_pilot as pilot
 
-    if type(mailbox) is not str or mailbox == "" or type(pepper) is not bytes or len(pepper) < 32:
-        raise LocalOAuthProbeRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
-    material = b"mailbox-v1:" + mailbox.encode("utf-8")
-    return hmac.new(pepper, material, "sha256").hexdigest()
+    try:
+        return pilot.mailbox_commitment(mailbox, pepper)
+    except pilot.PilotRejected as rejected:
+        raise LocalOAuthProbeRejected(rejected.code) from None
 
 
 def public_standing_authorization(
@@ -418,8 +418,9 @@ def attend_readonly_login(
     transport: object,
     budget: object,
     selectors: tuple[str, ...],
-    expected_mailbox_hash: str,
-    store_refresh: Callable[[str], None],
+    expected_mailbox_hash: str | None = None,
+    mailbox_verifier: Callable[[str], bool] | None = None,
+    store_refresh: Callable[[str], None] | None = None,
 ) -> PilotEvidence:
     """Open one readonly consent flow and exchange the callback once."""
 
@@ -449,6 +450,7 @@ def attend_readonly_login(
         budget=budget,  # type: ignore[arg-type]
         expected_mailbox="bound-by-hash",
         expected_mailbox_hash=expected_mailbox_hash,
+        mailbox_verifier=mailbox_verifier,
         callback=callback,
         refresh_sink=store_refresh,
     )
@@ -459,7 +461,7 @@ def _attended_browser_login(
     budget: object,
     client_id: str,
     selector: str,
-    mailbox_hash: str,
+    mailbox_verifier: Callable[[str], bool],
     port: object,
 ) -> PilotEvidence:
     import socket
@@ -474,7 +476,7 @@ def _attended_browser_login(
             transport=transport,
             budget=budget,
             selectors=(selector,),
-            expected_mailbox_hash=mailbox_hash,
+            mailbox_verifier=mailbox_verifier,
             store_refresh=lambda token: _store_refresh(port, token),
         )
     finally:

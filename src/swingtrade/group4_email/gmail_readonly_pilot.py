@@ -292,6 +292,7 @@ def acquire_readonly_messages(
     budget: DailyBudget | ProtectedBudget | None = None,
     expected_mailbox: str | None = None,
     expected_mailbox_hash: str | None = None,
+    mailbox_verifier: Callable[[str], bool] | None = None,
     limit: int = MAX_LIST_RESULTS,
     registry: MessageIdentityRegistry | None = None,
     seen_provider_ids: set[str] | None = None,
@@ -320,13 +321,16 @@ def acquire_readonly_messages(
         raise PilotRejected("GMAIL_PILOT_SCOPE_REJECTED")
     active_budget = _budget(budget)
     assert isinstance(grant, TokenGrant)
-    if expected_mailbox_hash is None:
+    if mailbox_verifier is not None and not callable(mailbox_verifier):
+        raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
+    if mailbox_verifier is None and expected_mailbox_hash is None:
         if type(expected_mailbox) is not str or expected_mailbox == "":
             raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
-    elif type(expected_mailbox_hash) is not str or len(expected_mailbox_hash) != 64:
-        raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
-    elif any(character not in "0123456789abcdef" for character in expected_mailbox_hash):
-        raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
+    elif mailbox_verifier is None:
+        if type(expected_mailbox_hash) is not str or len(expected_mailbox_hash) != 64:
+            raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
+        if any(character not in "0123456789abcdef" for character in expected_mailbox_hash):
+            raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
     active_registry = MessageIdentityRegistry() if registry is None else registry
     seen = set() if seen_provider_ids is None else seen_provider_ids
     seen_rfc: dict[str, str] = {}
@@ -335,10 +339,12 @@ def acquire_readonly_messages(
     mailbox = profile.get("emailAddress")
     if type(mailbox) is not str or mailbox == "":
         raise PilotRejected("GMAIL_PILOT_MALFORMED")
-    if expected_mailbox_hash is None:
+    if mailbox_verifier is not None:
+        matched = mailbox_verifier(mailbox) is True
+    elif expected_mailbox_hash is None:
         matched = mailbox == expected_mailbox
     else:
-        matched = mailbox_hash(mailbox) == expected_mailbox_hash
+        matched = hmac.compare_digest(mailbox_hash(mailbox), expected_mailbox_hash)
     if not matched:
         raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
     labels = session.get_object(_LABELS)
@@ -978,6 +984,7 @@ def run_readonly_connection(
     refresh_token: str | None = None,
     limit: int = MAX_LIST_RESULTS,
     expected_mailbox_hash: str | None = None,
+    mailbox_verifier: Callable[[str], bool] | None = None,
     registry: MessageIdentityRegistry | None = None,
     seen_provider_ids: set[str] | None = None,
     refresh_sink: Callable[[str], None] | None = None,
@@ -1036,6 +1043,7 @@ def run_readonly_connection(
         budget=active_budget,
         expected_mailbox=expected_mailbox,
         expected_mailbox_hash=expected_mailbox_hash,
+        mailbox_verifier=mailbox_verifier,
         limit=limit,
         registry=registry,
         seen_provider_ids=seen_provider_ids,
@@ -1454,6 +1462,28 @@ def mailbox_hash(mailbox: str) -> str:
     return hashlib.sha256(mailbox.encode("utf-8")).hexdigest()
 
 
+def mailbox_commitment(mailbox: str, pepper: bytes) -> str:
+    """Return the keyed mailbox binding used by the attended runtime."""
+
+    if type(mailbox) is not str or mailbox == "" or any(ord(char) < 33 for char in mailbox):
+        raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
+    if type(pepper) is not bytes or len(pepper) < 32 or len(pepper) > 256:
+        raise PilotRejected("GMAIL_PILOT_GRANT_REJECTED")
+    return hmac.new(pepper, b"mailbox-v1:" + mailbox.encode("utf-8"), "sha256").hexdigest()
+
+
+def verify_mailbox_commitment(mailbox: str, commitment: object, pepper: bytes) -> bool:
+    """Compare one profile address to the stored HMAC. The address is not logged."""
+
+    if type(commitment) is not str or len(commitment) != 64:
+        return False
+    try:
+        expected = mailbox_commitment(mailbox, pepper)
+    except PilotRejected:
+        return False
+    return hmac.compare_digest(expected, commitment)
+
+
 def grant_mac(document: Mapping[str, object], key: bytes) -> str:
     return hmac.new(key, _grant_bytes(document), hashlib.sha256).hexdigest()
 
@@ -1847,8 +1877,7 @@ def execute_trusted_runtime(
     now: int,
     transport: PilotTransport | None = None,
     custody_factory: Callable[[], object] | None = None,
-    attended_login: Callable[[PilotTransport, object, str, str, str, object], PilotEvidence]
-    | None = None,
+    attended_login: Callable[..., PilotEvidence] | None = None,
 ) -> RuntimeInspection:
     """Run one readonly refresh or first login. A local MAC cannot open the network."""
 
@@ -1879,6 +1908,12 @@ def execute_trusted_runtime(
         if not standing_network_allowed(trusted):
             raise PilotRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
         port = _custody_port(paths, trusted, custody_factory, mode)
+        pepper = bytes(key)
+        commitment = str(document["mailbox_hash"])
+
+        def _bound(address: str) -> bool:
+            return verify_mailbox_commitment(address, commitment, pepper)
+
         budget = ProtectedBudget(store, lambda: now, bytes(key))
         material = bytearray()
         try:
@@ -1892,7 +1927,7 @@ def execute_trusted_runtime(
                     budget,
                     client_id,
                     str(document["selector"]),
-                    str(document["mailbox_hash"]),
+                    _bound,
                     port,
                 )
             else:
@@ -1907,7 +1942,7 @@ def execute_trusted_runtime(
                     selectors=(str(document["selector"]),),
                     budget=budget,
                     expected_mailbox="bound-by-hash",
-                    expected_mailbox_hash=str(document["mailbox_hash"]),
+                    mailbox_verifier=_bound,
                     refresh_token=refresh,
                 )
         finally:
