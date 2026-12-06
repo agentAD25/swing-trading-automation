@@ -1,5 +1,6 @@
 # Current State
 
+- Last updated: 2026-12-06 (Item 40 Stage E preservation correction, proposed). Parent main is `ef6d31953bd8c6b54210278d503241547ecab8e0`, tree `fa0d087941c6873b43233cb0f319c5e78f07ac6b`. Item 40 is not effective. It does not rewrite Item 37 or `213acc52bfb79bb5b60ceab75fb106aa209a1fbe`. Draft PR #88 assigns Item 41 and is not modified. It becomes effective only when an independent verifier has passed the commit that contains this sentence, Operator decision `LANE1_ITEM40_STAGE_E_PRESERVATION_CORRECTION_EXACT_INTEGRATION_AUTHORIZED` has authorized integration of that exact commit, and that commit is canonical `main`. The reported verifier `bc-a3c3d510-cdb6-5e41-88b2-dd418136f4b8` does not certify this commit. Integration of this text does not make Stage E `PASS`, does not authorize Stage F, and does not authorize a migration. Dimension C stays `NOT_RUN`. SE-B-06 stays supplementary `NOT_RUN`. Current SE-B-05 under the original absence rule stays `FAIL`. This candidate authorizes no database connection, service change, scheduled-task execution, credential read, broker action, or `LIVE` route. It does not embed its own hash.
 - Last updated: 2026-12-06 (Lane 3 Google `invalid_request` token-exchange repair). Real Windows `run_local_windows_readonly_runtime()` reached the authorization-code POST and returned `GMAIL_OAUTH_INVALID_REQUEST`. Token attempts consumed: 1. Gmail GET attempts: 0. No refresh token was stored. This candidate's live root cause remains unproven because the prior response's `error_description` was not retained. First-party Desktop OAuth marks `client_secret` Optional; this repair sends that documented optional field when the installed Desktop JSON supplies it, and classifies a later `invalid_request` through a bounded allowlist. Metadata discovery stays five-field. PKCE S256, state, `gmail.readonly`, HMAC mailbox binding, CredMan custody, and sealed budgets are unchanged. Local grant, grant key, and budget files are not rewritten. Changing `gmail_readonly_pilot.py` changes the certified blob, so the existing public authorization will not match this HEAD until a follow-on public record names a commit that contains the new blob. This record authorizes no Google call, credential print, or merge. It does not embed its own hash.
 - Last updated: 2026-12-06 (ADR-0012 Option A policy integration record). Operator decision `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED` selected Option A and authorized one non-forced fast-forward of exact commit `0ce3712c05316c198743592de6fbd38f0c89ba25`, tree `d6cc6dcc679954c5972def73ac69784dd710536a`, onto then-canonical main `27a93fc377328025e825a629a387ce0e7142dfd1`. Verifier `4afb2640-071f-4a4f-a743-9a7a1a9ab21c` returned `INDEPENDENT_EXACT_TREE_PASS` for that commit and tree. GitHub `main` fast-forwarded `27a93fc..0ce3712`. That commit is an ancestor of canonical `main`. ADR-0012 Option A is the effective Alpaca PAPER policy. ADR-0010 remains the Lane 2 development rule. ADR-0011 stays Proposed. Sentences in `0ce3712` that say the campaign decision is not issued, or that ADR-0012 remains only Proposed, are authoring text. Policy effectiveness is not operational activation. Signed operational activation has not occurred. The fourteen-day window has not started. `PRODUCTION_PUBLIC_MODULUS` remains absent. Draft PR #92 is not merged. The seven Gate C2 flags stay false. `LIVE` stays unauthorized. `DEP-CORE-001` and `DEP-CORE-002` stay open. Operational activation is a local Windows fact, not a later Lane 1 CURRENT_STATE gate: trusted public modulus in independently verified source, matching signed `campaign.bundle` and `campaign-revocation.bundle`, approved Windows SID, approved PAPER account, and ADR-0008 PAPER targets. Lane 2 requests that attendance directly. A later coordinator evidence note may record that those facts existed; it is not permission and is not required before permitted reads. Account-read may proceed after those read gates without waiting for Lane 4 durability. Order mutations stay at `ORDER_DURABILITY_UNAVAILABLE` until independently verified durable `client_order_id` correlation is integrated. This record authorizes no credential read, provider call, paper order, unattended trading, real capital, or `LIVE` route. It does not embed its own hash.
 - Last updated: 2026-12-06 (ADR-0012 Lane 2 autonomy and Alpaca PAPER campaign, proposed). This candidate reconciles the prior policy commit `01ebabb8df45ae299afb97a2d0fdeea917f6f149`, tree `3e4f67bff70fa655d886712234c8695800b1f94d`, onto current main. Parent main is `27a93fc377328025e825a629a387ce0e7142dfd1`, tree `3ce6ab98d19528f9dd86b3256e972d95c721e78a`. Lane 3 Gmail records from that main, including PR #102 and PR #104, are preserved and are not reopened. ADR-0010 Option A development authority remains effective for `92ea9527236647773312d0713c76da418bd2fcfc` and already covers Lane 2 offline Alpaca implementation, remediation, synthetic and adversarial tests, and campaign-authorization compatibility repairs inside `alpaca_paper*` paths. ADR-0011 stays Proposed and is not required for this Lane 2 campaign. ADR-0012 is Proposed. Its Decision is blank. Option A is the intended model and is not yet the effective Operator record. This candidate does not issue `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED`. Draft PR #92 is preserved and is not merged. Lane 2 and Lane 4 source are not rewritten. The five stages are distinct: policy preparation, exact-candidate Operator approval, canonical integration, technical readiness, and signed operational campaign activation. The fourteen-day campaign window starts at signed operational activation, not at this proposal, not at Operator approval, and not at canonical integration. After those later facts, the named campaign is the sole Alpaca PAPER authority for its duration and, for that duration only, satisfies or supersedes `LANE1_ALPACA_STANDING_PAPER_ACCOUNT_READ_AUTHORIZED` and `LANE1_ALPACA_STANDING_PAPER_ORDER_AUTHORIZED`. Policy approval does not permit a credential read or an Alpaca request. Account-read readiness does not wait for Lane 4 durability. Order mutations stay unavailable while `ORDER_DURABILITY_UNAVAILABLE` is the production stop. `PRODUCTION_PUBLIC_MODULUS` is absent. The seven Gate C2 flags stay false. `DRY_RUN` stays the sole offline execution mode. `LIVE` stays unauthorized. `DEP-CORE-001` and `DEP-CORE-002` stay open. The capability registry does not authorize runtime access. This candidate authorizes no provider call, credential read, paper order, unattended trading, real capital, Gmail change, database connection, or `LIVE` route. It does not embed its own hash.
@@ -3624,6 +3625,113 @@ a prohibition on later additive coordination roles.
     authorized trading mode. All nine dependencies stay `OPEN`.
     ADR-0004 and ADR-0005 stay Proposed. This proposal does not embed
     its own hash.
+
+    40. Stage E preservation correction, proposed 2026-12-06. This
+    item is the prospective correction to the scheduled-task
+    preservation rule. It is not effective. It becomes effective only
+    when an independent verifier has passed the commit that contains
+    this sentence, Operator decision
+    `LANE1_ITEM40_STAGE_E_PRESERVATION_CORRECTION_EXACT_INTEGRATION_AUTHORIZED`
+    has authorized integration of that exact commit, and that commit
+    is canonical `main`. This candidate does not issue that decision.
+    Drafting and integration do not make Stage E `PASS`, do not
+    authorize Stage F, and do not authorize Item 30. This proposal
+    does not embed its own hash.
+
+    Parent main is `ef6d31953bd8c6b54210278d503241547ecab8e0`, tree
+    `fa0d087941c6873b43233cb0f319c5e78f07ac6b`. Item 37 remains the
+    historical proposal in `213acc52bfb79bb5b60ceab75fb106aa209a1fbe`,
+    tree `9692c3593c0d348d3bcd875cb9804d22302c985c`. That commit is not
+    rewritten. Item 37 stays proposed and inactive. Its recorded
+    verifier passes do not certify this item. Draft PR #88 assigns
+    Item 41 to the Alpaca PAPER account-read proposal and is not
+    modified. Item 40 is not that proposal.
+
+    Item 29 remains the dedicated-cluster procedure. Its original
+    Stage E rule, including the requirement that no scheduled task
+    execute after the Stage A baseline, stays the historical test.
+    This item does not assume Item 37 is retroactively active. When
+    this item is effective, a future infrastructure result may be
+    recorded as `STAGE_E_INFRASTRUCTURE_SECURITY_PASS` only for system
+    identifier `7707684291752896980`, host `127.0.0.1`, port `5433`,
+    database `swingtrade_receipt_test`, and role
+    `swingtrade_migrator`, and only when every applicable Dimension A
+    test and every applicable Dimension B test meets the criteria
+    below. That result is not application functional certification.
+    Dimension C stays `NOT_RUN`. A `NOT_RUN` result is not a
+    functional `PASS`. No application execution is simulated.
+
+    The November 13 matrix in
+    `docs/lane4/item29_stage_e_evidence_matrix.md` stays unchanged.
+    SE-A-01 through SE-A-20 remain historical `PASS`. SE-B-01 through
+    SE-B-05, SE-B-07, and SE-B-08 remain historical `PASS`. SE-B-06
+    remains supplementary `NOT_RUN`. SE-C-01 through SE-C-03 remain
+    `NOT_RUN`. Under the original absence rule, the current SE-B-05
+    result is `FAIL`. Current SE-B-08 is not a `PASS`. Those current
+    results do not rewrite the November 13 rows.
+
+    The prospective SE-B-05 criterion is: no unauthorized, unexpected,
+    or materially adverse scheduled-task execution attributable to the
+    isolated PostgreSQL work, with every observed post-baseline
+    execution individually classified and documented. Each classified
+    execution records task identity and trigger, whether it was
+    scheduled or manually initiated, any definition or trigger change,
+    last-run time, reported exit code, application log evidence,
+    evidence of adverse behavior, attribution to the isolated
+    PostgreSQL work where supported, and any unexplained or unresolved
+    event. A normal scheduled invocation is not automatically a
+    failure. Absence of proven PostgreSQL causation is not
+    automatically a `PASS`. An unexplained definition change is not
+    silently accepted. A scheduler exit code of 0 does not prove that
+    every application step completed. An unresolved material exception
+    stays open until sufficient evidence or an explicit permitted risk
+    treatment exists.
+
+    The prospective SE-B-08 criterion is an independent
+    adverse-change assessment. It requires no unapproved change to a
+    protected service, no unapproved change to a protected task
+    definition, no unauthorized new execution path, no demonstrated
+    regression attributable to PostgreSQL activity, no material
+    unexplained event classified as safe, and continued accurate
+    reporting of existing application failures. A failure that predates
+    the PostgreSQL installation remains a recorded failure. The old
+    premise that no task had run is not the acceptance rationale.
+
+    The following observations stay visible and are not functional
+    passes. `AlphaDrip_eBay_Arbitrage_BatchWatchlistScan` ran at
+    2026-12-05 07:00 under its pre-existing Saturday 07:00 trigger,
+    scheduler result 0. Its log stops after the registry step prints
+    `ARBITRAGE_PHASE8CN_WATCHLIST_REGISTRY_PASS`. The remaining
+    workflow steps are `UNRESOLVED`.
+    `AlphaDrip_eBay_Arbitrage_DailyScanEmail` ran at 2026-12-06 05:00
+    under the historical 05:00 daily schedule, scheduler result 0, and
+    its wrapper log records completion. The task definition file was
+    rewritten at 2026-12-06 09:55:10 and the stored trigger is now
+    07:00 local. The writer and authorization of that rewrite are
+    `UNRESOLVED`. A later read found the same write time and size.
+    `AlphaDrip_eBay_Arbitrage_GmailOAuthHealth` ran at 2026-12-05
+    18:00 under its pre-existing daily 18:00 trigger, scheduler result
+    2. The log reports `GMAIL_TESTING_OAUTH_REAUTH_REQUIRED_NOW` and
+    `GMAIL_READONLY_BLOCKED_OAUTH_INVALID_GRANT`. Exit 2 occurred
+    before Stage A. This is a real OAuth condition, not a demonstrated
+    PostgreSQL regression. `AlphaDrip_eBay_Arbitrage_WeeklyInventoryEmail`
+    ran at 2026-11-30 08:00 under its pre-existing Monday 08:00
+    trigger, scheduler result 1, during Gmail OAuth verification. That
+    failure class predates the Stage E inspection. Task Scheduler
+    history is disabled and was not enabled. No task was executed by
+    this candidate.
+
+    Every Item 29 isolation, authentication, role, and
+    protected-instance requirement stays mandatory. Port `5432` and
+    service `postgresql-x64-16` stay closed to this work. Revision
+    `0004` execution stays prohibited. A future Stage F session still
+    requires a separate authorization after an actual Stage E
+    certification. The source for revisions `0001` through `0003`, if
+    that later authorization exists, remains
+    `92ea9527236647773312d0713c76da418bd2fcfc`. `DRY_RUN` remains the
+    only authorized trading mode. This item grants no credential, no
+    broker operation, no `SIM` route, and no `LIVE` route. It does not
+    close a dependency and does not accept ADR-0004 or ADR-0005.
 
 ## Evidence
 

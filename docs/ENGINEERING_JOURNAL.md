@@ -5053,3 +5053,43 @@ Operator attendance directly. Lane 3 and Lane 4 were not modified.
 The seven Gate C2 flags stay false. `LIVE` stays unauthorized. This
 entry does not call a provider, read a credential, or submit an
 order. It does not embed its own hash.
+
+## 2026-12-06 — Item 40 Stage E preservation correction, proposed
+
+Parent main is `ef6d31953bd8c6b54210278d503241547ecab8e0`, tree
+`fa0d087941c6873b43233cb0f319c5e78f07ac6b`. This entry prepares Item
+40 only. Item 40 is not effective. It becomes effective only when an
+independent verifier has passed the commit that contains this entry,
+Operator decision
+`LANE1_ITEM40_STAGE_E_PRESERVATION_CORRECTION_EXACT_INTEGRATION_AUTHORIZED`
+has authorized that exact commit, and that commit is canonical
+`main`. This entry does not issue that decision. Integration does not
+make Stage E `PASS`.
+
+Item 37 and `213acc52bfb79bb5b60ceab75fb106aa209a1fbe` are not
+rewritten. Item 37 stays inactive. Draft PR #88, which assigns Item
+41, is not modified. `docs/CURRENT_STATE.md` and this journal are
+coordinator-owned shared files. This branch is a Lane 4 candidate for
+Lane 1 integration and is not a self-merge. The November 13 rows in
+`docs/lane4/item29_stage_e_evidence_matrix.md` are unchanged. The new
+section at the end of that file is supplemental evidence.
+
+The prospective SE-B-05 rule classifies post-baseline scheduled
+executions instead of treating every later run as a failure. The
+prospective SE-B-08 rule is an adverse-change assessment and no
+longer depends on the false premise that no task ran. Current SE-B-05
+under the original absence rule stays `FAIL`. Current SE-B-08 is not
+`PASS`. Dimension C stays `NOT_RUN`. SE-B-06 stays supplementary
+`NOT_RUN`.
+
+The BatchWatchlistScan remainder and the DailyScanEmail 09:55:10
+definition rewrite stay `UNRESOLVED`. A reread on 2026-12-06 found no
+new log lines and the same definition timestamp. GmailOAuthHealth
+result 2 and WeeklyInventoryEmail result 1 stay recorded application
+conditions. None of the four runs is a functional pass.
+
+Port `5432`, revision `0004`, Stage F, credentials, broker actions,
+and `LIVE` stay unauthorized. `DRY_RUN` remains the only authorized
+trading mode. No service was started, no database was contacted, and
+no scheduled task was executed. This entry does not embed its own
+hash.
