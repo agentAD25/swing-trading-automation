@@ -19,13 +19,13 @@ SUBJECT_ONLY_BASELINE: tuple[tuple[str, str], ...] = (
     ("bitcoin-plan", "Bitcoin market plan for Monday"),
     ("santa-rally", "Santa Claus Rally commentary"),
     ("palo-alto", "Palo Alto evening note"),
-    ("rxst-pick", "RXST free pick"),
-    ("npk-pick", "NPK free pick with a quoted price"),
-    ("rubrik-buy", "Rubrik exact buy"),
-    ("ebay-buy", "eBay exact buy"),
+    ("rxst-pick", "Evening Note: free pick RXST"),
+    ("npk-pick", "Free pick NPK at $155.92"),
+    ("rubrik-buy", "Rubrik: Here's my exact buy"),
+    ("ebay-buy", "eBay: Here's my exact buy"),
     ("hedge-fund", "Hedge-fund market commentary"),
     ("completed-sell", "Completed sell order reporting +36%"),
-    ("npk-monday", "National Presto conditional Monday plan"),
+    ("npk-monday", "National Presto plan for Monday"),
 )
 
 
@@ -36,40 +36,59 @@ class ReportRow:
     candidate: SignalCandidate
     disposition: str
     duplicate: bool
+    content_digest: str = ""
+    provider_ref: str = ""
 
 
 def render_no_order_report(rows: tuple[ReportRow, ...]) -> str:
     lines = [
         REPORT_BANNER,
         "economic_dispatch=False",
+        "order_intent=NONE",
         "actionable_orders=0",
         f"row_count={len(rows)}",
     ]
     for index, row in enumerate(rows, start=1):
         candidate = row.candidate
+        digest = row.content_digest
+        handoff = no_order_handoff(candidate, digest)
+        mentions = ",".join(candidate.mentioned_symbols) or "NONE"
+        spans = " | ".join(candidate.supporting_spans) or "NONE"
         lines.extend(
             [
                 f"item={index}",
+                f"provider_ref={row.provider_ref or 'NONE'}",
                 f"subject={row.subject}",
                 f"received={row.received_at}",
-                f"signal_category={candidate.category}",
+                f"content_digest={digest or 'NONE'}",
                 f"evidence_basis={candidate.evidence_basis}",
+                f"article_access={candidate.article_access}",
+                f"mentioned_symbols={mentions}",
+                f"validated_instrument={candidate.validated_instrument or 'NONE'}",
+                f"trade_instrument={candidate.trade_instrument or 'NONE'}",
+                f"instrument_confidence={candidate.instrument_confidence}",
+                f"instrument_evidence={candidate.instrument_evidence or 'NONE'}",
+                f"signal_category={candidate.category}",
+                f"trade_horizon={candidate.trade_horizon}",
+                f"content_role={candidate.content_role}",
                 f"extracted_symbol={candidate.symbol or 'NONE'}",
                 f"direction={candidate.direction or 'NONE'}",
                 f"entry={candidate.entry_text or 'NONE'}",
                 f"stop={candidate.stop_text or 'NONE'}",
                 f"target={candidate.target_text or 'NONE'}",
+                f"timing={candidate.timing_text or 'NONE'}",
+                f"timing_resolution={candidate.timing_resolution}",
                 f"completeness={candidate.completeness}",
                 f"missing={','.join(candidate.missing_fields) or 'NONE'}",
-                f"trade_horizon={candidate.trade_horizon}",
-                f"content_role={candidate.content_role}",
-                f"timing_resolution={candidate.timing_resolution}",
                 f"ambiguity={candidate.ambiguity or 'NONE'}",
                 f"source_authentication={candidate.source_authentication}",
+                f"auth_trust_limitation={candidate.auth_trust_limitation}",
+                f"supporting_spans={spans}",
+                f"candidate_id={candidate.candidate_id or 'NONE'}",
                 f"duplicate={str(row.duplicate).lower()}",
                 f"disposition={row.disposition}",
                 f"signal_relevant={str(candidate.relevant).lower()}",
-                f"handoff={'yes' if no_order_handoff(candidate, '') is not None else 'no'}",
+                f"handoff={'yes' if handoff is not None else 'no'}",
                 "order_intent=NONE",
             ]
         )
@@ -95,6 +114,8 @@ def subject_only_baseline_report() -> str:
                 candidate=candidate,
                 disposition="NO_ORDER",
                 duplicate=False,
+                content_digest="",
+                provider_ref=provider_id,
             )
         )
     return render_no_order_report(tuple(rows))
@@ -122,6 +143,8 @@ def report_from_mime(
         candidate=candidate,
         disposition=disposition,
         duplicate=duplicate,
+        content_digest=visible.content_digest,
+        provider_ref=provider_message_id,
     )
 
 

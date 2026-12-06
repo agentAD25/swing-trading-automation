@@ -13,6 +13,7 @@ from swingtrade.gmail_local_connect_setup import (
     confirm_desktop_client,
     inspect_source_identity,
     protect_windows_file,
+    run_grant_renewal,
     run_grant_setup,
     selector_warning,
 )
@@ -238,3 +239,133 @@ def test_protect_windows_file_acl_is_current_account_only(tmp_path: Path) -> Non
     ).read_text(encoding="utf-8")
     assert "/grant:r{" not in source
     assert 'f"/grant:r' not in source
+
+
+def test_renewal_accepts_expired_envelope_and_does_not_widen_access(tmp_path: Path) -> None:
+    from swingtrade.gmail_local_connect import write_operator_local_grant
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        PilotRejected,
+        authenticate_local_grant_evidence,
+        validate_operator_grant,
+    )
+
+    grant = tmp_path / "standing-grant.json"
+    key = tmp_path / "grant-key.bin"
+    public = tmp_path / "public-authorization.json"
+    pepper = b"p" * 32
+    now = 1_800_000_000
+    write_operator_local_grant(
+        mailbox=MAILBOX,
+        selector="label:StatsEdgeSignals",
+        pepper=pepper,
+        now=now - 86_400,
+        expires_at=now - 60,
+        grant_file=grant,
+        key_file=key,
+    )
+    original_key = key.read_bytes()
+    original_grant = grant.read_bytes()
+    envelope = json.loads(grant.read_text(encoding="utf-8"))
+    evidence = authenticate_local_grant_evidence(
+        envelope["document"],
+        envelope["mac"],
+        pepper,
+        now,
+    )
+    with pytest.raises(PilotRejected):
+        validate_operator_grant(envelope["document"], envelope["mac"], pepper, now)
+    with pytest.raises(GrantSetupRejected) as refused:
+        run_grant_renewal(
+            confirm="YES",
+            approved_expires_at=now + 7 * 86400,
+            now=now,
+            verifier=VERIFIER,
+            git=_git,
+            pepper=pepper,
+            grant_file=grant,
+            key_file=key,
+            public_file=public,
+            protect=lambda _path: None,
+        )
+    with pytest.raises(GrantSetupRejected) as window:
+        run_grant_renewal(
+            confirm="YES_RENEW_7D",
+            approved_expires_at=now + 8 * 86400,
+            now=now,
+            verifier=VERIFIER,
+            git=_git,
+            pepper=pepper,
+            grant_file=grant,
+            key_file=key,
+            public_file=public,
+            protect=lambda _path: None,
+        )
+    document = run_grant_renewal(
+        confirm="YES_RENEW_7D",
+        approved_expires_at=now + 7 * 86400,
+        now=now,
+        verifier=VERIFIER,
+        git=_git,
+        pepper=pepper,
+        grant_file=grant,
+        key_file=key,
+        public_file=public,
+        protect=lambda _path: None,
+    )
+    renewed = json.loads(grant.read_text(encoding="utf-8"))
+    live = validate_operator_grant(renewed["document"], renewed["mac"], pepper, now)
+
+    assert evidence.expired is True
+    assert evidence.selector == "label:StatsEdgeSignals"
+    assert refused.value.code == "GMAIL_OAUTH_GRANT_NOT_CONFIRMED"
+    assert window.value.code == "GMAIL_PILOT_GRANT_REJECTED"
+    assert original_grant != grant.read_bytes()
+    assert key.read_bytes() == original_key
+    assert document["expires_at"] == now + 7 * 86400
+    assert document["mailbox_hash"] == evidence.mailbox_hash
+    assert document["selector"] == "label:StatsEdgeSignals"
+    assert document["scope"].endswith("gmail.readonly")
+    assert live.expires_at == now + 7 * 86400
+    assert MAILBOX not in public.read_text(encoding="utf-8")
+    assert MAILBOX not in grant.read_text(encoding="utf-8")
+
+
+def test_renewal_keeps_original_grant_when_mac_is_wrong(tmp_path: Path) -> None:
+    from swingtrade.gmail_local_connect import write_operator_local_grant
+
+    grant = tmp_path / "standing-grant.json"
+    key = tmp_path / "grant-key.bin"
+    public = tmp_path / "public-authorization.json"
+    pepper = b"p" * 32
+    write_operator_local_grant(
+        mailbox=MAILBOX,
+        selector="label:StatsEdgeSignals",
+        pepper=pepper,
+        now=1,
+        expires_at=10,
+        grant_file=grant,
+        key_file=key,
+    )
+    original = grant.read_bytes()
+    payload = json.loads(grant.read_text(encoding="utf-8"))
+    payload["mac"] = "0" * 64
+    grant.write_text(json.dumps(payload), encoding="utf-8")
+    tampered = grant.read_bytes()
+    with pytest.raises(GrantSetupRejected) as rejected:
+        run_grant_renewal(
+            confirm="YES_RENEW_7D",
+            approved_expires_at=1 + 7 * 86400,
+            now=1,
+            verifier=VERIFIER,
+            git=_git,
+            pepper=pepper,
+            grant_file=grant,
+            key_file=key,
+            public_file=public,
+            protect=lambda _path: None,
+        )
+    assert rejected.value.code == "GMAIL_PILOT_GRANT_REJECTED"
+    assert grant.read_bytes() == tampered
+    assert grant.read_bytes() != original
+    assert not public.exists()
+    assert key.read_bytes() == pepper

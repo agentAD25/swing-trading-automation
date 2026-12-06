@@ -970,6 +970,7 @@ def test_operator_grant_rejects_forgeries_and_cannot_enable_the_network(
         OperatorGrant,
         RuntimePaths,
         assess_readonly_runtime,
+        authenticate_local_grant_evidence,
         grant_mac,
         mailbox_hash,
         standing_network_allowed,
@@ -1001,8 +1002,17 @@ def test_operator_grant_rejects_forgeries_and_cannot_enable_the_network(
         validate_operator_grant(revoked, mac, key, FIXED)
     with pytest.raises(PilotRejected) as late:
         validate_operator_grant(expired, grant_mac(expired, key), key, FIXED)
+    evidence = authenticate_local_grant_evidence(
+        expired,
+        grant_mac(expired, key),
+        key,
+        FIXED,
+    )
 
     assert grant.capability == "readonly"
+    assert evidence.expired is True
+    assert evidence.mailbox_hash == document["mailbox_hash"]
+    assert standing_network_allowed(evidence) is False
     assert MAILBOX not in repr(grant)
     assert unverified.value.code == "GMAIL_PILOT_GRANT_UNVERIFIED"
     assert extra.value.code == "GMAIL_PILOT_GRANT_REJECTED"
