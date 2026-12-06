@@ -196,19 +196,19 @@ class RedirectRefusal(urllib.request.HTTPRedirectHandler):
 
 
 class CredentialRecord(ctypes.Structure):
-    """Natural x64 layout of Windows CREDENTIALW."""
+    """Windows x64 CREDENTIALW layout. DWORD fields are explicit 32-bit values."""
 
     _fields_ = (
-        ("Flags", wintypes.DWORD),
-        ("Type", wintypes.DWORD),
+        ("Flags", ctypes.c_uint32),
+        ("Type", ctypes.c_uint32),
         ("TargetName", wintypes.LPWSTR),
         ("Comment", wintypes.LPWSTR),
-        ("LastWrittenLow", wintypes.DWORD),
-        ("LastWrittenHigh", wintypes.DWORD),
-        ("CredentialBlobSize", wintypes.DWORD),
+        ("LastWrittenLow", ctypes.c_uint32),
+        ("LastWrittenHigh", ctypes.c_uint32),
+        ("CredentialBlobSize", ctypes.c_uint32),
         ("CredentialBlob", ctypes.POINTER(ctypes.c_char)),
-        ("Persist", wintypes.DWORD),
-        ("AttributeCount", wintypes.DWORD),
+        ("Persist", ctypes.c_uint32),
+        ("AttributeCount", ctypes.c_uint32),
         ("Attributes", ctypes.c_void_p),
         ("TargetAlias", wintypes.LPWSTR),
         ("UserName", wintypes.LPWSTR),

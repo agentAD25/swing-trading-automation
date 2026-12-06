@@ -67,6 +67,8 @@ def test_alternate_missing_empty_truncated_and_replaced_ledgers_fail(tmp_path: P
     (tmp_path / LEDGER / "ledger.json").unlink()
     _deny(lambda: ledger.reserve(grant, WHEN), "LEDGER_MISSING")
     (tmp_path / LEDGER / "ledger.json").write_bytes(original)
+    if sys.platform != "win32":
+        os.chmod(tmp_path / LEDGER / "ledger.json", 0o600)
     (tmp_path / LEDGER / "ledger.json").write_bytes(b"   ")
     _deny(lambda: ledger.reserve(grant, WHEN), "LEDGER_MALFORMED")
     (tmp_path / LEDGER / "ledger.json").write_bytes(b'{"count":')
