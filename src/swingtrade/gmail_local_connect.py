@@ -421,6 +421,7 @@ def attend_readonly_login(
     expected_mailbox_hash: str | None = None,
     mailbox_verifier: Callable[[str], bool] | None = None,
     store_refresh: Callable[[str], None] | None = None,
+    client_secret: str | None = None,
 ) -> PilotEvidence:
     """Open one readonly consent flow and exchange the callback once."""
 
@@ -453,6 +454,7 @@ def attend_readonly_login(
         mailbox_verifier=mailbox_verifier,
         callback=callback,
         refresh_sink=store_refresh,
+        desktop_secret=client_secret,
     )
 
 
@@ -463,6 +465,7 @@ def _attended_browser_login(
     selector: str,
     mailbox_verifier: Callable[[str], bool],
     port: object,
+    client_secret: str | None = None,
 ) -> PilotEvidence:
     import socket
     import webbrowser
@@ -478,6 +481,7 @@ def _attended_browser_login(
             selectors=(selector,),
             mailbox_verifier=mailbox_verifier,
             store_refresh=lambda token: _store_refresh(port, token),
+            client_secret=client_secret,
         )
     finally:
         listener.close()

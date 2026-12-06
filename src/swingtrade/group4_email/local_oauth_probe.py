@@ -49,7 +49,21 @@ _CODES = frozenset(
     }
 )
 _TOKEN_FORM_KEYS = ("grant_type", "code", "code_verifier", "client_id", "redirect_uri")
+_TOKEN_FORM_KEYS_WITH_SECRET = (
+    "grant_type",
+    "code",
+    "code_verifier",
+    "client_id",
+    "client_secret",
+    "redirect_uri",
+)
 _REFRESH_FORM_KEYS = ("grant_type", "refresh_token", "client_id")
+_REFRESH_FORM_KEYS_WITH_SECRET = (
+    "grant_type",
+    "refresh_token",
+    "client_id",
+    "client_secret",
+)
 _AUTH_PARAMETER_KEYS = (
     "response_type",
     "client_id",
@@ -329,22 +343,43 @@ def build_token_request(
     code_verifier: str,
     client_id: str,
     redirect_uri: str,
+    client_secret: str | None = None,
 ) -> TokenRequest:
-    """Build the token form. Client secrets and refresh grants are omitted."""
+    """Build the authorization-code form. A Desktop secret is optional."""
 
-    form = (
-        ("grant_type", "authorization_code"),
-        ("code", code),
-        ("code_verifier", code_verifier),
-        ("client_id", client_id),
-        ("redirect_uri", redirect_uri),
-    )
-    _require_pairs(form, _TOKEN_FORM_KEYS, "GMAIL_OAUTH_TOKEN_REJECTED")
+    form: tuple[tuple[str, str], ...]
+    keys: tuple[str, ...]
+    if client_secret is None:
+        form = (
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("code_verifier", code_verifier),
+            ("client_id", client_id),
+            ("redirect_uri", redirect_uri),
+        )
+        keys = _TOKEN_FORM_KEYS
+    else:
+        _require_desktop_secret(client_secret)
+        form = (
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("code_verifier", code_verifier),
+            ("client_id", client_id),
+            ("client_secret", client_secret),
+            ("redirect_uri", redirect_uri),
+        )
+        keys = _TOKEN_FORM_KEYS_WITH_SECRET
+    _require_pairs(form, keys, "GMAIL_OAUTH_TOKEN_REJECTED")
     return TokenRequest(endpoint=_TOKEN_ENDPOINT, form=form)
 
 
-def build_refresh_request(*, refresh_token: str, client_id: str) -> TokenRequest:
-    """Build a refresh form. The client secret is not a field."""
+def build_refresh_request(
+    *,
+    refresh_token: str,
+    client_id: str,
+    client_secret: str | None = None,
+) -> TokenRequest:
+    """Build a refresh form. A Desktop secret is optional."""
 
     if (
         type(refresh_token) is not str
@@ -355,13 +390,33 @@ def build_refresh_request(*, refresh_token: str, client_id: str) -> TokenRequest
         or len(client_id) > 256
     ):
         raise LocalOAuthProbeRejected("GMAIL_OAUTH_TOKEN_REJECTED")
-    form = (
-        ("grant_type", "refresh_token"),
-        ("refresh_token", refresh_token),
-        ("client_id", client_id),
-    )
-    _require_pairs(form, _REFRESH_FORM_KEYS, "GMAIL_OAUTH_TOKEN_REJECTED")
+    form: tuple[tuple[str, str], ...]
+    keys: tuple[str, ...]
+    if client_secret is None:
+        form = (
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+            ("client_id", client_id),
+        )
+        keys = _REFRESH_FORM_KEYS
+    else:
+        _require_desktop_secret(client_secret)
+        form = (
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+            ("client_id", client_id),
+            ("client_secret", client_secret),
+        )
+        keys = _REFRESH_FORM_KEYS_WITH_SECRET
+    _require_pairs(form, keys, "GMAIL_OAUTH_TOKEN_REJECTED")
     return TokenRequest(endpoint=_TOKEN_ENDPOINT, form=form)
+
+
+def _require_desktop_secret(value: object) -> None:
+    if type(value) is not str or value == "" or len(value) > 256:
+        raise LocalOAuthProbeRejected("GMAIL_OAUTH_TOKEN_REJECTED")
+    if any(ord(char) < 33 or ord(char) > 126 for char in value):
+        raise LocalOAuthProbeRejected("GMAIL_OAUTH_TOKEN_REJECTED")
 
 
 def validate_token_response(response: object, *, expected_scope: str = _METADATA_SCOPE) -> None:

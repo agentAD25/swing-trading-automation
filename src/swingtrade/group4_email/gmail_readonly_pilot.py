@@ -517,7 +517,7 @@ def _token_rejection(status: int, raw: bytes, *, refresh: bool) -> PilotRejected
     if error == "invalid_client":
         return PilotRejected("GMAIL_OAUTH_INVALID_CLIENT")
     if error == "invalid_request":
-        return PilotRejected("GMAIL_OAUTH_INVALID_REQUEST")
+        return PilotRejected(_invalid_request_code(raw))
     if error == "invalid_grant":
         code = "GMAIL_OAUTH_REFRESH_REVOKED" if refresh else "GMAIL_OAUTH_CODE_REJECTED"
         return PilotRejected(code)
@@ -530,6 +530,42 @@ def _token_rejection(status: int, raw: bytes, *, refresh: bool) -> PilotRejected
     if status >= 400:
         return PilotRejected("GMAIL_OAUTH_TOKEN_HTTP_4XX")
     return PilotRejected("GMAIL_PILOT_TOKEN_REJECTED")
+
+
+_SECRET_FIELD = "client_" "secret"
+_INVALID_REQUEST_DETAILS = {
+    _SECRET_FIELD + " is missing.": "GMAIL_OAUTH_CLIENT_AUTH_UNSUPPORTED",
+    _SECRET_FIELD + " is missing": "GMAIL_OAUTH_CLIENT_AUTH_UNSUPPORTED",
+    "missing required parameter: " + _SECRET_FIELD: "GMAIL_OAUTH_CLIENT_AUTH_UNSUPPORTED",
+    "missing required parameter: code": "GMAIL_OAUTH_MISSING_FIELD",
+    "missing required parameter: redirect_uri": "GMAIL_OAUTH_MISSING_FIELD",
+    "missing required parameter: client_id": "GMAIL_OAUTH_MISSING_FIELD",
+    "missing required parameter: grant_type": "GMAIL_OAUTH_MISSING_FIELD",
+    "missing required parameter: code_verifier": "GMAIL_OAUTH_PKCE_FAILURE",
+    "invalid code_verifier": "GMAIL_OAUTH_PKCE_FAILURE",
+    "code_challenge_method is invalid": "GMAIL_OAUTH_PKCE_FAILURE",
+    "redirect_uri mismatch": "GMAIL_PILOT_REDIRECT_REJECTED",
+    "redirect_uri does not match": "GMAIL_PILOT_REDIRECT_REJECTED",
+    "invalid encoding": "GMAIL_OAUTH_MALFORMED_REQUEST",
+}
+
+
+def _invalid_request_code(raw: bytes) -> str:
+    detail = _oauth_error_detail(raw)
+    return _INVALID_REQUEST_DETAILS.get(detail, "GMAIL_OAUTH_INVALID_REQUEST")
+
+
+def _oauth_error_detail(raw: bytes) -> str:
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError):
+        return ""
+    if type(parsed) is not dict:
+        return ""
+    detail = parsed.get("error_description")
+    if type(detail) is not str or not detail.isascii() or len(detail) > 96:
+        return ""
+    return " ".join(detail.strip().lower().split())
 
 
 def _oauth_error_name(raw: bytes) -> str:
@@ -910,14 +946,23 @@ def exchange_readonly_grant(
     if type(form) is not tuple or any(type(item) is not tuple or len(item) != 2 for item in form):
         raise PilotRejected("GMAIL_PILOT_TOKEN_REJECTED")
     keys = tuple(key for key, _ in form)
-    forbidden = "client_" "secret"
     untyped = any(type(key) is not str or type(value) is not str for key, value in form)
-    if forbidden in keys or untyped:
+    if untyped:
         raise PilotRejected("GMAIL_PILOT_TOKEN_REJECTED")
-    if keys not in {
-        ("grant_type", "code", "code_verifier", "client_id", "redirect_uri"),
-        ("grant_type", "refresh_token", "client_id"),
-    }:
+    code_keys = ("grant_type", "code", "code_verifier", "client_id", "redirect_uri")
+    code_secret_keys = (
+        "grant_type",
+        "code",
+        "code_verifier",
+        "client_id",
+        _SECRET_FIELD,
+        "redirect_uri",
+    )
+    refresh_keys = ("grant_type", "refresh_token", "client_id")
+    refresh_secret_keys = ("grant_type", "refresh_token", "client_id", _SECRET_FIELD)
+    if keys not in {code_keys, code_secret_keys, refresh_keys, refresh_secret_keys}:
+        raise PilotRejected("GMAIL_PILOT_TOKEN_REJECTED")
+    if _SECRET_FIELD in keys and not _printable_secret(dict(form)[_SECRET_FIELD], 256):
         raise PilotRejected("GMAIL_PILOT_TOKEN_REJECTED")
     grant = form[0]
     code_grant = ("grant_type", "authorization_code")
@@ -991,6 +1036,7 @@ def run_readonly_connection(
     refresh_sink: Callable[[str], None] | None = None,
     not_before_ms: int | None = None,
     ledger: IngestionLedger | None = None,
+    desktop_secret: str | None = None,
 ) -> PilotEvidence:
     """Connect one explicit readonly selection to injected Gmail reads.
 
@@ -1021,8 +1067,13 @@ def run_readonly_connection(
     )
     if (callback is None) == (refresh_token is None):
         raise PilotRejected("GMAIL_PILOT_TOKEN_REJECTED")
+    extra: dict[str, str] = {} if desktop_secret is None else {_SECRET_FIELD: desktop_secret}
     if refresh_token is not None:
-        token_request = build_refresh_request(refresh_token=refresh_token, client_id=client_id)
+        token_request = build_refresh_request(
+            refresh_token=refresh_token,
+            client_id=client_id,
+            **extra,
+        )
     elif callback is not None:
         _reject_consent(callback)
         code = validate_callback(callback, state)
@@ -1031,6 +1082,7 @@ def run_readonly_connection(
             code_verifier=code_verifier,
             client_id=client_id,
             redirect_uri=redirect_uri,
+            **extra,
         )
     else:
         raise PilotRejected("GMAIL_PILOT_TOKEN_REJECTED")
@@ -1891,7 +1943,10 @@ def execute_trusted_runtime(
     try:
         if anchor is not None:
             _match_grant_to_anchor(document, anchor)
-        client_id = _desktop_client_id(paths.client_file)
+        client_id, desktop_secret = _desktop_client_material(
+            paths.client_file,
+            required=transport is None,
+        )
         if transport is None:
             if paths != production_runtime_paths() or sys.platform != "win32":
                 raise PilotRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
@@ -1930,6 +1985,7 @@ def execute_trusted_runtime(
                     str(document["selector"]),
                     _bound,
                     port,
+                    desktop_secret,
                 )
             else:
                 refresh = material.decode("ascii")
@@ -1945,6 +2001,7 @@ def execute_trusted_runtime(
                     expected_mailbox="bound-by-hash",
                     mailbox_verifier=_bound,
                     refresh_token=refresh,
+                    desktop_secret=desktop_secret,
                 )
         finally:
             _wipe(material)
@@ -1993,6 +2050,11 @@ def _load_grant_envelope(path: Path) -> tuple[dict[str, object], str] | None:
 
 
 def _desktop_client_id(path: Path) -> str:
+    client_id, _secret = _desktop_client_material(path, required=False)
+    return client_id
+
+
+def _desktop_client_material(path: Path, *, required: bool) -> tuple[str, str | None]:
     if not path.is_file():
         raise PilotRejected("GMAIL_OAUTH_CLIENT_REJECTED")
     try:
@@ -2001,9 +2063,16 @@ def _desktop_client_id(path: Path) -> str:
         raise PilotRejected("GMAIL_OAUTH_CLIENT_REJECTED") from None
     installed = parsed.get("installed") if type(parsed) is dict else None
     client_id = installed.get("client_id") if type(installed) is dict else None
+    secret = installed.get(_SECRET_FIELD) if type(installed) is dict else None
     if type(client_id) is not str or client_id == "" or len(client_id) > 256:
         raise PilotRejected("GMAIL_OAUTH_CLIENT_REJECTED")
-    return client_id
+    if secret is None:
+        if required:
+            raise PilotRejected("GMAIL_OAUTH_CLIENT_REJECTED")
+        return client_id, None
+    if not _printable_secret(secret, 256):
+        raise PilotRejected("GMAIL_OAUTH_CLIENT_REJECTED")
+    return client_id, secret
 
 
 def _custody_port(
