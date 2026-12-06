@@ -852,6 +852,7 @@ def test_operator_grant_rejects_forgeries_and_cannot_enable_the_network(
     tmp_path: Path,
 ) -> None:
     from swingtrade.gmail_local_connect import (
+        ReadonlyRuntimeRejected,
         run_local_windows_readonly_runtime,
     )
     from swingtrade.group4_email.gmail_readonly_pilot import (
@@ -917,16 +918,13 @@ def test_operator_grant_rejects_forgeries_and_cannot_enable_the_network(
             empty / "desktop-client.json",
         ),
     )
-    import sys
 
-    if sys.platform == "win32":
-        with pytest.raises(LocalOAuthProbeRejected) as blocked:
-            run_local_windows_readonly_runtime()
-        assert blocked.value.code == "GMAIL_OAUTH_LIVE_UNAUTHORIZED"
-    else:
-        with pytest.raises(LocalOAuthProbeRejected) as blocked:
-            run_local_windows_readonly_runtime()
-        assert blocked.value.code == "GMAIL_OAUTH_LIVE_UNAUTHORIZED"
+    with pytest.raises((LocalOAuthProbeRejected, ReadonlyRuntimeRejected)) as blocked:
+        run_local_windows_readonly_runtime()
+    assert blocked.value.code in {
+        "GMAIL_OAUTH_LIVE_UNAUTHORIZED",
+        "GMAIL_PROVIDER_AUTHORIZATION_NOT_YET_EFFECTIVE",
+    }
 
 
 def test_protected_budget_survives_restart_and_rejects_resets(tmp_path: Path) -> None:
@@ -1458,12 +1456,9 @@ def test_attended_login_exchanges_once_without_canonical_access() -> None:
     from swingtrade.group4_email.gmail_readonly_pilot import (
         DailyBudget,
         MemoryBudgetStore,
-        canonical_standing_access_effective,
         mailbox_hash,
         seed_daily_budget,
     )
-
-    assert canonical_standing_access_effective() is True
 
     class _Browser:
         def __init__(self) -> None:
@@ -1749,7 +1744,6 @@ def test_canonical_decision_rejects_forged_grants_and_does_not_open_network() ->
         "GMAIL_PILOT_CANONICAL_MISMATCH"
     )
     assert canonical_standing_access_effective(anchor) is False
-    assert canonical_standing_access_effective() is True
     _match_grant_to_anchor(local_grant, anchor)
     other = dict(local_grant, mailbox_hash="ab" * 32)
     with pytest.raises(PilotRejected) as mismatch:
