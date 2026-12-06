@@ -5074,3 +5074,35 @@ verified signed activation establishes whether it may be exercised.
 started. `LIVE` stays unauthorized. This entry does not call a
 provider, read a credential, or submit an order. It does not embed
 its own hash.
+
+## 2026-12-06 — PR #92 campaign-read source integrated
+
+Operator decision
+`LANE1_PR92_CAMPAIGN_READ_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`ac6d6fec6e6f0f098b8335cc51f2e94bec93f805`, tree
+`caefea991e7cb50346ef34799954f10a1a24ba94`, onto
+`ef6d31953bd8c6b54210278d503241547ecab8e0`. Verifier
+`0d227d55-5bd8-426c-8d16-d410ecea86c8` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `ef6d319..ac6d6fe`. Local,
+`origin/main`, and `refs/heads/main` agreed at that SHA before this
+attestation commit.
+
+PR #92 head `99faa05e31a4c9ce8b4ecf489ea1f04493804fe1` is an ancestor
+and must not be merged again. Verifier
+`7499a078-449c-4417-adcf-afc61c0abe68` certified only that head.
+Focused Alpaca and registry tests on the candidate were 119 passed
+with one inherited Item 24 digest deselected. Linux Python 3.12 and
+the full suite were not run.
+
+`PRODUCTION_PUBLIC_MODULUS` remains `None`. Lane 2 owns the later
+source change that installs the Operator-approved integer in
+`src/swingtrade/alpaca_paper_grant.py`, with independent verification
+and ordinary security-sensitive canonical integration. Production
+`authorize_campaign()` accepts no caller key. Signed operational
+activation has not occurred. The fourteen-day window has not started.
+Lane 3 and Lane 4 were not modified. `LIVE` stays unauthorized. This
+entry does not call a provider, read a credential, or submit an
+order. It does not embed its own hash.
