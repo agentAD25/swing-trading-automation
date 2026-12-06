@@ -5241,3 +5241,49 @@ and does not make Stage E `PASS`. The pass of
 `5cb03d60-d33d-42b2-bf46-de92b287efe5` does not certify this
 descendant. No service was started, no database was contacted, and no
 scheduled task was executed. This entry does not embed its own hash.
+
+## 2026-12-06 — PR #106 Item 40 Stage E preservation correction integrated
+
+Operator decision
+`LANE1_ITEM40_STAGE_E_PRESERVATION_CORRECTION_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`c25374163af94fc6594b0d0d0cd52bc85fdcaa67`, tree
+`fc2edb8658fa33eef9238f02f7920d63811fd1cd`, onto
+`5b674cc193c9b55695987a1fe4326abd5eb9ac3e`. Verifier
+`c31bf92f-72a0-4a7a-a694-0ed8b335d5d2` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `5b674cc..c253741`. Local,
+`origin/main`, and `refs/heads/main` agreed at that SHA before this
+attestation commit.
+
+GitHub PR #106 is `MERGED` with `mergeCommit.oid` equal to that SHA at
+`2026-12-06T18:48:00Z`. Original proposal
+`43a32602c62e5cda01f8b18dcd3c37cf362600fa` and reconciled descendants
+`ee3afcff946c8392cefa751b6a89d2b39549d9ab` and
+`d79f3292b346c8ef93e233f92451c34d8969d0ef` remain ancestors. The net
+integrated change was `docs/CURRENT_STATE.md`,
+`docs/ENGINEERING_JOURNAL.md`, and
+`docs/lane4/item29_stage_e_evidence_matrix.md`. Evidence-matrix blob
+`d551b1b3d0b63e99316c69cbce25ad153bbc295a` is unchanged from
+`43a3260`. Focused registry and fail-closed tests on the candidate
+were 4 passed. `git diff --check` was clean. Inherited
+`tests/fixtures/wdc-reference/bars.csv` working-tree SHA256
+`3b9bf1e14be3aaa3ef1652cb0bccfdafd7a28dcdf7fb86e41e12ab33cdc76002`
+versus expected
+`e194cdef7ca448a8ceadb64d06699f35ef4c59da131786d7835099861df5e3bc`
+is CRLF versus LF and is not a candidate defect. Linux Python 3.12
+and the full suite were not run.
+
+Item 40 is `EFFECTIVE`. Integration does not make Stage E `PASS`.
+Current SE-B-05 under the original absence rule stays `FAIL`. Current
+SE-B-08 is not `PASS`. Dimension C stays `NOT_RUN`. SE-B-06 stays
+supplementary `NOT_RUN`. The BatchWatchlistScan remainder and the
+DailyScanEmail 09:55:10 definition rewrite stay `UNRESOLVED`. Port
+`5432`, the existing PostgreSQL service, revision `0004`, Stage F,
+credentials, broker actions, and `LIVE` stay unauthorized. `DRY_RUN`
+remains the only authorized trading mode. Accepted ADR-0012 Option A
+is unchanged. Lane 4 independently resumes Stage E certification.
+This entry does not call a provider, read a credential, connect to a
+database, mutate a service, execute a scheduled task, or submit an
+order. It does not embed its own hash.

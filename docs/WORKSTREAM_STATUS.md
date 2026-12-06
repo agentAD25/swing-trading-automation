@@ -81,6 +81,8 @@ ADR-0009 proposal, 2026-11-14. Parent main `afc6b76ec679b269e89e5478c5a8bf938a0d
 
 ADR-0009 Option A acceptance preparation, 2026-11-14. Operator decision `LANE1_ADR0009_OPTION_A_ACCEPTANCE_PREPARATION_AUTHORIZED` selects Option A. ADR-0009 status is Accepted. The pass of `010acfa2ddd3aecc3889d8aae885a5717132323b` does not certify this acceptance commit. Layer D becomes effective only when the commit that contains this paragraph is independently verified, integration-authorized, and canonical main. Until then the packages are not authority. Layer P stays inactive. PR #66, PR #80, PR #88, and PR #90 are not closed. All nine dependencies stay OPEN. ADR-0004 and ADR-0005 stay Proposed. ADR-0008 stays Accepted and is not widened. This descendant cannot embed its own hash.
 
+PR #106 Item 40 Stage E preservation correction, 2026-12-06. Operator decision `LANE1_ITEM40_STAGE_E_PRESERVATION_CORRECTION_EXACT_INTEGRATION_AUTHORIZED` authorized the non-forced fast-forward of `c25374163af94fc6594b0d0d0cd52bc85fdcaa67`, tree `fc2edb8658fa33eef9238f02f7920d63811fd1cd`, onto then-canonical main `5b674cc193c9b55695987a1fe4326abd5eb9ac3e`. Verifier `c31bf92f-72a0-4a7a-a694-0ed8b335d5d2` returned `INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This attestation descendant is not independently source-certified by that verifier. GitHub `main` fast-forwarded `5b674cc..c253741`. GitHub PR #106 is `MERGED` at `2026-12-06T18:48:00Z` with `mergeCommit.oid` equal to that SHA. Item 40 is `EFFECTIVE`. Stage E is not `PASS`. Current SE-B-05 stays `FAIL` under the original absence rule. Current SE-B-08 is not `PASS`. Dimension C stays `NOT_RUN`. SE-B-06 stays supplementary `NOT_RUN`. BatchWatchlistScan remainder and DailyScanEmail 09:55:10 rewrite stay `UNRESOLVED`. Port `5432` and `postgresql-x64-16` stay protected. Revision `0004` and Stage F stay unauthorized. Lane 4 independently resumes Stage E certification. Lane 2 and Lane 3 are not redirected. Accepted ADR-0012 Option A is unchanged. `DRY_RUN` remains the only authorized trading mode. `LIVE` stays unauthorized. This descendant cannot embed its own hash.
+
 PR #92 campaign-read exact integration, 2026-12-06. Operator decision `LANE1_PR92_CAMPAIGN_READ_EXACT_INTEGRATION_AUTHORIZED` authorized the non-forced fast-forward of `ac6d6fec6e6f0f098b8335cc51f2e94bec93f805`, tree `caefea991e7cb50346ef34799954f10a1a24ba94`. Verifier `0d227d55-5bd8-426c-8d16-d410ecea86c8` returned `INDEPENDENT_EXACT_TREE_PASS` for that commit only. This attestation descendant is not independently source-certified by that verifier. GitHub `main` fast-forwarded `ef6d319..ac6d6fe`. PR #92 head `99faa05e31a4c9ce8b4ecf489ea1f04493804fe1` is an ancestor and must not be merged again. Operational activation is inactive. The fourteen-day window has not started. `PRODUCTION_PUBLIC_MODULUS` remains absent. Lane 2 proceeds directly on trust-anchor source, signed bundles, and attended Windows activation. Lane 3 and Lane 4 are not redirected. `ORDER_DURABILITY_UNAVAILABLE` stays the order-mutation stop. The seven Gate C2 flags stay false. `LIVE` stays unauthorized. This descendant cannot embed its own hash.
 
 PR #92 campaign-read source integration candidate, 2026-12-06. Parent main `ef6d31953bd8c6b54210278d503241547ecab8e0`. Independently verified PR #92 head `99faa05e31a4c9ce8b4ecf489ea1f04493804fe1` is preserved and merged with current main. Verifier `7499a078-449c-4417-adcf-afc61c0abe68` does not certify this descendant. Lane 2 production source is unchanged. Accepted ADR-0012 is retained. Coordinator rules no longer require a second CURRENT_STATE permission before local signed activation. Operational activation remains inactive. The fourteen-day window has not started. Order mutations stay at `ORDER_DURABILITY_UNAVAILABLE`. The seven Gate C2 flags stay false. `LIVE` stays unauthorized. This descendant cannot embed its own hash.
@@ -262,6 +264,22 @@ The table above stays the historical PR #24 attestation. This correction is Inte
 | Certification status | Governance integration of PR #61 is recorded. Security and test certification are `NOT_RUN`. |
 | Next permitted action | After this record is on canonical main, an attended Cursor Local session may begin Item 29 Stage A. A local checkout behind main fast-forwards with a non-destructive fetch. |
 | Next prohibited action | Connecting to port 5432, changing `postgresql-x64-16`, applying revision 0004, creating the three Item 30 files, or recording Stage E or Stage F as `PASS` before those stages run. |
+
+### Lane 4 Item 40 effectiveness (2026-12-06)
+
+The Item 29 execution table above stays the historical PR #61 attestation. This correction is Integration Protocol step 19 for merged PR #106. It does not certify Stage E.
+
+| Field | Value |
+| --- | --- |
+| Item 40 identity | Commit `c25374163af94fc6594b0d0d0cd52bc85fdcaa67`, tree `fc2edb8658fa33eef9238f02f7920d63811fd1cd` |
+| Independent verifier | `c31bf92f-72a0-4a7a-a694-0ed8b335d5d2` returned `INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only |
+| Operator decision | `LANE1_ITEM40_STAGE_E_PRESERVATION_CORRECTION_EXACT_INTEGRATION_AUTHORIZED` |
+| GitHub PR #106 | `MERGED` at `2026-12-06T18:48:00Z`, `mergeCommit.oid` equal to that SHA |
+| Item 40 status | `EFFECTIVE` |
+| Stage E | Not `PASS`. Current SE-B-05 `FAIL` under the original absence rule. Current SE-B-08 not `PASS`. Dimension C `NOT_RUN`. SE-B-06 supplementary `NOT_RUN`. BatchWatchlistScan remainder `UNRESOLVED`. DailyScanEmail 09:55:10 rewrite `UNRESOLVED`. |
+| Historical matrix | `docs/lane4/item29_stage_e_evidence_matrix.md` blob `d551b1b3d0b63e99316c69cbce25ad153bbc295a` remains unchanged |
+| Next permitted action | Lane 4 independently resumes Stage E certification under effective Item 40 and Item 29 isolation. |
+| Next prohibited action | Recording Stage E `PASS` without meeting Item 40 criteria; connecting to port 5432; changing `postgresql-x64-16`; applying revision 0004; Stage F before actual Stage E certification; credential read; broker action; `LIVE` |
 
 ## Baseline difference classification
 
