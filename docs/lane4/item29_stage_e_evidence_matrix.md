@@ -144,3 +144,46 @@ prerequisite pass for this same cluster, are only:
 The store must implement the existing `ReceiptStore.compare_and_insert`
 contract and `admit_instruction_receipt`. Those tests are not part of
 Stage F.
+
+## Supplemental record — 2026-12-06 Item 40
+
+This section is additive. The November 13 rows above are unchanged.
+It is branch evidence for proposed Item 40. It does not make Item 40
+effective, does not certify Stage E, and does not authorize Stage F.
+
+| record | classification | scope |
+| --- | --- | --- |
+| SE-A-01 through SE-A-20 | historical `PASS` | November 13 matrix. Not relabeled as a fresh pass. |
+| SE-B-01 through SE-B-05, SE-B-07, SE-B-08 | historical `PASS` | November 13 matrix. Not relabeled as a fresh pass. |
+| SE-B-06 | supplementary `NOT_RUN` | Unchanged. Not mandatory. |
+| SE-C-01 through SE-C-03 | `NOT_RUN` | Unchanged. Not a functional pass. |
+| SE-B-05 current, original absence rule | `FAIL` | Post-baseline scheduled runs exist. |
+| SE-B-08 current, original premise | not `PASS` | The premise that no task had run is no longer true. |
+
+Prospective SE-B-05, effective only after Item 40 is effective: no
+unauthorized, unexpected, or materially adverse scheduled-task
+execution attributable to the isolated PostgreSQL work, with every
+observed post-baseline execution individually classified and
+documented. A scheduler result of 0 is not proof that every
+application step completed. An unexplained definition change is not
+accepted. Lack of proven PostgreSQL causation is not a `PASS`.
+
+Prospective SE-B-08, effective only after Item 40 is effective: no
+unapproved protected-service change, no unapproved protected-task
+definition change, no unauthorized new execution path, no
+demonstrated PostgreSQL-attributable regression, no material
+unexplained event classified as safe, and existing application
+failures remain reported.
+
+| task | run | scheduler result | classification |
+| --- | --- | --- | --- |
+| BatchWatchlistScan | 2026-12-05 07:00, Saturday weekly trigger | 0 | Scheduled. Log stops after registry `ARBITRAGE_PHASE8CN_WATCHLIST_REGISTRY_PASS`. Later steps `UNRESOLVED`. Not a functional pass. |
+| DailyScanEmail | 2026-12-06 05:00, historical daily trigger | 0 | Scheduled. Wrapper completion logged. Definition rewritten 2026-12-06 09:55:10; stored trigger now 07:00 local. Writer `UNRESOLVED`. Not a functional pass. |
+| GmailOAuthHealth | 2026-12-05 18:00, daily trigger | 2 | Scheduled. `GMAIL_TESTING_OAUTH_REAUTH_REQUIRED_NOW` and `GMAIL_READONLY_BLOCKED_OAUTH_INVALID_GRANT`. Pre-existing exit-2 class. Real OAuth condition. Not a PostgreSQL regression and not a functional pass. |
+| WeeklyInventoryEmail | 2026-11-30 08:00, Monday trigger | 1 | Scheduled. Failed during Gmail OAuth verification. Failure class predates Stage E inspection. Not a functional pass. |
+
+A 2026-12-06 reread found the DailyScanEmail definition still written
+at 09:55:10 and 3896 bytes, and the BatchWatchlistScan log still
+ending on the registry pass line with write time 2026-12-05 07:00:01.
+Task Scheduler history stayed disabled. No task was started. Both
+anomalies remain `UNRESOLVED`.

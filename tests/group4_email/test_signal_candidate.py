@@ -17,7 +17,7 @@ from swingtrade.group4_email.normalize import (
     inspect_visible_source,
 )
 from swingtrade.group4_email.parse import parse_email
-from swingtrade.group4_email.signal_candidate import classify_signal
+from swingtrade.group4_email.signal_candidate import classify_signal, no_order_handoff
 from swingtrade.group4_email.signal_taxonomy import (
     Completeness,
     EvidenceBasis,
@@ -26,13 +26,23 @@ from swingtrade.group4_email.signal_taxonomy import (
 from swingtrade.group4_email.source_authentication import assess_source_authentication
 
 
-def _mime(text: str, message_id: str, *, html: str | None = None, auth: str = "") -> bytes:
+def _mime(
+    text: str,
+    message_id: str,
+    *,
+    html: str | None = None,
+    auth: str = "",
+    sender: str = "Desk <signals@example.invalid>",
+    extra_headers: tuple[tuple[str, str], ...] = (),
+) -> bytes:
     message = EmailMessage()
     message["Message-ID"] = message_id
-    message["From"] = "Desk <signals@example.invalid>"
+    message["From"] = sender
     message["Subject"] = "fixture"
     if auth:
         message["Authentication-Results"] = auth
+    for name, value in extra_headers:
+        message.add_header(name, value)
     if html is None:
         message.set_content(text)
     else:
@@ -154,25 +164,103 @@ def test_display_name_is_not_authentication() -> None:
     raw = _mime("Evening note.", "<note@mail.example.com>")
     assessment = assess_source_authentication(raw)
     assert assessment.from_display_trusted is False
-    assert assessment.assessment == "AUTH_HEADERS_ABSENT"
+    assert assessment.assessment == "AUTH_UNKNOWN"
+
+
+def test_forged_passing_headers_are_untrusted() -> None:
+    raw = _mime(
+        "Evening note.",
+        "<forge@mail.example.com>",
+        auth=(
+            "evil.example; dkim=pass header.i=@example.invalid; "
+            "spf=pass; dmarc=pass header.from=example.invalid"
+        ),
+    )
+    assessment = assess_source_authentication(raw)
+    assert assessment.assessment == "AUTH_UNTRUSTED_HEADERS"
+    assert assessment.from_display_trusted is False
+    assert assessment.aligned is False
+
+
+def test_display_name_spoof_is_never_trusted() -> None:
+    raw = _mime(
+        "Exact buy copy.",
+        "<spoof@mail.example.com>",
+        sender='"Michael Nauss" <attacker@evil.example>',
+        auth=(
+            "evil.example; dkim=pass header.i=@statsedge.example; "
+            "dmarc=pass header.from=statsedge.example"
+        ),
+    )
+    assessment = assess_source_authentication(raw)
+    assert assessment.from_display_trusted is False
+    assert assessment.assessment == "AUTH_UNTRUSTED_HEADERS"
 
 
 def test_dkim_fail_is_auth_fail() -> None:
     raw = _mime(
         "Evening note.",
         "<fail@mail.example.com>",
-        auth="mx.example; dkim=fail header.i=@evil.example; spf=fail; dmarc=fail",
+        auth=(
+            "mx.google.com; dkim=fail header.i=@evil.example; "
+            "spf=fail; dmarc=fail header.from=evil.example"
+        ),
     )
     assessment = assess_source_authentication(raw)
     assert assessment.assessment == "AUTH_FAIL"
     assert assessment.from_display_trusted is False
 
 
+def test_conflicting_trusted_results_are_not_alignment() -> None:
+    raw = _mime(
+        "Evening note.",
+        "<conflict@mail.example.com>",
+        auth=(
+            "mx.google.com; dkim=pass header.i=@example.invalid; "
+            "dmarc=pass header.from=example.invalid"
+        ),
+        extra_headers=(
+            (
+                "Authentication-Results",
+                "mx.google.com; dkim=fail header.i=@example.invalid; "
+                "dmarc=fail header.from=example.invalid",
+            ),
+        ),
+    )
+    assessment = assess_source_authentication(raw)
+    assert assessment.assessment == "AUTH_CONFLICT"
+
+
+def test_forwarded_untrusted_inner_headers_do_not_authenticate() -> None:
+    raw = _mime(
+        "Forwarded commentary.",
+        "<fwd@mail.example.com>",
+        extra_headers=(
+            (
+                "Authentication-Results",
+                "forwarder.example; dkim=pass header.i=@example.invalid; "
+                "dmarc=pass header.from=example.invalid",
+            ),
+            (
+                "ARC-Authentication-Results",
+                "i=1; mx.google.com; dkim=fail header.i=@example.invalid; "
+                "dmarc=fail header.from=example.invalid",
+            ),
+        ),
+    )
+    assessment = assess_source_authentication(raw)
+    assert assessment.assessment == "AUTH_FAIL"
+    assert assessment.authserv_id == "mx.google.com"
+
+
 def test_dkim_dmarc_pass_is_alignment_not_an_order() -> None:
     raw = _mime(
         "Santa Claus Rally commentary. No trade.",
         "<pass@mail.example.com>",
-        auth="mx.example; dkim=pass header.i=@example.invalid; spf=pass; dmarc=pass",
+        auth=(
+            "mx.google.com; dkim=pass header.i=@example.invalid; "
+            "spf=pass; dmarc=pass header.from=example.invalid"
+        ),
     )
     assessment = assess_source_authentication(raw)
     candidate = classify_signal(
@@ -251,4 +339,76 @@ def test_conditional_monday_plan_is_not_complete() -> None:
     assert candidate.category == SignalCategory.CONDITIONAL_ENTRY.value
     assert candidate.trade_horizon == "FUTURE"
     assert candidate.completeness == Completeness.INCOMPLETE.value
+    assert candidate.timing_resolution == "WEEKDAY_UNRESOLVED"
     assert candidate.receipt_id == "UNAVAILABLE"
+    assert no_order_handoff(candidate, "digest") is None
+
+
+def test_mixed_historical_and_prospective_is_ambiguous() -> None:
+    body = "I sold $RBRK today and booked +36%. Here's my exact buy in $RBRK at $12.00 stop $10.00."
+    raw = _mime(body, "<mixed@mail.example.com>")
+    candidate = classify_signal(
+        subject="Completed sell and new buy",
+        visible=inspect_visible_source(raw),
+        authentication=assess_source_authentication(raw),
+        provider_message_id="provider-mixed",
+    )
+    assert candidate.category == SignalCategory.UNSUPPORTED_OR_AMBIGUOUS.value
+    assert candidate.relevant is False
+    assert candidate.entry_text == ""
+
+
+def test_multiple_tickers_are_ambiguous() -> None:
+    body = "Here's my exact buy in $RBRK at $12.00 stop $10.00 and $EBAY at $80.00 stop $70.00."
+    raw = _mime(body, "<multi@mail.example.com>")
+    candidate = classify_signal(
+        subject="Two tickers",
+        visible=inspect_visible_source(raw),
+        authentication=assess_source_authentication(raw),
+        provider_message_id="provider-multi",
+    )
+    assert candidate.category == SignalCategory.UNSUPPORTED_OR_AMBIGUOUS.value
+    assert "MULTIPLE_SYMBOLS" in candidate.ambiguity
+    assert candidate.symbol == ""
+    assert no_order_handoff(candidate, "digest") is None
+
+
+def test_conflicting_entry_prices_are_ambiguous() -> None:
+    body = "Here's my exact buy in $RBRK. Buy $12.00. Buy $14.50. Stop-loss $10.00."
+    raw = _mime(body, "<prices@mail.example.com>")
+    candidate = classify_signal(
+        subject="Conflicting prices",
+        visible=inspect_visible_source(raw),
+        authentication=assess_source_authentication(raw),
+        provider_message_id="provider-prices",
+    )
+    assert candidate.category == SignalCategory.UNSUPPORTED_OR_AMBIGUOUS.value
+    assert "CONFLICTING_ENTRY_PRICES" in candidate.ambiguity
+    assert candidate.entry_text == ""
+
+
+def test_complete_body_handoff_is_not_an_order() -> None:
+    body = "Here's my exact buy in $RBRK. Buy $12.00. Stop-loss $10.00. Target $16.00."
+    raw = _mime(
+        body,
+        "<complete@mail.example.com>",
+        auth=(
+            "mx.google.com; dkim=pass header.i=@example.invalid; "
+            "spf=pass; dmarc=pass header.from=example.invalid"
+        ),
+    )
+    visible = inspect_visible_source(raw)
+    candidate = classify_signal(
+        subject="Rubrik exact buy",
+        visible=visible,
+        authentication=assess_source_authentication(raw),
+        provider_message_id="provider-complete",
+    )
+    handoff = no_order_handoff(candidate, visible.content_digest)
+    assert candidate.category == SignalCategory.NEW_ENTRY_CANDIDATE.value
+    assert candidate.completeness == Completeness.COMPLETE_FOR_REVIEW.value
+    assert handoff is not None
+    assert handoff.executable is False
+    assert handoff.order_intent is None
+    assert handoff.symbol == "RBRK"
+    assert "OrderIntent" not in str(handoff)

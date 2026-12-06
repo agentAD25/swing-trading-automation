@@ -5132,6 +5132,71 @@ Lane 3 and Lane 4 were not modified. `LIVE` stays unauthorized. This
 entry does not call a provider, read a credential, or submit an
 order. It does not embed its own hash.
 
+## 2026-12-06 — Item 40 Stage E preservation correction, proposed
+
+This entry reconciles prior proposal
+`43a32602c62e5cda01f8b18dcd3c37cf362600fa`, tree
+`3edcaa6a75a6434afde532aec935e5df31e32de6`, onto current main
+`4f89d4b59f791bb1ab9cf83f836e53b16e0e6dd7`, tree
+`387b45c483c63cbbf06414f2f65fe8ac37905b6c`. That prior commit is
+preserved. Lane 2 PR #92 records and Lane 3 Gmail records from current
+main are preserved. This entry prepares Item 40 only. Item 40 is not
+effective. It becomes effective only when an independent verifier has
+passed the commit that contains this entry, Operator decision
+`LANE1_ITEM40_STAGE_E_PRESERVATION_CORRECTION_EXACT_INTEGRATION_AUTHORIZED`
+has authorized that exact commit, and that commit is canonical
+`main`. This entry does not issue that decision. The pass of
+`bc-a3c3d510-cdb6-5e41-88b2-dd418136f4b8` does not certify this
+descendant. Integration does not make Stage E `PASS`.
+
+Item 37 and `213acc52bfb79bb5b60ceab75fb106aa209a1fbe` are not
+rewritten. Item 37 stays inactive. Draft PR #88, which assigns Item
+41, is not modified. `docs/CURRENT_STATE.md` and this journal are
+coordinator-owned shared files. This branch is a Lane 4 candidate for
+Lane 1 integration and is not a self-merge. The November 13 rows in
+`docs/lane4/item29_stage_e_evidence_matrix.md` are unchanged. The new
+section at the end of that file is supplemental evidence.
+
+The prospective SE-B-05 rule classifies post-baseline scheduled
+executions instead of treating every later run as a failure. The
+prospective SE-B-08 rule is an adverse-change assessment and no
+longer depends on the false premise that no task ran. Current SE-B-05
+under the original absence rule stays `FAIL`. Current SE-B-08 is not
+`PASS`. Dimension C stays `NOT_RUN`. SE-B-06 stays supplementary
+`NOT_RUN`.
+
+The BatchWatchlistScan remainder and the DailyScanEmail 09:55:10
+definition rewrite stay `UNRESOLVED`. A reread on 2026-12-06 found no
+new log lines and the same definition timestamp. GmailOAuthHealth
+result 2 and WeeklyInventoryEmail result 1 stay recorded application
+conditions. None of the four runs is a functional pass.
+
+Port `5432`, revision `0004`, Stage F, credentials, broker actions,
+and `LIVE` stay unauthorized. `DRY_RUN` remains the only authorized
+trading mode. No service was started, no database was contacted, and
+no scheduled task was executed. This entry does not embed its own
+hash.
+
+## 2026-12-06 — Item 40 reconciled onto current main after PR #107
+
+Canonical main advanced to
+`e5a879f787e834f42802a8b3085d1c9d0b5e2690`, tree
+`cf4d03ab8e7a65736f329c851325b8e79b906b79`, by GitHub merge of PR
+#107. Independently verified descendant
+`ee3afcff946c8392cefa751b6a89d2b39549d9ab`, tree
+`607b0d3f7b4bdfb0f1c95e9e1246a7acd69a1810`, is merged with that main.
+Original proposal `43a32602c62e5cda01f8b18dcd3c37cf362600fa` remains
+an ancestor. Lane 3 Gmail blobs from PR #107 and Lane 2 Alpaca records
+from current main are preserved. Item 40 preservation criteria are
+unchanged. Accepted ADR-0012 Option A is not narrowed. `DRY_RUN`
+remains offline-only. This entry does not issue
+`LANE1_ITEM40_STAGE_E_PRESERVATION_CORRECTION_EXACT_INTEGRATION_AUTHORIZED`
+and does not make Stage E `PASS`. The passes of
+`bc-a3c3d510-cdb6-5e41-88b2-dd418136f4b8` and
+`49010392-e406-4da2-8d03-2a6554521ae0` do not certify this descendant.
+No service was started, no database was contacted, and no scheduled
+task was executed. This entry does not embed its own hash.
+
 ## 2026-12-06 — Lane 3 no-order StatsEdge signal classification
 
 Operator-attested live inventory on canonical main
@@ -5156,3 +5221,150 @@ authorization amendment after independent verification and Operator
 merge. Local grant, key, and sealed budget are not rewritten. CredMan
 presence is a yes/no check. Unattended polling is not started. No
 OrderIntent is produced. This entry does not embed its own hash.
+
+## 2026-12-06 — Lane 3 repeatable Gmail ingestion candidate
+
+PR #108 is on canonical `main` (merge `5b674cc193c9b55695987a1fe4326abd5eb9ac3e`,
+tree `d3cda96fd7e7e07da8eb8057f736d19c84a0ef23`; source
+`39873506a55bd94c3883dcd839c62d974e0e5aad` is an ancestor).
+
+This candidate keeps the advisory StatsEdge extractor and adds:
+sealed ProtectedBudget New York day rollover after authenticating the
+current record; prior-day counters retained in the new day's seal; a
+high-water sibling so deleting `budget.json` cannot re-establish the
+same-day allowance; trusted `Authentication-Results` / ARC results only
+from `mx.google.com`; conservative ambiguity for mixed historical and
+prospective text, multiple tickers, and conflicting prices; weekday
+cues left unresolved; and a structured no-order handoff that cannot
+emit `OrderIntent`.
+
+Campaign limits remain 20/50. Production budget files are not modified
+by tests. The public authorization is not rewritten in this source
+commit. Live full-body classification waits for Operator merge plus a
+matching mailbox-bound grant. This entry does not embed its own hash.
+
+## 2026-12-06 — Item 40 reconciled onto current main after PR #108
+
+Canonical main advanced to
+`5b674cc193c9b55695987a1fe4326abd5eb9ac3e`, tree
+`d3cda96fd7e7e07da8eb8057f736d19c84a0ef23`, by GitHub merge of PR
+#108. Independently verified descendant
+`d79f3292b346c8ef93e233f92451c34d8969d0ef`, tree
+`a51a1a81e7dd7d3dc1dbc9fffe3fa7f7d425e648`, is merged with that main.
+Original proposal `43a32602c62e5cda01f8b18dcd3c37cf362600fa` and first
+reconciled descendant `ee3afcff946c8392cefa751b6a89d2b39549d9ab`
+remain ancestors. Lane 3 Gmail blobs from PR #108 and Lane 2 Alpaca
+records from current main are preserved. Item 40 preservation
+criteria are unchanged. Accepted ADR-0012 Option A is not narrowed.
+`DRY_RUN` remains offline-only. This entry does not issue
+`LANE1_ITEM40_STAGE_E_PRESERVATION_CORRECTION_EXACT_INTEGRATION_AUTHORIZED`
+and does not make Stage E `PASS`. The pass of
+`5cb03d60-d33d-42b2-bf46-de92b287efe5` does not certify this
+descendant. No service was started, no database was contacted, and no
+scheduled task was executed. This entry does not embed its own hash.
+
+## 2026-12-06 — PR #106 Item 40 Stage E preservation correction integrated
+
+Operator decision
+`LANE1_ITEM40_STAGE_E_PRESERVATION_CORRECTION_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`c25374163af94fc6594b0d0d0cd52bc85fdcaa67`, tree
+`fc2edb8658fa33eef9238f02f7920d63811fd1cd`, onto
+`5b674cc193c9b55695987a1fe4326abd5eb9ac3e`. Verifier
+`c31bf92f-72a0-4a7a-a694-0ed8b335d5d2` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `5b674cc..c253741`. Local,
+`origin/main`, and `refs/heads/main` agreed at that SHA before this
+attestation commit.
+
+GitHub PR #106 is `MERGED` with `mergeCommit.oid` equal to that SHA at
+`2026-12-06T18:48:00Z`. Original proposal
+`43a32602c62e5cda01f8b18dcd3c37cf362600fa` and reconciled descendants
+`ee3afcff946c8392cefa751b6a89d2b39549d9ab` and
+`d79f3292b346c8ef93e233f92451c34d8969d0ef` remain ancestors. The net
+integrated change was `docs/CURRENT_STATE.md`,
+`docs/ENGINEERING_JOURNAL.md`, and
+`docs/lane4/item29_stage_e_evidence_matrix.md`. Evidence-matrix blob
+`d551b1b3d0b63e99316c69cbce25ad153bbc295a` is unchanged from
+`43a3260`. Focused registry and fail-closed tests on the candidate
+were 4 passed. `git diff --check` was clean. Inherited
+`tests/fixtures/wdc-reference/bars.csv` working-tree SHA256
+`3b9bf1e14be3aaa3ef1652cb0bccfdafd7a28dcdf7fb86e41e12ab33cdc76002`
+versus expected
+`e194cdef7ca448a8ceadb64d06699f35ef4c59da131786d7835099861df5e3bc`
+is CRLF versus LF and is not a candidate defect. Linux Python 3.12
+and the full suite were not run.
+
+Item 40 is `EFFECTIVE`. Integration does not make Stage E `PASS`.
+Current SE-B-05 under the original absence rule stays `FAIL`. Current
+SE-B-08 is not `PASS`. Dimension C stays `NOT_RUN`. SE-B-06 stays
+supplementary `NOT_RUN`. The BatchWatchlistScan remainder and the
+DailyScanEmail 09:55:10 definition rewrite stay `UNRESOLVED`. Port
+`5432`, the existing PostgreSQL service, revision `0004`, Stage F,
+credentials, broker actions, and `LIVE` stay unauthorized. `DRY_RUN`
+remains the only authorized trading mode. Accepted ADR-0012 Option A
+is unchanged. Lane 4 independently resumes Stage E certification.
+This entry does not call a provider, read a credential, connect to a
+database, mutate a service, execute a scheduled task, or submit an
+order. It does not embed its own hash.
+
+## 2026-12-06 — Gmail PR #109 reconciled onto current main after Item 40
+
+Canonical main is `0a1a6c50fbef94647200eb006513951f7be1b32b`, tree
+`ae74f6a45dcb7deda9ce702666f1bb4512041446`. Certified source
+`f76425386b8f097d41554343f2333abef999ee16`, tree
+`6a6614166d1c14e58dc3a881b8d67c82d6eb2319`, and authorization head
+`dce8fbb9f6353d0ea810c94377c46f05e9eef792` remain ancestors. Effective
+Item 40, PR #106 attestation, PR #92, and Accepted ADR-0012 are
+preserved. The public JSON still names that certified source, source
+tree, and source verifier `bc-f73c4806-7254-4a93-870f-036a986e7095`.
+Pilot blob `09f1d0ca5f0b829b490499e610c042d30603f652` is unchanged.
+Mailbox HMAC, selector, scope, custody, campaign, standing decision,
+and the one-day window `1796575027`–`1796661427` are unchanged. This
+entry does not rebind the authorization to this descendant and does
+not issue
+`LANE1_PR109_GMAIL_REPEATABLE_INGESTION_EXACT_INTEGRATION_AUTHORIZED`.
+The passes of `bc-f73c4806-7254-4a93-870f-036a986e7095` and
+`bc-ae1a2e11-e321-4231-bd82-a8fca2e90f6c` do not certify this
+descendant. No Google call, credential read, or provider write was
+performed. This entry does not embed its own hash.
+
+## 2026-12-06 — PR #109 Gmail repeatable ingestion integrated
+
+Operator decision
+`LANE1_PR109_GMAIL_REPEATABLE_INGESTION_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`b0e86995e615c3e159ea0860132a5ed740daa72b`, tree
+`d65985f4d256d0bdaf7a356588bb6d120fc87716`, onto
+`0a1a6c50fbef94647200eb006513951f7be1b32b`. Verifier
+`8cb673de-f90a-4e8b-8a69-6b04107ebb46` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `0a1a6c5..b0e8699`. GitHub PR #109 is
+`MERGED` at `2026-12-06T19:12:31Z` with `mergeCommit.oid` equal to
+that SHA. Local, `origin/main`, and `refs/heads/main` agreed at that
+SHA before this attestation commit.
+
+Certified source `f76425386b8f097d41554343f2333abef999ee16`, tree
+`6a6614166d1c14e58dc3a881b8d67c82d6eb2319`, remains an ancestor.
+Pilot blob `09f1d0ca5f0b829b490499e610c042d30603f652` is unchanged.
+The public JSON names that certified source, source tree, and source
+verifier `bc-f73c4806-7254-4a93-870f-036a986e7095`. Mailbox HMAC,
+selector, scope, custody, campaign, standing decision, and the
+one-day window `1796575027`–`1796661427` are unchanged. Operator
+decision `OPERATOR_LANE3_EXISTING_READONLY_GRANT_SOURCE_REBIND_AUTHORIZED`
+is preserved. The authorization was not rebound to the reconciled
+descendant.
+
+Focused Gmail, registry, and fail-closed tests on the candidate were
+68 passed. Inherited Windows CRLF working-tree digest failures in
+`test_protected_modules_stay_unchanged` and
+`test_certified_gate_b_and_item_22_blobs_stay_unchanged` remain
+disclosed; the corresponding Git blobs match the expected identities.
+Linux Python 3.12 and the full suite were not run. Item 40 remains
+`EFFECTIVE`. Accepted ADR-0012 Option A is unchanged. Campaign limits
+stay 20 token attempts and 50 Gmail GETs. `economic_dispatch=False`.
+No OrderIntent. Lane 3 independently resumes Windows-local validation
+under the existing grant. This entry does not call Google, read a
+credential, or submit an order. It does not embed its own hash.

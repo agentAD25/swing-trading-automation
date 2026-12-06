@@ -119,7 +119,7 @@ class AcquiredMessage:
     received_at: str = ""
     thread_id: str = ""
     rfc_recognized: bool = False
-    source_authentication: str = "AUTH_HEADERS_ABSENT"
+    source_authentication: str = "AUTH_UNKNOWN"
     signal_relevant: bool = False
     signal_category: str = "INSUFFICIENT_INFORMATION"
     completeness: str = "BODY_UNAVAILABLE"
@@ -944,7 +944,7 @@ def _acquired(
         received_at=received_at,
         thread_id=thread_id,
         rfc_recognized=False if summary is None else summary.rfc_recognized,
-        source_authentication="AUTH_HEADERS_ABSENT"
+        source_authentication="AUTH_UNKNOWN"
         if summary is None
         else summary.source_authentication,
         signal_relevant=False if summary is None else summary.relevant,
@@ -1600,6 +1600,12 @@ _GRANT_ENDPOINTS = [
 _GRANT_METHODS = ["GET", "POST"]
 _PROTECTED_KEYS = frozenset(
     {"budget_id", "day", "read_gets", "recorded_at", "token_attempts", "version", "zone"}
+)
+_PRIOR_KEYS = frozenset(
+    {"prior_day", "prior_read_gets", "prior_recorded_at", "prior_token_attempts"}
+)
+_PROTECTED_KEY_SETS = frozenset(
+    {frozenset(_PROTECTED_KEYS), frozenset(_PROTECTED_KEYS | _PRIOR_KEYS)}
 )
 
 
@@ -2363,6 +2369,16 @@ def establish_protected_budget(store: BudgetStore, now: int, key: bytes) -> None
         raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
     payload = _seal_budget(_protected_state(now, 0, 0), key)
 
+    def mutate_pair(current: str | None, highwater: str | None) -> tuple[str, str]:
+        if current is not None or highwater is not None:
+            raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+        return payload, payload
+
+    updater = getattr(store, "update_with_highwater", None)
+    if callable(updater):
+        updater(mutate_pair)
+        return
+
     def mutate(current: str | None) -> str:
         if current is not None:
             raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
@@ -2376,6 +2392,7 @@ class SealedMemoryStore:
 
     def __init__(self) -> None:
         self._payload: str | None = None
+        self._highwater: str | None = None
         self._lock = threading.Lock()
 
     def read(self) -> str | None:
@@ -2387,12 +2404,21 @@ class SealedMemoryStore:
             replacement = mutate(self._payload)
             self._payload = _sealed_text(replacement)
 
+    def update_with_highwater(
+        self, mutate: Callable[[str | None, str | None], tuple[str, str]]
+    ) -> None:
+        with self._lock:
+            payload, highwater = mutate(self._payload, self._highwater)
+            self._payload = _sealed_text(payload)
+            self._highwater = _sealed_text(highwater)
+
 
 class SealedFileStore:
     """Cross-process sealed record. The caller does not choose the file name."""
 
     def __init__(self, directory: Path) -> None:
         self._path = protected_budget_file(directory)
+        self._highwater_path = protected_highwater_file(directory)
         self._lock_path = self._path.with_name(self._path.name + ".lock")
 
     def read(self) -> str | None:
@@ -2409,11 +2435,31 @@ class SealedFileStore:
         try:
             current = self._path.read_text(encoding="utf-8") if self._path.exists() else None
             payload = _sealed_text(mutate(current))
-            temporary = self._path.with_name(self._path.name + ".tmp")
-            temporary.write_text(payload, encoding="utf-8", newline="\n")
-            os.replace(temporary, self._path)
+            self._replace(self._path, payload)
         finally:
             self._release(descriptor)
+
+    def update_with_highwater(
+        self, mutate: Callable[[str | None, str | None], tuple[str, str]]
+    ) -> None:
+        descriptor = self._acquire()
+        try:
+            current = self._path.read_text(encoding="utf-8") if self._path.exists() else None
+            highwater = (
+                self._highwater_path.read_text(encoding="utf-8")
+                if self._highwater_path.exists()
+                else None
+            )
+            payload, next_highwater = mutate(current, highwater)
+            self._replace(self._path, _sealed_text(payload))
+            self._replace(self._highwater_path, _sealed_text(next_highwater))
+        finally:
+            self._release(descriptor)
+
+    def _replace(self, path: Path, payload: str) -> None:
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(payload, encoding="utf-8", newline="\n")
+        os.replace(temporary, path)
 
     def _acquire(self) -> int:
         self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -2433,7 +2479,7 @@ class SealedFileStore:
 
 
 def _sealed_text(payload: object) -> str:
-    if type(payload) is not str or payload == "" or "\x00" in payload or len(payload) > 1024:
+    if type(payload) is not str or payload == "" or "\x00" in payload or len(payload) > 2048:
         raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
     return payload
 
@@ -2461,16 +2507,27 @@ class ProtectedBudget:
         moment = self._now()
         key = self._key
 
-        def mutate(current: str | None) -> str:
+        def mutate_pair(current: str | None, highwater: str | None) -> tuple[str, str]:
             if current is None:
                 raise PilotRejected("GMAIL_PILOT_BUDGET_MISSING")
             state = _open_budget(current, key, moment)
+            _reconcile_highwater(state, highwater, key)
             count = state[field]
             if type(count) is not int or count >= limit:
                 raise PilotRejected("GMAIL_PILOT_BUDGET_EXHAUSTED")
             state[field] = count + 1
             state["recorded_at"] = moment
-            return _seal_budget(state, key)
+            sealed = _seal_budget(state, key)
+            return sealed, _seal_budget(_highwater_from(state), key)
+
+        updater = getattr(self._store, "update_with_highwater", None)
+        if callable(updater):
+            updater(mutate_pair)
+            return
+
+        def mutate(current: str | None) -> str:
+            sealed, _highwater = mutate_pair(current, None)
+            return sealed
 
         self._store.update(mutate)
 
@@ -2483,6 +2540,12 @@ def protected_budget_file(directory: Path) -> Path:
     if directory.name != READONLY_CAMPAIGN:
         raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
     return directory / "budget.json"
+
+
+def protected_highwater_file(directory: Path) -> Path:
+    """Return the monotonic high-water sibling used inside an approved directory."""
+
+    return protected_budget_file(directory).with_name("budget.highwater.json")
 
 
 def readonly_opener() -> object:
@@ -2930,9 +2993,10 @@ def _protected_state(now: int, tokens: int, gets: int) -> dict[str, object]:
 
 
 def _seal_budget(state: Mapping[str, object], key: bytes) -> str:
-    if set(state) != _PROTECTED_KEYS:
+    names = frozenset(state)
+    if names not in _PROTECTED_KEY_SETS:
         raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
-    ordered = {name: state[name] for name in sorted(_PROTECTED_KEYS)}
+    ordered = {name: state[name] for name in sorted(names)}
     raw = json.dumps(ordered, separators=(",", ":")).encode("utf-8")
     sealed = dict(ordered)
     sealed["seal"] = hmac.new(key, raw, hashlib.sha256).hexdigest()
@@ -2940,19 +3004,68 @@ def _seal_budget(state: Mapping[str, object], key: bytes) -> str:
 
 
 def _open_budget(current: str, key: bytes, now: object) -> dict[str, object]:
+    body = _authenticate_sealed_counts(current, key)
+    if type(now) is not int:
+        raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+    recorded = body["recorded_at"]
+    day = body["day"]
+    tokens = body["token_attempts"]
+    gets = body["read_gets"]
+    if now < recorded or _ny_day(recorded) != day:
+        raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+    if "prior_day" in body:
+        prior_day = body["prior_day"]
+        prior_recorded = body["prior_recorded_at"]
+        prior_tokens = body["prior_token_attempts"]
+        prior_gets = body["prior_read_gets"]
+        if (
+            type(prior_day) is not str
+            or type(prior_recorded) is not int
+            or type(prior_tokens) is not int
+            or type(prior_gets) is not int
+            or prior_day >= day
+            or prior_tokens < 0
+            or prior_gets < 0
+            or prior_tokens > _MAX_TOKEN_ATTEMPTS
+            or prior_gets > _MAX_READ_GETS
+            or prior_recorded > recorded
+        ):
+            raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+    today = _ny_day(now)
+    if today == day:
+        return body
+    if today < day:
+        raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+    return {
+        "budget_id": body["budget_id"],
+        "day": today,
+        "read_gets": 0,
+        "recorded_at": recorded,
+        "token_attempts": 0,
+        "version": 1,
+        "zone": body["zone"],
+        "prior_day": day,
+        "prior_read_gets": gets,
+        "prior_recorded_at": recorded,
+        "prior_token_attempts": tokens,
+    }
+
+
+def _authenticate_sealed_counts(current: str, key: bytes) -> dict[str, object]:
     try:
         parsed = json.loads(current)
     except json.JSONDecodeError:
         raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID") from None
-    if type(parsed) is not dict or set(parsed) != _PROTECTED_KEYS | {"seal"}:
+    if type(parsed) is not dict or "seal" not in parsed:
         raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
     seal = parsed.get("seal")
-    body = {name: parsed[name] for name in sorted(_PROTECTED_KEYS)}
+    names = frozenset(parsed) - {"seal"}
+    if names not in _PROTECTED_KEY_SETS:
+        raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+    body = {name: parsed[name] for name in sorted(names)}
     raw = json.dumps(body, separators=(",", ":")).encode("utf-8")
     expected = hmac.new(key, raw, hashlib.sha256).hexdigest()
     if type(seal) is not str or not hmac.compare_digest(expected, seal):
-        raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
-    if type(now) is not int:
         raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
     recorded = body["recorded_at"]
     day = body["day"]
@@ -2966,9 +3079,6 @@ def _open_budget(current: str, key: bytes, now: object) -> dict[str, object]:
         or type(day) is not str
         or type(tokens) is not int
         or type(gets) is not int
-        or now < recorded
-        or _ny_day(now) != day
-        or _ny_day(recorded) != day
         or tokens < 0
         or gets < 0
         or tokens > _MAX_TOKEN_ATTEMPTS
@@ -2976,6 +3086,41 @@ def _open_budget(current: str, key: bytes, now: object) -> dict[str, object]:
     ):
         raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
     return body
+
+
+def _highwater_from(state: Mapping[str, object]) -> dict[str, object]:
+    return {
+        "budget_id": state["budget_id"],
+        "day": state["day"],
+        "read_gets": state["read_gets"],
+        "recorded_at": state["recorded_at"],
+        "token_attempts": state["token_attempts"],
+        "version": 1,
+        "zone": state["zone"],
+    }
+
+
+def _reconcile_highwater(state: dict[str, object], highwater: str | None, key: bytes) -> None:
+    if highwater is None:
+        return
+    recorded = _authenticate_sealed_counts(highwater, key)
+    if "prior_day" in recorded:
+        raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+    if recorded["budget_id"] != state["budget_id"] or recorded["zone"] != state["zone"]:
+        raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+    high_day = recorded["day"]
+    today = state["day"]
+    if type(high_day) is not str or type(today) is not str:
+        raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+    if high_day > today:
+        raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+    if high_day != today:
+        return
+    if (
+        recorded["token_attempts"] > state["token_attempts"]
+        or recorded["read_gets"] > state["read_gets"]
+    ):
+        raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
 
 
 def _correlation(provider_id: str, digest: str) -> str:
