@@ -1055,8 +1055,8 @@ def test_protected_budget_survives_restart_and_rejects_resets(tmp_path: Path) ->
     restarted = ProtectedBudget(SealedFileStore(directory), lambda: FIXED, key)
     restarted.consume_get()
     later = int(datetime(2026, 11, 15, 0, 30, tzinfo=NY).timestamp())
-    with pytest.raises(PilotRejected) as forwarded:
-        ProtectedBudget(store, lambda: later, key).consume_token()
+    ProtectedBudget(store, lambda: later, key).consume_token()
+    rolled_state = json.loads(protected_budget_file(directory).read_text(encoding="utf-8"))
     with pytest.raises(PilotRejected) as rolled:
         ProtectedBudget(store, lambda: FIXED - 60, key).consume_get()
     path = protected_budget_file(directory)
@@ -1079,12 +1079,150 @@ def test_protected_budget_survives_restart_and_rejects_resets(tmp_path: Path) ->
     assert json.loads(path.read_text(encoding="utf-8") if path.exists() else "{}") == {}
     assert missing.value.code == "GMAIL_PILOT_BUDGET_MISSING"
     assert path.exists() is False
-    assert forwarded.value.code == "GMAIL_PILOT_BUDGET_INVALID"
+    assert rolled_state["day"] == "2026-11-15"
+    assert rolled_state["token_attempts"] == 1
+    assert rolled_state["prior_day"] == "2026-11-14"
+    assert rolled_state["prior_token_attempts"] == 1
     assert rolled.value.code == "GMAIL_PILOT_BUDGET_INVALID"
     assert caller_path.value.code == "GMAIL_PILOT_BUDGET_INVALID"
     assert seal.value.code == "GMAIL_PILOT_BUDGET_INVALID"
     assert other.read_text(encoding="utf-8") == recorded
     assert "token_attempts" in recorded
+
+
+def test_protected_budget_rollover_highwater_concurrency_and_dst(tmp_path: Path) -> None:
+    import os
+    import subprocess
+    import sys
+
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        ProtectedBudget,
+        SealedFileStore,
+        SealedMemoryStore,
+        establish_protected_budget,
+        protected_budget_file,
+        protected_highwater_file,
+    )
+
+    key = b"c" * 32
+    restore_dir = tmp_path / "restore" / "GMAIL-READONLY-SIGNAL-DISCOVERY-20261114-R1"
+    restore_store = SealedFileStore(restore_dir)
+    establish_protected_budget(restore_store, FIXED, key)
+    for _index in range(3):
+        ProtectedBudget(restore_store, lambda: FIXED, key).consume_token()
+    snapshot = protected_budget_file(restore_dir).read_text(encoding="utf-8")
+    ProtectedBudget(restore_store, lambda: FIXED, key).consume_token()
+    protected_budget_file(restore_dir).write_text(snapshot, encoding="utf-8")
+    with pytest.raises(PilotRejected) as restored:
+        ProtectedBudget(restore_store, lambda: FIXED, key).consume_token()
+    later = int(datetime(2026, 11, 15, 0, 5, tzinfo=NY).timestamp())
+    roll_dir = tmp_path / "roll" / "GMAIL-READONLY-SIGNAL-DISCOVERY-20261114-R1"
+    roll_store = SealedFileStore(roll_dir)
+    establish_protected_budget(roll_store, FIXED, key)
+    for _index in range(4):
+        ProtectedBudget(roll_store, lambda: FIXED, key).consume_token()
+    ProtectedBudget(SealedFileStore(roll_dir), lambda: later, key).consume_get()
+    rolled = json.loads(protected_budget_file(roll_dir).read_text(encoding="utf-8"))
+    highwater = json.loads(protected_highwater_file(roll_dir).read_text(encoding="utf-8"))
+    protected_budget_file(restore_dir).unlink()
+    with pytest.raises(PilotRejected) as missing:
+        ProtectedBudget(SealedFileStore(restore_dir), lambda: later, key).consume_token()
+    with pytest.raises(PilotRejected) as reused:
+        establish_protected_budget(SealedFileStore(restore_dir), later, key)
+
+    early = int(datetime(2026, 3, 8, 1, 30, tzinfo=NY).timestamp())
+    sprung = int(datetime(2026, 3, 8, 3, 30, tzinfo=NY).timestamp())
+    spring_dir = tmp_path / "spring" / "GMAIL-READONLY-SIGNAL-DISCOVERY-20261114-R1"
+    spring_store = SealedFileStore(spring_dir)
+    establish_protected_budget(spring_store, early, key)
+    ProtectedBudget(spring_store, lambda: early, key).consume_get()
+    ProtectedBudget(spring_store, lambda: sprung, key).consume_get()
+    spring_state = json.loads(protected_budget_file(spring_dir).read_text(encoding="utf-8"))
+
+    first = int(datetime(2026, 11, 1, 1, 30, tzinfo=NY, fold=0).timestamp())
+    second = int(datetime(2026, 11, 1, 1, 30, tzinfo=NY, fold=1).timestamp())
+    fall_dir = tmp_path / "fall" / "GMAIL-READONLY-SIGNAL-DISCOVERY-20261114-R1"
+    fall_store = SealedFileStore(fall_dir)
+    establish_protected_budget(fall_store, first, key)
+    ProtectedBudget(fall_store, lambda: first, key).consume_get()
+    ProtectedBudget(fall_store, lambda: second, key).consume_get()
+    fall_state = json.loads(protected_budget_file(fall_dir).read_text(encoding="utf-8"))
+
+    memory = SealedMemoryStore()
+    establish_protected_budget(memory, FIXED, key)
+    ok: list[int] = []
+    bad: list[str] = []
+    guard = threading.Lock()
+
+    def worker() -> None:
+        try:
+            ProtectedBudget(memory, lambda: FIXED, key).consume_token()
+        except PilotRejected as exc:
+            with guard:
+                bad.append(exc.code)
+        else:
+            with guard:
+                ok.append(1)
+
+    threads = [threading.Thread(target=worker) for _index in range(30)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    child_dir = tmp_path / "child" / "GMAIL-READONLY-SIGNAL-DISCOVERY-20261114-R1"
+    child_store = SealedFileStore(child_dir)
+    establish_protected_budget(child_store, FIXED, key)
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2] / "src")
+    env["PYTHONUTF8"] = "1"
+    script = (
+        "from datetime import datetime\n"
+        "from pathlib import Path\n"
+        "from zoneinfo import ZoneInfo\n"
+        "from swingtrade.group4_email.gmail_readonly_pilot import (\n"
+        "    ProtectedBudget, SealedFileStore,\n"
+        ")\n"
+        f"directory = Path(r'{child_dir}')\n"
+        "zone = ZoneInfo('America/New_York')\n"
+        "now = int(datetime(2026, 11, 14, 12, 0, tzinfo=zone).timestamp())\n"
+        "ProtectedBudget(SealedFileStore(directory), lambda: now, b'c' * 32).consume_token()\n"
+    )
+    first_child = subprocess.run(
+        [sys.executable, "-c", script],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    second_child = subprocess.run(
+        [sys.executable, "-c", script],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    child_state = json.loads(protected_budget_file(child_dir).read_text(encoding="utf-8"))
+
+    assert restored.value.code == "GMAIL_PILOT_BUDGET_INVALID"
+    assert missing.value.code == "GMAIL_PILOT_BUDGET_MISSING"
+    assert reused.value.code == "GMAIL_PILOT_BUDGET_INVALID"
+    assert rolled["day"] == "2026-11-15"
+    assert rolled["read_gets"] == 1
+    assert rolled["token_attempts"] == 0
+    assert rolled["prior_token_attempts"] == 4
+    assert highwater["day"] == "2026-11-15"
+    assert highwater["read_gets"] == 1
+    assert spring_state["day"] == "2026-03-08"
+    assert spring_state["read_gets"] == 2
+    assert second > first
+    assert fall_state["day"] == "2026-11-01"
+    assert fall_state["read_gets"] == 2
+    assert len(ok) == 20
+    assert bad == ["GMAIL_PILOT_BUDGET_EXHAUSTED"] * 10
+    assert first_child.returncode == 0
+    assert second_child.returncode == 0
+    assert child_state["token_attempts"] == 2
 
 
 def test_readonly_transport_ignores_proxies_and_verifies_tls(

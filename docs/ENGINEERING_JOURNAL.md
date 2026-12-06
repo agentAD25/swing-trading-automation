@@ -5156,3 +5156,24 @@ authorization amendment after independent verification and Operator
 merge. Local grant, key, and sealed budget are not rewritten. CredMan
 presence is a yes/no check. Unattended polling is not started. No
 OrderIntent is produced. This entry does not embed its own hash.
+
+## 2026-12-06 — Lane 3 repeatable Gmail ingestion candidate
+
+PR #108 is on canonical `main` (merge `5b674cc193c9b55695987a1fe4326abd5eb9ac3e`,
+tree `d3cda96fd7e7e07da8eb8057f736d19c84a0ef23`; source
+`39873506a55bd94c3883dcd839c62d974e0e5aad` is an ancestor).
+
+This candidate keeps the advisory StatsEdge extractor and adds:
+sealed ProtectedBudget New York day rollover after authenticating the
+current record; prior-day counters retained in the new day's seal; a
+high-water sibling so deleting `budget.json` cannot re-establish the
+same-day allowance; trusted `Authentication-Results` / ARC results only
+from `mx.google.com`; conservative ambiguity for mixed historical and
+prospective text, multiple tickers, and conflicting prices; weekday
+cues left unresolved; and a structured no-order handoff that cannot
+emit `OrderIntent`.
+
+Campaign limits remain 20/50. Production budget files are not modified
+by tests. The public authorization is not rewritten in this source
+commit. Live full-body classification waits for Operator merge plus a
+matching mailbox-bound grant. This entry does not embed its own hash.

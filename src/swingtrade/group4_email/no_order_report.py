@@ -5,7 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from swingtrade.group4_email.normalize import inspect_visible_source
-from swingtrade.group4_email.signal_candidate import SignalCandidate, classify_signal
+from swingtrade.group4_email.signal_candidate import (
+    SignalCandidate,
+    classify_signal,
+    no_order_handoff,
+)
 from swingtrade.group4_email.signal_taxonomy import SignalCategory
 from swingtrade.group4_email.source_authentication import assess_source_authentication
 
@@ -59,9 +63,14 @@ def render_no_order_report(rows: tuple[ReportRow, ...]) -> str:
                 f"missing={','.join(candidate.missing_fields) or 'NONE'}",
                 f"trade_horizon={candidate.trade_horizon}",
                 f"content_role={candidate.content_role}",
+                f"timing_resolution={candidate.timing_resolution}",
+                f"ambiguity={candidate.ambiguity or 'NONE'}",
+                f"source_authentication={candidate.source_authentication}",
                 f"duplicate={str(row.duplicate).lower()}",
                 f"disposition={row.disposition}",
                 f"signal_relevant={str(candidate.relevant).lower()}",
+                f"handoff={'yes' if no_order_handoff(candidate, '') is not None else 'no'}",
+                "order_intent=NONE",
             ]
         )
     lines.append(REPORT_BANNER)

@@ -45,7 +45,32 @@ _AMEND = re.compile(
 _TICKER_DOLLAR = re.compile(r"\$([A-Z]{2,5})\b")
 _TICKER_LABEL = re.compile(r"(?i)\b(?:ticker|symbol)\s*:\s*([A-Z]{1,5})\b")
 _TICKER_NEAR_VERB = re.compile(
-    r"(?i)\b(?:buy|sell|sold|short)\s+(?:(?:the|my|an?)\s+)?\$?([A-Z]{2,5})\b"
+    r"(?i)\b(?:buy|sell|sold|short)\s+(?:(?:the|my|an?)\s+)?\$([A-Z]{2,5})\b"
+)
+_TICKER_STOPWORDS = frozenset(
+    {
+        "THE",
+        "FOR",
+        "AND",
+        "THIS",
+        "THAT",
+        "WITH",
+        "FROM",
+        "IN",
+        "AT",
+        "ON",
+        "TO",
+        "OF",
+        "UP",
+        "IT",
+        "IS",
+        "TODAY",
+        "WEEK",
+        "OPEN",
+        "ONLY",
+        "HALF",
+        "STOP",
+    }
 )
 _ENTRY_PRICE = re.compile(
     r"(?i)\b(?:buy|entry|limit\s+buy|stop\s+buy)\b.{0,40}?\$(\d+(?:\.\d+)?)\b"
@@ -87,6 +112,8 @@ class SignalCandidate:
     omit_reason: str
     supporting_spans: tuple[str, ...]
     receipt_id: str
+    timing_resolution: str
+    ambiguity: str
 
 
 def classify_signal(
@@ -138,6 +165,8 @@ def classify_signal(
             timing_text="",
             missing_fields=missing,
             candidate_id=_candidate_id(provider_message_id, digest, category, ""),
+            timing_resolution="ABSENT",
+            ambiguity="",
             trade_horizon=horizon,
             content_role=role,
             mime_bytes=mime_bytes,
@@ -149,18 +178,35 @@ def classify_signal(
 
     text = visible.visible_text
     haystack = f"{subject_text}\n{text}"
-    symbol = _symbol(haystack)
-    entry = _span(_ENTRY_PRICE, haystack)
+    symbols = _symbols(haystack)
+    symbol = symbols[0] if len(symbols) == 1 else ""
+    entries = tuple(_clip(match.group(0)) for match in _ENTRY_PRICE.finditer(haystack))
+    unique_entries = tuple(dict.fromkeys(entries))
+    entry = unique_entries[0] if len(unique_entries) == 1 else ""
     quoted = _span(_QUOTED_PRICE, haystack)
     if quoted and not entry:
         entry = ""
     stop = _span(_STOP, haystack)
     target = _span(_TARGET, haystack)
+    ambiguity = _ambiguity(symbols, unique_entries)
     category, horizon, role, direction = _from_body(haystack, symbol, entry)
+    if category == SignalCategory.UNSUPPORTED_OR_AMBIGUOUS and not ambiguity:
+        ambiguity = "MIXED_OR_CONFLICTING_STATEMENTS"
+    if ambiguity:
+        category = SignalCategory.UNSUPPORTED_OR_AMBIGUOUS
+        horizon = TradeHorizon.UNKNOWN.value
+        role = ContentRole.UNKNOWN.value
+        direction = ""
+        symbol = ""
+        entry = ""
+    timing_text, timing_resolution = _timing_status(haystack)
     missing = _missing(category, symbol, direction, entry, stop)
+    if ambiguity:
+        missing = tuple(dict.fromkeys((*missing, *ambiguity.split("+"), "ambiguous_selection")))
     complete = (
         category in RELEVANT_CATEGORIES
         and not missing
+        and not ambiguity
         and bool(symbol)
         and bool(entry or category is not SignalCategory.NEW_ENTRY_CANDIDATE)
     )
@@ -171,7 +217,7 @@ def classify_signal(
     completeness = (
         Completeness.COMPLETE_FOR_REVIEW.value if complete else Completeness.INCOMPLETE.value
     )
-    relevant = category in RELEVANT_CATEGORIES
+    relevant = category in RELEVANT_CATEGORIES and not ambiguity
     spans = tuple(
         item
         for item in (subject_text, _clip(symbol), _clip(entry), _clip(stop), _clip(target))
@@ -189,7 +235,7 @@ def classify_signal(
         entry_text=_clip(entry),
         stop_text=_clip(stop),
         target_text=_clip(target),
-        timing_text=_clip(_timing(haystack)),
+        timing_text=_clip(timing_text),
         missing_fields=missing,
         candidate_id=_candidate_id(
             provider_message_id,
@@ -204,6 +250,8 @@ def classify_signal(
         omitted=False,
         omit_reason="",
         supporting_spans=spans,
+        timing_resolution=timing_resolution,
+        ambiguity=ambiguity,
     )
 
 
@@ -264,7 +312,18 @@ def _from_body(
             ContentRole.EXAMPLE.value,
             "",
         )
-    if _COMPLETED.search(text) or (_GAIN.search(text) and not _EXACT_BUY.search(text)):
+    completed = bool(
+        _COMPLETED.search(text) or (_GAIN.search(text) and not _EXACT_BUY.search(text))
+    )
+    prospective = bool(_EXACT_BUY.search(text) or _CONDITIONAL.search(text) or (symbol and entry))
+    if completed and prospective:
+        return (
+            SignalCategory.UNSUPPORTED_OR_AMBIGUOUS,
+            TradeHorizon.UNKNOWN.value,
+            ContentRole.UNKNOWN.value,
+            "",
+        )
+    if completed:
         direction = "EXIT" if re.search(r"(?i)\bsold\b", text) else ""
         return (
             SignalCategory.COMPLETED_HISTORICAL_TRADE,
@@ -322,19 +381,32 @@ def _from_body(
     )
 
 
-def _symbol(text: str) -> str:
-    labeled = _TICKER_LABEL.search(text)
-    if labeled:
-        return _ascii_symbol(labeled.group(1))
-    dollar = _TICKER_DOLLAR.search(text)
-    if dollar:
-        return _ascii_symbol(dollar.group(1))
-    near = _TICKER_NEAR_VERB.search(text)
-    if near:
-        token = near.group(1).upper()
-        if token not in {"THE", "FOR", "AND", "THIS"}:
-            return _ascii_symbol(token)
-    return ""
+def _symbols(text: str) -> tuple[str, ...]:
+    found: list[str] = []
+    for pattern in (_TICKER_LABEL, _TICKER_DOLLAR):
+        for match in pattern.finditer(text):
+            symbol = _ascii_symbol(match.group(1).upper())
+            if symbol and symbol not in found:
+                found.append(symbol)
+    if found:
+        return tuple(found)
+    for match in _TICKER_NEAR_VERB.finditer(text):
+        token = match.group(1).upper()
+        if token in _TICKER_STOPWORDS:
+            continue
+        symbol = _ascii_symbol(token)
+        if symbol and symbol not in found:
+            found.append(symbol)
+    return tuple(found)
+
+
+def _ambiguity(symbols: tuple[str, ...], entries: tuple[str, ...]) -> str:
+    parts: list[str] = []
+    if len(symbols) > 1:
+        parts.append("MULTIPLE_SYMBOLS")
+    if len(entries) > 1:
+        parts.append("CONFLICTING_ENTRY_PRICES")
+    return "+".join(parts)
 
 
 def _ascii_symbol(token: str) -> str:
@@ -350,12 +422,17 @@ def _span(pattern: re.Pattern[str], text: str) -> str:
     return _clip(match.group(0))
 
 
-def _timing(text: str) -> str:
+def _timing_status(text: str) -> tuple[str, str]:
     match = re.search(
         r"(?i)\b(?:monday|tuesday|wednesday|thursday|friday|at\s+the\s+open|after\s+hours)\b",
         text,
     )
-    return match.group(0) if match else ""
+    if match is None:
+        return "", "ABSENT"
+    cue = match.group(0)
+    if re.search(r"(?i)\b(?:monday|tuesday|wednesday|thursday|friday)\b", cue):
+        return cue, "WEEKDAY_UNRESOLVED"
+    return cue, "SESSION_CUE_UNRESOLVED"
 
 
 def _missing(
@@ -418,6 +495,8 @@ def _candidate(
     omitted: bool,
     omit_reason: str,
     supporting_spans: tuple[str, ...],
+    timing_resolution: str = "ABSENT",
+    ambiguity: str = "",
 ) -> SignalCandidate:
     asset = "EQUITY" if symbol and symbol.isalpha() else ("CRYPTO" if symbol == "BTC" else "")
     if re.search(r"(?i)\bbitcoin\b", " ".join(supporting_spans)):
@@ -446,4 +525,57 @@ def _candidate(
         omit_reason=omit_reason,
         supporting_spans=supporting_spans,
         receipt_id="UNAVAILABLE",
+        timing_resolution=timing_resolution,
+        ambiguity=ambiguity,
+    )
+
+
+@dataclass(frozen=True)
+class NoOrderHandoff:
+    """Structured non-executable review record. This is not an OrderIntent."""
+
+    symbol: str
+    instrument_type: str
+    direction: str
+    entry_trigger: str
+    timing: str
+    timing_resolution: str
+    stop_or_invalidation: str
+    target: str
+    signal_expiration: str
+    source_authentication: str
+    content_digest: str
+    candidate_id: str
+    missing_fields: tuple[str, ...]
+    ambiguity: str
+    evidence_basis: str
+    executable: bool = False
+    order_intent: None = None
+
+
+def no_order_handoff(candidate: SignalCandidate, content_digest: str) -> NoOrderHandoff | None:
+    """Return a handoff only for a complete, unambiguous no-order candidate."""
+
+    if candidate.completeness != Completeness.COMPLETE_FOR_REVIEW.value:
+        return None
+    if candidate.ambiguity or candidate.omitted or not candidate.relevant:
+        return None
+    return NoOrderHandoff(
+        symbol=candidate.symbol,
+        instrument_type=candidate.asset_class,
+        direction=candidate.direction,
+        entry_trigger=candidate.entry_text,
+        timing=candidate.timing_text,
+        timing_resolution=candidate.timing_resolution,
+        stop_or_invalidation=candidate.stop_text,
+        target=candidate.target_text,
+        signal_expiration="",
+        source_authentication=candidate.source_authentication,
+        content_digest=content_digest,
+        candidate_id=candidate.candidate_id,
+        missing_fields=candidate.missing_fields,
+        ambiguity=candidate.ambiguity,
+        evidence_basis=candidate.evidence_basis,
+        executable=False,
+        order_intent=None,
     )
