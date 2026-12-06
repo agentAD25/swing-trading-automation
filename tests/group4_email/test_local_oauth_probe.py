@@ -559,6 +559,13 @@ def test_token_form_omits_client_secret_and_refresh_token() -> None:
     boundary = Boundary()
     _probe(boundary)
     form = boundary.posts[0][1]
+    desktop = build_token_request(
+        code="synthetic-code",
+        code_verifier="a" * 43,
+        client_id=CLIENT_ID,
+        redirect_uri="http://127.0.0.1:43123/",
+        client_secret="synthetic-desktop-secret",
+    )
 
     assert boundary.posts[0][0] == TOKEN_ENDPOINT
     assert set(form) == {"grant_type", "code", "code_verifier", "client_id", "redirect_uri"}
@@ -566,6 +573,15 @@ def test_token_form_omits_client_secret_and_refresh_token() -> None:
     assert "client_secret" not in form
     assert "refresh_token" not in form
     assert "access_type" not in form
+    assert [key for key, _ in desktop.form] == [
+        "grant_type",
+        "code",
+        "code_verifier",
+        "client_id",
+        "client_secret",
+        "redirect_uri",
+    ]
+    assert "synthetic-desktop-secret" not in repr(desktop)
 
 
 def test_refresh_token_is_not_retained() -> None:

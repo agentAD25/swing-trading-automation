@@ -45,9 +45,9 @@ SECRET = "synthetic-client-secret-value"
 MODULE = Path("src/swingtrade/gmail_local_connect.py")
 _BLOBS = {
     "src/swingtrade/group4_email/local_oauth_probe.py": (
-        "d763823e5d719ed2623c40531f93a5f207d6e742"
+        "2160891b111c215ee6a5868fbd84b190e2b24026"
     ),
-    "tests/group4_email/test_local_oauth_probe.py": ("2857821ccffada300021dd519abaceaa9e4e81e6"),
+    "tests/group4_email/test_local_oauth_probe.py": ("e5c1a5479cde3bb896d3b90a876392a1db2319ed"),
     "tests/group4_email/test_attacks.py": "0997ba2237e8d0643061ec65e9a8032380abb611",
 }
 

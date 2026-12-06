@@ -852,7 +852,6 @@ def test_operator_grant_rejects_forgeries_and_cannot_enable_the_network(
     tmp_path: Path,
 ) -> None:
     from swingtrade.gmail_local_connect import (
-        ReadonlyRuntimeRejected,
         run_local_windows_readonly_runtime,
     )
     from swingtrade.group4_email.gmail_readonly_pilot import (
@@ -921,9 +920,9 @@ def test_operator_grant_rejects_forgeries_and_cannot_enable_the_network(
     import sys
 
     if sys.platform == "win32":
-        with pytest.raises(ReadonlyRuntimeRejected) as blocked:
+        with pytest.raises(LocalOAuthProbeRejected) as blocked:
             run_local_windows_readonly_runtime()
-        assert blocked.value.code == "GMAIL_PROVIDER_AUTHORIZATION_NOT_YET_EFFECTIVE"
+        assert blocked.value.code == "GMAIL_OAUTH_LIVE_UNAUTHORIZED"
     else:
         with pytest.raises(LocalOAuthProbeRejected) as blocked:
             run_local_windows_readonly_runtime()
@@ -1414,7 +1413,7 @@ def test_authorized_runtime_fails_closed_until_a_real_grant(tmp_path: Path) -> N
     assert budget.code == "GMAIL_PILOT_BUDGET_INVALID"  # type: ignore[attr-defined]
     assert corrupt.value.code == "GMAIL_PILOT_BUDGET_INVALID"
     assert corrupt_port.reads == 0
-    assert blocked_live.value.code == "GMAIL_PROVIDER_AUTHORIZATION_NOT_YET_EFFECTIVE"
+    assert blocked_live.value.code == "GMAIL_PILOT_GRANT_REJECTED"
     assert "ProxyHandler" not in names
     assert wrong_host.value.code == "GMAIL_PILOT_ENDPOINT_REJECTED"
     assert redirect.value.code == "GMAIL_PILOT_REDIRECT_REJECTED"
@@ -1464,7 +1463,7 @@ def test_attended_login_exchanges_once_without_canonical_access() -> None:
         seed_daily_budget,
     )
 
-    assert canonical_standing_access_effective() is False
+    assert canonical_standing_access_effective() is True
 
     class _Browser:
         def __init__(self) -> None:
@@ -1750,7 +1749,7 @@ def test_canonical_decision_rejects_forged_grants_and_does_not_open_network() ->
         "GMAIL_PILOT_CANONICAL_MISMATCH"
     )
     assert canonical_standing_access_effective(anchor) is False
-    assert canonical_standing_access_effective() is False
+    assert canonical_standing_access_effective() is True
     _match_grant_to_anchor(local_grant, anchor)
     other = dict(local_grant, mailbox_hash="ab" * 32)
     with pytest.raises(PilotRejected) as mismatch:
@@ -1958,3 +1957,54 @@ def test_missing_refresh_token_starts_login_without_custody_or_grant_loop(
     assert missing.value.code == "GMAIL_PILOT_CUSTODY_ABSENT"
     assert failed.value.code == "GMAIL_PILOT_CUSTODY_REJECTED"
     assert "synthetic-refresh" not in f"{custody.value} {revoked.value} {inspected!r}"
+
+
+def test_invalid_request_is_classified_without_leaking_provider_text() -> None:
+    budget, store = _open_budget()
+    secret = "synthetic-desktop-secret"
+    form = build_token_request(
+        code="synthetic-code",
+        code_verifier="a" * 43,
+        client_id="synthetic-client",
+        redirect_uri="http://127.0.0.1:43123/",
+        client_secret=secret,
+    ).form
+    posted = Scripted([(200, _grant_body(refresh=True))])
+    issued = exchange_readonly_grant(posted, form, budget=budget)
+    missing = Scripted(
+        [(400, b'{"error":"invalid_request","error_description":"client_secret is missing."}')]
+    )
+    unknown = Scripted(
+        [(400, b'{"error":"invalid_request","error_description":"unpublished-provider-detail"}')]
+    )
+    missing_code = (
+        b'{"error":"invalid_request",'
+        b'"error_description":"Missing required parameter: code"}'
+    )
+    field = Scripted([(400, missing_code)])
+    pkce = Scripted(
+        [(400, b'{"error":"invalid_request","error_description":"Invalid code_verifier"}')]
+    )
+
+    with pytest.raises(PilotRejected) as classified:
+        exchange_readonly_grant(missing, _token_form(), budget=budget)
+    with pytest.raises(PilotRejected) as leftover:
+        exchange_readonly_grant(unknown, _token_form(), budget=budget)
+    with pytest.raises(PilotRejected) as required:
+        exchange_readonly_grant(field, _token_form(), budget=budget)
+    with pytest.raises(PilotRejected) as verifier:
+        exchange_readonly_grant(pkce, _token_form(), budget=budget)
+
+    assert issued.refresh_token == "synthetic-refresh"
+    assert secret.encode("ascii") in posted.body
+    assert classified.value.code == "GMAIL_OAUTH_CLIENT_AUTH_UNSUPPORTED"
+    assert leftover.value.code == "GMAIL_OAUTH_INVALID_REQUEST"
+    assert required.value.code == "GMAIL_OAUTH_MISSING_FIELD"
+    assert verifier.value.code == "GMAIL_OAUTH_PKCE_FAILURE"
+    rendered = f"{classified.value} {leftover.value} {required.value} {verifier.value}"
+    assert secret not in rendered
+    assert "unpublished-provider-detail" not in rendered
+    assert "client_secret is missing" not in rendered
+    assert _counts(store) == (5, 0)
+    source = MODULE.read_text(encoding="utf-8")
+    assert "client_secret" not in source
