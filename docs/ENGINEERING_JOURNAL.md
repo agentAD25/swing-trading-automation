@@ -5005,3 +5005,25 @@ read does not wait for Lane 4 durability. Order mutations stay at
 `ORDER_DURABILITY_UNAVAILABLE`. `LIVE` stays unauthorized. This entry
 does not call a provider, read a credential, or submit an order. It
 does not embed its own hash.
+
+## 2026-12-06 — ADR-0012 Option A policy integrated
+
+Operator decision
+`OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED`
+selected Option A and authorized one non-forced fast-forward of
+`0ce3712c05316c198743592de6fbd38f0c89ba25`, tree
+`d6cc6dcc679954c5972def73ac69784dd710536a`, onto
+`27a93fc377328025e825a629a387ce0e7142dfd1`. Verifier
+`4afb2640-071f-4a4f-a743-9a7a1a9ab21c` returned
+`INDEPENDENT_EXACT_TREE_PASS`. GitHub `main` fast-forwarded
+`27a93fc..0ce3712`. Local, `origin/main`, and GitHub
+`refs/heads/main` agreed at that SHA.
+
+ADR-0012 Option A is the effective policy. ADR-0010 remains Lane 2
+development authority. ADR-0011 stays Proposed. Signed operational
+activation has not occurred. The fourteen-day window has not started.
+PR #92 is not merged. Lane 2 continues independently and requests
+Operator attendance directly. Lane 3 and Lane 4 were not modified.
+The seven Gate C2 flags stay false. `LIVE` stays unauthorized. This
+entry does not call a provider, read a credential, or submit an
+order. It does not embed its own hash.

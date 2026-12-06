@@ -98,12 +98,14 @@ After those facts, ordinary work inside the expanded packages is not an integrat
 
 ## Alpaca PAPER validation campaign
 
-ADR-0012 is Proposed. On 2026-12-06 the Operator selected Option A as the
-intended model. That selection does not activate brokerage access. Draft PR
-#92 remains the Lane 2 implementation branch and is not merged by the policy
-candidate. ADR-0010 development authority already covers ordinary Lane 2
-`alpaca_paper*` work. ADR-0011 is not required. This section does not change
-Lane 3 or Lane 4 authority.
+ADR-0012 Option A is the effective Alpaca PAPER policy by Operator decision
+`OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED` and the
+fast-forward of `0ce3712c05316c198743592de6fbd38f0c89ba25`. Signed
+operational activation has not occurred. Draft PR #92 remains the Lane 2
+implementation branch and is not merged by that policy commit. ADR-0010
+development authority already covers ordinary Lane 2 `alpaca_paper*` work.
+ADR-0011 is not required. This section does not change Lane 3 or Lane 4
+authority.
 
 Lane 1 coordinates Lane 2 by exception after this policy is on `main`.
 Ordinary implementation, repairs, tests, and permitted campaign operations
@@ -116,11 +118,10 @@ The stages are distinct: policy preparation, exact-candidate Operator
 approval, canonical integration, technical readiness, and signed operational
 activation. The fourteen-day window starts at signed operational activation.
 
-After independent exact-tree verification of the exact policy commit, Operator
-decision `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED` for that
-commit, and that commit as an ancestor of canonical `main`, the named campaign
-is the sole Alpaca PAPER policy authority for its duration. For that duration
-only it satisfies or supersedes
+Independent exact-tree verification, the Operator decision, and canonical
+ancestry are now true for `0ce3712c05316c198743592de6fbd38f0c89ba25`. The
+named campaign is the sole Alpaca PAPER policy authority for its duration.
+For that duration only it satisfies or supersedes
 `LANE1_ALPACA_STANDING_PAPER_ACCOUNT_READ_AUTHORIZED` and
 `LANE1_ALPACA_STANDING_PAPER_ORDER_AUTHORIZED`. Outside the campaign those
 capabilities remain denied. No additional Operator decision is required for
@@ -128,7 +129,7 @@ each approved endpoint, permitted retry, order-status query, cancellation, or
 replacement while the campaign remains operationally effective and ADR-0012
 gates are satisfied.
 
-Those three facts do not themselves permit a credential read or an Alpaca
+Those policy facts do not themselves permit a credential read or an Alpaca
 request and do not start the fourteen-day window. Operational use still
 requires Lane 2 verification that production account-read honors
 `authorize_campaign()`, a trusted public modulus and matching signed campaign

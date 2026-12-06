@@ -1,6 +1,6 @@
 # ADR-0012: Alpaca PAPER validation campaign
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-06
 - Sole Phase 1 decider: Human Operator
 - Scope: One attended Alpaca PAPER validation campaign for Lane 2
@@ -128,10 +128,16 @@ create the single campaign envelope.
 
 ## Decision
 
-Leave blank while status is `Proposed`. On 2026-12-06 the Operator selected
-Option A as the intended operating model. That selection does not activate
-brokerage access. `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED`
-is not issued by this file.
+On 2026-12-06 the Operator issued
+`OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED`, selected Option
+A, and authorized the non-forced fast-forward of
+`0ce3712c05316c198743592de6fbd38f0c89ba25`, tree
+`d6cc6dcc679954c5972def73ac69784dd710536a`. Verifier
+`4afb2640-071f-4a4f-a743-9a7a1a9ab21c` returned
+`INDEPENDENT_EXACT_TREE_PASS`. That commit is an ancestor of canonical
+`main`. Option A is the effective policy. This acceptance does not perform
+signed operational activation, start the fourteen-day window, read a
+credential, or call Alpaca.
 
 The stages are distinct and are not circular:
 
