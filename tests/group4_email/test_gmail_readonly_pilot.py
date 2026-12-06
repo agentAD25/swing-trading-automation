@@ -14,13 +14,16 @@ import pytest
 
 from swingtrade.group4_email.gmail_readonly_pilot import (
     READONLY_SCOPE,
+    BoundOpenerTransport,
     DailyBudget,
     FileBudgetStore,
+    IngestionLedger,
     MemoryBudgetStore,
     PilotRejected,
     TokenGrant,
     _require_readonly_url,
     acquire_readonly_messages,
+    canonical_standing_access_effective,
     exchange_readonly_grant,
     run_readonly_connection,
     seed_daily_budget,
@@ -440,7 +443,7 @@ def test_token_exchange_and_refresh_hide_tokens_and_reject_bad_results() -> None
     assert success.calls == [("POST", "https://oauth2.googleapis.com/token")]
     assert len(rejected.calls) == 1
     assert denial.value.code == "GMAIL_PILOT_DENIED"
-    assert server.value.code == "GMAIL_PILOT_TOKEN_REJECTED"
+    assert server.value.code == "GMAIL_OAUTH_TOKEN_HTTP_5XX"
     assert ambiguous.value.code == "GMAIL_PILOT_TOKEN_AMBIGUOUS"
     assert redirect.value.code == "GMAIL_PILOT_REDIRECT_REJECTED"
     assert scope.value.code == "GMAIL_PILOT_SCOPE_REJECTED"
@@ -666,7 +669,7 @@ def test_connection_rejects_bad_token_results_without_a_message_read() -> None:
     with pytest.raises(PilotRejected) as leaked:
         run_readonly_connection(hostile, callback=_callback(), **_connection_args(budget))
 
-    assert absent.value.code == "GMAIL_PILOT_TOKEN_REJECTED"
+    assert absent.value.code == "GMAIL_OAUTH_TOKEN_MISSING_ACCESS_TOKEN"
     assert wide.value.code == "GMAIL_PILOT_SCOPE_REJECTED"
     assert wrong.value.code == "GMAIL_PILOT_SCOPE_REJECTED"
     assert blocked.value.code == "GMAIL_PILOT_DENIED"
@@ -1427,7 +1430,7 @@ def test_authorized_runtime_fails_closed_until_a_real_grant(tmp_path: Path) -> N
     assert quiet.message_count == 0  # type: ignore[attr-defined]
     assert quiet.read_gets == 3  # type: ignore[attr-defined]
     assert rejected_box.code == "GMAIL_PILOT_MAILBOX_REJECTED"  # type: ignore[attr-defined]
-    assert malformed.code == "GMAIL_PILOT_MALFORMED"  # type: ignore[attr-defined]
+    assert malformed.code == "GMAIL_OAUTH_TOKEN_RESPONSE_MALFORMED"  # type: ignore[attr-defined]
     assert denied.code == "GMAIL_PILOT_DENIED"  # type: ignore[attr-defined]
     assert failed_port.code == "GMAIL_PILOT_CUSTODY_REJECTED"  # type: ignore[attr-defined]
     rendered = repr(inspected)
@@ -1553,3 +1556,128 @@ def test_attended_login_exchanges_once_without_canonical_access() -> None:
     assert timed.value.code == "GMAIL_PILOT_TOKEN_AMBIGUOUS"
     assert len(boom.calls) == 1
     assert quiet.calls == []
+
+
+def test_oauth_and_gmail_denials_are_distinct_and_sanitized() -> None:
+    from io import BytesIO
+    from urllib.error import HTTPError
+
+    class _Opener:
+        def open(self, request: object, timeout: int = 0) -> object:
+            del request, timeout
+            raise HTTPError(
+                "https://oauth2.googleapis.com/token",
+                401,
+                "hidden detail",
+                hdrs=None,
+                fp=BytesIO(b'{"error":"invalid_client","error_description":"secret-detail"}'),
+            )
+
+    status, raw = BoundOpenerTransport(_Opener()).exchange(  # type: ignore[arg-type]
+        "POST",
+        "https://oauth2.googleapis.com/token",
+        b"grant_type=refresh_token",
+    )
+    budget, _store = _open_budget()
+    refresh = build_refresh_request(
+        refresh_token="synthetic-refresh",
+        client_id="synthetic-client",
+    ).form
+    with pytest.raises(PilotRejected) as client:
+        exchange_readonly_grant(Scripted([(status, raw)]), refresh, budget=budget)
+    with pytest.raises(PilotRejected) as reused:
+        exchange_readonly_grant(
+            Scripted([(400, b'{"error":"invalid_grant"}')]),
+            _token_form(),
+            budget=budget,
+        )
+    with pytest.raises(PilotRejected) as revoked:
+        exchange_readonly_grant(
+            Scripted([(400, b'{"error":"invalid_grant","error_description":"revoked-secret"}')]),
+            refresh,
+            budget=budget,
+        )
+    scope_body = b'{"error":{"errors":[{"reason":"insufficientPermissions"}]}}'
+    with pytest.raises(PilotRejected) as scope:
+        _acquire(Scripted([(403, scope_body)]), ("label:synthetic",))
+    with pytest.raises(PilotRejected) as generic:
+        _acquire(
+            Scripted([(403, b'{"error":{"errors":[{"reason":"forbidden"}]}}')]),
+            ("label:synthetic",),
+        )
+
+    assert status == 401
+    assert client.value.code == "GMAIL_OAUTH_INVALID_CLIENT"
+    assert reused.value.code == "GMAIL_OAUTH_CODE_REJECTED"
+    assert revoked.value.code == "GMAIL_OAUTH_REFRESH_REVOKED"
+    assert scope.value.code == "GMAIL_PILOT_SCOPE_REJECTED"
+    assert generic.value.code == "GMAIL_PILOT_DENIED"
+    rendered = f"{client.value} {reused.value} {revoked.value}"
+    assert "secret-detail" not in rendered
+    assert "revoked-secret" not in rendered
+    assert "hidden detail" not in rendered
+    marker = (
+        "LANE1_GMAIL_STANDING_READONLY_CONNECTION_AUTHORIZED "
+        "EFFECTIVE campaign=GMAIL-READONLY-SIGNAL-DISCOVERY-20261114-R1"
+    )
+    assert canonical_standing_access_effective(marker) is False
+
+
+def test_cutoff_ledger_and_failed_refresh_keep_the_prior_token() -> None:
+    raw = plain_message(body("tday_dated.txt"), "<pilot-cutoff@example.invalid>")
+    old = _json(
+        {
+            "id": "provider-old",
+            "internalDate": "1700000000000",
+            "payload": {"mimeType": "message/rfc822", "body": {"data": _encoded(raw)}},
+        }
+    )
+    new = _json(
+        {
+            "id": "provider-new",
+            "internalDate": "1760000000000",
+            "payload": {"mimeType": "message/rfc822", "body": {"data": _encoded(raw)}},
+        }
+    )
+    ledger = IngestionLedger()
+    evidence = _acquire(
+        Scripted([*_ready(_listed("provider-old", "provider-new"), old, new)]),
+        ("label:synthetic",),
+        limit=2,
+        not_before_ms=1750000000000,
+        ledger=ledger,
+    )
+    stored: list[str] = []
+    budget, _store = _open_budget()
+    args = _connection_args(budget)
+    args["expected_mailbox"] = "other@example.invalid"
+    with pytest.raises(PilotRejected) as mismatch:
+        run_readonly_connection(
+            Scripted([(200, _grant_body(refresh=True)), _profile()]),
+            refresh_token="synthetic-refresh",
+            refresh_sink=stored.append,
+            **args,
+        )
+    with pytest.raises(PilotRejected) as consent:
+        run_readonly_connection(
+            Scripted([(200, _grant_body())]),
+            callback=(("error", "access_denied"), ("state", STATE)),
+            **_connection_args(_open_budget()[0]),
+        )
+
+    assert evidence.messages[0].reasons == ("GMAIL_PILOT_BEFORE_CUTOFF",)
+    eastern = evidence.messages[1].received_at
+    assert eastern.endswith("EDT") or eastern.endswith("EST")
+    assert "provider-old" not in ledger.snapshot()
+    assert ledger.watermark_ms() == 1760000000000
+    restored = IngestionLedger.load(ledger.snapshot())
+    restored.discover("provider-gap", 1690000000000)
+    restored.retryable("provider-gap")
+    assert restored.watermark_ms() is None
+    later = IngestionLedger.load(ledger.snapshot())
+    later.discover("provider-later", 1760000001000)
+    later.retryable("provider-later")
+    assert later.watermark_ms() == 1760000000000
+    assert mismatch.value.code == "GMAIL_PILOT_MAILBOX_REJECTED"
+    assert stored == []
+    assert consent.value.code == "GMAIL_OAUTH_CONSENT_REJECTED"
