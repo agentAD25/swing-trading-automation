@@ -24,7 +24,20 @@ def test_production_order_entry_is_closed() -> None:
     assert inspect.signature(submit_campaign_order).parameters == {}
     with pytest.raises(GrantError) as caught:
         submit_campaign_order()
-    assert caught.value.reason == "CAMPAIGN_ANCHOR_ABSENT"
+    assert caught.value.reason in {
+        "CAMPAIGN_NOT_INSTALLED",
+        "GRANT_NOT_INSTALLED",
+        "RUNTIME_PLATFORM_DENIED",
+    }
+
+
+def test_durable_order_stop_remains_after_campaign_authorization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("swingtrade.alpaca_paper_campaign.authorize_campaign", lambda: None)
+    with pytest.raises(GrantError) as caught:
+        submit_campaign_order()
+    assert caught.value.reason == "ORDER_DURABILITY_UNAVAILABLE"
 
 
 def test_accepted_buy_replays_without_a_second_exchange() -> None:

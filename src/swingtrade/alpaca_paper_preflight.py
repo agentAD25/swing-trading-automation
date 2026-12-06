@@ -126,8 +126,7 @@ def inspect_installation(
         _ledger(root, _bundles(root, reasons, now), reasons)
     anchor_present = PRODUCTION_PUBLIC_MODULUS is not None
     reasons.append("ANCHOR_PRESENT" if anchor_present else "ANCHOR_ABSENT")
-    if not anchor_present:
-        reasons.append("TERMS_UNVERIFIED")
+    reasons.append("TERMS_UNVERIFIED")
     closed = _closed()
     reasons.append("FAIL_CLOSED" if closed else "FAIL_OPEN")
     route = _route_open()
@@ -157,20 +156,16 @@ def inspect_installation(
 def _closed() -> bool:
     try:
         authorize_campaign()
-    except GrantError as error:
-        if error.reason != "CAMPAIGN_ANCHOR_ABSENT":
-            return False
-    else:
-        return False
-    return not _route_open()
+    except GrantError:
+        return not _route_open()
+    return False
 
 
 def _route_open() -> bool:
     try:
         submit_campaign_order()
-    except GrantError as error:
-        if error.reason not in {"CAMPAIGN_ANCHOR_ABSENT", "ORDER_DURABILITY_UNAVAILABLE"}:
-            return True
+    except GrantError:
+        pass
     else:
         return True
     decision = evaluate_paper_boundary("https://paper-api.alpaca.markets/v2/orders", "GET")

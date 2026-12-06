@@ -40,16 +40,35 @@ from tests.unit.test_alpaca_paper_support import (
 
 
 def test_production_anchor_rejects_every_caller_argument() -> None:
-    assert PRODUCTION_PUBLIC_MODULUS is None
+    assert PRODUCTION_PUBLIC_MODULUS is not None
+    assert PRODUCTION_PUBLIC_MODULUS.bit_length() == 3072
     assert inspect.signature(authorize_production).parameters == {}
     assert inspect.signature(read_paper_account).parameters == {}
     with pytest.raises(GrantError) as caught:
         authorize_production()
-    assert caught.value.reason == "GRANT_ANCHOR_ABSENT"
+    assert caught.value.reason == "STANDING_GRANT_SUPERSEDED"
     issue()
     with pytest.raises(AccountRuntimeError) as runtime:
         read_paper_account()
-    assert runtime.value.reason == "CAMPAIGN_ANCHOR_ABSENT"
+    assert runtime.value.reason in {
+        "CAMPAIGN_NOT_INSTALLED",
+        "GRANT_NOT_INSTALLED",
+        "RUNTIME_PLATFORM_DENIED",
+    }
+
+
+def test_standing_grant_stays_closed_when_a_modulus_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("swingtrade.alpaca_paper_grant.PRODUCTION_PUBLIC_MODULUS", MODULUS)
+
+    def denied() -> object:
+        raise AssertionError("program data")
+
+    monkeypatch.setattr("swingtrade.alpaca_paper_grant.program_data_directory", denied)
+    with pytest.raises(GrantError) as caught:
+        authorize_production()
+    assert caught.value.reason == "STANDING_GRANT_SUPERSEDED"
 
 
 def test_boolean_and_unissued_objects_are_rejected(tmp_path) -> None:  # type: ignore[no-untyped-def]

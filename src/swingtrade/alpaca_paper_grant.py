@@ -1,7 +1,8 @@
 """Signed paper-account grant verification. No credential and no provider call.
 
-The production trust anchor is empty until an Operator installs a public
-modulus in this module. A caller cannot pass a key, a boolean, or a path.
+The production trust anchor is the Operator-approved public modulus below.
+A caller cannot pass a key, a boolean, or a path. The modulus alone does
+not authorize a credential read or a provider request.
 """
 
 from __future__ import annotations
@@ -21,7 +22,22 @@ GRANT_NAME = "LANE1_ALPACA_STANDING_PAPER_ACCOUNT_READ_AUTHORIZED"
 DAILY_CEILING = 30
 _DIGESTINFO = bytes.fromhex("3031300d060960864801650304020105000420")
 _TARGETS = (PAPER_KEY_ID_TARGET, PAPER_SECRET_TARGET)
-PRODUCTION_PUBLIC_MODULUS: int | None = None
+PRODUCTION_PUBLIC_MODULUS: int | None = int(
+    "4044338061482055775082210233603977730454508014715672816879491920049268"
+    "1209752666856777631412542375703735467390854356598366125099834334006537"
+    "7397665405431818892793595737905843567337295735998915023751612805323866"
+    "8706691858283427591923017359402034550338280139008024337773903093517131"
+    "0597773386461866719554723987885083880330015287526964951803652653472170"
+    "0864585876856487399857955091388810838777382673965306055486689611716883"
+    "2149547696883573527910372490604555067533512096617552351544960343895235"
+    "3216915548569859445841373177836166937729363424177206124559858099015543"
+    "8742541467898933410332823432945524837637434484996013825444372687481139"
+    "5693558145676487879833985685467118589871511415339704068243894809294664"
+    "3014160143938845045255261924649599659122063136473054106676896365460163"
+    "5563327975760551279432211221729441733453755657055201529655745043634369"
+    "3856237595459278155922318699070224463371054755650087393916033130432492"
+    "629507461912697"
+)
 PRODUCTION_PUBLIC_EXPONENT = 65537
 
 
@@ -158,20 +174,13 @@ def verify_signed_grant(
 
 
 def authorize_production() -> VerifiedGrant:
-    """Production entry. It accepts no caller grant, key, path, clock, or boolean."""
-    if PRODUCTION_PUBLIC_MODULUS is None:
-        raise GrantError("GRANT_ANCHOR_ABSENT")
-    if sys.platform != "win32":
-        raise GrantError("RUNTIME_PLATFORM_DENIED")
-    grant_blob, revocation_blob = _read_installed_bundles()
-    return load_verified_bundle(
-        grant_blob,
-        revocation_blob,
-        PRODUCTION_PUBLIC_MODULUS,
-        PRODUCTION_PUBLIC_EXPONENT,
-        observed_sid=current_windows_sid(),
-        now=datetime.now(UTC),
-    )
+    """Standing account grant. The campaign envelope supersedes it.
+
+    A production public modulus does not reopen this path. This function
+    accepts no caller grant, key, path, clock, or boolean, and it does not
+    read an installed bundle.
+    """
+    raise GrantError("STANDING_GRANT_SUPERSEDED")
 
 
 def load_verified_bundle(
@@ -410,40 +419,22 @@ def program_data_directory() -> Path:
         0x4DC3,
         (wintypes.BYTE * 8)(0xA9, 0xDD, 0x07, 0x0D, 0x1D, 0x49, 0x5D, 0x97),
     )
+    shell = cast(Any, ctypes).WinDLL("shell32")
     ole = cast(Any, ctypes).WinDLL("ole32")
-    ole.SHGetKnownFolderPath.argtypes = (
+    shell.SHGetKnownFolderPath.argtypes = (
         ctypes.POINTER(_Guid),
         wintypes.DWORD,
         wintypes.HANDLE,
         ctypes.POINTER(ctypes.c_wchar_p),
     )
-    ole.SHGetKnownFolderPath.restype = ctypes.c_long
+    shell.SHGetKnownFolderPath.restype = ctypes.c_long
     ole.CoTaskMemFree.argtypes = (ctypes.c_void_p,)
     ole.CoTaskMemFree.restype = None
     text = ctypes.c_wchar_p()
-    result = ole.SHGetKnownFolderPath(ctypes.byref(folder), 0, None, ctypes.byref(text))
+    result = shell.SHGetKnownFolderPath(ctypes.byref(folder), 0, None, ctypes.byref(text))
     if result != 0 or not text.value:
         raise GrantError("GRANT_NOT_INSTALLED")
     try:
         return Path(text.value)
     finally:
         ole.CoTaskMemFree(text)
-
-
-def _read_installed_bundles() -> tuple[bytes, bytes]:
-    root = program_data_directory()
-    base = root / "swing-trading" / "alpaca-paper-account-read"
-    return _read_exact(base / "grant.bundle"), _read_exact(base / "revocation.bundle")
-
-
-def _read_exact(path: Path) -> bytes:
-    if path.is_symlink():
-        raise GrantError("GRANT_NOT_INSTALLED")
-    try:
-        size = path.stat().st_size
-        payload = path.read_bytes()
-    except OSError:
-        raise GrantError("GRANT_NOT_INSTALLED") from None
-    if size <= 0 or size > 65536 or len(payload) != size:
-        raise GrantError("GRANT_NOT_INSTALLED")
-    return payload

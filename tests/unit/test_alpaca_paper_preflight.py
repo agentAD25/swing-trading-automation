@@ -20,14 +20,14 @@ _WHEN = datetime(2026, 12, 6, 15, 0, tzinfo=UTC)
 
 def test_missing_anchor_fails_closed(tmp_path: Path) -> None:
     report = inspect_installation(tmp_path, identity_observed=False, now=_WHEN)
-    assert report.anchor_present is False
+    assert report.anchor_present is True
     assert report.fails_closed is True
     assert report.offline_implementation_ready is True
     assert report.campaign_authorized is False
     assert report.read_connectivity_ready is False
     assert report.order_execution_ready is False
     assert report.order_route_available is False
-    assert "ANCHOR_ABSENT" in report.reasons
+    assert "ANCHOR_PRESENT" in report.reasons
     assert "ORDER_ROUTE_CLOSED" in report.reasons
     assert "FAIL_CLOSED" in report.reasons
     assert report.identity_observed is False

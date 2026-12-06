@@ -35,13 +35,21 @@ def test_production_reserve_has_no_caller_path() -> None:
     assert inspect.signature(initialize_for_production).parameters == {}
     with pytest.raises(GrantError) as caught:
         reserve_for_production()
-    assert caught.value.reason == "CAMPAIGN_ANCHOR_ABSENT"
+    assert caught.value.reason in {
+        "CAMPAIGN_NOT_INSTALLED",
+        "GRANT_NOT_INSTALLED",
+        "RUNTIME_PLATFORM_DENIED",
+    }
     with pytest.raises(GrantError) as provisioning:
         initialize_for_production()
-    assert provisioning.value.reason == "CAMPAIGN_ANCHOR_ABSENT"
+    assert provisioning.value.reason in {
+        "CAMPAIGN_NOT_INSTALLED",
+        "GRANT_NOT_INSTALLED",
+        "RUNTIME_PLATFORM_DENIED",
+    }
     with pytest.raises(GrantError) as inactive:
         authorize_production()
-    assert inactive.value.reason == "GRANT_ANCHOR_ABSENT"
+    assert inactive.value.reason == "STANDING_GRANT_SUPERSEDED"
 
 
 def test_restart_keeps_the_count_and_a_new_instance_cannot_reset(tmp_path: Path) -> None:

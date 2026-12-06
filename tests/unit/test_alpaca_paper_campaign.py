@@ -2,22 +2,31 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
-from datetime import UTC, datetime
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from swingtrade.alpaca_paper_campaign import (
     CAMPAIGN_NAME,
     READ_PATHS,
+    _session_start,
     authorize_campaign,
     canonical_campaign,
     classify_route,
     read_budget_allowed,
+    require_attended_session,
     require_same_account,
     verify_campaign,
 )
-from swingtrade.alpaca_paper_grant import GrantError
+from swingtrade.alpaca_paper_grant import (
+    PRODUCTION_PUBLIC_EXPONENT,
+    PRODUCTION_PUBLIC_MODULUS,
+    GrantError,
+)
 from tests.unit.test_alpaca_paper_support import ACCOUNT, EXPONENT, MODULUS, SID, sign
 
 _WHEN = datetime(2026, 12, 6, 15, 0, tzinfo=UTC)
@@ -27,7 +36,11 @@ def test_production_campaign_entry_has_no_caller_key() -> None:
     assert inspect.signature(authorize_campaign).parameters == {}
     with pytest.raises(GrantError) as caught:
         authorize_campaign()
-    assert caught.value.reason == "CAMPAIGN_ANCHOR_ABSENT"
+    assert caught.value.reason in {
+        "CAMPAIGN_NOT_INSTALLED",
+        "GRANT_NOT_INSTALLED",
+        "RUNTIME_PLATFORM_DENIED",
+    }
 
 
 def test_production_read_does_not_consult_the_standing_grant(
@@ -39,7 +52,75 @@ def test_production_read_does_not_consult_the_standing_grant(
     monkeypatch.setattr("swingtrade.alpaca_paper_grant.authorize_production", denied)
     with pytest.raises(GrantError) as caught:
         authorize_campaign()
-    assert caught.value.reason == "CAMPAIGN_ANCHOR_ABSENT"
+    assert caught.value.reason in {
+        "CAMPAIGN_NOT_INSTALLED",
+        "GRANT_NOT_INSTALLED",
+        "RUNTIME_PLATFORM_DENIED",
+    }
+
+
+def test_approved_modulus_rejects_the_synthetic_signer() -> None:
+    assert PRODUCTION_PUBLIC_MODULUS is not None
+    assert PRODUCTION_PUBLIC_MODULUS.bit_length() == 3072
+    assert PRODUCTION_PUBLIC_EXPONENT == 65537
+    digest = hashlib.sha256(str(PRODUCTION_PUBLIC_MODULUS).encode("ascii")).hexdigest()
+    assert digest == "82f1929fc0a1d785aadb95b56b0b65698141e82dbd537b10b4d413f909e81a88"
+    assert PRODUCTION_PUBLIC_MODULUS != MODULUS
+    payload, signature, revocation_payload, revocation_signature = _signed()
+    with pytest.raises(GrantError) as caught:
+        verify_campaign(
+            payload,
+            signature,
+            PRODUCTION_PUBLIC_MODULUS,
+            PRODUCTION_PUBLIC_EXPONENT,
+            observed_sid=SID,
+            now=_WHEN,
+            revocation_payload=revocation_payload,
+            revocation_signature=revocation_signature,
+        )
+    assert caught.value.reason == "GRANT_SIGNATURE_INVALID"
+
+
+def test_missing_revocation_bundle_is_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "swing-trading" / "alpaca-paper-account-read"
+    root.mkdir(parents=True)
+    (root / "campaign.bundle").write_bytes(b"SWTG1\naa\n{}")
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign.program_data_directory",
+        lambda: tmp_path,
+    )
+    with pytest.raises(GrantError) as caught:
+        authorize_campaign()
+    if sys.platform == "win32":
+        assert caught.value.reason == "CAMPAIGN_NOT_INSTALLED"
+    else:
+        assert caught.value.reason == "RUNTIME_PLATFORM_DENIED"
+
+
+def test_attended_session_expires_after_two_hours() -> None:
+    start = datetime(2026, 12, 6, 15, 0, tzinfo=UTC)
+    require_attended_session(start, start + timedelta(hours=2))
+    with pytest.raises(GrantError) as expired:
+        require_attended_session(start, start + timedelta(hours=2, seconds=1))
+    assert expired.value.reason == "SESSION_EXPIRED"
+    with pytest.raises(GrantError) as future:
+        require_attended_session(start, start - timedelta(seconds=1))
+    assert future.value.reason == "SESSION_UNATTESTED"
+
+
+def test_session_file_is_reread_and_rejects_a_bad_timestamp(tmp_path: Path) -> None:
+    with pytest.raises(GrantError) as missing:
+        _session_start(tmp_path)
+    assert missing.value.reason == "SESSION_UNATTESTED"
+    (tmp_path / "attended-session.txt").write_bytes(b"not-a-time\n")
+    with pytest.raises(GrantError) as malformed:
+        _session_start(tmp_path)
+    assert malformed.value.reason == "SESSION_UNATTESTED"
+    (tmp_path / "attended-session.txt").write_bytes(b"2026-12-06T15:00:00Z\n")
+    assert _session_start(tmp_path) == _session_start(tmp_path)
 
 
 def test_signed_campaign_binds_the_envelope() -> None:

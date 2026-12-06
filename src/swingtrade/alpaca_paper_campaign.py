@@ -114,16 +114,17 @@ def authorize_campaign() -> VerifiedCampaign:
     root = program_data_directory() / "swing-trading" / "alpaca-paper-account-read"
     grant_blob = _read_exact(root / "campaign.bundle")
     revocation_blob = _read_exact(root / "campaign-revocation.bundle")
-    from datetime import UTC
-
-    return load_verified_campaign(
+    now = datetime.now(UTC)
+    verified = load_verified_campaign(
         grant_blob,
         revocation_blob,
         modulus,
         PRODUCTION_PUBLIC_EXPONENT,
         observed_sid=_observed_sid(),
-        now=datetime.now(UTC),
+        now=now,
     )
+    require_attended_session(_session_start(root), now)
+    return verified
 
 
 def load_verified_campaign(
@@ -223,6 +224,25 @@ def require_same_account(granted: str, observed: str) -> None:
         raise GrantError("ACCOUNT_MISMATCH")
 
 
+def require_attended_session(started: datetime, now: datetime) -> None:
+    """Refuse a session outside the two-hour attended window.
+
+    A local timestamp can be rewritten by the same user. It records the
+    claimed start of an attended session. It is not proof of physical presence.
+    """
+    if (
+        type(started) is not datetime
+        or started.tzinfo is None
+        or started.utcoffset() is None
+        or now.tzinfo is None
+        or now.utcoffset() is None
+        or now < started
+    ):
+        raise GrantError("SESSION_UNATTESTED")
+    if now - started > timedelta(hours=MAX_SESSION_HOURS):
+        raise GrantError("SESSION_EXPIRED")
+
+
 def read_budget_allowed(kind: str, spent: int) -> None:
     """Refuse a read past the campaign ceiling. This does not create a ledger."""
     if kind == "account":
@@ -320,6 +340,27 @@ def _read_exact(path: Path) -> bytes:
     if not 0 < len(payload) <= 65536:
         raise GrantError("CAMPAIGN_NOT_INSTALLED")
     return payload
+
+
+def _session_start(root: Path) -> datetime:
+    try:
+        blob = _read_exact(root / "attended-session.txt")
+    except GrantError as error:
+        if error.reason == "CAMPAIGN_NOT_INSTALLED":
+            raise GrantError("SESSION_UNATTESTED") from None
+        raise
+    if blob.endswith(b"\n"):
+        blob = blob[:-1]
+    try:
+        text = blob.decode("ascii")
+    except UnicodeError:
+        raise GrantError("SESSION_UNATTESTED") from None
+    try:
+        return _moment(text)
+    except GrantError as error:
+        if error.reason == "GRANT_MALFORMED":
+            raise GrantError("SESSION_UNATTESTED") from None
+        raise
 
 
 def _observed_sid() -> str:
