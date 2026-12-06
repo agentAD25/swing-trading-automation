@@ -1,0 +1,202 @@
+"""Synthetic campaign order checks. No transport leaves the process."""
+
+from __future__ import annotations
+
+import inspect
+from decimal import Decimal
+from threading import Thread
+
+import pytest
+
+from swingtrade.alpaca_paper_grant import GrantError
+from swingtrade.alpaca_paper_order_sim import (
+    OrderLifecycleResult,
+    ScriptedOrderTransport,
+    broker_request,
+    mutation_allowed,
+    observe_scripted,
+    submit_campaign_order,
+)
+from swingtrade.domain import ExecutionMode, OrderIntent, Side
+
+
+def test_production_order_entry_is_closed() -> None:
+    assert inspect.signature(submit_campaign_order).parameters == {}
+    with pytest.raises(GrantError) as caught:
+        submit_campaign_order()
+    assert caught.value.reason == "CAMPAIGN_ANCHOR_ABSENT"
+
+
+def test_accepted_buy_replays_without_a_second_exchange() -> None:
+    intent = _intent()
+    transport = ScriptedOrderTransport(
+        {"id": "broker1", "status": "new", "qty": "1", "filled_qty": "0", "remaining_qty": "1"}
+    )
+    journal: dict[str, OrderLifecycleResult] = {}
+    first = observe_scripted(intent, transport, journal, **_limits())
+    second = observe_scripted(intent, transport, journal, **_limits())
+    assert first.reason == "OBSERVED"
+    assert first.status == "new"
+    assert first.client_order_id == "lane2order0001"
+    assert first.intent_id == intent.intent_id
+    assert first.idempotency_key == intent.idempotency_key
+    assert second is first
+    assert transport.calls == 1
+    assert first.submit_permitted is False
+    assert first.safe_to_retry is False
+
+
+def test_rejected_partial_filled_and_canceled_fixtures() -> None:
+    rejected = _observe({"id": "broker1", "status": "rejected", "qty": "1"})
+    partial = _observe(
+        {
+            "id": "broker2",
+            "status": "partially_filled",
+            "qty": "1",
+            "filled_qty": "0.4",
+            "remaining_qty": "0.6",
+        }
+    )
+    filled = _observe(
+        {"id": "broker3", "status": "filled", "qty": "1", "filled_qty": "1", "remaining_qty": "0"}
+    )
+    canceled = _observe({"id": "broker4", "status": "canceled", "qty": "1", "filled_qty": "0"})
+    assert rejected.reason == "CLASSIFIED" or rejected.status == "rejected"
+    assert rejected.status == "rejected"
+    assert partial.status == "partially_filled"
+    assert partial.filled_qty == Decimal("0.4")
+    assert filled.status == "filled"
+    assert canceled.status == "canceled"
+    assert canceled.cancel_permitted is False
+
+
+def test_unknown_submission_requires_reconciliation() -> None:
+    intent = _intent()
+    transport = ScriptedOrderTransport({"status": "submission_unknown", "qty": "1"})
+    journal: dict[str, OrderLifecycleResult] = {}
+    first = observe_scripted(intent, transport, journal, **_limits())
+    assert first.reason == "RECONCILE_BEFORE_RESUBMIT"
+    with pytest.raises(GrantError) as caught:
+        observe_scripted(intent, transport, journal, **_limits())
+    assert caught.value.reason == "RECONCILE_REQUIRED"
+    assert transport.calls == 1
+
+
+def test_timeout_is_unknown_and_does_not_retry() -> None:
+    intent = _intent()
+    transport = ScriptedOrderTransport({}, fault="timeout")
+    journal: dict[str, OrderLifecycleResult] = {}
+    first = observe_scripted(intent, transport, journal, **_limits())
+    assert first.reason == "RECONCILE_BEFORE_RESUBMIT"
+    with pytest.raises(GrantError) as caught:
+        observe_scripted(intent, transport, journal, **_limits())
+    assert caught.value.reason == "RECONCILE_REQUIRED"
+    assert transport.calls == 1
+
+
+def test_limits_refuse_before_exchange() -> None:
+    intent = _intent(side=Side.SELL)
+    transport = ScriptedOrderTransport({"status": "new", "qty": "1"})
+    journal: dict[str, OrderLifecycleResult] = {}
+    limits = _limits()
+    limits["position"] = Decimal("0")
+    with pytest.raises(GrantError) as caught:
+        observe_scripted(intent, transport, journal, **limits)
+    assert caught.value.reason == "POSITION_REJECTED"
+    assert transport.calls == 0
+    assert journal == {}
+    live = _intent()
+    object.__setattr__(live, "mode", ExecutionMode.LIVE)
+    with pytest.raises(GrantError) as mode:
+        broker_request(live, **_limits())
+    assert mode.value.reason == "MODE_REJECTED"
+    mutation_allowed("replace", 3)
+    mutation_allowed("withdraw", 7)
+    with pytest.raises(GrantError) as replace:
+        mutation_allowed("replace", 4)
+    assert replace.value.reason == "MUTATION_COUNT_REJECTED"
+
+
+def test_market_clock_and_unknown_inventory_are_refused() -> None:
+    market = _limits()
+    market["order_type"] = "market"
+    market["limit_price"] = None
+    with pytest.raises(GrantError) as kind:
+        broker_request(_intent(), **market)  # type: ignore[arg-type]
+    assert kind.value.reason == "ORDER_TYPE_REJECTED"
+    closed = _limits()
+    closed["market_open"] = False
+    with pytest.raises(GrantError) as clock:
+        broker_request(_intent(), **closed)  # type: ignore[arg-type]
+    assert clock.value.reason == "MARKET_CLOSED"
+    unknown = _limits()
+    unknown["inventory_known"] = False
+    with pytest.raises(GrantError) as inventory:
+        broker_request(_intent(), **unknown)  # type: ignore[arg-type]
+    assert inventory.value.reason == "INVENTORY_UNCONFIRMED"
+
+
+def test_overlapping_submission_exchanges_once() -> None:
+    intent = _intent()
+    transport = ScriptedOrderTransport(
+        {"id": "broker9", "status": "new", "qty": "1", "filled_qty": "0", "remaining_qty": "1"},
+        fault="wait",
+    )
+    journal: dict[str, OrderLifecycleResult] = {}
+    errors: list[str] = []
+
+    def once() -> None:
+        try:
+            observe_scripted(intent, transport, journal, **_limits())
+        except GrantError as error:
+            errors.append(error.reason)
+
+    first = Thread(target=once)
+    second = Thread(target=once)
+    first.start()
+    second.start()
+    assert transport.entered.wait(2)
+    transport.release.set()
+    first.join()
+    second.join()
+    assert transport.calls == 1
+    assert errors == ["RECONCILE_REQUIRED"]
+
+
+def _observe(fixture: dict[str, object]) -> OrderLifecycleResult:
+    return observe_scripted(
+        _intent(key=str(fixture["id"])),
+        ScriptedOrderTransport(fixture),
+        {},
+        **_limits(),
+    )
+
+
+def _intent(side: Side = Side.BUY, key: str = "order0001") -> OrderIntent:
+    return OrderIntent(
+        intent_id=f"intent-{key}",
+        run_id="run0001",
+        decision_id="decision0001",
+        instrument_id="AAPL",
+        side=side,
+        quantity=Decimal("1"),
+        mode=ExecutionMode.DRY_RUN,
+        idempotency_key=key,
+    )
+
+
+def _limits() -> dict[str, object]:
+    return {
+        "symbol": "AAPL",
+        "order_type": "limit",
+        "notional": Decimal("180"),
+        "limit_price": Decimal("180"),
+        "open_count": 0,
+        "day_count": 0,
+        "campaign_count": 0,
+        "position": Decimal("0"),
+        "session_attested": True,
+        "market_open": True,
+        "inventory_known": True,
+        "open_orders_known": True,
+    }

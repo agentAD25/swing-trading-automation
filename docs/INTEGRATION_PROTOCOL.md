@@ -101,11 +101,16 @@ After those facts, ordinary work inside the expanded packages is not an integrat
 ADR-0012 Option A is the effective Alpaca PAPER policy by Operator decision
 `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED` and the
 fast-forward of `0ce3712c05316c198743592de6fbd38f0c89ba25`. Signed
-operational activation has not occurred. Draft PR #92 remains the Lane 2
-implementation branch and is not merged by that policy commit. ADR-0010
-development authority already covers ordinary Lane 2 `alpaca_paper*` work.
-ADR-0011 is not required. This section does not change Lane 3 or Lane 4
-authority.
+operational activation has not occurred. PR #92 campaign-read source is an
+ancestor of canonical `main`: independently verified commit
+`ac6d6fec6e6f0f098b8335cc51f2e94bec93f805`, tree
+`caefea991e7cb50346ef34799954f10a1a24ba94`, Operator decision
+`LANE1_PR92_CAMPAIGN_READ_EXACT_INTEGRATION_AUTHORIZED`, verifier
+`0d227d55-5bd8-426c-8d16-d410ecea86c8`. PR #92 head
+`99faa05e31a4c9ce8b4ecf489ea1f04493804fe1` is an ancestor of that commit.
+Do not merge GitHub PR #92 again. ADR-0010 development authority already
+covers ordinary Lane 2 `alpaca_paper*` work. ADR-0011 is not required. This
+section does not change Lane 3 or Lane 4 authority.
 
 Lane 1 coordinates Lane 2 by exception after this policy is on `main`.
 Ordinary implementation, repairs, tests, and permitted campaign operations
@@ -130,21 +135,28 @@ replacement while the campaign remains operationally effective and ADR-0012
 gates are satisfied.
 
 Those policy facts do not themselves permit a credential read or an Alpaca
-request and do not start the fourteen-day window. Operational use still
-requires Lane 2 verification that production account-read honors
-`authorize_campaign()`, a trusted public modulus and matching signed campaign
-bundles, approved Windows identity and PAPER account, and ADR-0008 credential
-targets. Read-only use is independent of order execution. Order mutations
-remain unavailable while `ORDER_DURABILITY_UNAVAILABLE` is the production
-stop. Lane 4 owns durable `client_order_id` correlation. Lane 1 does not
-assign that work and consumes the handoff when Lane 4 independently completes
-it.
+request and do not start the fourteen-day window. Production account-read,
+request-budget reservation and initialization, campaign preflight, and
+signed campaign validation use `authorize_campaign()`. Operational use still
+requires a trusted public modulus in independently verified source, matching
+signed campaign and revocation bundles, approved Windows identity and PAPER
+account, and ADR-0008 credential targets. Installing that modulus is a Lane 2
+source change of `PRODUCTION_PUBLIC_MODULUS` in
+`src/swingtrade/alpaca_paper_grant.py`. It needs independent exact-tree
+verification and ordinary security-sensitive canonical integration.
+Production `authorize_campaign()` accepts no caller-supplied verification
+key, path, clock, or authorization boolean. No environment variable, runtime
+override, or fabricated grant may substitute. Read-only use is independent of
+order execution. Order mutations remain unavailable while
+`ORDER_DURABILITY_UNAVAILABLE` is the production stop. Lane 4 owns durable
+`client_order_id` correlation. Lane 1 does not assign that work and consumes
+the handoff when Lane 4 independently completes it.
 
-A later source integration of PR #92 or a successor still requires ordinary
-exact-tree verification. It does not require a new campaign grant. On that
-merge, keep the Lane 1 ADR-0012 integrator blob over any earlier specialist
-copy. Specialists do not self-merge. `LIVE` remains unauthorized. `DRY_RUN` is
-not redefined. The seven Gate C2 flags stay false.
+PR #92 campaign-read source is integrated. A later Lane 2 trust-anchor source
+change still requires ordinary exact-tree verification. It does not require a
+new campaign grant. Keep the Lane 1 ADR-0012 integrator blob over any earlier
+specialist copy. Specialists do not self-merge. `LIVE` remains unauthorized.
+`DRY_RUN` is not redefined. The seven Gate C2 flags stay false.
 
 ## Non-goals
 

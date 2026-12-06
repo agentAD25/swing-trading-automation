@@ -5054,17 +5054,75 @@ The seven Gate C2 flags stay false. `LIVE` stays unauthorized. This
 entry does not call a provider, read a credential, or submit an
 order. It does not embed its own hash.
 
-## 2026-12-06 — Item 40 Stage E preservation correction, proposed
+## 2026-12-06 — PR #92 campaign-read source integration candidate
 
 Parent main is `ef6d31953bd8c6b54210278d503241547ecab8e0`, tree
-`fa0d087941c6873b43233cb0f319c5e78f07ac6b`. This entry prepares Item
-40 only. Item 40 is not effective. It becomes effective only when an
-independent verifier has passed the commit that contains this entry,
+`fa0d087941c6873b43233cb0f319c5e78f07ac6b`. PR #92 head
+`99faa05e31a4c9ce8b4ecf489ea1f04493804fe1` contained
+`1c6de1106a8abe9f540cefdd33b352c66b0b498f` and was independently
+passed by `7499a078-449c-4417-adcf-afc61c0abe68`. That pass does not
+certify this descendant. Current main is merged. Lane 3 Gmail blobs
+from that main are unchanged. Lane 2 production source is unchanged.
+Accepted ADR-0012 is retained.
+
+Coordinator wording now matches the accepted activation model: policy
+and source integration establish PAPER validation authority; locally
+verified signed activation establishes whether it may be exercised.
+`PRODUCTION_PUBLIC_MODULUS` remains absent. Production fails closed at
+`CAMPAIGN_ANCHOR_ABSENT`. Order mutations stay at
+`ORDER_DURABILITY_UNAVAILABLE`. The fourteen-day window has not
+started. `LIVE` stays unauthorized. This entry does not call a
+provider, read a credential, or submit an order. It does not embed
+its own hash.
+
+## 2026-12-06 — PR #92 campaign-read source integrated
+
 Operator decision
+`LANE1_PR92_CAMPAIGN_READ_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`ac6d6fec6e6f0f098b8335cc51f2e94bec93f805`, tree
+`caefea991e7cb50346ef34799954f10a1a24ba94`, onto
+`ef6d31953bd8c6b54210278d503241547ecab8e0`. Verifier
+`0d227d55-5bd8-426c-8d16-d410ecea86c8` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `ef6d319..ac6d6fe`. Local,
+`origin/main`, and `refs/heads/main` agreed at that SHA before this
+attestation commit.
+
+PR #92 head `99faa05e31a4c9ce8b4ecf489ea1f04493804fe1` is an ancestor
+and must not be merged again. Verifier
+`7499a078-449c-4417-adcf-afc61c0abe68` certified only that head.
+Focused Alpaca and registry tests on the candidate were 119 passed
+with one inherited Item 24 digest deselected. Linux Python 3.12 and
+the full suite were not run.
+
+`PRODUCTION_PUBLIC_MODULUS` remains `None`. Lane 2 owns the later
+source change that installs the Operator-approved integer in
+`src/swingtrade/alpaca_paper_grant.py`, with independent verification
+and ordinary security-sensitive canonical integration. Production
+`authorize_campaign()` accepts no caller key. Signed operational
+activation has not occurred. The fourteen-day window has not started.
+Lane 3 and Lane 4 were not modified. `LIVE` stays unauthorized. This
+entry does not call a provider, read a credential, or submit an
+order. It does not embed its own hash.
+
+## 2026-12-06 — Item 40 Stage E preservation correction, proposed
+
+This entry reconciles prior proposal
+`43a32602c62e5cda01f8b18dcd3c37cf362600fa`, tree
+`3edcaa6a75a6434afde532aec935e5df31e32de6`, onto current main
+`4f89d4b59f791bb1ab9cf83f836e53b16e0e6dd7`, tree
+`387b45c483c63cbbf06414f2f65fe8ac37905b6c`. That prior commit is
+preserved. Lane 2 PR #92 records and Lane 3 Gmail records from current
+main are preserved. This entry prepares Item 40 only. Item 40 is not
+effective. It becomes effective only when an independent verifier has
+passed the commit that contains this entry, Operator decision
 `LANE1_ITEM40_STAGE_E_PRESERVATION_CORRECTION_EXACT_INTEGRATION_AUTHORIZED`
 has authorized that exact commit, and that commit is canonical
-`main`. This entry does not issue that decision. Integration does not
-make Stage E `PASS`.
+`main`. This entry does not issue that decision. The pass of
+`bc-a3c3d510-cdb6-5e41-88b2-dd418136f4b8` does not certify this
+descendant. Integration does not make Stage E `PASS`.
 
 Item 37 and `213acc52bfb79bb5b60ceab75fb106aa209a1fbe` are not
 rewritten. Item 37 stays inactive. Draft PR #88, which assigns Item

@@ -154,7 +154,7 @@
       "campaign_identifier": "OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED",
       "expiration_policy": "named in the signed campaign bundle at operational activation, not at policy approval; at most 14 calendar days from that activation; two attended hours per session; 30 account GETs and 100 additional broker GETs per America/New_York day; AAPL one-whole-share limit DAY envelope",
       "revocation_policy": "named in the Operator decision or expiry of the signed campaign window",
-      "evidence_reference": "docs/adr/0012-alpaca-paper-validation-campaign.md. Policy integrated at 0ce3712c05316c198743592de6fbd38f0c89ba25. Registry status is not authorization and remains INACTIVE until signed operational activation. PRODUCTION_PUBLIC_MODULUS is absent. PR #92 is not merged. Order mutations stay at ORDER_DURABILITY_UNAVAILABLE until independently verified durable client_order_id correlation exists."
+      "evidence_reference": "docs/adr/0012-alpaca-paper-validation-campaign.md. Policy integrated at 0ce3712c05316c198743592de6fbd38f0c89ba25. Campaign-read source integrated at ac6d6fec6e6f0f098b8335cc51f2e94bec93f805. Registry status is not authorization and remains INACTIVE until signed operational activation. PRODUCTION_PUBLIC_MODULUS is absent. PR #92 head 99faa05e31a4c9ce8b4ecf489ea1f04493804fe1 is an ancestor of canonical main and must not be merged again. Order mutations stay at ORDER_DURABILITY_UNAVAILABLE until independently verified durable client_order_id correlation exists."
     }
   ]
 }
