@@ -24,7 +24,7 @@ _COMPLETED = re.compile(
 )
 _GAIN = re.compile(r"(?i)(?:\+|up\s+)\d+(?:\.\d+)?\s*%")
 _EXACT_BUY = re.compile(r"(?i)\b(?:here['\u2019]?s\s+my\s+exact\s+buy|exact\s+buy)\b")
-_FREE_PICK = re.compile(r"(?i)\b(?:free\s+pick|subscribers?\s+only|upgrade\s+to)\b")
+_FREE_PICK = re.compile(r"(?i)\bfree\s+pick\b")
 _CONDITIONAL = re.compile(
     r"(?i)\b(?:only\s+if|if\s+it\s+|watch(?:ing)?\s+for|plan\s+for\s+"
     r"(?:monday|tuesday|wednesday|thursday|friday)|conditional|wait\s+for)\b"
@@ -34,7 +34,11 @@ _COMMENTARY = re.compile(
     r"outlook|what\s+i['\u2019]?m\s+watching|santa\s+claus)\b"
 )
 _EDUCATIONAL = re.compile(
-    r"(?i)\b(?:example|for\s+illustration|hypothetical|not\s+(?:a\s+)?(?:trade\s+)?advice)\b"
+    r"(?i)\b(?:for\s+illustration|hypothetical(?:\s+example)?|"
+    r"educational\s+example|this\s+is\s+an\s+example)\b"
+)
+_HYPOTHETICAL = re.compile(
+    r"(?i)\b(?:hypothetical(?:\s+example)?|for\s+illustration|this\s+is\s+an\s+example)\b"
 )
 _EXIT = re.compile(
     r"(?i)\b(?:sell\s+half|trim|reduce|take\s+off|raise\s+the\s+stop|move\s+the\s+stop)\b"
@@ -47,6 +51,10 @@ _TICKER_LABEL = re.compile(r"(?i)\b(?:ticker|symbol)\s*:\s*([A-Z]{1,5})\b")
 _TICKER_NEAR_VERB = re.compile(
     r"(?i)\b(?:buy|sell|sold|short)\s+(?:(?:the|my|an?)\s+)?\$([A-Z]{2,5})\b"
 )
+_TICKER_CONTEXT = re.compile(
+    r"(?i)\b(?:free\s+pick|exact\s+buy(?:\s+in)?|ticker|symbol)\s+\$?([A-Z]{2,5})\b"
+)
+_TICKER_LEADING = re.compile(r"\b([A-Z]{2,5})\s+(?:free\s+pick|exact\s+buy)\b")
 _TICKER_STOPWORDS = frozenset(
     {
         "THE",
@@ -70,7 +78,29 @@ _TICKER_STOPWORDS = frozenset(
         "ONLY",
         "HALF",
         "STOP",
+        "NOTE",
+        "PLAN",
+        "BUY",
+        "SELL",
+        "FREE",
+        "PICK",
+        "LONG",
+        "CALL",
+        "PUTS",
+        "PUT",
+        "HERE",
+        "MY",
+        "EXACT",
     }
+)
+_BOILERPLATE = re.compile(
+    r"(?i)(?:unsubscribe|manage\s+subscription|view\s+in\s+browser|"
+    r"all\s+rights\s+reserved|privacy\s+policy|"
+    r"forward[- ]looking\s+statements)"
+)
+_PAYWALL = re.compile(
+    r"(?i)\b(?:subscribers?\s+only|upgrade\s+to|paywall|full\s+article|"
+    r"continue\s+reading|view\s+the\s+full)\b"
 )
 _ENTRY_PRICE = re.compile(
     r"(?i)\b(?:buy|entry|limit\s+buy|stop\s+buy)\b.{0,40}?\$(\d+(?:\.\d+)?)\b"
@@ -114,6 +144,13 @@ class SignalCandidate:
     receipt_id: str
     timing_resolution: str
     ambiguity: str
+    mentioned_symbols: tuple[str, ...] = ()
+    validated_instrument: str = ""
+    trade_instrument: str = ""
+    instrument_confidence: str = "NONE"
+    instrument_evidence: str = ""
+    article_access: str = "EMAIL_BODY_UNAVAILABLE"
+    auth_trust_limitation: str = "TRUSTED_RECEIVER_UNAVAILABLE"
 
 
 def classify_signal(
@@ -131,6 +168,7 @@ def classify_signal(
     auth = authentication.assessment
     if authentication.from_display_trusted:
         auth = SourceAuth.DISPLAY_NAME_UNTRUSTED.value
+    trust_limit = authentication.trust_limitation
     mime_bytes = 0 if visible is None else visible.mime_bytes
     visible_bytes = 0 if visible is None else visible.visible_text_bytes
     omitted = True if visible is None else visible.omitted
@@ -145,6 +183,7 @@ def classify_signal(
         if visible is not None and omitted:
             basis = EvidenceBasis.VISIBLE_TEXT_INCOMPLETE.value
         category, horizon, role = _from_subject(subject_text)
+        mentions, confidence, evidence = _instrument_mentions(subject_text)
         missing: tuple[str, ...] = ("visible_body",)
         if omitted and omit_reason:
             missing = ("visible_body", omit_reason)
@@ -174,22 +213,32 @@ def classify_signal(
             omitted=True,
             omit_reason=omit_reason,
             supporting_spans=(subject_text,) if subject_text else (),
+            mentioned_symbols=mentions,
+            validated_instrument="",
+            trade_instrument="",
+            instrument_confidence=confidence,
+            instrument_evidence=evidence,
+            article_access="EMAIL_BODY_UNAVAILABLE",
+            auth_trust_limitation=trust_limit,
         )
 
     text = visible.visible_text
     haystack = f"{subject_text}\n{text}"
-    symbols = _symbols(haystack)
-    symbol = symbols[0] if len(symbols) == 1 else ""
-    entries = tuple(_clip(match.group(0)) for match in _ENTRY_PRICE.finditer(haystack))
+    main_text = _main_article(haystack)
+    mentions, confidence, evidence = _instrument_mentions(main_text)
+    symbol = mentions[0] if len(mentions) == 1 else ""
+    entries = tuple(_clip(match.group(0)) for match in _ENTRY_PRICE.finditer(main_text))
     unique_entries = tuple(dict.fromkeys(entries))
     entry = unique_entries[0] if len(unique_entries) == 1 else ""
-    quoted = _span(_QUOTED_PRICE, haystack)
+    quoted = _span(_QUOTED_PRICE, main_text)
     if quoted and not entry:
         entry = ""
-    stop = _span(_STOP, haystack)
-    target = _span(_TARGET, haystack)
-    ambiguity = _ambiguity(symbols, unique_entries)
-    category, horizon, role, direction = _from_body(haystack, symbol, entry)
+    if _FREE_PICK.search(main_text) and not _EXACT_BUY.search(main_text):
+        entry = ""
+    stop = _span(_STOP, main_text)
+    target = _span(_TARGET, main_text)
+    ambiguity = _ambiguity(mentions, unique_entries)
+    category, horizon, role, direction = _from_body(main_text, symbol, entry)
     if category == SignalCategory.UNSUPPORTED_OR_AMBIGUOUS and not ambiguity:
         ambiguity = "MIXED_OR_CONFLICTING_STATEMENTS"
     if ambiguity:
@@ -199,7 +248,7 @@ def classify_signal(
         direction = ""
         symbol = ""
         entry = ""
-    timing_text, timing_resolution = _timing_status(haystack)
+    timing_text, timing_resolution = _timing_status(main_text)
     missing = _missing(category, symbol, direction, entry, stop)
     if ambiguity:
         missing = tuple(dict.fromkeys((*missing, *ambiguity.split("+"), "ambiguous_selection")))
@@ -218,9 +267,13 @@ def classify_signal(
         Completeness.COMPLETE_FOR_REVIEW.value if complete else Completeness.INCOMPLETE.value
     )
     relevant = category in RELEVANT_CATEGORIES and not ambiguity
+    trade_instrument = symbol if relevant and not ambiguity else ""
+    article_access = (
+        "PAYWALL_OR_PREVIEW" if _PAYWALL.search(haystack) else "EMAIL_BODY_ONLY"
+    )
     spans = tuple(
         item
-        for item in (subject_text, _clip(symbol), _clip(entry), _clip(stop), _clip(target))
+        for item in (subject_text, _clip(evidence), _clip(entry), _clip(stop), _clip(target))
         if item
     )
     return _candidate(
@@ -252,6 +305,13 @@ def classify_signal(
         supporting_spans=spans,
         timing_resolution=timing_resolution,
         ambiguity=ambiguity,
+        mentioned_symbols=mentions,
+        validated_instrument=symbol,
+        trade_instrument=trade_instrument,
+        instrument_confidence=confidence,
+        instrument_evidence=evidence,
+        article_access=article_access,
+        auth_trust_limitation=trust_limit,
     )
 
 
@@ -305,13 +365,6 @@ def _from_body(
     symbol: str,
     entry: str,
 ) -> tuple[SignalCategory, str, str, str]:
-    if _EDUCATIONAL.search(text):
-        return (
-            SignalCategory.EDUCATIONAL_EXAMPLE,
-            TradeHorizon.UNKNOWN.value,
-            ContentRole.EXAMPLE.value,
-            "",
-        )
     completed = bool(
         _COMPLETED.search(text) or (_GAIN.search(text) and not _EXACT_BUY.search(text))
     )
@@ -345,12 +398,12 @@ def _from_body(
             ContentRole.RECOMMENDATION.value,
             "EXIT",
         )
-    if _FREE_PICK.search(text) and not entry:
+    if _HYPOTHETICAL.search(text) and not completed:
         return (
-            SignalCategory.SUBSCRIPTION_PREVIEW,
+            SignalCategory.EDUCATIONAL_EXAMPLE,
             TradeHorizon.UNKNOWN.value,
-            ContentRole.RECOMMENDATION.value,
-            "LONG" if symbol else "",
+            ContentRole.EXAMPLE.value,
+            "",
         )
     if _CONDITIONAL.search(text) and (symbol or _EXACT_BUY.search(text)):
         return (
@@ -365,6 +418,20 @@ def _from_body(
             TradeHorizon.CURRENT.value,
             ContentRole.RECOMMENDATION.value,
             "LONG",
+        )
+    if _FREE_PICK.search(text) and not entry:
+        return (
+            SignalCategory.SUBSCRIPTION_PREVIEW,
+            TradeHorizon.UNKNOWN.value,
+            ContentRole.RECOMMENDATION.value,
+            "LONG" if symbol else "",
+        )
+    if _EDUCATIONAL.search(text) and not prospective and not completed:
+        return (
+            SignalCategory.EDUCATIONAL_EXAMPLE,
+            TradeHorizon.UNKNOWN.value,
+            ContentRole.EXAMPLE.value,
+            "",
         )
     if _COMMENTARY.search(text) or not symbol:
         return (
@@ -381,23 +448,41 @@ def _from_body(
     )
 
 
-def _symbols(text: str) -> tuple[str, ...]:
+def _instrument_mentions(text: str) -> tuple[tuple[str, ...], str, str]:
     found: list[str] = []
-    for pattern in (_TICKER_LABEL, _TICKER_DOLLAR):
+    evidence: list[str] = []
+    confidence = "NONE"
+    for pattern, label in (
+        (_TICKER_LABEL, "EXPLICIT_TICKER"),
+        (_TICKER_DOLLAR, "EXPLICIT_TICKER"),
+        (_TICKER_LEADING, "CONTEXT_TICKER"),
+        (_TICKER_CONTEXT, "CONTEXT_TICKER"),
+        (_TICKER_NEAR_VERB, "CONTEXT_TICKER"),
+    ):
         for match in pattern.finditer(text):
-            symbol = _ascii_symbol(match.group(1).upper())
-            if symbol and symbol not in found:
+            token = match.group(1).upper()
+            if token in _TICKER_STOPWORDS or not token.isalpha() or not match.group(1).isupper():
+                continue
+            symbol = _ascii_symbol(token)
+            if not symbol:
+                continue
+            if symbol not in found:
                 found.append(symbol)
-    if found:
-        return tuple(found)
-    for match in _TICKER_NEAR_VERB.finditer(text):
-        token = match.group(1).upper()
-        if token in _TICKER_STOPWORDS:
+                evidence.append(_clip(match.group(0)))
+            if confidence == "NONE" or label == "EXPLICIT_TICKER":
+                confidence = label
+    if len(found) > 1:
+        confidence = "AMBIGUOUS"
+    return tuple(found), confidence, "; ".join(evidence)
+
+
+def _main_article(text: str) -> str:
+    kept: list[str] = []
+    for line in text.splitlines():
+        if _BOILERPLATE.search(line):
             continue
-        symbol = _ascii_symbol(token)
-        if symbol and symbol not in found:
-            found.append(symbol)
-    return tuple(found)
+        kept.append(line)
+    return "\n".join(kept) if kept else text
 
 
 def _ambiguity(symbols: tuple[str, ...], entries: tuple[str, ...]) -> str:
@@ -497,6 +582,13 @@ def _candidate(
     supporting_spans: tuple[str, ...],
     timing_resolution: str = "ABSENT",
     ambiguity: str = "",
+    mentioned_symbols: tuple[str, ...] = (),
+    validated_instrument: str = "",
+    trade_instrument: str = "",
+    instrument_confidence: str = "NONE",
+    instrument_evidence: str = "",
+    article_access: str = "EMAIL_BODY_UNAVAILABLE",
+    auth_trust_limitation: str = "TRUSTED_RECEIVER_UNAVAILABLE",
 ) -> SignalCandidate:
     asset = "EQUITY" if symbol and symbol.isalpha() else ("CRYPTO" if symbol == "BTC" else "")
     if re.search(r"(?i)\bbitcoin\b", " ".join(supporting_spans)):
@@ -527,6 +619,13 @@ def _candidate(
         receipt_id="UNAVAILABLE",
         timing_resolution=timing_resolution,
         ambiguity=ambiguity,
+        mentioned_symbols=mentioned_symbols,
+        validated_instrument=validated_instrument,
+        trade_instrument=trade_instrument,
+        instrument_confidence=instrument_confidence,
+        instrument_evidence=instrument_evidence,
+        article_access=article_access,
+        auth_trust_limitation=auth_trust_limitation,
     )
 
 
@@ -559,6 +658,10 @@ def no_order_handoff(candidate: SignalCandidate, content_digest: str) -> NoOrder
     if candidate.completeness != Completeness.COMPLETE_FOR_REVIEW.value:
         return None
     if candidate.ambiguity or candidate.omitted or not candidate.relevant:
+        return None
+    if type(content_digest) is not str or len(content_digest) != 64:
+        return None
+    if any(character not in "0123456789abcdef" for character in content_digest):
         return None
     return NoOrderHandoff(
         symbol=candidate.symbol,
