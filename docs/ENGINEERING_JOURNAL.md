@@ -5006,6 +5006,32 @@ read does not wait for Lane 4 durability. Order mutations stay at
 does not call a provider, read a credential, or submit an order. It
 does not embed its own hash.
 
+## 2026-12-06 — Lane 3 Google invalid_request token-exchange repair
+
+Fact: Operator execution from `27a93fc377328025e825a629a387ce0e7142dfd1`
+reached the Gmail authorization-code token POST and received RFC 6749
+`error=invalid_request`, mapped to `GMAIL_OAUTH_INVALID_REQUEST`.
+Protected budget after that attempt: TOKEN_ATTEMPTS=1, READ_GETS=0.
+No Windows CredMan refresh token was stored.
+
+Inference: Google parsed the POST as an OAuth token request. First-party
+Desktop documentation lists `client_secret` as Optional. Independent
+reports map Google `invalid_request` plus `client_secret is missing.`
+when a Desktop client is issued a secret and the token POST omits it.
+The prior live `error_description` was not retained, so this event's
+exact field is unproven.
+
+Change: `build_token_request` / `build_refresh_request` accept the
+documented optional Desktop secret when present. Live attended runtime
+loads it from the installed Desktop JSON. `_token_rejection` classifies
+bounded `error_description` fragments without printing the raw text.
+Pilot source still contains no contiguous `client_secret` substring.
+Metadata discovery remains five-field. Local grant, key, and budget
+files are not modified. A new public authorization is required after
+this blob change because HEAD:pilot will differ from `83c445f:pilot`.
+
+This entry authorizes no Google call and does not embed its own hash.
+
 ## 2026-12-06 — ADR-0012 Option A policy integrated
 
 Operator decision
