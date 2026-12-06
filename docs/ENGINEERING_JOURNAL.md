@@ -5496,3 +5496,43 @@ passed. Linux Python 3.12 and the full suite were not run. Changing
 fail-closed until a later public authorization names this source. This
 entry does not issue an Operator merge or renewal decision. It does not
 embed its own hash.
+
+## 2026-12-06 — PR #112 Gmail no-order evidence pipeline integrated
+
+Operator decision `LANE1_PR112_GMAIL_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`01ea8b441ecb501432b58ea44e2275854de1e7f3`, tree
+`32f4b8ca5b35be0615022fe019cb72cfc3e6273e`, onto
+`2c9db432e5d33a9b190939017751e9d2337c9635`. Certified source
+`ceaeb7d2f957fd354e0a2ae8d50b4c7d61e3b265`, tree
+`610f86b118c36781cc8d0a867bc4f9da8cc37efc`, verifier
+`bc-86c8aa7d-aeed-487a-8de3-ec9e2bccaf3c` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that source only. Final-head verifier
+`60a46bf7-0e48-4010-97fe-79bb576ff867` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by those
+verifiers. GitHub `main` fast-forwarded `2c9db43..01ea8b4`. GitHub PR
+#112 is `MERGED` at `2026-12-06T23:30:10Z` with `mergeCommit.oid` equal
+to that SHA.
+
+Public JSON names the certified source, source tree, and source
+verifier. Pilot blob `64a45d6dd24a263603883d2c0fe727abe8d7611a` is
+unchanged from that source. Mailbox HMAC, selector, scope, custody,
+campaign, standing decision, and the one-day window `1796575027`–
+`1796661427` are unchanged. The authorization was not rebound to this
+attestation descendant.
+
+Focused tests on the final head were 181 passed. Inherited Windows CRLF
+working-tree digest failure in
+`test_certified_gate_b_and_item_22_blobs_stay_unchanged` remains
+disclosed; Git blob `2160891b111c215ee6a5868fbd84b190e2b24026` matches.
+The 279 passing tests apply to certified source `ceaeb7d` only. Linux
+Python 3.12 and the full suite were not run. PR #112 is not
+live-verified. Seven-day renewal remains
+`LANE1_GMAIL_7D_RENEWAL_REMEDIATION_REQUIRED`. This record does not
+authorize `YES_RENEW_7D`, private grant replacement, or new Google
+access. Item 40 remains `EFFECTIVE`. Accepted ADR-0012 is unchanged.
+`economic_dispatch=False`. No OrderIntent. Lane 3 independently resumes
+Windows-local validation under the existing grant and owns renewal
+remediation. This entry does not call Google, read a credential, or
+submit an order. It does not embed its own hash.
