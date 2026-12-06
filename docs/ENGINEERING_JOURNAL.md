@@ -5329,3 +5329,42 @@ The passes of `bc-f73c4806-7254-4a93-870f-036a986e7095` and
 `bc-ae1a2e11-e321-4231-bd82-a8fca2e90f6c` do not certify this
 descendant. No Google call, credential read, or provider write was
 performed. This entry does not embed its own hash.
+
+## 2026-12-06 — PR #109 Gmail repeatable ingestion integrated
+
+Operator decision
+`LANE1_PR109_GMAIL_REPEATABLE_INGESTION_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`b0e86995e615c3e159ea0860132a5ed740daa72b`, tree
+`d65985f4d256d0bdaf7a356588bb6d120fc87716`, onto
+`0a1a6c50fbef94647200eb006513951f7be1b32b`. Verifier
+`8cb673de-f90a-4e8b-8a69-6b04107ebb46` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `0a1a6c5..b0e8699`. GitHub PR #109 is
+`MERGED` at `2026-12-06T19:12:31Z` with `mergeCommit.oid` equal to
+that SHA. Local, `origin/main`, and `refs/heads/main` agreed at that
+SHA before this attestation commit.
+
+Certified source `f76425386b8f097d41554343f2333abef999ee16`, tree
+`6a6614166d1c14e58dc3a881b8d67c82d6eb2319`, remains an ancestor.
+Pilot blob `09f1d0ca5f0b829b490499e610c042d30603f652` is unchanged.
+The public JSON names that certified source, source tree, and source
+verifier `bc-f73c4806-7254-4a93-870f-036a986e7095`. Mailbox HMAC,
+selector, scope, custody, campaign, standing decision, and the
+one-day window `1796575027`–`1796661427` are unchanged. Operator
+decision `OPERATOR_LANE3_EXISTING_READONLY_GRANT_SOURCE_REBIND_AUTHORIZED`
+is preserved. The authorization was not rebound to the reconciled
+descendant.
+
+Focused Gmail, registry, and fail-closed tests on the candidate were
+68 passed. Inherited Windows CRLF working-tree digest failures in
+`test_protected_modules_stay_unchanged` and
+`test_certified_gate_b_and_item_22_blobs_stay_unchanged` remain
+disclosed; the corresponding Git blobs match the expected identities.
+Linux Python 3.12 and the full suite were not run. Item 40 remains
+`EFFECTIVE`. Accepted ADR-0012 Option A is unchanged. Campaign limits
+stay 20 token attempts and 50 Gmail GETs. `economic_dispatch=False`.
+No OrderIntent. Lane 3 independently resumes Windows-local validation
+under the existing grant. This entry does not call Google, read a
+credential, or submit an order. It does not embed its own hash.
