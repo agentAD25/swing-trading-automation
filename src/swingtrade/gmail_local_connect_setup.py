@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import secrets
 import sys
 from collections.abc import Callable
@@ -26,6 +28,7 @@ _PILOT_PATH = "src/swingtrade/group4_email/gmail_readonly_pilot.py"
 _ANCHOR_PATH = "docs/connectivity/gmail-standing-authorization.json"
 _MAX_DAYS = 366
 _VERIFIER = r"^bc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+_WINDOWS_SID = re.compile(r"^S-1-5(-\d+)+$")
 
 
 class GrantSetupRejected(Exception):
@@ -38,8 +41,6 @@ class GrantSetupRejected(Exception):
 
 def inspect_source_identity(git: Callable[[list[str]], str]) -> dict[str, str]:
     """Read origin/main and HEAD identities. Placeholder strings are rejected."""
-
-    import re
 
     origin = git(["rev-parse", "origin/main"])
     origin_tree = git(["rev-parse", "origin/main^{tree}"])
@@ -90,8 +91,6 @@ def run_grant_setup(
 ) -> dict[str, object]:
     """Create matching local and public records. Existing files are not replaced."""
 
-    import re
-
     if confirm != "YES":
         raise GrantSetupRejected("GMAIL_OAUTH_GRANT_NOT_CONFIRMED")
     if type(days) is not int or days < 1 or days > _MAX_DAYS:
@@ -103,15 +102,6 @@ def run_grant_setup(
     if grant_file.exists() or key_file.exists() or public_file.exists():
         raise GrantSetupRejected("GMAIL_OAUTH_GRANT_ALREADY_PRESENT")
     digest = mailbox_commitment(mailbox, pepper)
-    write_operator_local_grant(
-        mailbox=mailbox,
-        selector=selector,
-        pepper=pepper,
-        now=now,
-        expires_at=now + days * 86400,
-        grant_file=grant_file,
-        key_file=key_file,
-    )
     public = public_standing_authorization(
         mailbox_commitment_hex=digest,
         selector=selector,
@@ -131,13 +121,40 @@ def run_grant_setup(
     )
     if shape != "GMAIL_CANONICAL_GRANT_SHAPE_PASS":
         raise GrantSetupRejected(shape)
-    public_file.parent.mkdir(parents=True, exist_ok=True)
-    public_file.write_text(json.dumps(public, indent=2) + "\n", encoding="utf-8")
-    protect(grant_file)
-    protect(key_file)
-    protect(public_file)
-    if mailbox in public_file.read_text(encoding="utf-8"):
-        raise GrantSetupRejected("GMAIL_PILOT_MAILBOX_REJECTED")
+    grant_stage = _stage_path(grant_file)
+    key_stage = _stage_path(key_file)
+    public_stage = _stage_path(public_file)
+    staged = (grant_stage, key_stage, public_stage)
+    committed: list[Path] = []
+    _discard(staged)
+    try:
+        write_operator_local_grant(
+            mailbox=mailbox,
+            selector=selector,
+            pepper=pepper,
+            now=now,
+            expires_at=now + days * 86400,
+            grant_file=grant_stage,
+            key_file=key_stage,
+        )
+        protect(key_stage)
+        protect(grant_stage)
+        public_stage.parent.mkdir(parents=True, exist_ok=True)
+        public_stage.write_text(json.dumps(public, indent=2) + "\n", encoding="utf-8")
+        protect(public_stage)
+        if mailbox in public_stage.read_text(encoding="utf-8"):
+            raise GrantSetupRejected("GMAIL_PILOT_MAILBOX_REJECTED")
+        for source, destination in (
+            (grant_stage, grant_file),
+            (key_stage, key_file),
+            (public_stage, public_file),
+        ):
+            os.replace(source, destination)
+            committed.append(destination)
+            protect(destination)
+    except BaseException:
+        _discard((*staged, *committed))
+        raise
     return public
 
 
@@ -147,23 +164,120 @@ def selector_warning(selector: str) -> str:
     return "SELECTOR_NON_IDENTIFYING"
 
 
-def protect_windows_file(path: Path) -> None:
-    """Restrict a local file to the current user. This does not print the path owner."""
+def current_windows_sid() -> str:
+    """Return the attended process SID. The value is not logged."""
 
-    import getpass
-    import subprocess
+    import ctypes
+    from ctypes import wintypes
 
     if sys.platform != "win32":
+        raise GrantSetupRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+    token_query = 0x0008
+    token_user = 1
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    class _SidAndAttributes(ctypes.Structure):
+        _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD)]
+
+    class _TokenUser(ctypes.Structure):
+        _fields_ = [("User", _SidAndAttributes)]
+
+    open_token = advapi32.OpenProcessToken
+    open_token.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    ]
+    open_token.restype = wintypes.BOOL
+    convert = advapi32.ConvertSidToStringSidW
+    convert.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+    convert.restype = wintypes.BOOL
+    token = wintypes.HANDLE()
+    value: str | None = None
+    if not open_token(kernel32.GetCurrentProcess(), token_query, ctypes.byref(token)):
+        raise GrantSetupRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+    try:
+        size = wintypes.DWORD()
+        advapi32.GetTokenInformation(token, token_user, None, 0, ctypes.byref(size))
+        if size.value < ctypes.sizeof(_TokenUser):
+            raise GrantSetupRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+        buffer = ctypes.create_string_buffer(size.value)
+        if not advapi32.GetTokenInformation(
+            token,
+            token_user,
+            buffer,
+            size,
+            ctypes.byref(size),
+        ):
+            raise GrantSetupRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+        sid = ctypes.cast(buffer, ctypes.POINTER(_TokenUser)).contents.User.Sid
+        rendered = wintypes.LPWSTR()
+        if not convert(sid, ctypes.byref(rendered)):
+            raise GrantSetupRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+        try:
+            value = rendered.value
+        finally:
+            kernel32.LocalFree(rendered)
+    finally:
+        kernel32.CloseHandle(token)
+    if type(value) is not str or _WINDOWS_SID.fullmatch(value) is None:
+        raise GrantSetupRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+    return value
+
+
+def protect_windows_file(
+    path: Path,
+    *,
+    account: Callable[[], str] | None = None,
+    invoke: Callable[[list[str]], int] | None = None,
+) -> None:
+    """Restrict a local file to the current SID. The SID is not printed."""
+
+    if invoke is None and sys.platform != "win32":
         return
-    user = getpass.getuser()
+    if not path.is_file():
+        raise GrantSetupRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+    sid = (account or current_windows_sid)()
+    if type(sid) is not str or _WINDOWS_SID.fullmatch(sid) is None:
+        raise GrantSetupRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+    runner = invoke or _run_icacls
+    grant = [
+        "icacls",
+        str(path),
+        "/inheritance:r",
+        "/grant:r",
+        f"*{sid}:(F)",
+    ]
+    owner = ["icacls", str(path), "/setowner", f"*{sid}"]
+    if runner(grant) != 0 or runner(owner) != 0:
+        raise GrantSetupRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+
+
+def _run_icacls(argv: list[str]) -> int:
+    import subprocess
+
+    if any(argument.startswith("/grant:r") and argument != "/grant:r" for argument in argv):
+        raise GrantSetupRejected("GMAIL_PILOT_CUSTODY_REJECTED")
     completed = subprocess.run(
-        ["icacls", str(path), "/inheritance:r", f"/grant:r{user}:(F)"],
+        argv,
         capture_output=True,
         timeout=10,
         check=False,
     )
-    if completed.returncode != 0:
-        raise GrantSetupRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+    return int(completed.returncode)
+
+
+def _stage_path(path: Path) -> Path:
+    return path.with_name(path.name + ".staging")
+
+
+def _discard(paths: tuple[Path, ...] | list[Path]) -> None:
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            continue
 
 
 def _git(args: list[str], cwd: Path) -> str:

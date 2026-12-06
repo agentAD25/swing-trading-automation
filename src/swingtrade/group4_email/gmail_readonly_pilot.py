@@ -57,6 +57,7 @@ _SELECTOR = re.compile(r"^(from|label):[A-Za-z0-9][A-Za-z0-9._+@-]{0,63}$")
 _MESSAGE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _PAGE_TOKEN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+_WINDOWS_ERROR_NOT_FOUND = 1168
 
 
 class PilotRejected(Exception):
@@ -1920,7 +1921,7 @@ def execute_trusted_runtime(
             try:
                 material.extend(_custody_bytes(port))
             except PilotRejected as rejected:
-                if rejected.code != "GMAIL_PILOT_CUSTODY_REJECTED" or attended_login is None:
+                if rejected.code != "GMAIL_PILOT_CUSTODY_ABSENT" or attended_login is None:
                     raise
                 evidence = attended_login(
                     active,
@@ -2414,6 +2415,12 @@ def read_native_credential(target: str, bindings: _NativeBindings) -> bytes:
     return copied
 
 
+def _raise_credential_read_failure(error: object) -> NoReturn:
+    if error == _WINDOWS_ERROR_NOT_FOUND:
+        raise PilotRejected("GMAIL_PILOT_CUSTODY_ABSENT")
+    raise PilotRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+
+
 def _windows_cred_read(target: str) -> bytes:
     import ctypes
     import sys
@@ -2442,7 +2449,7 @@ def _windows_cred_read(target: str) -> bytes:
             ("user_name", ctypes.c_wchar_p),
         ]
 
-    library = ctypes.WinDLL("advapi32")
+    library = ctypes.WinDLL("advapi32", use_last_error=True)
     cred_read = library.CredReadW
     cred_read.argtypes = [
         ctypes.c_wchar_p,
@@ -2458,7 +2465,7 @@ def _windows_cred_read(target: str) -> bytes:
     copied: bytes | None = None
     try:
         if cred_read(target, 1, 0, ctypes.byref(holder)) == 0 or not holder:
-            raise PilotRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+            _raise_credential_read_failure(ctypes.get_last_error())
         size = int(holder.contents.blob_size)
         if size < 1 or size > 4096 or not holder.contents.blob:
             raise PilotRejected("GMAIL_PILOT_CUSTODY_REJECTED")

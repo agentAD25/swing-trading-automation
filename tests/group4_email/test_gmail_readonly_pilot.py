@@ -1888,3 +1888,73 @@ def test_trusted_runtime_hmac_happy_path_rejects_legacy_sha256(tmp_path: Path) -
     assert "synthetic-access" not in f"{legacy.value} {inspected!r}"
     digest = str(_grant_document()["mailbox_hash"])
     assert verify_mailbox_commitment(MAILBOX, digest, _GRANT_KEY) is True
+
+
+def test_missing_refresh_token_starts_login_without_custody_or_grant_loop(
+    tmp_path: Path,
+) -> None:
+    from swingtrade.group4_email.contract import EMAIL_RETENTION_POLICY
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        DURABLE_STATE,
+        PilotEvidence,
+        _raise_credential_read_failure,
+        execute_trusted_runtime,
+    )
+
+    empty = PilotEvidence(
+        durable_state=DURABLE_STATE,
+        economic_dispatch=False,
+        scope=READONLY_SCOPE,
+        retention_policy=EMAIL_RETENTION_POLICY,
+        messages=(),
+        content_retained=False,
+        request_count=0,
+        ignored_attachment_count=0,
+    )
+    logins: list[str] = []
+
+    def login(*_args: object) -> PilotEvidence:
+        logins.append("login")
+        return empty
+
+    absent_paths = _prepare(tmp_path / "absent")
+    _seal(absent_paths)
+    inspected = execute_trusted_runtime(
+        absent_paths,  # type: ignore[arg-type]
+        now=FIXED,
+        transport=Scripted([]),
+        custody_factory=lambda: _Port(fail="GMAIL_PILOT_CUSTODY_ABSENT"),
+        attended_login=login,
+    )
+    custody_paths = _prepare(tmp_path / "custody")
+    _seal(custody_paths)
+    with pytest.raises(PilotRejected) as custody:
+        execute_trusted_runtime(
+            custody_paths,  # type: ignore[arg-type]
+            now=FIXED,
+            transport=Scripted([]),
+            custody_factory=lambda: _Port(fail="GMAIL_PILOT_CUSTODY_REJECTED"),
+            attended_login=login,
+        )
+    revoked_paths = _prepare(tmp_path / "revoked")
+    _seal(revoked_paths)
+    with pytest.raises(PilotRejected) as revoked:
+        execute_trusted_runtime(
+            revoked_paths,  # type: ignore[arg-type]
+            now=FIXED,
+            transport=Scripted([(400, b'{"error":"invalid_grant"}')]),
+            custody_factory=lambda: _Port(),
+            attended_login=login,
+        )
+    with pytest.raises(PilotRejected) as missing:
+        _raise_credential_read_failure(1168)
+    with pytest.raises(PilotRejected) as failed:
+        _raise_credential_read_failure(5)
+
+    assert inspected.code == "READONLY_RUNTIME_INJECTED_PASS"
+    assert logins == ["login"]
+    assert custody.value.code == "GMAIL_PILOT_CUSTODY_REJECTED"
+    assert revoked.value.code == "GMAIL_OAUTH_REFRESH_REVOKED"
+    assert missing.value.code == "GMAIL_PILOT_CUSTODY_ABSENT"
+    assert failed.value.code == "GMAIL_PILOT_CUSTODY_REJECTED"
+    assert "synthetic-refresh" not in f"{custody.value} {revoked.value} {inspected!r}"

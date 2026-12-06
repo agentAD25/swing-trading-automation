@@ -4900,6 +4900,28 @@ development rule. Pull requests #80, #90, #92, and #94 are not merged.
 call a provider, read a credential, connect to PostgreSQL, or submit
 an order. It does not embed its own hash.
 
+## 2026-12-06 — Lane 3 Windows grant ACL and missing-refresh diagnostics
+
+Operator direction required a source correction on PR #102 before merge.
+Microsoft `icacls` rejected the concatenated argument `/grant:r{user}:(F)`
+with status 87. The setup helper now looks up the attended process SID,
+calls `/grant:r` and `*{SID}:(F)` as separate arguments, sets owner in a
+second `icacls` invocation, writes grant and key files through staging
+paths, and deletes those files if ACL protection fails. Existing grant,
+key, budget, and public files are still refused rather than replaced.
+
+A missing Credential Manager refresh token is classified
+`GMAIL_PILOT_CUSTODY_ABSENT` and may start the attended browser login.
+A Windows custody error remains `GMAIL_PILOT_CUSTODY_REJECTED` and does
+not open consent. Refresh `invalid_grant` remains
+`GMAIL_OAUTH_REFRESH_REVOKED`. Tests used disposable local files and
+injected transports. No Google call, production token, or Credential
+Manager target was opened. Verifier
+`bc-a7af2d46-05e3-4dd7-8c2b-d746b5233bb1` does not certify this source.
+
+`DRY_RUN` remains the only authorized trading mode. This entry does not
+embed its own hash.
+
 ## 2026-11-14 — ADR-0011 connectivity autonomy proposed
 
 ADR-0010 Option A development authority is already effective for
