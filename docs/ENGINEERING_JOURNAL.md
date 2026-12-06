@@ -5402,3 +5402,56 @@ has not occurred. This entry does not issue
 `LANE1_ALPACA_TRUST_ANCHOR_EXACT_INTEGRATION_AUTHORIZED`. It does not
 call a provider, read a credential, or submit an order. It does not
 embed its own hash.
+
+## 2026-12-06 — PR #110 Alpaca PAPER trust-anchor integrated
+
+Operator decision
+`LANE1_ALPACA_TRUST_ANCHOR_EXACT_INTEGRATION_AUTHORIZED` authorized one
+non-forced fast-forward of
+`190237585fab1b1ee4ca5415df7c65ba6a177c06`, tree
+`40e8da02d30e7b7398603af6e7ec4aa941bd8655`, onto
+`0d4d0c4bf809d978238bfcec7d39523f043eecc0`. Verifier
+`86f98cd9-0fba-4157-84af-70f39139bcb7` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `0d4d0c4..1902375`. GitHub PR
+#110 is `MERGED` at `2026-12-06T22:59:53Z` with `mergeCommit.oid` equal
+to that SHA. Local, `origin/main`, and `refs/heads/main` agreed at that
+SHA before this attestation commit.
+
+The Serialized canonical integration section in
+`docs/INTEGRATION_PROTOCOL.md` on that commit is now canonical. It
+preserves independent specialist development, serialized canonical
+integration, explicit Operator approval, independent exact-tree
+verification, and mandatory attestation. Queue state grants no
+operational authority. GitHub permissions and branch protection were
+not changed.
+
+Approved modulus fingerprint is SHA-256
+`82f1929fc0a1d785aadb95b56b0b65698141e82dbd537b10b4d413f909e81a88`.
+Source integration is `PASS`. Windows installation is `NOT_READY`.
+Signed operational activation is `NOT_READY`. Restrictive Windows
+filesystem permissions, partial-installation recovery, signed
+revocation replacement, verified local campaign stop, Windows-local
+signed campaign installation, approved account and SID binding, and
+credential enrollment remain outstanding. The fourteen-day window has
+not started. `authorize_production()` remains `STANDING_GRANT_SUPERSEDED`.
+`ORDER_DURABILITY_UNAVAILABLE` remains the production order-mutation
+stop. The seven Gate C2 flags stay false. `LIVE` stays unauthorized.
+
+Focused Alpaca tests on the candidate were 51 passed. Inherited Windows
+CRLF working-tree digest failures in
+`test_protected_modules_stay_unchanged`,
+`test_certified_gate_b_and_item_22_blobs_stay_unchanged`, and
+`test_item24_blobs_stay_unchanged` remain disclosed; the corresponding
+Git blobs match the expected identities. Linux Python 3.12 and the full
+suite were not run. Certified Gmail source
+`f76425386b8f097d41554343f2333abef999ee16`, tree
+`6a6614166d1c14e58dc3a881b8d67c82d6eb2319`, and pilot blob
+`09f1d0ca5f0b829b490499e610c042d30603f652` remain the public-authorization
+binding and were not rebound. Item 40 remains `EFFECTIVE`. Accepted
+ADR-0012 Option A is unchanged. Lane 2 independently owns remaining
+installation and activation safeguards. Lane 3 independently owns
+Windows-local Gmail validation. Lane 4 independently continues Stage E.
+This entry does not call a provider, read a credential, or submit an
+order. It does not embed its own hash.
