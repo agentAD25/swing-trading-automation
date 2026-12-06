@@ -5006,6 +5006,31 @@ read does not wait for Lane 4 durability. Order mutations stay at
 does not call a provider, read a credential, or submit an order. It
 does not embed its own hash.
 
+## 2026-12-06 — Lane 3 Gmail MALFORMED after first repaired OAuth
+
+Fact: After PR #105 merge `ef6d31953bd8c6b54210278d503241547ecab8e0`,
+attended Windows runtime returned `GMAIL_PILOT_MALFORMED` with
+`GMAIL_GRANT_EFFECTIVE=True`. Sealed budget TOKEN_ATTEMPTS=2,
+READ_GETS=4. CredMan listing for the canonical target is `* NONE *`.
+
+Inference: consume_get runs before each Gmail GET. Four consumed GETs
+are profile, labels.list, messages.list, then the first
+`messages.get?format=full`. Token JSON cannot be this failure because
+GET count would stay 0. Profile/labels/list failures stop at GET 1–3.
+The 65,536-byte bound on BoundOpenerTransport is the live-compatible
+cause at GET 4: Gmail `format=full` JSON for a newsletter commonly
+exceeds that cap. The refresh token was not stored because
+`refresh_sink` ran only after the entire message loop.
+
+Change: distinguish `GMAIL_PILOT_RESPONSE_OVERSIZED`; allow 524,288
+bytes on message GETs; retry that id with official
+`format=metadata&metadataHeaders=From,Subject,Date`; retain refresh
+after HMAC mailbox match; stage profile/labels/list/message JSON
+codes. Authorization URL stays seven-field. No attachment download.
+No budget reset.
+
+This entry authorizes no Google call and does not embed its own hash.
+
 ## 2026-12-06 — Lane 3 Google invalid_request token-exchange repair
 
 Fact: Operator execution from `27a93fc377328025e825a629a387ce0e7142dfd1`
@@ -5151,3 +5176,23 @@ and `LIVE` stay unauthorized. `DRY_RUN` remains the only authorized
 trading mode. No service was started, no database was contacted, and
 no scheduled task was executed. This entry does not embed its own
 hash.
+
+## 2026-12-06 — Item 40 reconciled onto current main after PR #107
+
+Canonical main advanced to
+`e5a879f787e834f42802a8b3085d1c9d0b5e2690`, tree
+`cf4d03ab8e7a65736f329c851325b8e79b906b79`, by GitHub merge of PR
+#107. Independently verified descendant
+`ee3afcff946c8392cefa751b6a89d2b39549d9ab`, tree
+`607b0d3f7b4bdfb0f1c95e9e1246a7acd69a1810`, is merged with that main.
+Original proposal `43a32602c62e5cda01f8b18dcd3c37cf362600fa` remains
+an ancestor. Lane 3 Gmail blobs from PR #107 and Lane 2 Alpaca records
+from current main are preserved. Item 40 preservation criteria are
+unchanged. Accepted ADR-0012 Option A is not narrowed. `DRY_RUN`
+remains offline-only. This entry does not issue
+`LANE1_ITEM40_STAGE_E_PRESERVATION_CORRECTION_EXACT_INTEGRATION_AUTHORIZED`
+and does not make Stage E `PASS`. The passes of
+`bc-a3c3d510-cdb6-5e41-88b2-dd418136f4b8` and
+`49010392-e406-4da2-8d03-2a6554521ae0` do not certify this descendant.
+No service was started, no database was contacted, and no scheduled
+task was executed. This entry does not embed its own hash.
