@@ -5368,3 +5368,37 @@ stay 20 token attempts and 50 Gmail GETs. `economic_dispatch=False`.
 No OrderIntent. Lane 3 independently resumes Windows-local validation
 under the existing grant. This entry does not call Google, read a
 credential, or submit an order. It does not embed its own hash.
+
+## 2026-12-06 — Alpaca trust-anchor candidate reconciled onto post-Gmail main
+
+Lane 1 merged canonical main
+`0d4d0c4bf809d978238bfcec7d39523f043eecc0`, tree
+`54f61cce2ae083c9dd018f4ebbe7f9c134709731`, into
+`cursor/alpaca-paper-trust-anchor` without rewriting certified Gmail
+source or the eleven Alpaca files. Previously certified specialist head
+`80a448389701390be00a7c43d1100afe4a40070a`, tree
+`ed24cb7f5fcdaf2dfbe83efe2b24c737d944efcf`, verifier
+`c204ae63-69e1-422e-a86f-e563d999844c`, remains an ancestor. That pass
+does not certify this descendant.
+
+Effective Item 40, PR #106, PR #109, certified Gmail source
+`f76425386b8f097d41554343f2333abef999ee16`, tree
+`6a6614166d1c14e58dc3a881b8d67c82d6eb2319`, pilot blob
+`09f1d0ca5f0b829b490499e610c042d30603f652`, and Accepted ADR-0012 remain
+preserved. `PRODUCTION_PUBLIC_MODULUS` is RSA-3072, exponent 65537,
+decimal-ASCII SHA-256
+`82f1929fc0a1d785aadb95b56b0b65698141e82dbd537b10b4d413f909e81a88`.
+`authorize_production()` stays `STANDING_GRANT_SUPERSEDED`. Order
+mutations stay `ORDER_DURABILITY_UNAVAILABLE`. The seven Gate C2 flags
+stay false. `LIVE` stays unauthorized.
+
+A coordinator-owned serialized-integration clarification is included in
+`docs/INTEGRATION_PROTOCOL.md`. It is a proposal until independently
+verified and explicitly named in the Operator integration decision. It
+does not change GitHub permissions, branch protection, or operational
+authority. Windows installation ACL, signed revocation replacement, and
+installer rollback are not claimed ready. Signed operational activation
+has not occurred. This entry does not issue
+`LANE1_ALPACA_TRUST_ANCHOR_EXACT_INTEGRATION_AUTHORIZED`. It does not
+call a provider, read a credential, or submit an order. It does not
+embed its own hash.

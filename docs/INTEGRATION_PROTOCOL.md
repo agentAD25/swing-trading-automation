@@ -158,6 +158,24 @@ new campaign grant. Keep the Lane 1 ADR-0012 integrator blob over any earlier
 specialist copy. Specialists do not self-merge. `LIVE` remains unauthorized.
 `DRY_RUN` is not redefined. The seven Gate C2 flags stay false.
 
+## Serialized canonical integration
+
+This paragraph restates the existing procedure. It does not create a new
+approval cycle, grant operational authority, or change GitHub permissions
+or branch protection.
+
+Parallel specialist development continues independently. Only canonical
+integration is serialized through Lane 1, with one active cooperative
+reservation at a time. Specialists submit integration-ready evidence
+packets; they do not direct the Operator to GitHub-merge pull requests
+into canonical `main`. Exact-tree independent verification and explicit
+Operator approval remain mandatory before mutation. Mandatory protocol
+steps 18 and 19 complete before reservation release. Queue state grants
+no merge or operational authority. Cooperative exclusivity is
+`CANONICAL_WRITER_COOPERATIVELY_CONFIRMED_BY_OPERATOR` and is not
+technically enforced. Intermediate evidence stays branch-local until
+Lane 1 consolidates it at integration.
+
 ## Non-goals
 
 - Automatic merging of draft PRs #21 or #22 from this protocol document alone
