@@ -175,13 +175,16 @@ def test_directory_junction_is_refused(tmp_path: Path) -> None:
     real.mkdir()
     link = tmp_path / "link"
     write_signed_campaign(private, _PASSPHRASE, _fields(), source)
-    completed = subprocess.run(
-        ["cmd", "/c", "mklink", "/J", str(link), str(real)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert completed.returncode == 0
+    if sys.platform == "win32":
+        completed = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(real)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert completed.returncode == 0
+    else:
+        link.symlink_to(real, target_is_directory=True)
     with pytest.raises(SignError) as caught:
         install_verified_bundles(
             source,
