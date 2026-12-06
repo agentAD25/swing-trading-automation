@@ -1,0 +1,254 @@
+"""No-order StatsEdge classification, visible-text, and provenance tests."""
+
+from __future__ import annotations
+
+from email.message import EmailMessage
+
+from swingtrade.group4_email.contract import MAX_EMAIL_BYTES, Disposition
+from swingtrade.group4_email.no_order_report import (
+    REPORT_BANNER,
+    commentary_not_new_entry,
+    report_from_mime,
+    subject_only_baseline_report,
+)
+from swingtrade.group4_email.normalize import (
+    NEWSLETTER_MIME_OVERSIZED,
+    VISIBLE_TEXT_OVERSIZED,
+    inspect_visible_source,
+)
+from swingtrade.group4_email.parse import parse_email
+from swingtrade.group4_email.signal_candidate import classify_signal
+from swingtrade.group4_email.signal_taxonomy import (
+    Completeness,
+    EvidenceBasis,
+    SignalCategory,
+)
+from swingtrade.group4_email.source_authentication import assess_source_authentication
+
+
+def _mime(text: str, message_id: str, *, html: str | None = None, auth: str = "") -> bytes:
+    message = EmailMessage()
+    message["Message-ID"] = message_id
+    message["From"] = "Desk <signals@example.invalid>"
+    message["Subject"] = "fixture"
+    if auth:
+        message["Authentication-Results"] = auth
+    if html is None:
+        message.set_content(text)
+    else:
+        message.set_content(text)
+        message.add_alternative(html, subtype="html")
+    return message.as_bytes()
+
+
+def test_economic_parser_still_rejects_over_parser_limit() -> None:
+    raw = _mime("Symbol: TDAY\n" + ("A" * 70_000), "<big@example.invalid>")
+    outcome = parse_email(raw)
+    assert len(raw) > MAX_EMAIL_BYTES
+    assert outcome.disposition is Disposition.REJECT
+    assert outcome.reasons == ("OVERSIZED_INPUT",)
+    assert outcome.instructions == ()
+
+
+def test_html_padding_yields_visible_text_without_silent_price_truncation() -> None:
+    visible = "Bitcoin market plan for Monday. This is commentary, not an order."
+    padding = "<div style=\"display:none\">" + ("Z" * 80_000) + "</div>"
+    html = padding + "<p>" + visible + "</p>"
+    raw = _mime("plan", "<news@mail.example.com>", html=html)
+    source = inspect_visible_source(raw)
+    parsed = parse_email(raw)
+    candidate = classify_signal(
+        subject="Bitcoin market plan for Monday",
+        visible=source,
+        authentication=assess_source_authentication(raw),
+        provider_message_id="provider-news",
+    )
+
+    assert parsed.reasons == ("OVERSIZED_INPUT",)
+    assert source.omitted is False
+    assert source.visible_text is not None
+    assert "Bitcoin market plan" in source.visible_text
+    assert "Buy stop $" not in source.visible_text
+    assert candidate.category == SignalCategory.MARKET_COMMENTARY.value
+    assert candidate.relevant is False
+    assert candidate.evidence_basis == EvidenceBasis.FULL_VISIBLE_TEXT.value
+
+
+def test_visible_text_over_limit_is_omitted_not_truncated() -> None:
+    html = "<p>" + ("A" * 70_000) + " buy $RBRK at $12.00 stop $10.00</p>"
+    raw = _mime("pad", "<huge@mail.example.com>", html=html)
+    source = inspect_visible_source(raw)
+    candidate = classify_signal(
+        subject="Rubrik exact buy",
+        visible=source,
+        authentication=assess_source_authentication(raw),
+        provider_message_id="provider-huge",
+    )
+    assert source.omitted is True
+    assert source.omit_reason == VISIBLE_TEXT_OVERSIZED
+    assert source.visible_text is None
+    assert candidate.relevant is False
+    assert "entry_price_or_trigger" not in candidate.entry_text
+    assert candidate.completeness == Completeness.UNSAFE_TO_EXTRACT.value
+
+
+def test_mime_above_newsletter_cap_is_omitted() -> None:
+    raw = b"A" * (524288 + 1)
+    source = inspect_visible_source(raw)
+    assert source.omitted is True
+    assert source.omit_reason == NEWSLETTER_MIME_OVERSIZED
+    assert source.visible_text is None
+
+
+def test_exact_buy_without_price_is_incomplete_and_not_an_order() -> None:
+    body = "Here's my exact buy in $RBRK. I like the product cycle."
+    raw = _mime(body, "<rbrk@mail.example.com>")
+    row = report_from_mime(
+        subject="Rubrik exact buy",
+        received_at="2026-12-06",
+        mime=raw,
+        provider_message_id="provider-rbrk",
+        disposition="QUARANTINE",
+    )
+    parsed = parse_email(raw)
+    assert parsed.instructions == ()
+    assert row.candidate.category == SignalCategory.NEW_ENTRY_CANDIDATE.value
+    assert row.candidate.relevant is True
+    assert row.candidate.symbol == "RBRK"
+    assert row.candidate.entry_text == ""
+    assert "entry_price_or_trigger" in row.candidate.missing_fields
+    assert row.candidate.completeness == Completeness.INCOMPLETE.value
+    assert row.candidate.receipt_id == "UNAVAILABLE"
+
+
+def test_quoted_price_is_not_an_entry_order() -> None:
+    body = "NPK free pick. The stock was quoted at $12.40 in the note."
+    raw = _mime(body, "<npk@mail.example.com>")
+    candidate = classify_signal(
+        subject="NPK free pick with a quoted price",
+        visible=inspect_visible_source(raw),
+        authentication=assess_source_authentication(raw),
+        provider_message_id="provider-npk",
+    )
+    assert candidate.category == SignalCategory.SUBSCRIPTION_PREVIEW.value
+    assert candidate.entry_text == ""
+    assert candidate.relevant is False
+
+
+def test_completed_trade_is_not_a_new_entry() -> None:
+    body = "I sold $XYZ today and booked +36%. The trade is closed."
+    raw = _mime(body, "<done@mail.example.com>")
+    candidate = classify_signal(
+        subject="Completed sell order reporting +36%",
+        visible=inspect_visible_source(raw),
+        authentication=assess_source_authentication(raw),
+        provider_message_id="provider-done",
+    )
+    assert candidate.category == SignalCategory.COMPLETED_HISTORICAL_TRADE.value
+    assert candidate.trade_horizon == "COMPLETED"
+    assert candidate.relevant is False
+    assert commentary_not_new_entry(candidate) is True
+
+
+def test_display_name_is_not_authentication() -> None:
+    raw = _mime("Evening note.", "<note@mail.example.com>")
+    assessment = assess_source_authentication(raw)
+    assert assessment.from_display_trusted is False
+    assert assessment.assessment == "AUTH_HEADERS_ABSENT"
+
+
+def test_dkim_fail_is_auth_fail() -> None:
+    raw = _mime(
+        "Evening note.",
+        "<fail@mail.example.com>",
+        auth="mx.example; dkim=fail header.i=@evil.example; spf=fail; dmarc=fail",
+    )
+    assessment = assess_source_authentication(raw)
+    assert assessment.assessment == "AUTH_FAIL"
+    assert assessment.from_display_trusted is False
+
+
+def test_dkim_dmarc_pass_is_alignment_not_an_order() -> None:
+    raw = _mime(
+        "Santa Claus Rally commentary. No trade.",
+        "<pass@mail.example.com>",
+        auth="mx.example; dkim=pass header.i=@example.invalid; spf=pass; dmarc=pass",
+    )
+    assessment = assess_source_authentication(raw)
+    candidate = classify_signal(
+        subject="Santa Claus Rally commentary",
+        visible=inspect_visible_source(raw),
+        authentication=assessment,
+        provider_message_id="provider-pass",
+    )
+    assert assessment.assessment == "AUTHENTICATED_ALIGNMENT"
+    assert candidate.category == SignalCategory.MARKET_COMMENTARY.value
+    assert candidate.relevant is False
+
+
+def test_replay_keeps_candidate_id_stable() -> None:
+    raw = _mime("Here's my exact buy in $EBAY.", "<ebay@mail.example.com>")
+    first = classify_signal(
+        subject="eBay exact buy",
+        visible=inspect_visible_source(raw),
+        authentication=assess_source_authentication(raw),
+        provider_message_id="provider-ebay",
+    )
+    second = classify_signal(
+        subject="eBay exact buy",
+        visible=inspect_visible_source(raw),
+        authentication=assess_source_authentication(raw),
+        provider_message_id="provider-ebay",
+    )
+    assert first.candidate_id == second.candidate_id
+    assert first.candidate_id != "provider-ebay"
+    assert first.receipt_id == "UNAVAILABLE"
+
+
+def test_subject_only_baseline_is_no_order() -> None:
+    rendered = subject_only_baseline_report()
+    assert rendered.startswith(REPORT_BANNER)
+    assert rendered.endswith(REPORT_BANNER)
+    assert "economic_dispatch=False" in rendered
+    assert "evidence_basis=SUBJECT_ONLY" in rendered
+    assert "COMPLETED_HISTORICAL_TRADE" in rendered
+    assert "MARKET_COMMENTARY" in rendered
+    assert "SUBSCRIPTION_PREVIEW" in rendered
+    assert rendered.count("signal_relevant=true") == 0
+    assert "OrderIntent" not in rendered
+
+
+def test_hidden_html_and_scripts_are_not_authority() -> None:
+    html = (
+        "<script>buy $HACK at $1.00</script>"
+        "<img src=\"https://example.invalid/pixel.png\">"
+        "<p>Hedge-fund market commentary only.</p>"
+    )
+    raw = _mime("note", "<hide@mail.example.com>", html=html)
+    source = inspect_visible_source(raw)
+    candidate = classify_signal(
+        subject="Hedge-fund market commentary",
+        visible=source,
+        authentication=assess_source_authentication(raw),
+        provider_message_id="provider-hide",
+    )
+    assert source.visible_text is not None
+    assert "HACK" not in (source.visible_text or "")
+    assert source.ignored_remote_references >= 1
+    assert candidate.category == SignalCategory.MARKET_COMMENTARY.value
+    assert candidate.symbol == ""
+
+
+def test_conditional_monday_plan_is_not_complete() -> None:
+    body = "National Presto plan for Monday. Only if it holds $80. Watch $NPK."
+    raw = _mime(body, "<npk-plan@mail.example.com>")
+    candidate = classify_signal(
+        subject="National Presto conditional Monday plan",
+        visible=inspect_visible_source(raw),
+        authentication=assess_source_authentication(raw),
+        provider_message_id="provider-plan",
+    )
+    assert candidate.category == SignalCategory.CONDITIONAL_ENTRY.value
+    assert candidate.trade_horizon == "FUTURE"
+    assert candidate.completeness == Completeness.INCOMPLETE.value
+    assert candidate.receipt_id == "UNAVAILABLE"

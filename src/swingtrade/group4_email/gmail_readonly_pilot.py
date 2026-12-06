@@ -37,14 +37,24 @@ from swingtrade.group4_email.local_oauth_probe import (
     validate_callback,
     validate_redirect_uri,
 )
-from swingtrade.group4_email.normalize import message_id_classification
+from swingtrade.group4_email.normalize import inspect_visible_source, message_id_classification
 from swingtrade.group4_email.parse import MessageIdentityRegistry, parse_email
+from swingtrade.group4_email.signal_candidate import SignalCandidate, classify_signal
+from swingtrade.group4_email.source_authentication import assess_source_authentication
 
 READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 DURABLE_STATE = "UNAVAILABLE"
 MAX_LIST_RESULTS = 10
 _MAX_TOKEN_ATTEMPTS = 20
 _MAX_READ_GETS = 50
+_MAX_RESPONSE_BYTES = 65536
+_MAX_MESSAGE_BYTES = 524288
+_METADATA_QUERY = (
+    ("format", "metadata"),
+    ("metadataHeaders", "From"),
+    ("metadataHeaders", "Subject"),
+    ("metadataHeaders", "Date"),
+)
 _TOKEN_URL = "https://oauth2.googleapis.com/token"
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _RETRY_STATUSES = frozenset({429, 500})
@@ -107,6 +117,19 @@ class AcquiredMessage:
     sender: str = ""
     subject: str = ""
     received_at: str = ""
+    thread_id: str = ""
+    rfc_recognized: bool = False
+    source_authentication: str = "AUTH_HEADERS_ABSENT"
+    signal_relevant: bool = False
+    signal_category: str = "INSUFFICIENT_INFORMATION"
+    completeness: str = "BODY_UNAVAILABLE"
+    evidence_basis: str = "METADATA_ONLY"
+    extracted_symbol: str = ""
+    extracted_direction: str = ""
+    entry_text: str = ""
+    missing_fields: tuple[str, ...] = ()
+    candidate_id: str = ""
+    trade_horizon: str = "UNKNOWN"
 
 
 @dataclass(frozen=True)
@@ -299,13 +322,15 @@ def acquire_readonly_messages(
     seen_provider_ids: set[str] | None = None,
     not_before_ms: int | None = None,
     ledger: IngestionLedger | None = None,
+    on_mailbox_verified: Callable[[], None] | None = None,
 ) -> PilotEvidence:
     """Read at most ten messages through the injected transport.
 
     ``selectors`` may contain only local ``from:`` and ``label:`` terms.
     A provider message id is remembered in ``seen_provider_ids`` and is never
     used as an instruction id. The same MIME bytes stay subject to the parser
-    registry when the caller supplies one.
+    registry when the caller supplies one. ``on_mailbox_verified`` runs after
+    HMAC mailbox match and before labels or message reads.
     """
 
     if type(limit) is not int or limit < 1 or limit > MAX_LIST_RESULTS:
@@ -324,6 +349,8 @@ def acquire_readonly_messages(
     assert isinstance(grant, TokenGrant)
     if mailbox_verifier is not None and not callable(mailbox_verifier):
         raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
+    if on_mailbox_verified is not None and not callable(on_mailbox_verified):
+        raise PilotRejected("GMAIL_PILOT_TRANSPORT_REJECTED")
     if mailbox_verifier is None and expected_mailbox_hash is None:
         if type(expected_mailbox) is not str or expected_mailbox == "":
             raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
@@ -339,7 +366,7 @@ def acquire_readonly_messages(
     profile = session.get_object(_PROFILE)
     mailbox = profile.get("emailAddress")
     if type(mailbox) is not str or mailbox == "":
-        raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        raise PilotRejected("GMAIL_PILOT_PROFILE_MALFORMED")
     if mailbox_verifier is not None:
         matched = mailbox_verifier(mailbox) is True
     elif expected_mailbox_hash is None:
@@ -348,9 +375,11 @@ def acquire_readonly_messages(
         matched = hmac.compare_digest(mailbox_hash(mailbox), expected_mailbox_hash)
     if not matched:
         raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
+    if on_mailbox_verified is not None:
+        on_mailbox_verified()
     labels = session.get_object(_LABELS)
     if type(labels.get("labels")) is not list:
-        raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        raise PilotRejected("GMAIL_PILOT_LABELS_MALFORMED")
     rows = _collect_ids(session, selectors, limit)
     messages: list[AcquiredMessage] = []
     ignored = 0
@@ -359,7 +388,14 @@ def acquire_readonly_messages(
             messages.append(_duplicate(provider_id))
             continue
         seen.add(provider_id)
-        fetched, payload, internal_ms = session.get_message(_message_url(provider_id))
+        oversized = False
+        try:
+            fetched, payload, internal_ms = session.get_message(_message_url(provider_id))
+        except PilotRejected as rejected:
+            if rejected.code != "GMAIL_PILOT_RESPONSE_OVERSIZED":
+                raise
+            oversized = True
+            fetched, payload, internal_ms = session.get_message(_metadata_url(provider_id))
         if ledger is not None:
             ledger.discover(provider_id, 0 if internal_ms is None else internal_ms)
         if (
@@ -371,23 +407,56 @@ def acquire_readonly_messages(
                 ledger.complete(provider_id)
             messages.append(_pre_cutover(provider_id))
             continue
+        sender, subject, received_at = _payload_inventory(
+            payload if type(payload) is dict else {}
+        )
+        thread_id = ""
+        if type(payload) is dict:
+            raw_thread = payload.get("threadId")
+            if type(raw_thread) is str and _MESSAGE_ID.fullmatch(raw_thread) is not None:
+                thread_id = raw_thread
+        if internal_ms is not None:
+            received_at = _eastern(internal_ms)
         if not fetched or payload is None:
             if ledger is not None:
                 ledger.retryable(provider_id)
-            messages.append(_partial(provider_id))
+            messages.append(
+                _partial(
+                    provider_id,
+                    sender=sender,
+                    subject=subject,
+                    received_at=received_at,
+                )
+            )
             continue
         mime, skipped = _mime_from_payload(payload)
         ignored += skipped
-        if mime is None:
+        if oversized or mime is None:
             if ledger is not None:
                 ledger.retryable(provider_id)
-            messages.append(_partial(provider_id))
+            messages.append(
+                _partial(
+                    provider_id,
+                    sender=sender,
+                    subject=subject,
+                    received_at=received_at,
+                    reasons=(
+                        ("GMAIL_PILOT_MESSAGE_OVERSIZED",)
+                        if oversized
+                        else ("GMAIL_PILOT_PARTIAL",)
+                    ),
+                )
+            )
             continue
         outcome = parse_email(mime, active_registry)
         kind, rfc_message_id = message_id_classification(mime)
-        sender, subject, received_at = _header_inventory(mime)
-        if internal_ms is not None:
-            received_at = _eastern(internal_ms)
+        visible = inspect_visible_source(mime)
+        authentication = assess_source_authentication(mime)
+        header_sender, header_subject, header_received = _header_inventory(mime)
+        sender = sender or header_sender
+        subject = subject or header_subject
+        if internal_ms is None:
+            received_at = received_at or header_received
         acquired = _acquired(
             provider_id,
             outcome,
@@ -396,6 +465,14 @@ def acquire_readonly_messages(
             sender=sender,
             subject=subject,
             received_at=received_at,
+            thread_id=thread_id,
+            candidate=classify_signal(
+                subject=subject,
+                visible=visible,
+                authentication=authentication,
+                provider_message_id=provider_id,
+                thread_id=thread_id,
+            ),
         )
         if rfc_message_id is not None:
             previous = seen_rfc.get(rfc_message_id)
@@ -453,10 +530,15 @@ class _Session:
         internal_ms = _internal_ms(body.get("internalDate"))
         if type(payload) is not dict:
             return False, None, internal_ms
-        return True, payload, internal_ms
+        copied = dict(payload)
+        thread = body.get("threadId")
+        if type(thread) is str:
+            copied["threadId"] = thread
+        return True, copied, internal_ms
 
     def _exchange(self, url: str) -> tuple[int, dict[str, object] | None]:
         _require_readonly_url(url)
+        operation = _read_operation(url)
         for attempt in range(_GET_ATTEMPTS):
             self._consume_get()
             status, raw = self._call("GET", url, b"", "GMAIL_PILOT_TIMEOUT")
@@ -468,7 +550,7 @@ class _Session:
                 if status == 429:
                     raise PilotRejected("GMAIL_PILOT_RATE_LIMITED")
                 raise PilotRejected("GMAIL_PILOT_RETRY_EXHAUSTED")
-            return _interpret_response(status, raw)
+            return _interpret_response(status, raw, operation=operation)
         raise PilotRejected("GMAIL_PILOT_RETRY_EXHAUSTED")
 
     def _consume_get(self) -> None:
@@ -496,7 +578,12 @@ class _Session:
         return status, raw
 
 
-def _interpret_response(status: int, raw: bytes) -> tuple[int, dict[str, object] | None]:
+def _interpret_response(
+    status: int,
+    raw: bytes,
+    *,
+    operation: str = "unknown",
+) -> tuple[int, dict[str, object] | None]:
     if status in {401, 403}:
         raise PilotRejected(_gmail_denial(raw))
     if status not in {200, 404}:
@@ -506,10 +593,43 @@ def _interpret_response(status: int, raw: bytes) -> tuple[int, dict[str, object]
     try:
         parsed = json.loads(raw.decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError):
-        raise PilotRejected("GMAIL_PILOT_MALFORMED") from None
+        raise PilotRejected(_stage_malformed(operation)) from None
     if type(parsed) is not dict:
-        raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        raise PilotRejected(_stage_malformed(operation))
     return status, dict(parsed)
+
+
+def _read_operation(url: str) -> str:
+    if not url.startswith(_API):
+        return "unknown"
+    path = url[len(_API) :].partition("?")[0]
+    if path == "profile":
+        return "profile"
+    if path == "labels":
+        return "labels"
+    if path == "messages":
+        return "list"
+    if path.startswith("messages/"):
+        return "message"
+    return "unknown"
+
+
+def _stage_malformed(operation: str) -> str:
+    if operation == "profile":
+        return "GMAIL_PILOT_PROFILE_MALFORMED"
+    if operation == "labels":
+        return "GMAIL_PILOT_LABELS_MALFORMED"
+    if operation == "list":
+        return "GMAIL_PILOT_LIST_MALFORMED"
+    if operation == "message":
+        return "GMAIL_PILOT_MESSAGE_MALFORMED"
+    return "GMAIL_PILOT_MALFORMED"
+
+
+def _response_limit(url: str) -> int:
+    if _read_operation(url) == "message":
+        return _MAX_MESSAGE_BYTES
+    return _MAX_RESPONSE_BYTES
 
 
 def _token_rejection(status: int, raw: bytes, *, refresh: bool) -> PilotRejected:
@@ -762,6 +882,24 @@ def _header_inventory(mime: bytes) -> tuple[str, str, str]:
     return one("From"), one("Subject"), one("Date")
 
 
+def _payload_inventory(payload: Mapping[str, object]) -> tuple[str, str, str]:
+    headers = payload.get("headers")
+    if type(headers) is not list:
+        return "", "", ""
+    found = {"from": "", "subject": "", "date": ""}
+    for item in headers:
+        if type(item) is not dict:
+            continue
+        name = item.get("name")
+        value = item.get("value")
+        if type(name) is not str or type(value) is not str:
+            continue
+        key = name.lower()
+        if key in found and found[key] == "":
+            found[key] = " ".join(value.split())[:200]
+    return found["from"], found["subject"], found["date"]
+
+
 def _acquired(
     provider_id: str,
     outcome: object,
@@ -771,6 +909,8 @@ def _acquired(
     sender: str = "",
     subject: str = "",
     received_at: str = "",
+    thread_id: str = "",
+    candidate: SignalCandidate | None = None,
 ) -> AcquiredMessage:
     from swingtrade.group4_email.contract import Disposition, ParseOutcome
 
@@ -786,6 +926,7 @@ def _acquired(
         if outcome.disposition is Disposition.ACCEPT:
             disposition = "QUARANTINE"
             reasons = tuple(dict.fromkeys((*reasons, "NON_FIXTURE_MESSAGE_ID")))
+    summary = candidate
     return AcquiredMessage(
         provider_message_id=provider_id,
         disposition=disposition,
@@ -801,6 +942,21 @@ def _acquired(
         sender=sender,
         subject=subject,
         received_at=received_at,
+        thread_id=thread_id,
+        rfc_recognized=False if summary is None else summary.rfc_recognized,
+        source_authentication="AUTH_HEADERS_ABSENT"
+        if summary is None
+        else summary.source_authentication,
+        signal_relevant=False if summary is None else summary.relevant,
+        signal_category="INSUFFICIENT_INFORMATION" if summary is None else summary.category,
+        completeness="BODY_UNAVAILABLE" if summary is None else summary.completeness,
+        evidence_basis="METADATA_ONLY" if summary is None else summary.evidence_basis,
+        extracted_symbol="" if summary is None else summary.symbol,
+        extracted_direction="" if summary is None else summary.direction,
+        entry_text="" if summary is None else summary.entry_text,
+        missing_fields=() if summary is None else summary.missing_fields,
+        candidate_id="" if summary is None else summary.candidate_id,
+        trade_horizon="UNKNOWN" if summary is None else summary.trade_horizon,
     )
 
 
@@ -848,17 +1004,27 @@ def _pre_cutover(provider_id: str) -> AcquiredMessage:
     )
 
 
-def _partial(provider_id: str) -> AcquiredMessage:
+def _partial(
+    provider_id: str,
+    *,
+    sender: str = "",
+    subject: str = "",
+    received_at: str = "",
+    reasons: tuple[str, ...] = ("GMAIL_PILOT_PARTIAL",),
+) -> AcquiredMessage:
     return AcquiredMessage(
         provider_message_id=provider_id,
         disposition="QUARANTINE",
-        reasons=("GMAIL_PILOT_PARTIAL",),
+        reasons=reasons,
         instruction_ids=(),
         content_digest="",
         provider_message_ref=None,
         source_timestamp=None,
         duplicate=False,
         classification="QUARANTINE",
+        sender=sender,
+        subject=subject,
+        received_at=received_at,
     )
 
 
@@ -869,19 +1035,19 @@ def _collect_ids(session: _Session, selectors: tuple[str, ...], limit: int) -> l
         listed = session.get_object(_list_url(selectors, limit, page_token))
         rows = listed.get("messages", [])
         if type(rows) is not list:
-            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+            raise PilotRejected("GMAIL_PILOT_LIST_MALFORMED")
         for row in rows:
             provider_id = row.get("id") if type(row) is dict else None
             if type(provider_id) is not str or _MESSAGE_ID.fullmatch(provider_id) is None:
-                raise PilotRejected("GMAIL_PILOT_MALFORMED")
+                raise PilotRejected("GMAIL_PILOT_LIST_MALFORMED")
             collected.append(provider_id)
             if len(collected) > limit:
-                raise PilotRejected("GMAIL_PILOT_MALFORMED")
+                raise PilotRejected("GMAIL_PILOT_LIST_MALFORMED")
         token = listed.get("nextPageToken")
         if len(collected) >= limit or token is None:
             return collected
         if type(token) is not str or _PAGE_TOKEN.fullmatch(token) is None:
-            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+            raise PilotRejected("GMAIL_PILOT_LIST_MALFORMED")
         page_token = token
     return collected
 
@@ -896,6 +1062,11 @@ def _list_url(selectors: tuple[str, ...], limit: int, page_token: str | None = N
 
 def _message_url(provider_id: str) -> str:
     return f"{_MESSAGES}/{_quote(provider_id)}?format=full"
+
+
+def _metadata_url(provider_id: str) -> str:
+    headers = "&".join(f"metadataHeaders={name}" for _, name in _METADATA_QUERY[1:])
+    return f"{_MESSAGES}/{_quote(provider_id)}?format=metadata&{headers}"
 
 
 def _require_readonly_url(url: str) -> None:
@@ -913,7 +1084,7 @@ def _require_readonly_url(url: str) -> None:
         message_id = path.removeprefix("messages/")
         allowed = (
             _MESSAGE_ID.fullmatch(message_id) is not None
-            and pairs == (("format", "full"),)
+            and (pairs == (("format", "full"),) or pairs == _METADATA_QUERY)
         )
     else:
         allowed = False
@@ -990,7 +1161,7 @@ def exchange_readonly_grant(
     except (UnicodeError, json.JSONDecodeError):
         raise PilotRejected("GMAIL_OAUTH_TOKEN_RESPONSE_MALFORMED") from None
     if type(parsed) is not dict:
-        raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        raise PilotRejected("GMAIL_OAUTH_TOKEN_RESPONSE_MALFORMED")
     try:
         require_exact_granted_scope(parsed.get("scope"), READONLY_SCOPE)
     except LocalOAuthProbeRejected:
@@ -1089,7 +1260,12 @@ def run_readonly_connection(
     if token_request.endpoint != _TOKEN_URL:
         raise PilotRejected("GMAIL_PILOT_ENDPOINT_REJECTED")
     issued = exchange_readonly_grant(transport, token_request.form, budget=active_budget)
-    evidence = acquire_readonly_messages(
+
+    def retain() -> None:
+        if refresh_sink is not None and type(issued.refresh_token) is str:
+            refresh_sink(issued.refresh_token)
+
+    return acquire_readonly_messages(
         transport,
         selectors,
         grant=issued,
@@ -1102,10 +1278,8 @@ def run_readonly_connection(
         seen_provider_ids=seen_provider_ids,
         not_before_ms=not_before_ms,
         ledger=ledger,
+        on_mailbox_verified=retain,
     )
-    if refresh_sink is not None and type(issued.refresh_token) is str:
-        refresh_sink(issued.refresh_token)
-    return evidence
 
 
 def seed_daily_budget(
@@ -1427,7 +1601,6 @@ _GRANT_METHODS = ["GET", "POST"]
 _PROTECTED_KEYS = frozenset(
     {"budget_id", "day", "read_gets", "recorded_at", "token_attempts", "version", "zone"}
 )
-_MAX_RESPONSE_BYTES = 65536
 
 
 class _Authorized:
@@ -1621,6 +1794,12 @@ class RuntimeInspection:
     read_gets: int
     transport_mode: str
     economic_dispatch: bool
+    signal_categories: tuple[str, ...] = ()
+    evidence_bases: tuple[str, ...] = ()
+    completeness: tuple[str, ...] = ()
+    rfc_recognized: tuple[bool, ...] = ()
+    source_auth: tuple[str, ...] = ()
+    extracted_symbols: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.economic_dispatch is not False or self.transport_mode not in {"injected", "live"}:
@@ -1680,10 +1859,11 @@ class BoundOpenerTransport:
         else:
             try:
                 status = int(response.status)
-                raw = response.read(_MAX_RESPONSE_BYTES + 1)
+                limit = _response_limit(url) if method == "GET" else _MAX_RESPONSE_BYTES
+                raw = response.read(limit + 1)
             finally:
                 response.close()
-            return status, bounded_body(raw)
+            return status, bounded_body(raw, limit=limit)
 
     def _transport_error(self, method: str) -> NoReturn:
         if method == "POST":
@@ -2136,13 +2316,18 @@ def _inspection(
         reasons=tuple(",".join(message.reasons) for message in evidence.messages),
         provider_refs=tuple(message.provider_message_id for message in evidence.messages),
         signal_hints=tuple(
-            "NON_FIXTURE_MESSAGE_ID" in message.reasons or message.classification == "ACCEPT"
-            for message in evidence.messages
+            message.actionable or message.signal_relevant for message in evidence.messages
         ),
         token_attempts=tokens,
         read_gets=gets,
         transport_mode=mode,
         economic_dispatch=evidence.economic_dispatch,
+        signal_categories=tuple(message.signal_category for message in evidence.messages),
+        evidence_bases=tuple(message.evidence_basis for message in evidence.messages),
+        completeness=tuple(message.completeness for message in evidence.messages),
+        rfc_recognized=tuple(message.rfc_recognized for message in evidence.messages),
+        source_auth=tuple(message.source_authentication for message in evidence.messages),
+        extracted_symbols=tuple(message.extracted_symbol for message in evidence.messages),
     )
 
 
@@ -2358,9 +2543,11 @@ def readonly_opener() -> object:
     )
 
 
-def bounded_body(raw: object) -> bytes:
-    if type(raw) is not bytes or len(raw) > _MAX_RESPONSE_BYTES:
+def bounded_body(raw: object, *, limit: int = _MAX_RESPONSE_BYTES) -> bytes:
+    if type(raw) is not bytes or type(limit) is not int or limit < 1:
         raise PilotRejected("GMAIL_PILOT_MALFORMED")
+    if len(raw) > limit:
+        raise PilotRejected("GMAIL_PILOT_RESPONSE_OVERSIZED")
     return raw
 
 
@@ -2543,6 +2730,100 @@ def _windows_cred_read(target: str) -> bytes:
             raise PilotRejected("GMAIL_PILOT_CUSTODY_REJECTED")
         copied = bytes(raw)
         return copied
+    finally:
+        if holder:
+            cred_free(holder)
+
+
+def inspect_local_refresh_custody(paths: RuntimePaths, now: int) -> str:
+    """Return CRED_PRESENT or CRED_ABSENT. The secret is not copied or printed."""
+
+    import sys
+
+    _document, key = _authenticated_key(paths, now)
+    try:
+        if sys.platform != "win32":
+            raise PilotRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
+        trusted = TrustedRuntime(campaign=READONLY_CAMPAIGN, proof=_TRUSTED)
+        if standing_network_allowed(trusted) is not True:
+            raise PilotRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
+        return _windows_cred_present()
+    finally:
+        _wipe(key)
+
+
+def refresh_token_presence_from_port(port: object) -> str:
+    """Read-only presence through an injected custody port. The secret is discarded."""
+
+    reader = getattr(port, "read", None)
+    if reader is None:
+        raise PilotRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+    try:
+        material = reader()
+    except PilotRejected as rejected:
+        if rejected.code == "GMAIL_PILOT_CUSTODY_ABSENT":
+            return "CRED_ABSENT"
+        raise
+    present = type(material) is bytes and material != b"" and len(material) <= 4096
+    if type(material) is bytes:
+        buffer = bytearray(material)
+        _wipe(buffer)
+    if present:
+        return "CRED_PRESENT"
+    return "CRED_ABSENT"
+
+
+def _windows_cred_present() -> str:
+    import ctypes
+    import sys
+
+    from swingtrade.gmail_credential.identity import CANONICAL_TARGET
+
+    if sys.platform != "win32":
+        raise PilotRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
+
+    class _FileTime(ctypes.Structure):
+        _fields_ = [("low", ctypes.c_uint32), ("high", ctypes.c_uint32)]
+
+    class _Credential(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32),
+            ("type", ctypes.c_uint32),
+            ("target_name", ctypes.c_wchar_p),
+            ("comment", ctypes.c_wchar_p),
+            ("last_written", _FileTime),
+            ("blob_size", ctypes.c_uint32),
+            ("blob", ctypes.POINTER(ctypes.c_ubyte)),
+            ("persist", ctypes.c_uint32),
+            ("attribute_count", ctypes.c_uint32),
+            ("attributes", ctypes.c_void_p),
+            ("target_alias", ctypes.c_wchar_p),
+            ("user_name", ctypes.c_wchar_p),
+        ]
+
+    library = ctypes.WinDLL("advapi32", use_last_error=True)
+    cred_read = library.CredReadW
+    cred_read.argtypes = [
+        ctypes.c_wchar_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.POINTER(_Credential)),
+    ]
+    cred_read.restype = ctypes.c_int
+    cred_free = library.CredFree
+    cred_free.argtypes = [ctypes.c_void_p]
+    cred_free.restype = None
+    holder = ctypes.POINTER(_Credential)()
+    try:
+        if cred_read(CANONICAL_TARGET, 1, 0, ctypes.byref(holder)) == 0 or not holder:
+            error = ctypes.get_last_error()
+            if error == _WINDOWS_ERROR_NOT_FOUND:
+                return "CRED_ABSENT"
+            raise PilotRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+        size = int(holder.contents.blob_size)
+        if size < 1 or size > 4096 or not holder.contents.blob:
+            raise PilotRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+        return "CRED_PRESENT"
     finally:
         if holder:
             cred_free(holder)

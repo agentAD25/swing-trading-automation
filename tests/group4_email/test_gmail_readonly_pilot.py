@@ -296,10 +296,120 @@ def test_malformed_list_selector_and_limit_are_rejected() -> None:
     with pytest.raises(PilotRejected) as limited:
         _acquire(Scripted([]), ("label:synthetic",), limit=11)
 
-    assert listed.value.code == "GMAIL_PILOT_MALFORMED"
+    assert listed.value.code == "GMAIL_PILOT_LIST_MALFORMED"
     assert selected.value.code == "GMAIL_PILOT_SELECTOR_REJECTED"
     assert limited.value.code == "GMAIL_PILOT_LIMIT_REJECTED"
     assert selected.value.code != "" and Scripted([]).calls == []
+
+
+def test_staged_malformed_codes_name_the_failed_operation() -> None:
+    with pytest.raises(PilotRejected) as profile:
+        _acquire(Scripted([(200, b"{}")]), ("label:synthetic",))
+    with pytest.raises(PilotRejected) as labels:
+        _acquire(Scripted([_profile(), (200, b"{}")]), ("label:synthetic",))
+    with pytest.raises(PilotRejected) as listed:
+        _acquire(Scripted(_ready((200, b"[]"))), ("label:synthetic",))
+    with pytest.raises(PilotRejected) as message:
+        _acquire(
+            Scripted(_ready(_listed("provider-bad"), (200, b"[]"))),
+            ("label:synthetic",),
+            limit=1,
+        )
+
+    assert profile.value.code == "GMAIL_PILOT_PROFILE_MALFORMED"
+    assert labels.value.code == "GMAIL_PILOT_LABELS_MALFORMED"
+    assert listed.value.code == "GMAIL_PILOT_LIST_MALFORMED"
+    assert message.value.code == "GMAIL_PILOT_MESSAGE_MALFORMED"
+
+
+def test_oversized_full_message_falls_back_to_metadata_and_keeps_refresh() -> None:
+    class OversizeFull(Scripted):
+        def exchange(
+            self,
+            method: str,
+            url: str,
+            body: bytes = b"",
+            bearer: str | None = None,
+        ) -> tuple[int, bytes]:
+            if "format=full" in url:
+                self.calls.append((method, url))
+                raise PilotRejected("GMAIL_PILOT_RESPONSE_OVERSIZED")
+            return super().exchange(method, url, body, bearer)
+
+    metadata = _json(
+        {
+            "id": "provider-news",
+            "internalDate": "1760000000000",
+            "payload": {
+                "mimeType": "text/html",
+                "headers": [
+                    {"name": "From", "value": "signals@example.invalid"},
+                    {"name": "Subject", "value": "Stats Edge"},
+                    {"name": "Date", "value": "Sat, 6 Dec 2026 12:00:00 -0500"},
+                ],
+            },
+        }
+    )
+    transport = OversizeFull(
+        [
+            (200, _grant_body(refresh=True)),
+            *_ready(_listed("provider-news"), metadata),
+        ]
+    )
+    stored: list[str] = []
+    budget, store = _open_budget()
+    evidence = run_readonly_connection(
+        transport,
+        callback=_callback(),
+        refresh_sink=stored.append,
+        **_connection_args(budget),
+    )
+
+    assert stored == ["synthetic-refresh"]
+    assert evidence.messages[0].reasons == ("GMAIL_PILOT_MESSAGE_OVERSIZED",)
+    assert evidence.messages[0].sender == "signals@example.invalid"
+    assert evidence.messages[0].subject == "Stats Edge"
+    assert evidence.messages[0].disposition == "QUARANTINE"
+    assert evidence.request_count == 5
+    assert any("format=metadata" in url for _, url in transport.calls)
+    assert all("format=raw" not in url and "attachments" not in url for _, url in transport.calls)
+    assert _counts(store) == (1, 5)
+
+
+def test_refresh_is_kept_when_a_later_list_read_is_malformed() -> None:
+    stored: list[str] = []
+    budget, _store = _open_budget()
+    with pytest.raises(PilotRejected) as listed:
+        run_readonly_connection(
+            Scripted([(200, _grant_body(refresh=True)), _profile(), _labels(), (200, b"[]")]),
+            callback=_callback(),
+            refresh_sink=stored.append,
+            **_connection_args(budget),
+        )
+
+    assert listed.value.code == "GMAIL_PILOT_LIST_MALFORMED"
+    assert stored == ["synthetic-refresh"]
+
+
+def test_newsletter_payload_under_message_cap_is_accepted() -> None:
+    html = ("<html><body>" + ("newsletter " * 8000) + "</body></html>").encode("utf-8")
+    raw = (
+        b"Message-ID: <pilot-news@example.invalid>\r\n"
+        b"From: signals@example.invalid\r\n"
+        b"Subject: Stats Edge\r\n"
+        b"MIME-Version: 1.0\r\n"
+        b"Content-Type: text/html; charset=utf-8\r\n\r\n"
+        + html
+    )
+    payload, encoded = _rfc822("provider-news", raw)
+    assert 65536 < len(encoded) < 524288
+    transport = Scripted(_ready(_listed("provider-news"), (payload, encoded)))
+    evidence = _acquire(transport, ("label:synthetic",), limit=1)
+
+    assert evidence.messages[0].provider_message_id == "provider-news"
+    assert evidence.messages[0].disposition in {"ACCEPT", "REJECT", "QUARANTINE"}
+    assert evidence.request_count == 4
+    assert all("format=metadata" not in url for _, url in transport.calls)
 
 
 def test_attachment_part_is_not_fetched() -> None:
@@ -1013,8 +1123,55 @@ def test_readonly_transport_ignores_proxies_and_verifies_tls(
     assert retry_class(302) == "REDIRECT_REJECTED"
     with pytest.raises(PilotRejected) as oversized:
         bounded_body(b"x" * 65537)
-    assert oversized.value.code == "GMAIL_PILOT_MALFORMED"
+    assert oversized.value.code == "GMAIL_PILOT_RESPONSE_OVERSIZED"
+    assert bounded_body(b"x" * 80000, limit=524288) == b"x" * 80000
+    with pytest.raises(PilotRejected) as message_cap:
+        bounded_body(b"x" * 524289, limit=524288)
+    assert message_cap.value.code == "GMAIL_PILOT_RESPONSE_OVERSIZED"
     assert "urlopen" not in MODULE.read_text(encoding="utf-8")
+
+
+def test_bound_transport_uses_a_higher_cap_only_for_message_gets() -> None:
+    class _Body:
+        def __init__(self, raw: bytes) -> None:
+            self.status = 200
+            self.raw = raw
+
+        def read(self, size: int) -> bytes:
+            return self.raw[:size]
+
+        def close(self) -> None:
+            return None
+
+    class _Opener:
+        def __init__(self, raw: bytes) -> None:
+            self.raw = raw
+
+        def open(self, request: object, timeout: int = 0) -> object:
+            return _Body(self.raw)
+
+    newsletter = b'{"id":"provider-news","payload":{"mimeType":"text/plain"}}' + (
+        b" " * 80000
+    )
+    message_url = API + "/messages/provider-news?format=full"
+    profile_url = API + "/profile"
+    BoundOpenerTransport(_Opener(newsletter)).exchange("GET", message_url)  # type: ignore[arg-type]
+    with pytest.raises(PilotRejected) as profile:
+        BoundOpenerTransport(_Opener(b"x" * 65537)).exchange(  # type: ignore[arg-type]
+            "GET",
+            profile_url,
+        )
+    metadata = (
+        API
+        + "/messages/provider-news?format=metadata&metadataHeaders=From"
+        + "&metadataHeaders=Subject&metadataHeaders=Date"
+    )
+
+    assert profile.value.code == "GMAIL_PILOT_RESPONSE_OVERSIZED"
+    assert _reject_url(metadata) == ""
+    assert _reject_url(API + "/messages/provider-news?format=raw") == (
+        "GMAIL_PILOT_ENDPOINT_REJECTED"
+    )
 
 
 def test_mock_custody_releases_and_native_read_stays_closed() -> None:
@@ -1429,7 +1586,9 @@ def test_authorized_runtime_fails_closed_until_a_real_grant(tmp_path: Path) -> N
     assert inspected.classifications == ("NON_ACTIONABLE",)  # type: ignore[attr-defined]
     assert inspected.senders == ("signals@example.invalid",)  # type: ignore[attr-defined]
     assert inspected.provider_refs == ("provider-1",)  # type: ignore[attr-defined]
-    assert inspected.signal_hints == (True,)  # type: ignore[attr-defined]
+    assert inspected.signal_hints == (False,)  # type: ignore[attr-defined]
+    assert inspected.signal_categories == ("MARKET_COMMENTARY",)  # type: ignore[attr-defined]
+    assert inspected.rfc_recognized == (True,)  # type: ignore[attr-defined]
     assert inspected.subjects == ("Desk note",)  # type: ignore[attr-defined]
     received = ("Sat, 14 Nov 2026 17:00:00 +0000",)
     assert inspected.received_at == received  # type: ignore[attr-defined]
@@ -2002,3 +2161,13 @@ def test_invalid_request_is_classified_without_leaking_provider_text() -> None:
     assert _counts(store) == (5, 0)
     source = MODULE.read_text(encoding="utf-8")
     assert "client_secret" not in source
+
+
+def test_refresh_token_presence_discards_secret_and_does_not_reset_budget() -> None:
+    from swingtrade.group4_email.gmail_readonly_pilot import refresh_token_presence_from_port
+
+    present = refresh_token_presence_from_port(_Port())
+    missing = refresh_token_presence_from_port(_Port(fail="GMAIL_PILOT_CUSTODY_ABSENT"))
+    assert present == "CRED_PRESENT"
+    assert missing == "CRED_ABSENT"
+    assert "synthetic-refresh" not in present
