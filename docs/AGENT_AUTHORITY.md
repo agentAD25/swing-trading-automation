@@ -81,10 +81,22 @@ when those read gates pass and does not wait for order durability. Order
 mutations remain unavailable while `ORDER_DURABILITY_UNAVAILABLE` is the
 production stop.
 
-Until current state records the campaign as operationally effective,
-credentials, Alpaca requests, and PAPER orders remain denied. `LIVE`, real
-capital, unattended trading, short selling, and `api.alpaca.markets` remain
-unauthorized with no exception.
+Policy approval and source integration establish the `PAPER_VALIDATION`
+authority. They do not start the fourteen-day window. Locally verified signed
+operational activation establishes whether that authority may be exercised.
+That activation is the local coincidence of independently verified integrated
+source, an Operator-approved production public verification key, matching
+signed campaign and revocation bundles, the approved Windows SID, the
+approved PAPER account binding, the ADR-0008 credential targets, effective
+activation/expiration and request-budget controls, and local attended-session
+verification. A later current-state evidence note may document those facts.
+It is not a second independent permission. Missing or contradictory evidence
+fails closed. A locally fabricated grant is not Operator approval.
+
+Until those local activation facts are true, credentials, Alpaca requests,
+and PAPER orders remain denied. `LIVE`, real capital, unattended trading,
+short selling, and `api.alpaca.markets` remain unauthorized with no
+exception.
 
 ## Global boundaries
 

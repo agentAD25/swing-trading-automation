@@ -5053,3 +5053,24 @@ Operator attendance directly. Lane 3 and Lane 4 were not modified.
 The seven Gate C2 flags stay false. `LIVE` stays unauthorized. This
 entry does not call a provider, read a credential, or submit an
 order. It does not embed its own hash.
+
+## 2026-12-06 — PR #92 campaign-read source integration candidate
+
+Parent main is `ef6d31953bd8c6b54210278d503241547ecab8e0`, tree
+`fa0d087941c6873b43233cb0f319c5e78f07ac6b`. PR #92 head
+`99faa05e31a4c9ce8b4ecf489ea1f04493804fe1` contained
+`1c6de1106a8abe9f540cefdd33b352c66b0b498f` and was independently
+passed by `7499a078-449c-4417-adcf-afc61c0abe68`. That pass does not
+certify this descendant. Current main is merged. Lane 3 Gmail blobs
+from that main are unchanged. Lane 2 production source is unchanged.
+Accepted ADR-0012 is retained.
+
+Coordinator wording now matches the accepted activation model: policy
+and source integration establish PAPER validation authority; locally
+verified signed activation establishes whether it may be exercised.
+`PRODUCTION_PUBLIC_MODULUS` remains absent. Production fails closed at
+`CAMPAIGN_ANCHOR_ABSENT`. Order mutations stay at
+`ORDER_DURABILITY_UNAVAILABLE`. The fourteen-day window has not
+started. `LIVE` stays unauthorized. This entry does not call a
+provider, read a credential, or submit an order. It does not embed
+its own hash.
