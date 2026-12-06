@@ -123,6 +123,7 @@ def authorize_campaign() -> VerifiedCampaign:
         observed_sid=_observed_sid(),
         now=now,
     )
+    require_published(root)
     require_attended_session(_session_start(root), now)
     return verified
 
@@ -222,6 +223,48 @@ def require_same_account(granted: str, observed: str) -> None:
         or granted != observed
     ):
         raise GrantError("ACCOUNT_MISMATCH")
+
+
+def publication_seal(generation: int, campaign: bytes, revocation: bytes) -> bytes:
+    """Bind a generation to the exact bundle bytes. This is not a second signature."""
+    digest_campaign = hashlib.sha256(campaign).hexdigest()
+    digest_revocation = hashlib.sha256(revocation).hexdigest()
+    return f"{generation}\n{digest_campaign}\n{digest_revocation}\n".encode("ascii")
+
+
+def publication_high(generation: int) -> bytes:
+    """Monotonic generation record. Restoring an older record with its bundles is possible."""
+    return f"{generation}\n".encode("ascii")
+
+
+def require_published(root: Path) -> None:
+    """Refuse unpublished, partial, substituted, or rolled-back authorization files.
+
+    The generation record can be restored by the same user together with older
+    bundles. That pair is not tamper-proof. A restored older bundle set with a
+    newer generation record is refused. Removing the seal stops new requests.
+    It does not cancel an in-flight request or an existing broker order.
+    """
+    _reject_link(root)
+    campaign = _read_exact(root / "campaign.bundle")
+    revocation = _read_exact(root / "campaign-revocation.bundle")
+    payload, _signature = split_bundle(campaign)
+    generation = _object(payload).get("revocation_generation")
+    if type(generation) is not int or isinstance(generation, bool) or generation < 1:
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    try:
+        seal = _published_bytes(root / "authorization.seal")
+    except GrantError as error:
+        if error.reason == "CAMPAIGN_NOT_INSTALLED":
+            raise GrantError("AUTHORIZATION_NOT_COMMITTED") from None
+        raise
+    if seal != publication_seal(generation, campaign, revocation):
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    recorded = _high_generation(root)
+    if recorded > generation:
+        raise GrantError("REVOCATION_ROLLBACK")
+    if recorded != generation:
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
 
 
 def require_attended_session(started: datetime, now: datetime) -> None:
@@ -330,9 +373,13 @@ def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return found
 
 
+def _published_bytes(path: Path) -> bytes:
+    _reject_link(path)
+    return _read_exact(path)
+
+
 def _read_exact(path: Path) -> bytes:
-    if path.is_symlink():
-        raise GrantError("CAMPAIGN_NOT_INSTALLED")
+    _reject_link(path)
     try:
         payload = path.read_bytes()
     except OSError:
@@ -340,6 +387,30 @@ def _read_exact(path: Path) -> bytes:
     if not 0 < len(payload) <= 65536:
         raise GrantError("CAMPAIGN_NOT_INSTALLED")
     return payload
+
+
+def _high_generation(root: Path) -> int:
+    try:
+        blob = _published_bytes(root / "revocation.high")
+    except GrantError as error:
+        if error.reason == "CAMPAIGN_NOT_INSTALLED":
+            raise GrantError("AUTHORIZATION_NOT_COMMITTED") from None
+        raise
+    if not blob.endswith(b"\n"):
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    try:
+        text = blob[:-1].decode("ascii")
+    except UnicodeError:
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED") from None
+    if text == "" or not text.isdigit() or (len(text) > 1 and text.startswith("0")):
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    return int(text)
+
+
+def _reject_link(path: Path) -> None:
+    junction = getattr(path, "is_junction", None)
+    if path.is_symlink() or (callable(junction) and junction()):
+        raise GrantError("PATH_SUBSTITUTE")
 
 
 def _session_start(root: Path) -> datetime:
