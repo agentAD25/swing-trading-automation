@@ -13,15 +13,18 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from swingtrade.alpaca_paper_account_read import ACCOUNT_URL
 from swingtrade.alpaca_paper_boundary import evaluate_paper_boundary
-from swingtrade.alpaca_paper_campaign import DURABLE_OUTBOX_READY
+from swingtrade.alpaca_paper_campaign import (
+    ACCOUNT_GET_CEILING,
+    ACCOUNT_LEDGER_ID,
+    CAMPAIGN_NAME,
+    DURABLE_OUTBOX_READY,
+    PAPER_HOST,
+    authorize_campaign,
+)
 from swingtrade.alpaca_paper_grant import (
-    DAILY_CEILING,
-    GRANT_NAME,
     PRODUCTION_PUBLIC_MODULUS,
     GrantError,
-    authorize_production,
     current_windows_sid,
     program_data_directory,
     split_bundle,
@@ -153,9 +156,9 @@ def inspect_installation(
 
 def _closed() -> bool:
     try:
-        authorize_production()
+        authorize_campaign()
     except GrantError as error:
-        if error.reason != "GRANT_ANCHOR_ABSENT":
+        if error.reason != "CAMPAIGN_ANCHOR_ABSENT":
             return False
     else:
         return False
@@ -185,8 +188,8 @@ def _route_open() -> bool:
 
 
 def _bundles(root: Path, reasons: list[str], now: datetime | None) -> str | None:
-    grant_payload = _syntax(root / "grant.bundle", "GRANT", reasons)
-    _syntax(root / "revocation.bundle", "REVOCATION", reasons)
+    grant_payload = _syntax(root / "campaign.bundle", "CAMPAIGN", reasons)
+    _syntax(root / "campaign-revocation.bundle", "REVOCATION", reasons)
     if grant_payload is None:
         return None
     return _terms(grant_payload, reasons, now)
@@ -223,19 +226,18 @@ def _terms(payload: bytes, reasons: list[str], now: datetime | None) -> str | No
         reasons.append("TERMS_MALFORMED")
         return None
     consistent = (
-        fields.get("capability") == GRANT_NAME
-        and fields.get("method") == "GET"
-        and fields.get("endpoint") == ACCOUNT_URL
-        and fields.get("daily_ceiling") == DAILY_CEILING
+        fields.get("campaign_id") == CAMPAIGN_NAME
+        and fields.get("host") == PAPER_HOST
+        and fields.get("account_get_ceiling") == ACCOUNT_GET_CEILING
+        and fields.get("attendance") == "attended"
         and type(fields.get("account_id")) is str
         and fields.get("account_id") != ""
     )
     reasons.append("TERMS_SHAPE_OK" if consistent else "TERMS_INCONSISTENT")
     reasons.append("ACCOUNT_FIELD_PRESENT" if consistent else "ACCOUNT_FIELD_ABSENT")
     _window(fields.get("activated_at"), fields.get("expires_at"), reasons, now)
-    ledger_id = fields.get("ledger_id")
-    if type(ledger_id) is str and ledger_id.isalnum() and 1 <= len(ledger_id) <= 64:
-        return ledger_id
+    if consistent:
+        return ACCOUNT_LEDGER_ID
     return None
 
 

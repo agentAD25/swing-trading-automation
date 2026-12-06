@@ -35,10 +35,10 @@ def test_production_reserve_has_no_caller_path() -> None:
     assert inspect.signature(initialize_for_production).parameters == {}
     with pytest.raises(GrantError) as caught:
         reserve_for_production()
-    assert caught.value.reason == "GRANT_ANCHOR_ABSENT"
+    assert caught.value.reason == "CAMPAIGN_ANCHOR_ABSENT"
     with pytest.raises(GrantError) as provisioning:
         initialize_for_production()
-    assert provisioning.value.reason == "GRANT_ANCHOR_ABSENT"
+    assert provisioning.value.reason == "CAMPAIGN_ANCHOR_ABSENT"
     with pytest.raises(GrantError) as inactive:
         authorize_production()
     assert inactive.value.reason == "GRANT_ANCHOR_ABSENT"

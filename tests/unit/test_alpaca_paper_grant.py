@@ -49,7 +49,7 @@ def test_production_anchor_rejects_every_caller_argument() -> None:
     issue()
     with pytest.raises(AccountRuntimeError) as runtime:
         read_paper_account()
-    assert runtime.value.reason == "GRANT_ANCHOR_ABSENT"
+    assert runtime.value.reason == "CAMPAIGN_ANCHOR_ABSENT"
 
 
 def test_boolean_and_unissued_objects_are_rejected(tmp_path) -> None:  # type: ignore[no-untyped-def]

@@ -15,14 +15,10 @@ import sys
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Protocol, cast
 from zoneinfo import ZoneInfo
 
-from swingtrade.alpaca_paper_grant import (
-    VerifiedGrant,
-    authorize_production,
-    program_data_directory,
-)
+from swingtrade.alpaca_paper_grant import program_data_directory
 
 DAILY_LIMIT = 30
 _NEW_YORK = ZoneInfo("America/New_York")
@@ -45,6 +41,22 @@ _LOCKS: dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
 
 
+class BudgetGrant(Protocol):
+    """Identity fields shared by a verified grant and the campaign envelope."""
+
+    account_id: str
+    activated_at: datetime
+    daily_ceiling: int
+    expires_at: datetime
+    grant_id: str
+    ledger_genesis: str
+    ledger_id: str
+    windows_sid: str
+
+    def ensure(self) -> None:
+        """Reject an object that verification did not issue."""
+
+
 class BudgetError(RuntimeError):
     """Reason code only."""
 
@@ -63,7 +75,7 @@ class BoundLedger:
             raise BudgetError("LEDGER_BINDING_MISMATCH")
         self._directory = directory
 
-    def initialize(self, grant: VerifiedGrant, now: datetime) -> None:
+    def initialize(self, grant: BudgetGrant, now: datetime) -> None:
         """Create the ledger once. A second call does not reset the count."""
         grant.ensure()
         _require_clock(now)
@@ -81,7 +93,7 @@ class BoundLedger:
             finally:
                 _unlock(handle)
 
-    def reserve(self, grant: VerifiedGrant, now: datetime) -> int:
+    def reserve(self, grant: BudgetGrant, now: datetime) -> int:
         """Consume one New York-day request. Ambiguous work is not refunded."""
         grant.ensure()
         _require_clock(now)
@@ -93,7 +105,7 @@ class BoundLedger:
             raise BudgetError("LEDGER_MALFORMED")
         return count
 
-    def spent(self, grant: VerifiedGrant, now: datetime) -> int:
+    def spent(self, grant: BudgetGrant, now: datetime) -> int:
         """Read the current day's count. This does not reserve or reset."""
         grant.ensure()
         _require_clock(now)
@@ -111,7 +123,7 @@ class BoundLedger:
     def __repr__(self) -> str:
         return "BoundLedger()"
 
-    def _mutate(self, grant: VerifiedGrant, now: datetime, *, consume: bool) -> dict[str, object]:
+    def _mutate(self, grant: BudgetGrant, now: datetime, *, consume: bool) -> dict[str, object]:
         if not self._directory.exists():
             raise BudgetError("LEDGER_MISSING")
         _reject_substitute(self._directory)
@@ -130,18 +142,22 @@ class BoundLedger:
 
 
 def reserve_for_production() -> int:
-    """Reserve against the fixed ledger. The caller cannot choose a path."""
-    grant = authorize_production()
-    return _production_ledger(grant).reserve(grant, datetime.now(UTC))
+    """Reserve one account read. The caller cannot choose a path or a grant."""
+    from swingtrade.alpaca_paper_campaign import authorize_campaign
+
+    campaign = authorize_campaign()
+    return _production_ledger(campaign).reserve(campaign, datetime.now(UTC))
 
 
 def initialize_for_production() -> None:
     """Create the fixed ledger once. A missing ledger is not treated as zero later."""
-    grant = authorize_production()
-    _production_ledger(grant).initialize(grant, datetime.now(UTC))
+    from swingtrade.alpaca_paper_campaign import authorize_campaign
+
+    campaign = authorize_campaign()
+    _production_ledger(campaign).initialize(campaign, datetime.now(UTC))
 
 
-def _production_ledger(grant: VerifiedGrant) -> BoundLedger:
+def _production_ledger(grant: BudgetGrant) -> BoundLedger:
     directory = (
         program_data_directory() / "swing-trading" / "alpaca-paper-account-read" / grant.ledger_id
     )
@@ -159,7 +175,7 @@ def posix_mode_rejected(mode: int) -> bool:
     return bool(mode & 0o077)
 
 
-def _blank(grant: VerifiedGrant, now: datetime) -> dict[str, object]:
+def _blank(grant: BudgetGrant, now: datetime) -> dict[str, object]:
     record: dict[str, object] = {
         "account_id": grant.account_id,
         "ceiling": grant.daily_ceiling,
@@ -200,7 +216,7 @@ def _next(record: dict[str, object], now: datetime) -> dict[str, object]:
     return successor
 
 
-def _read_pair(directory: Path, grant: VerifiedGrant) -> dict[str, object]:
+def _read_pair(directory: Path, grant: BudgetGrant) -> dict[str, object]:
     body_path = _json_path(directory)
     high_path = _high_path(directory)
     if not body_path.exists():
@@ -229,7 +245,7 @@ def _read_pair(directory: Path, grant: VerifiedGrant) -> dict[str, object]:
     return parsed
 
 
-def _require_binding(record: dict[str, object], grant: VerifiedGrant) -> None:
+def _require_binding(record: dict[str, object], grant: BudgetGrant) -> None:
     if (
         record["account_id"] != grant.account_id
         or record["grant_id"] != grant.grant_id
@@ -339,7 +355,7 @@ def _reject_clock(record: dict[str, object], now: datetime) -> None:
         raise BudgetError("CLOCK_ROLLBACK")
 
 
-def _require_window(grant: VerifiedGrant, now: datetime) -> None:
+def _require_window(grant: BudgetGrant, now: datetime) -> None:
     if now < grant.activated_at:
         raise BudgetError("GRANT_NOT_ACTIVE")
     if now >= grant.expires_at:
@@ -351,7 +367,7 @@ def _require_clock(now: datetime) -> None:
         raise BudgetError("BUDGET_CLOCK_DENIED")
 
 
-def _require_directory_name(directory: Path, grant: VerifiedGrant) -> None:
+def _require_directory_name(directory: Path, grant: BudgetGrant) -> None:
     if directory.name != grant.ledger_id:
         raise BudgetError("LEDGER_BINDING_MISMATCH")
 

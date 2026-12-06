@@ -8,8 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from swingtrade.alpaca_paper_account_read import ACCOUNT_URL
-from swingtrade.alpaca_paper_grant import DAILY_CEILING, GRANT_NAME
+from swingtrade.alpaca_paper_campaign import (
+    ACCOUNT_GET_CEILING,
+    CAMPAIGN_NAME,
+    PAPER_HOST,
+)
 from swingtrade.alpaca_paper_preflight import inspect_installation, run_preflight
 
 _WHEN = datetime(2026, 12, 6, 15, 0, tzinfo=UTC)
@@ -32,25 +35,24 @@ def test_missing_anchor_fails_closed(tmp_path: Path) -> None:
 
 def test_bundle_syntax_does_not_authorize(tmp_path: Path) -> None:
     _bundle(
-        tmp_path / "grant.bundle",
+        tmp_path / "campaign.bundle",
         {
+            "account_get_ceiling": ACCOUNT_GET_CEILING,
             "account_id": "synthetic-account",
             "activated_at": "2026-12-01T00:00:00Z",
-            "capability": GRANT_NAME,
-            "daily_ceiling": DAILY_CEILING,
-            "endpoint": ACCOUNT_URL,
-            "expires_at": "2026-12-20T00:00:00Z",
-            "ledger_id": "ledger0001",
-            "method": "GET",
+            "attendance": "attended",
+            "campaign_id": CAMPAIGN_NAME,
+            "expires_at": "2026-12-14T00:00:00Z",
+            "host": PAPER_HOST,
         },
     )
-    _bundle(tmp_path / "revocation.bundle", {"generation": 1})
-    ledger = tmp_path / "ledger0001"
+    _bundle(tmp_path / "campaign-revocation.bundle", {"generation": 1})
+    ledger = tmp_path / "acctget0001"
     ledger.mkdir()
     (ledger / "ledger.json").write_bytes(b"{}")
     (ledger / "ledger.high").write_bytes(b"0\n")
     report = inspect_installation(tmp_path, identity_observed=True, now=_WHEN)
-    assert "GRANT_SYNTAX_OK" in report.reasons
+    assert "CAMPAIGN_SYNTAX_OK" in report.reasons
     assert "REVOCATION_SYNTAX_OK" in report.reasons
     assert "TERMS_SHAPE_OK" in report.reasons
     assert "ACCOUNT_FIELD_PRESENT" in report.reasons
@@ -63,15 +65,15 @@ def test_bundle_syntax_does_not_authorize(tmp_path: Path) -> None:
 
 def test_inconsistent_terms_and_expired_window(tmp_path: Path) -> None:
     _bundle(
-        tmp_path / "grant.bundle",
+        tmp_path / "campaign.bundle",
         {
+            "account_get_ceiling": 31,
             "account_id": "",
             "activated_at": "2026-01-01T00:00:00Z",
-            "capability": "OTHER",
-            "daily_ceiling": 31,
-            "endpoint": "https://api.alpaca.markets/v2/account",
+            "attendance": "unattended",
+            "campaign_id": "OTHER",
             "expires_at": "2026-02-01T00:00:00Z",
-            "method": "POST",
+            "host": "api.alpaca.markets",
         },
     )
     report = inspect_installation(tmp_path, identity_observed=True, now=_WHEN)

@@ -20,8 +20,9 @@ from enum import StrEnum
 from typing import Any, Protocol, cast
 
 from swingtrade.alpaca_paper_account_read import ACCOUNT_URL, _body_reason, _request_reason
+from swingtrade.alpaca_paper_campaign import VerifiedCampaign
 from swingtrade.alpaca_paper_custody import PAPER_KEY_ID_TARGET, PAPER_SECRET_TARGET
-from swingtrade.alpaca_paper_grant import GrantError, VerifiedGrant, authorize_production
+from swingtrade.alpaca_paper_grant import GrantError, VerifiedGrant
 from swingtrade.alpaca_paper_request_budget import BoundLedger, BudgetError, reserve_for_production
 
 TIMEOUT_SECONDS = 10.0
@@ -348,9 +349,11 @@ def account_request(method: str, url: str, material: tuple[bytes, bytes]) -> url
     return request
 
 
-def _authorized_grant() -> VerifiedGrant:
+def _authorized_grant() -> VerifiedCampaign:
+    from swingtrade.alpaca_paper_campaign import authorize_campaign
+
     try:
-        return authorize_production()
+        return authorize_campaign()
     except GrantError as error:
         raise AccountRuntimeError(error.reason) from None
 

@@ -194,10 +194,10 @@ def test_privileged_entry_has_no_side_effect(monkeypatch: pytest.MonkeyPatch) ->
     )
     with pytest.raises(AccountRuntimeError) as caught:
         read_paper_account()
-    assert caught.value.reason == "GRANT_ANCHOR_ABSENT"
+    assert caught.value.reason == "CAMPAIGN_ANCHOR_ABSENT"
     with pytest.raises(AccountRuntimeError) as custody:
         load_privileged_credentials()
-    assert custody.value.reason == "GRANT_ANCHOR_ABSENT"
+    assert custody.value.reason == "CAMPAIGN_ANCHOR_ABSENT"
     assert runtime.PRIVILEGED_IO_ATTEMPTS == 0
     assert current_windows_sid.__name__ == "current_windows_sid"
 

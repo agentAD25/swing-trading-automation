@@ -30,6 +30,18 @@ def test_production_campaign_entry_has_no_caller_key() -> None:
     assert caught.value.reason == "CAMPAIGN_ANCHOR_ABSENT"
 
 
+def test_production_read_does_not_consult_the_standing_grant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def denied() -> object:
+        raise AssertionError("standing grant")
+
+    monkeypatch.setattr("swingtrade.alpaca_paper_grant.authorize_production", denied)
+    with pytest.raises(GrantError) as caught:
+        authorize_campaign()
+    assert caught.value.reason == "CAMPAIGN_ANCHOR_ABSENT"
+
+
 def test_signed_campaign_binds_the_envelope() -> None:
     payload, signature, revocation_payload, revocation_signature = _signed()
     verified = verify_campaign(
@@ -43,6 +55,8 @@ def test_signed_campaign_binds_the_envelope() -> None:
         revocation_signature=revocation_signature,
     )
     assert repr(verified) == "VerifiedCampaign()"
+    assert verified.ledger_id == "acctget0001"
+    assert verified.daily_ceiling == 30
     require_same_account(ACCOUNT, ACCOUNT)
 
 

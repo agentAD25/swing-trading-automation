@@ -7,6 +7,7 @@ outbox has no client-order column, so order submission stays unavailable.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from datetime import UTC, datetime, timedelta
@@ -27,6 +28,7 @@ PAPER_HOST = "paper-api.alpaca.markets"
 LIVE_HOST = "api.alpaca.markets"
 ACCOUNT_GET_CEILING = 30
 BROKER_GET_CEILING = 100
+ACCOUNT_LEDGER_ID = "acctget0001"
 MAX_CAMPAIGN_DAYS = 14
 MAX_SESSION_HOURS = 2
 DURABLE_FIELDS = ("intent_id", "idempotency_key", "client_order_id")
@@ -53,13 +55,46 @@ _ISSUE = _Issue()
 class VerifiedCampaign:
     """One checked campaign. Construction from outside verification is refused."""
 
-    __slots__ = ("_fields", "_issue")
+    __slots__ = (
+        "_fields",
+        "_issue",
+        "account_id",
+        "activated_at",
+        "daily_ceiling",
+        "expires_at",
+        "grant_id",
+        "ledger_genesis",
+        "ledger_id",
+        "windows_sid",
+    )
 
     def __init__(self, fields: dict[str, object], issue: _Issue) -> None:
         if issue is not _ISSUE:
             raise GrantError("CAMPAIGN_UNVERIFIED")
+        account_id = fields.get("account_id")
+        grant_id = fields.get("grant_id")
+        windows_sid = fields.get("windows_sid")
+        if (
+            type(account_id) is not str
+            or account_id == ""
+            or type(grant_id) is not str
+            or grant_id == ""
+            or type(windows_sid) is not str
+            or windows_sid == ""
+        ):
+            raise GrantError("CAMPAIGN_UNVERIFIED")
         self._fields = fields
         self._issue = issue
+        self.account_id = account_id
+        self.grant_id = grant_id
+        self.windows_sid = windows_sid
+        self.daily_ceiling = ACCOUNT_GET_CEILING
+        self.ledger_id = ACCOUNT_LEDGER_ID
+        self.ledger_genesis = hashlib.sha256(
+            f"{grant_id}\n{account_id}\n{ACCOUNT_LEDGER_ID}".encode()
+        ).hexdigest()
+        self.activated_at = _moment(str(fields.get("activated_at")))
+        self.expires_at = _moment(str(fields.get("expires_at")))
 
     def ensure(self) -> None:
         if self._issue is not _ISSUE:
