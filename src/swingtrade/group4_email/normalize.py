@@ -12,7 +12,12 @@ from email.parser import BytesParser
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 
-from swingtrade.group4_email.contract import MAX_EMAIL_BYTES, ReasonCode
+from swingtrade.group4_email.contract import (
+    MAX_EMAIL_BYTES,
+    MAX_NEWSLETTER_MIME_BYTES,
+    MAX_VISIBLE_TEXT_BYTES,
+    ReasonCode,
+)
 
 _FIXTURE_MESSAGE_ID = re.compile(r"^<[^<>\s@]+@example\.invalid>$")
 _RFC_ATOM = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]{1,64}"
@@ -64,16 +69,41 @@ class NormalizedEmail:
     visibility_failure: str | None = None
 
 
+NEWSLETTER_MIME_OVERSIZED = "NEWSLETTER_MIME_OVERSIZED"
+VISIBLE_TEXT_OVERSIZED = "VISIBLE_TEXT_OVERSIZED"
+
+
+@dataclass(frozen=True)
+class VisibleSource:
+    """Bounded visible text. This is not an accepted economic instruction."""
+
+    content_digest: str
+    mime_bytes: int
+    visible_text_bytes: int
+    parser_input_limit: int
+    omitted: bool
+    omit_reason: str | None
+    visible_text: str | None
+    ignored_remote_references: int
+    ignored_attachment_count: int
+    source_timestamp: str | None
+    rfc_kind: str
+    rfc_message_id: str | None
+
+
 class _HtmlText(HTMLParser):
     """Collect visible text. Hidden regions, script, and style are not used."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_chars: int | None = None) -> None:
         super().__init__(convert_charrefs=True)
         self._parts: list[str] = []
         self._skip = 0
         self._conceal: list[bool] = []
+        self._size = 0
+        self._max_chars = max_chars
         self.remote_references = 0
         self.ambiguous = False
+        self.omitted = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         lowered = tag.lower()
@@ -87,8 +117,9 @@ class _HtmlText(HTMLParser):
         if conceal:
             self._skip += 1
         self._conceal.append(conceal)
-        if lowered in _BREAK_TAGS and self._skip == 0:
+        if lowered in _BREAK_TAGS and self._skip == 0 and not self.omitted:
             self._parts.append("\n")
+            self._size += 1
         self._count_remote(attrs)
 
     def handle_endtag(self, tag: str) -> None:
@@ -101,12 +132,20 @@ class _HtmlText(HTMLParser):
         conceal = self._conceal.pop()
         if conceal and self._skip:
             self._skip -= 1
-        if lowered in _BREAK_TAGS and self._skip == 0:
+        if lowered in _BREAK_TAGS and self._skip == 0 and not self.omitted:
             self._parts.append("\n")
+            self._size += 1
 
     def handle_data(self, data: str) -> None:
-        if self._skip == 0 and not self.ambiguous:
-            self._parts.append(data)
+        if self._skip != 0 or self.ambiguous or self.omitted:
+            return
+        if self._max_chars is not None and self._size + len(data) > self._max_chars:
+            self.omitted = True
+            self._parts.clear()
+            self._size = 0
+            return
+        self._parts.append(data)
+        self._size += len(data)
 
     def text(self) -> str:
         return "".join(self._parts)
@@ -118,6 +157,165 @@ class _HtmlText(HTMLParser):
             target = value.strip()
             if "://" in target or target.startswith("//"):
                 self.remote_references += 1
+
+
+def inspect_visible_source(raw: bytes) -> VisibleSource:
+    """Extract bounded visible text from a newsletter without weakening parser limits.
+
+    Economic ``normalize_email`` still rejects MIME above ``MAX_EMAIL_BYTES``.
+    This path may read reconstructed MIME up to ``MAX_NEWSLETTER_MIME_BYTES``
+    and then drops the body. Visible text above ``MAX_VISIBLE_TEXT_BYTES`` is
+    omitted rather than truncated for order conditions.
+    """
+
+    if type(raw) is not bytes:
+        return _visible_rejected(b"", NEWSLETTER_MIME_OVERSIZED)
+    digest = content_digest(raw)
+    mime_bytes = len(raw)
+    if mime_bytes > MAX_NEWSLETTER_MIME_BYTES:
+        return VisibleSource(
+            content_digest=digest,
+            mime_bytes=mime_bytes,
+            visible_text_bytes=0,
+            parser_input_limit=MAX_EMAIL_BYTES,
+            omitted=True,
+            omit_reason=NEWSLETTER_MIME_OVERSIZED,
+            visible_text=None,
+            ignored_remote_references=0,
+            ignored_attachment_count=0,
+            source_timestamp=None,
+            rfc_kind="MALFORMED",
+            rfc_message_id=None,
+        )
+    if not raw.strip():
+        return _visible_rejected(raw, ReasonCode.EMPTY_INPUT.value)
+    message = BytesParser(policy=policy.default).parsebytes(raw)
+    if message.defects:
+        return _visible_rejected(raw, ReasonCode.MALFORMED_MIME.value)
+    header_id = message.get("Message-ID")
+    rfc_kind = classify_message_id(header_id)
+    rfc_message_id = recognized_message_id(header_id)
+    plain_parts: list[str] = []
+    html_parts: list[str] = []
+    remote_references = 0
+    attachment_count = 0
+    for part in _leaf_parts(message):
+        if _is_attachment(part):
+            attachment_count += 1
+            continue
+        content_type = part.get_content_type()
+        if content_type not in {"text/plain", "text/html"}:
+            continue
+        decoded, decode_reason = _decode(part)
+        if decode_reason is not None:
+            return _visible_rejected(raw, decode_reason.value)
+        assert decoded is not None
+        if content_type == "text/plain":
+            plain_parts.append(decoded)
+            continue
+        extractor = _HtmlText(max_chars=MAX_VISIBLE_TEXT_BYTES)
+        extractor.feed(decoded)
+        extractor.close()
+        if extractor.omitted:
+            return VisibleSource(
+                content_digest=digest,
+                mime_bytes=mime_bytes,
+                visible_text_bytes=len(decoded.encode("utf-8")),
+                parser_input_limit=MAX_EMAIL_BYTES,
+                omitted=True,
+                omit_reason=VISIBLE_TEXT_OVERSIZED,
+                visible_text=None,
+                ignored_remote_references=extractor.remote_references,
+                ignored_attachment_count=attachment_count,
+                source_timestamp=_source_timestamp(message),
+                rfc_kind=rfc_kind,
+                rfc_message_id=rfc_message_id,
+            )
+        if extractor.ambiguous or any(extractor._conceal):
+            return VisibleSource(
+                content_digest=digest,
+                mime_bytes=mime_bytes,
+                visible_text_bytes=0,
+                parser_input_limit=MAX_EMAIL_BYTES,
+                omitted=True,
+                omit_reason=ReasonCode.AMBIGUOUS_VISIBILITY.value,
+                visible_text=None,
+                ignored_remote_references=extractor.remote_references,
+                ignored_attachment_count=attachment_count,
+                source_timestamp=_source_timestamp(message),
+                rfc_kind=rfc_kind,
+                rfc_message_id=rfc_message_id,
+            )
+        html_parts.append(extractor.text())
+        remote_references += extractor.remote_references
+    plain = _join(plain_parts)
+    html = _join(html_parts)
+    html_text = _authoritative(html) if html is not None else None
+    plain_text = _authoritative(plain) if plain is not None else None
+    chosen = html_text if html_text is not None else plain_text
+    if chosen is None:
+        return VisibleSource(
+            content_digest=digest,
+            mime_bytes=mime_bytes,
+            visible_text_bytes=0,
+            parser_input_limit=MAX_EMAIL_BYTES,
+            omitted=True,
+            omit_reason=ReasonCode.NO_TEXT_BODY.value,
+            visible_text=None,
+            ignored_remote_references=remote_references,
+            ignored_attachment_count=attachment_count,
+            source_timestamp=_source_timestamp(message),
+            rfc_kind=rfc_kind,
+            rfc_message_id=rfc_message_id,
+        )
+    encoded = chosen.encode("utf-8")
+    if len(encoded) > MAX_VISIBLE_TEXT_BYTES:
+        return VisibleSource(
+            content_digest=digest,
+            mime_bytes=mime_bytes,
+            visible_text_bytes=len(encoded),
+            parser_input_limit=MAX_EMAIL_BYTES,
+            omitted=True,
+            omit_reason=VISIBLE_TEXT_OVERSIZED,
+            visible_text=None,
+            ignored_remote_references=remote_references,
+            ignored_attachment_count=attachment_count,
+            source_timestamp=_source_timestamp(message),
+            rfc_kind=rfc_kind,
+            rfc_message_id=rfc_message_id,
+        )
+    return VisibleSource(
+        content_digest=digest,
+        mime_bytes=mime_bytes,
+        visible_text_bytes=len(encoded),
+        parser_input_limit=MAX_EMAIL_BYTES,
+        omitted=False,
+        omit_reason=None,
+        visible_text=chosen,
+        ignored_remote_references=remote_references,
+        ignored_attachment_count=attachment_count,
+        source_timestamp=_source_timestamp(message),
+        rfc_kind=rfc_kind,
+        rfc_message_id=rfc_message_id,
+    )
+
+
+def _visible_rejected(raw: bytes, reason: str) -> VisibleSource:
+    digest = content_digest(raw) if raw else content_digest(b"")
+    return VisibleSource(
+        content_digest=digest,
+        mime_bytes=len(raw),
+        visible_text_bytes=0,
+        parser_input_limit=MAX_EMAIL_BYTES,
+        omitted=True,
+        omit_reason=reason,
+        visible_text=None,
+        ignored_remote_references=0,
+        ignored_attachment_count=0,
+        source_timestamp=None,
+        rfc_kind="MALFORMED",
+        rfc_message_id=None,
+    )
 
 
 def content_digest(raw: bytes) -> str:

@@ -5196,3 +5196,49 @@ and does not make Stage E `PASS`. The passes of
 `49010392-e406-4da2-8d03-2a6554521ae0` do not certify this descendant.
 No service was started, no database was contacted, and no scheduled
 task was executed. This entry does not embed its own hash.
+
+## 2026-12-06 — Lane 3 no-order StatsEdge signal classification
+
+Operator-attested live inventory on canonical main
+`e5a879f787e834f42802a8b3085d1c9d0b5e2690` was
+`GMAIL_READONLY_SIGNAL_DISCOVERY_CONNECTED` with ten selector matches,
+`token_attempts=3`, `read_gets=17`, and `economic_dispatch=False`.
+This candidate does not repeat that Google call.
+
+`RuntimeInspection.signal_hint` now follows fixture actionability or
+evidence-backed signal relevance. A recognized RFC Message-ID is identity
+metadata only. Newsletter visible-text extraction may read reconstructed
+MIME up to 524,288 bytes; economic acceptance stays at `MAX_EMAIL_BYTES`
+65536. Visible text above that visible cap is omitted rather than
+truncated into order conditions. Natural-language extraction is a
+separate no-order stage. Supporting spans stay within the 240-character
+retention cap. Raw bodies are not committed.
+
+The public authorization still names independently verified source
+`502356d` / tree `35161918` / pilot blob `5b55d6b`. This candidate
+changes that blob, so the next live run requires a later public
+authorization amendment after independent verification and Operator
+merge. Local grant, key, and sealed budget are not rewritten. CredMan
+presence is a yes/no check. Unattended polling is not started. No
+OrderIntent is produced. This entry does not embed its own hash.
+
+## 2026-12-06 — Item 40 reconciled onto current main after PR #108
+
+Canonical main advanced to
+`5b674cc193c9b55695987a1fe4326abd5eb9ac3e`, tree
+`d3cda96fd7e7e07da8eb8057f736d19c84a0ef23`, by GitHub merge of PR
+#108. Independently verified descendant
+`d79f3292b346c8ef93e233f92451c34d8969d0ef`, tree
+`a51a1a81e7dd7d3dc1dbc9fffe3fa7f7d425e648`, is merged with that main.
+Original proposal `43a32602c62e5cda01f8b18dcd3c37cf362600fa` and first
+reconciled descendant `ee3afcff946c8392cefa751b6a89d2b39549d9ab`
+remain ancestors. Lane 3 Gmail blobs from PR #108 and Lane 2 Alpaca
+records from current main are preserved. Item 40 preservation
+criteria are unchanged. Accepted ADR-0012 Option A is not narrowed.
+`DRY_RUN` remains offline-only. This entry does not issue
+`LANE1_ITEM40_STAGE_E_PRESERVATION_CORRECTION_EXACT_INTEGRATION_AUTHORIZED`
+and does not make Stage E `PASS`. The pass of
+`5cb03d60-d33d-42b2-bf46-de92b287efe5` does not certify this
+descendant. No service was started, no database was contacted, and no
+scheduled task was executed. This entry does not embed its own hash.
+
