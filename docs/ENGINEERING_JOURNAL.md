@@ -4926,3 +4926,40 @@ it, and that commit is an ancestor of canonical `main`. Pull requests
 authorized trading mode. This entry does not call a provider, read a
 credential, connect to PostgreSQL, or submit an order. It does not
 embed its own hash.
+
+## 2026-12-06 — ADR-0012 Alpaca PAPER validation campaign proposed
+
+Operator direction selects ADR-0012 Option A as the intended model
+and authorizes this policy candidate only. Parent main is
+`c1c72d788e6f99c69ad8b51938acaef5dccadf97`, tree
+`28c8dc6024664d0b7cf4a51be2184a638962e602`. Draft PR #92 head
+`676ced37e074529d58c5fafc68167998d17d1bc1`, tree
+`503dd60ccece934eb6c2ae94b266c522ce126f93`, contains that main and is
+preserved. This candidate does not merge it.
+
+ADR-0012 is Proposed. Its Decision is blank. The integrator package
+edits coordinator-owned policy files only. Lane 2 and Lane 4 source
+are unchanged. `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED`
+is not issued.
+
+When an independent verifier has passed the commit that contains this
+entry, the Operator issues that campaign decision for that commit, and
+that commit is an ancestor of canonical `main`, the campaign is the
+sole named Alpaca PAPER authority for its duration and, for that
+duration only, satisfies or supersedes
+`LANE1_ALPACA_STANDING_PAPER_ACCOUNT_READ_AUTHORIZED` and
+`LANE1_ALPACA_STANDING_PAPER_ORDER_AUTHORIZED`. Those three facts do
+not themselves permit a credential read or an Alpaca request.
+
+PR #92 production account-read still calls `authorize_production()`
+and inspects `grant.bundle` against
+`LANE1_ALPACA_STANDING_PAPER_ACCOUNT_READ_AUTHORIZED`. Unified-campaign
+use requires Lane 2 to verify that production account-read, budget
+reservation, and preflight honor `authorize_campaign()`. Lane 1 does
+not rewrite that source. `PRODUCTION_PUBLIC_MODULUS` is absent. Order
+mutations stay at `ORDER_DURABILITY_UNAVAILABLE`. `DEP-CORE-001` and
+`DEP-CORE-002` stay open. The campaign uses one whole share and broker
+clock observation. The seven Gate C2 flags stay false. `DRY_RUN`
+remains the sole offline execution mode. `LIVE` remains unauthorized.
+This entry does not call a provider, read a credential, or submit an
+order. It does not embed its own hash.

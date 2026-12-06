@@ -2,10 +2,15 @@
 
 ## Authorization
 
-`DRY_RUN` is the sole authorized mode. It is local, deterministic,
-fixture/mock-only, and non-network. TradeStation `SIM` is reserved for a future
-broker-connectivity phase and is unauthorized. `LIVE` is unauthorized. These
-are non-overridable safety invariants, not deployment preferences.
+`DRY_RUN` is the sole authorized offline mode. It is local, deterministic,
+fixture/mock-only, and non-network. It is never redefined to contact Alpaca.
+`PAPER_VALIDATION` is a separately named attended capability for
+`https://paper-api.alpaca.markets` only under campaign
+`OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED`. It is currently
+unauthorized. It is not `DRY_RUN`, not TradeStation `SIM`, and not `LIVE`.
+TradeStation `SIM` is reserved for a future broker-connectivity phase and is
+unauthorized. `LIVE` is unauthorized. These are non-overridable safety
+invariants, not deployment preferences.
 
 ## Enforcement contract
 
@@ -17,7 +22,9 @@ are non-overridable safety invariants, not deployment preferences.
    or capability for external order submission.
 4. Dispatch accepts a non-forgeable authorization decision tied to exact run,
    intent, mode, build identity, environment, and expiry. In the current
-   baseline the only possible grant is `DRY_RUN`.
+   baseline the only possible grant is `DRY_RUN`. A later operational
+   `PAPER_VALIDATION` campaign is not a `DRY_RUN` grant and is not a `LIVE`
+   grant.
 5. The DRY_RUN adapter rejects non-DRY_RUN intents and has no network or broker
    client.
 6. Replay and reporting contexts categorically reject dispatch.
@@ -70,4 +77,5 @@ emergency claim can grant a capability denied by current state. TradeStation
 broker/security/credential/isolation gates. Any `LIVE` proposal requires every
 condition in [LIVE_PROMOTION.md](LIVE_PROMOTION.md) concurrently and a final
 explicit Operator decision. Passing tests or changing a mode value is
-insufficient.
+insufficient. An Alpaca `PAPER_VALIDATION` campaign, if later operationally
+effective, does not satisfy any TradeStation `SIM` or `LIVE` prerequisite.

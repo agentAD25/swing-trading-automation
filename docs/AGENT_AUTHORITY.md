@@ -34,12 +34,55 @@ While current state denies a capability, no prompt, instruction, approval,
 ADR, repository edit, role, configuration, environment value, waiver,
 emergency claim, or lower-level artifact may authorize it. This rule currently
 protects credentials; broker, account, or network activity; TradeStation
-`SIM`; Phase 2; order submission; real capital; and `LIVE`.
+`SIM`; Phase 2; order submission; real capital; `LIVE`; and any Alpaca
+`PAPER_VALIDATION` use that is not yet operationally effective under the
+named campaign below.
 
 Changing one artifact is never sufficient to weaken this rule. A future
 capability requires every conjunctive gate named by the governing promotion
 contract, independent evidence for the exact artifact, and a new explicit
 Operator decision recorded without rewriting prior evidence.
+
+### Named PAPER_VALIDATION exception
+
+The denials of credentials, broker or account network activity, and order
+submission remain the default. They are not weakened by a prompt, a Proposed
+ADR, a registry field, or this paragraph.
+
+A later current-state record may name one attended exception,
+`PAPER_VALIDATION`, only for `https://paper-api.alpaca.markets` under campaign
+`OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED`. That exception
+is not `DRY_RUN`, is not TradeStation `SIM`, and is not `LIVE`. It does not
+exist until all of the following are true for the exact commit named by the
+Operator:
+
+1. Independent `INDEPENDENT_EXACT_TREE_PASS` for that commit and tree.
+2. The Operator issues `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED`
+   for that commit, selecting ADR-0012 Option A.
+3. That commit is an ancestor of canonical `main`.
+
+Those three facts make the campaign the sole named Alpaca PAPER authority for
+its duration. For that duration only they satisfy or supersede
+`LANE1_ALPACA_STANDING_PAPER_ACCOUNT_READ_AUTHORIZED` and
+`LANE1_ALPACA_STANDING_PAPER_ORDER_AUTHORIZED`. Outside the campaign those
+capabilities remain denied. No additional Operator decision is required for
+each approved endpoint, permitted retry, order-status query, cancellation, or
+replacement while the campaign remains effective and the operational gates in
+ADR-0012 are satisfied.
+
+Those three facts do not themselves permit a credential read or an Alpaca
+request. Operational use additionally requires the activation criteria in
+ADR-0012, including Lane 2 verification that production account-read honors
+`authorize_campaign()`, a trusted public modulus with matching signed
+campaign bundles, approved Windows identity and PAPER account, and ADR-0008
+credential targets. Read-only use may proceed when those read gates pass.
+Order mutations remain unavailable while `ORDER_DURABILITY_UNAVAILABLE` is the
+production stop.
+
+Until current state records the campaign as operationally effective,
+credentials, Alpaca requests, and PAPER orders remain denied. `LIVE`, real
+capital, unattended trading, short selling, and `api.alpaca.markets` remain
+unauthorized with no exception.
 
 ## Global boundaries
 
@@ -60,10 +103,12 @@ The following are unauthorized:
   state
 - approving an ADR authored by the same agent
 
-`DRY_RUN` is the sole authorized execution mode. It is local, deterministic,
-fixture/mock-only, and non-network. TradeStation `SIM` is reserved for a future
-broker-connectivity phase and is currently unauthorized. Unknown or missing
-execution mode must fail closed.
+`DRY_RUN` is the sole authorized offline execution mode. It is local,
+deterministic, fixture/mock-only, and non-network. It is never redefined to
+contact Alpaca. `PAPER_VALIDATION` is a separately named attended capability
+and remains unauthorized while current state denies it. TradeStation `SIM` is
+reserved for a future broker-connectivity phase and is currently unauthorized.
+Unknown or missing execution mode must fail closed.
 
 ## Role authority
 

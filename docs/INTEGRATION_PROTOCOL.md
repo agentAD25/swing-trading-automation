@@ -96,6 +96,39 @@ The preceding section is the pre-acceptance text of ADR-0010. ADR-0010 developme
 
 After those facts, ordinary work inside the expanded packages is not an integration event. The Operator may issue one named attended grant directly to the owning specialist. That grant does not require a Lane 1 relay or a commit per attempt. Canonical integration of a security-sensitive milestone still needs one independent verification and, where the merge is materially consequential, one Operator decision. Specialists do not self-merge. The capability registry does not authorize runtime access.
 
+## Alpaca PAPER validation campaign
+
+ADR-0012 is Proposed. On 2026-12-06 the Operator selected Option A as the
+intended model. That selection does not activate brokerage access. Draft PR
+#92 remains the Lane 2 implementation branch and is not merged by the policy
+candidate.
+
+After independent exact-tree verification of the exact policy commit, Operator
+decision `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED` for that
+commit, and that commit as an ancestor of canonical `main`, the named campaign
+is the sole Alpaca PAPER authority for its duration. For that duration only it
+satisfies or supersedes `LANE1_ALPACA_STANDING_PAPER_ACCOUNT_READ_AUTHORIZED`
+and `LANE1_ALPACA_STANDING_PAPER_ORDER_AUTHORIZED`. Outside the campaign those
+capabilities remain denied. No additional Operator decision is required for
+each approved endpoint, permitted retry, order-status query, cancellation, or
+replacement while the campaign remains effective and ADR-0012 operational
+gates are satisfied.
+
+Those three facts do not themselves permit a credential read or an Alpaca
+request. Operational use still requires Lane 2 verification that production
+account-read honors `authorize_campaign()`, a trusted public modulus and
+matching signed campaign bundles, approved Windows identity and PAPER account,
+and ADR-0008 credential targets. Read-only use is independent of order
+execution. Order mutations remain unavailable while
+`ORDER_DURABILITY_UNAVAILABLE` is the production stop. Lane 4 owns durable
+`client_order_id` correlation.
+
+A later source integration of PR #92 or a successor still requires ordinary
+exact-tree verification. It does not require a new campaign grant. On that
+merge, keep the Lane 1 ADR-0012 integrator blob over any earlier specialist
+copy. Specialists do not self-merge. `LIVE` remains unauthorized. `DRY_RUN` is
+not redefined. The seven Gate C2 flags stay false.
+
 ## Non-goals
 
 - Automatic merging of draft PRs #21 or #22 from this protocol document alone
