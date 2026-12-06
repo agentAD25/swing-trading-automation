@@ -5455,3 +5455,44 @@ installation and activation safeguards. Lane 3 independently owns
 Windows-local Gmail validation. Lane 4 independently continues Stage E.
 This entry does not call a provider, read a credential, or submit an
 order. It does not embed its own hash.
+
+## 2026-12-06 — Lane 3 no-order evidence pipeline after live inventory
+
+Canonical main at authoring is `2c9db432e5d33a9b190939017751e9d2337c9635`,
+tree `538ca38bab77bae4e43e8204da3a893bc4e0a4db`. The Operator live run on
+that main returned `GMAIL_READONLY_SIGNAL_DISCOVERY_CONNECTED`,
+`profile_matched=True`, `message_count=10`, `token_attempts=4`,
+`read_gets=30`, `refresh_token_custody=CRED_PRESENT`, and
+`economic_dispatch=False`. All ten messages were `FULL_VISIBLE_TEXT`.
+Every `extracted_symbol` was `NONE`. Those results are genuine. This
+entry does not reconstruct private bodies.
+
+Source review showed `_symbols()` required `$TICKER` or `Ticker:` /
+`Symbol:`, so unprefixed `RXST` and `NPK` in subjects were missed, and
+company names were not and must not be inferred. `_from_body()` tested
+educational keywords before completed-trade and proposed-entry checks, so
+generic disclaimer language could dominate. MIME `Authentication-Results`
+with authserv-id `mx.google.com` was treated as receiving-server proof.
+`no_order_handoff(candidate, '')` could advertise a handoff. The attended
+runtime inventory did not emit `no_order_report.py`.
+
+This candidate adds bounded unprefixed ticker context, separate
+`mentioned_symbols` / `validated_instrument` / `trade_instrument` fields,
+main-article versus footer splitting, trade-bearing classification before
+educational labels, `HEADER_REPORTED_ALIGNMENT` with
+`MIME_AUTHSERV_ID_IS_NOT_RECEIVING_PROOF`, a local
+`NO_ORDER_SIGNAL_CANDIDATES` report from derived fields, an empty-digest
+handoff refusal, and a gated `YES_RENEW_7D` staging path that authenticates
+an expired envelope as renewal evidence without treating it as access.
+OAuth client shape, PKCE, CredMan custody, HMAC mailbox binding, selector
+`label:StatsEdgeSignals`, `gmail.readonly`, sealed budgets, and
+`economic_dispatch=False` are unchanged. The seven-day window is not
+applied. Local grant, key, budget, and CredMan files are not rewritten.
+No Google call was made.
+
+Focused tests were 279 passed. `ruff check` on the changed Gmail files
+passed. Linux Python 3.12 and the full suite were not run. Changing
+`gmail_readonly_pilot.py` changes the certified blob; live runtime stays
+fail-closed until a later public authorization names this source. This
+entry does not issue an Operator merge or renewal decision. It does not
+embed its own hash.

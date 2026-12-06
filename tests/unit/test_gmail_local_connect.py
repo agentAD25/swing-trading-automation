@@ -1684,6 +1684,7 @@ def test_inventory_and_mailbox_commitment_stay_non_identifying(tmp_path: Path) -
     assert "Desk note" in rendered
     assert "signal_hint=no" in rendered
     assert "remaining=19" in rendered
+    assert "NO_ORDER_SIGNAL_CANDIDATES" not in rendered
     assert public["mailbox_hash"] == digest
     assert local["mailbox_hash"] == digest
     assert mailbox not in json.dumps(public)

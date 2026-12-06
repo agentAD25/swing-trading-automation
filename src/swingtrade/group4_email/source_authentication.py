@@ -31,10 +31,13 @@ class SourceAssessment:
     from_display_trusted: bool
     authserv_id: str
     aligned: bool
+    trusted_receiver: bool = False
+    header_reported: bool = False
+    trust_limitation: str = "TRUSTED_RECEIVER_UNAVAILABLE"
 
 
 def assess_source_authentication(raw: bytes) -> SourceAssessment:
-    """Use only trusted receiving-server results. A From display name is never conclusive."""
+    """Parse authentication headers as claims. MIME bytes cannot prove a receiving server."""
 
     if type(raw) is not bytes or not raw:
         return _unknown()
@@ -53,6 +56,7 @@ def assess_source_authentication(raw: bytes) -> SourceAssessment:
                 trusted_blocks.append(value)
             elif authserv:
                 untrusted = True
+    # A claimed authserv-id equal to mx.google.com is still only header text.
     from_domain = _from_domain(message.get("From"))
     if not trusted_blocks:
         assessment = (
@@ -68,6 +72,9 @@ def assess_source_authentication(raw: bytes) -> SourceAssessment:
             from_display_trusted=False,
             authserv_id="",
             aligned=False,
+            trusted_receiver=False,
+            header_reported=untrusted,
+            trust_limitation="TRUSTED_RECEIVER_UNAVAILABLE",
         )
     found = {"dkim": "none", "spf": "none", "dmarc": "none"}
     dkim_domains: list[str] = []
@@ -87,6 +94,9 @@ def assess_source_authentication(raw: bytes) -> SourceAssessment:
                     from_display_trusted=False,
                     authserv_id="mx.google.com",
                     aligned=False,
+                    trusted_receiver=False,
+                    header_reported=True,
+                    trust_limitation="MIME_AUTHSERV_ID_IS_NOT_RECEIVING_PROOF",
                 )
             found[method] = result
         dkim_domains.extend(_DKIM_DOMAIN.findall(block))
@@ -98,7 +108,7 @@ def assess_source_authentication(raw: bytes) -> SourceAssessment:
     if dkim == "fail" or dmarc == "fail" or spf in {"fail", "softfail"}:
         assessment = SourceAuth.AUTH_FAIL.value
     elif dkim == "pass" and dmarc == "pass" and aligned:
-        assessment = SourceAuth.AUTHENTICATED_ALIGNMENT.value
+        assessment = SourceAuth.HEADER_REPORTED_ALIGNMENT.value
     elif dkim == "pass" or spf == "pass" or dmarc == "pass":
         assessment = SourceAuth.AUTH_PARTIAL.value
     else:
@@ -111,6 +121,9 @@ def assess_source_authentication(raw: bytes) -> SourceAssessment:
         from_display_trusted=False,
         authserv_id="mx.google.com",
         aligned=aligned,
+        trusted_receiver=False,
+        header_reported=True,
+        trust_limitation="MIME_AUTHSERV_ID_IS_NOT_RECEIVING_PROOF",
     )
 
 
@@ -155,4 +168,7 @@ def _unknown() -> SourceAssessment:
         from_display_trusted=False,
         authserv_id="",
         aligned=False,
+        trusted_receiver=False,
+        header_reported=False,
+        trust_limitation="TRUSTED_RECEIVER_UNAVAILABLE",
     )

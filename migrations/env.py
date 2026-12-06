@@ -597,6 +597,54 @@ def _close_quietly(connection: object) -> None:
     _call(close)
 
 
+class _OwnedTransaction:
+    """The one SQLAlchemy transaction that owns this migration connection."""
+
+    __slots__ = ("_transaction", "committed", "rolled_back")
+
+    def __init__(self, transaction: object) -> None:
+        self._transaction = transaction
+        self.committed = False
+        self.rolled_back = False
+
+
+def _begin_owned_transaction(connection: object) -> _OwnedTransaction:
+    """Begin before any SQL so SQLAlchemy 2 autobegin cannot own the migration."""
+
+    begin = getattr(connection, "begin", None)
+    if not callable(begin):
+        _reject("connection_failed")
+    ok, transaction = _call(begin)
+    if not ok:
+        _reject("connection_failed")
+    commit = getattr(transaction, "commit", None)
+    rollback = getattr(transaction, "rollback", None)
+    if not callable(commit) or not callable(rollback):
+        _reject("connection_failed")
+    return _OwnedTransaction(transaction)
+
+
+def _commit_owned(owned: _OwnedTransaction) -> None:
+    if owned.committed or owned.rolled_back:
+        _reject("connection_failed")
+    commit = getattr(owned._transaction, "commit", None)
+    if not callable(commit):
+        _reject("connection_failed")
+    ok, _error = _call(commit)
+    if not ok:
+        _reject("connection_failed")
+    owned.committed = True
+
+
+def _rollback_owned(owned: _OwnedTransaction) -> None:
+    if owned.committed or owned.rolled_back:
+        return
+    owned.rolled_back = True
+    rollback = getattr(owned._transaction, "rollback", None)
+    if callable(rollback):
+        _call(rollback)
+
+
 class _SecretFilter(logging.Filter):
     def __init__(self, secret: str) -> None:
         super().__init__()
@@ -690,6 +738,7 @@ def run_migrations_online() -> None:
     target = _target_from_environment()
     filters = _install_secret_filter(target.password)
     connection: object | None = None
+    owned: _OwnedTransaction | None = None
     try:
         _refuse_libpq_overrides()
         pairs = _revision_pairs(proxy)
@@ -703,12 +752,18 @@ def run_migrations_online() -> None:
             connect_args={"connect_timeout": 5},
         )
         connection = _connect_once(engine, [])
+        owned = _begin_owned_transaction(connection)
         _verify_identity(connection)
         current = _database_revision(connection)
         resolved = validate_revision_transition(current, destination, pairs)
         if resolved not in ALLOWED_REVISIONS:
             _reject("unsupported_revision")
         _configure_and_run(proxy, connection)
+        _commit_owned(owned)
+    except BaseException:
+        if owned is not None:
+            _rollback_owned(owned)
+        raise
     finally:
         if connection is not None:
             _close_quietly(connection)
