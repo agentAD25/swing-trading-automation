@@ -21,9 +21,11 @@ from swingtrade.group4_email.gmail_readonly_pilot import (
     MemoryBudgetStore,
     PilotRejected,
     TokenGrant,
+    _match_grant_to_anchor,
     _require_readonly_url,
     acquire_readonly_messages,
     canonical_standing_access_effective,
+    evaluate_canonical_authorization,
     exchange_readonly_grant,
     run_readonly_connection,
     seed_daily_budget,
@@ -1681,3 +1683,66 @@ def test_cutoff_ledger_and_failed_refresh_keep_the_prior_token() -> None:
     assert mismatch.value.code == "GMAIL_PILOT_MAILBOX_REJECTED"
     assert stored == []
     assert consent.value.code == "GMAIL_OAUTH_CONSENT_REJECTED"
+
+
+def test_canonical_decision_rejects_forged_grants_and_does_not_open_network() -> None:
+    blob = "a" * 40
+    tree = "b" * 40
+    now = FIXED
+    local_grant = _grant_document()
+    anchor = {
+        "campaign": local_grant["campaign"],
+        "custody_target": "swing-trading/lane3/gmail/dev/refresh-token",
+        "decision": "LANE1_GMAIL_STANDING_READONLY_CONNECTION_AUTHORIZED",
+        "expires_at": now + 3600,
+        "integrated_commit": "c" * 40,
+        "integrated_tree": tree,
+        "mailbox_hash": local_grant["mailbox_hash"],
+        "not_before": now - 10,
+        "revoked": False,
+        "runtime": "win32",
+        "scope": READONLY_SCOPE,
+        "selector": "from:signals@example.invalid",
+        "verifier": "bc-3fc54c7b-8f8e-4f41-8e2c-c3fd1f5906f7",
+    }
+    facts = {
+        "now": now,
+        "ancestor": True,
+        "tree": tree,
+        "source_blob": blob,
+        "recorded_blob": blob,
+    }
+    assert evaluate_canonical_authorization(anchor, **facts) == "GMAIL_CANONICAL_GRANT_SHAPE_PASS"
+    assert evaluate_canonical_authorization(None, **facts) == (
+        "GMAIL_PROVIDER_AUTHORIZATION_NOT_YET_EFFECTIVE"
+    )
+    forged = dict(anchor, decision="SELF_ISSUED")
+    expired = dict(anchor, expires_at=now - 1)
+    revoked = dict(anchor, revoked=True)
+    wrong_scope = dict(anchor, scope=READONLY_SCOPE + ".extra")
+    wrong_campaign = dict(anchor, campaign="OTHER-CAMPAIGN")
+    wrong_runtime = dict(anchor, runtime="linux")
+    wrong_custody = dict(anchor, custody_target="other/target")
+    assert evaluate_canonical_authorization(forged, **facts) == "GMAIL_PILOT_GRANT_REJECTED"
+    assert evaluate_canonical_authorization(expired, **facts) == "GMAIL_PILOT_GRANT_REJECTED"
+    assert evaluate_canonical_authorization(revoked, **facts) == "GMAIL_PILOT_GRANT_REJECTED"
+    assert evaluate_canonical_authorization(wrong_scope, **facts) == "GMAIL_PILOT_GRANT_REJECTED"
+    assert evaluate_canonical_authorization(wrong_campaign, **facts) == "GMAIL_PILOT_GRANT_REJECTED"
+    assert evaluate_canonical_authorization(wrong_runtime, **facts) == "GMAIL_PILOT_GRANT_REJECTED"
+    assert evaluate_canonical_authorization(wrong_custody, **facts) == "GMAIL_PILOT_GRANT_REJECTED"
+    assert evaluate_canonical_authorization(anchor, **dict(facts, ancestor=False)) == (
+        "GMAIL_PILOT_CANONICAL_MISMATCH"
+    )
+    assert evaluate_canonical_authorization(anchor, **dict(facts, tree="d" * 40)) == (
+        "GMAIL_PILOT_CANONICAL_MISMATCH"
+    )
+    assert evaluate_canonical_authorization(anchor, **dict(facts, source_blob="e" * 40)) == (
+        "GMAIL_PILOT_CANONICAL_MISMATCH"
+    )
+    assert canonical_standing_access_effective(anchor) is False
+    assert canonical_standing_access_effective() is False
+    _match_grant_to_anchor(local_grant, anchor)
+    other = dict(local_grant, mailbox_hash="ab" * 32)
+    with pytest.raises(PilotRejected) as mismatch:
+        _match_grant_to_anchor(other, anchor)
+    assert mismatch.value.code == "GMAIL_PILOT_MAILBOX_REJECTED"

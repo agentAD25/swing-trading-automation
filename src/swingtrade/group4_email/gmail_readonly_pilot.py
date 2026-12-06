@@ -605,7 +605,11 @@ def _reject_consent(callback: tuple[tuple[str, str], ...]) -> None:
 
 
 class IngestionLedger:
-    """Hash-only provider progress. It stores no body, header, or mailbox."""
+    """Hash-only provider progress. It stores no body, header, or mailbox.
+
+    ``snapshot`` and ``load`` are in-memory evidence. They are not wired to
+    the production runtime and are not required for one attended connection.
+    """
 
     def __init__(self) -> None:
         self._rows: dict[str, tuple[str, int]] = {}
@@ -1602,15 +1606,212 @@ class BoundOpenerTransport:
         raise PilotRejected("GMAIL_PILOT_TRANSPORT_REJECTED")
 
 
-def canonical_standing_access_effective(record: object = None) -> bool:
-    """Return whether a standing provider grant is independently effective.
+_ANCHOR_PATH = "docs/connectivity/gmail-standing-authorization.json"
+_PILOT_PATH = "src/swingtrade/group4_email/gmail_readonly_pilot.py"
+_ANCHOR_KEYS = frozenset(
+    {
+        "campaign",
+        "custody_target",
+        "decision",
+        "expires_at",
+        "integrated_commit",
+        "integrated_tree",
+        "mailbox_hash",
+        "not_before",
+        "revoked",
+        "runtime",
+        "scope",
+        "selector",
+        "verifier",
+    }
+)
+_MAX_GRANT_WINDOW = 366 * 24 * 60 * 60
+_VERIFIER = re.compile(r"^bc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_SHA = re.compile(r"^[0-9a-f]{40}$")
 
-    Repository prose, a caller object, and a local MAC file are not that grant.
-    This assignment does not issue one.
+
+def evaluate_canonical_authorization(
+    document: object,
+    *,
+    now: object,
+    ancestor: bool,
+    tree: object,
+    source_blob: object,
+    recorded_blob: object,
+) -> str:
+    """Judge one canonical decision. A passing shape does not open the network."""
+
+    from swingtrade.gmail_credential.identity import CANONICAL_TARGET
+
+    if document is None:
+        return "GMAIL_PROVIDER_AUTHORIZATION_NOT_YET_EFFECTIVE"
+    if type(document) is not dict or set(document) != _ANCHOR_KEYS:
+        return "GMAIL_PILOT_GRANT_REJECTED"
+    selector = document.get("selector")
+    mailbox = document.get("mailbox_hash")
+    verifier = document.get("verifier")
+    commit = document.get("integrated_commit")
+    recorded_tree = document.get("integrated_tree")
+    starts = document.get("not_before")
+    ends = document.get("expires_at")
+    window = ends - starts if type(ends) is int and type(starts) is int else 0
+    identity_ok = (
+        document.get("decision") == STANDING_DECISION
+        and document.get("campaign") == READONLY_CAMPAIGN
+        and document.get("scope") == READONLY_SCOPE
+        and document.get("runtime") == "win32"
+        and document.get("custody_target") == CANONICAL_TARGET
+        and document.get("revoked") is False
+        and type(selector) is str
+        and _SELECTOR.fullmatch(selector) is not None
+        and type(mailbox) is str
+        and len(mailbox) == 64
+        and all(character in "0123456789abcdef" for character in mailbox)
+        and type(verifier) is str
+        and _VERIFIER.fullmatch(verifier) is not None
+        and type(commit) is str
+        and _SHA.fullmatch(commit) is not None
+        and type(recorded_tree) is str
+        and _SHA.fullmatch(recorded_tree) is not None
+        and type(starts) is int
+        and type(ends) is int
+        and type(now) is int
+        and 1 <= window <= _MAX_GRANT_WINDOW
+        and starts <= now < ends
+    )
+    if not identity_ok:
+        return "GMAIL_PILOT_GRANT_REJECTED"
+    blobs_ok = (
+        ancestor is True
+        and tree == recorded_tree
+        and type(source_blob) is str
+        and type(recorded_blob) is str
+        and _SHA.fullmatch(source_blob) is not None
+        and source_blob == recorded_blob
+    )
+    if not blobs_ok:
+        return "GMAIL_PILOT_CANONICAL_MISMATCH"
+    return "GMAIL_CANONICAL_GRANT_SHAPE_PASS"
+
+
+def canonical_standing_access_effective(record: object = None) -> bool:
+    """Return whether origin/main carries a valid standing decision.
+
+    A caller object, repository prose, and a local MAC file do not count.
+    This function does not issue the Operator decision.
     """
 
-    del record
-    return False
+    if record is not None:
+        return False
+    try:
+        _require_live_anchor(int(time.time()))
+    except PilotRejected:
+        return False
+    return True
+
+
+def _require_live_anchor(now: int) -> dict[str, object]:
+    if type(now) is not int:
+        raise PilotRejected("GMAIL_PILOT_GRANT_REJECTED")
+    document = _load_main_anchor()
+    if document is None:
+        raise PilotRejected("GMAIL_PROVIDER_AUTHORIZATION_NOT_YET_EFFECTIVE")
+    commit = document.get("integrated_commit")
+    if type(commit) is not str or _SHA.fullmatch(commit) is None:
+        raise PilotRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
+    code = evaluate_canonical_authorization(
+        document,
+        now=now,
+        ancestor=_git_ancestor(commit),
+        tree=_git_text(["rev-parse", f"{commit}^{{tree}}"]),
+        source_blob=_git_text(["hash-object", _PILOT_PATH]),
+        recorded_blob=_git_text(["rev-parse", f"{commit}:{_PILOT_PATH}"]),
+    )
+    if code != "GMAIL_CANONICAL_GRANT_SHAPE_PASS":
+        raise PilotRejected(code)
+    return document
+
+
+def _match_grant_to_anchor(document: dict[str, object], anchor: dict[str, object]) -> None:
+    if document.get("mailbox_hash") != anchor.get("mailbox_hash"):
+        raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
+    same = (
+        document.get("selector") == anchor.get("selector")
+        and document.get("campaign") == anchor.get("campaign")
+        and document.get("scope") == anchor.get("scope")
+        and document.get("runtime") == anchor.get("runtime")
+        and document.get("custody_target") == anchor.get("custody_target")
+        and document.get("decision") == anchor.get("decision")
+    )
+    local_start = document.get("not_before")
+    local_end = document.get("expires_at")
+    anchor_start = anchor.get("not_before")
+    anchor_end = anchor.get("expires_at")
+    inside = (
+        type(local_start) is int
+        and type(local_end) is int
+        and type(anchor_start) is int
+        and type(anchor_end) is int
+        and local_start >= anchor_start
+        and local_end <= anchor_end
+    )
+    if not same or not inside:
+        raise PilotRejected("GMAIL_PILOT_GRANT_REJECTED")
+
+
+def _load_main_anchor() -> dict[str, object] | None:
+    raw = _git_text(["show", f"origin/main:{_ANCHOR_PATH}"])
+    if raw is None:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if type(parsed) is not dict:
+        return None
+    return parsed
+
+
+def _git_ancestor(commit: str) -> bool:
+    import subprocess
+
+    try:
+        completed = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", commit, "origin/main"],
+            cwd=_repo_root(),
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return completed.returncode == 0
+
+
+def _git_text(args: list[str]) -> str | None:
+    import subprocess
+
+    try:
+        completed = subprocess.run(
+            ["git", *args],
+            cwd=_repo_root(),
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0 or completed.stdout == b"":
+        return None
+    try:
+        text = completed.stdout.decode("utf-8").strip()
+    except UnicodeError:
+        return None
+    return text or None
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[3]
 
 
 def production_runtime_paths() -> RuntimePaths:
@@ -1651,10 +1852,13 @@ def execute_trusted_runtime(
 
     import sys
 
-    if transport is None and not canonical_standing_access_effective():
-        raise PilotRejected("GMAIL_PROVIDER_AUTHORIZATION_NOT_YET_EFFECTIVE")
+    anchor: dict[str, object] | None = None
+    if transport is None:
+        anchor = _require_live_anchor(now)
     document, key = _authenticated_key(paths, now)
     try:
+        if anchor is not None:
+            _match_grant_to_anchor(document, anchor)
         client_id = _desktop_client_id(paths.client_file)
         if transport is None:
             if paths != production_runtime_paths() or sys.platform != "win32":
