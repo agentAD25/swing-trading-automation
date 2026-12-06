@@ -1645,7 +1645,7 @@ def test_inventory_and_mailbox_commitment_stay_non_identifying(tmp_path: Path) -
         received_at=("2026-11-14 12:00:00 EST",),
         reasons=("NON_FIXTURE_MESSAGE_ID",),
         provider_refs=("provider-1",),
-        signal_hints=(True,),
+        signal_hints=(False,),
         token_attempts=1,
         read_gets=4,
         transport_mode="injected",
@@ -1682,7 +1682,7 @@ def test_inventory_and_mailbox_commitment_stay_non_identifying(tmp_path: Path) -
     assert mailbox not in digest
     assert mailbox not in rendered
     assert "Desk note" in rendered
-    assert "signal_hint=yes" in rendered
+    assert "signal_hint=no" in rendered
     assert "remaining=19" in rendered
     assert public["mailbox_hash"] == digest
     assert local["mailbox_hash"] == digest

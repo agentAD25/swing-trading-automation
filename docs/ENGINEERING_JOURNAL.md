@@ -5131,3 +5131,28 @@ activation has not occurred. The fourteen-day window has not started.
 Lane 3 and Lane 4 were not modified. `LIVE` stays unauthorized. This
 entry does not call a provider, read a credential, or submit an
 order. It does not embed its own hash.
+
+## 2026-12-06 — Lane 3 no-order StatsEdge signal classification
+
+Operator-attested live inventory on canonical main
+`e5a879f787e834f42802a8b3085d1c9d0b5e2690` was
+`GMAIL_READONLY_SIGNAL_DISCOVERY_CONNECTED` with ten selector matches,
+`token_attempts=3`, `read_gets=17`, and `economic_dispatch=False`.
+This candidate does not repeat that Google call.
+
+`RuntimeInspection.signal_hint` now follows fixture actionability or
+evidence-backed signal relevance. A recognized RFC Message-ID is identity
+metadata only. Newsletter visible-text extraction may read reconstructed
+MIME up to 524,288 bytes; economic acceptance stays at `MAX_EMAIL_BYTES`
+65536. Visible text above that visible cap is omitted rather than
+truncated into order conditions. Natural-language extraction is a
+separate no-order stage. Supporting spans stay within the 240-character
+retention cap. Raw bodies are not committed.
+
+The public authorization still names independently verified source
+`502356d` / tree `35161918` / pilot blob `5b55d6b`. This candidate
+changes that blob, so the next live run requires a later public
+authorization amendment after independent verification and Operator
+merge. Local grant, key, and sealed budget are not rewritten. CredMan
+presence is a yes/no check. Unattended polling is not started. No
+OrderIntent is produced. This entry does not embed its own hash.
