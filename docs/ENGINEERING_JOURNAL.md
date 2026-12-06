@@ -4785,10 +4785,12 @@ authorized that fast-forward. GitHub PR #87 is `MERGED` at
 merge. Stage E is not `PASS`. No migration is authorized. This
 paragraph does not embed its own hash.
 
-## 2026-11-13 — Item 40 Alpaca PAPER account-read source grant draft
+## 2026-11-13 — Item 41 Alpaca PAPER account-read source grant draft
+
+This entry was drafted as Item 40 and is renumbered to Item 41. Item 40 is reserved for the Lane 4 Stage E preservation correction and is not defined here.
 
 Parent main is `213acc52bfb79bb5b60ceab75fb106aa209a1fbe`, tree
-`9692c3593c0d348d3bcd875cb9804d22302c985c`. Item 40 is proposed and
+`9692c3593c0d348d3bcd875cb9804d22302c985c`. Item 41 is proposed and
 inactive. It names only `src/swingtrade/alpaca_paper_account_read.py`
 and `tests/unit/test_alpaca_paper_account_read.py`. Lane 2 must not
 create those files before the commit containing this entry is
@@ -4813,4 +4815,4 @@ Stage E is not recertified. Stage F and Item 30 stay closed.
 `DRY_RUN` remains the only authorized trading mode. This entry does
 not embed its own hash.
 
-This later reconciliation carries Item 40 onto canonical main `afc6b76ec679b269e89e5478c5a8bf938a0dad2e`, tree `acc32eec762c1789254bbfa2c1515b32413cff29`. Item 40 stays inactive. The pass of `8be1d0d0fe3fccd1da95b66bc28ca31d3795b8ec` does not certify this merge. The two account-read files are not created. The Item 25 scanner and ADR-0008 are not edited. Stage E is not certified. Stage F and Item 30 stay closed. This paragraph does not embed its own hash.
+This later reconciliation carries Item 41 onto canonical main `afc6b76ec679b269e89e5478c5a8bf938a0dad2e`, tree `acc32eec762c1789254bbfa2c1515b32413cff29`. Item 41 stays inactive. The pass of `8be1d0d0fe3fccd1da95b66bc28ca31d3795b8ec` does not certify this merge. The two account-read files are not created. The Item 25 scanner and ADR-0008 are not edited. Stage E is not certified. Stage F and Item 30 stay closed. This paragraph does not embed its own hash.
