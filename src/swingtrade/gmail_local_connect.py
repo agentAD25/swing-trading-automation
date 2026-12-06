@@ -17,6 +17,7 @@ from swingtrade.group4_email.gmail_readonly_pilot import (
     DailyBudget,
     PilotEvidence,
     PilotTransport,
+    RuntimeInspection,
     run_readonly_connection,
 )
 from swingtrade.group4_email.local_oauth_probe import (
@@ -249,7 +250,138 @@ def run_local_windows_readonly_runtime() -> str:
         if rejected.code == "GMAIL_OAUTH_LIVE_UNAUTHORIZED":
             raise LocalOAuthProbeRejected(rejected.code) from None
         raise ReadonlyRuntimeRejected(rejected.code) from None
-    return result.code
+    return format_runtime_inspection(result)
+
+
+def format_runtime_inspection(result: RuntimeInspection) -> str:
+    """Render one local inventory. It is not a GitHub or cloud log line."""
+
+    remaining_tokens = 20 - result.token_attempts
+    remaining_gets = 50 - result.read_gets
+    lines = [
+        result.code,
+        f"profile_matched={result.profile_matched}",
+        f"message_count={result.message_count}",
+        f"token_attempts={result.token_attempts} remaining={remaining_tokens}",
+        f"read_gets={result.read_gets} remaining={remaining_gets}",
+        f"economic_dispatch={result.economic_dispatch}",
+    ]
+    count = result.message_count
+    for index in range(count):
+        hint = "yes" if result.signal_hints[index] else "no"
+        lines.extend(
+            [
+                f"item={index + 1}",
+                f"sender={result.senders[index]}",
+                f"subject={result.subjects[index]}",
+                f"received={result.received_at[index]}",
+                "selector_match=yes",
+                f"ref={result.provider_refs[index]}",
+                f"classification={result.classifications[index]}",
+                f"disposition={result.dispositions[index]}",
+                f"reasons={result.reasons[index]}",
+                f"signal_hint={hint}",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def mailbox_commitment(mailbox: str, pepper: bytes) -> str:
+    """Return a non-identifying mailbox binding. It is not a raw address hash."""
+
+    import hmac
+
+    if type(mailbox) is not str or mailbox == "" or type(pepper) is not bytes or len(pepper) < 32:
+        raise LocalOAuthProbeRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
+    material = b"mailbox-v1:" + mailbox.encode("utf-8")
+    return hmac.new(pepper, material, "sha256").hexdigest()
+
+
+def public_standing_authorization(
+    *,
+    mailbox_commitment_hex: str,
+    selector: str,
+    not_before: int,
+    expires_at: int,
+    integrated_commit: str,
+    integrated_tree: str,
+    verifier: str,
+) -> dict[str, object]:
+    """Build the public record. It contains no mailbox, token, or key."""
+
+    from swingtrade.gmail_credential.identity import CANONICAL_TARGET
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        READONLY_CAMPAIGN,
+        READONLY_SCOPE,
+        STANDING_DECISION,
+    )
+
+    return {
+        "campaign": READONLY_CAMPAIGN,
+        "custody_target": CANONICAL_TARGET,
+        "decision": STANDING_DECISION,
+        "expires_at": expires_at,
+        "integrated_commit": integrated_commit,
+        "integrated_tree": integrated_tree,
+        "mailbox_hash": mailbox_commitment_hex,
+        "not_before": not_before,
+        "revoked": False,
+        "runtime": "win32",
+        "scope": READONLY_SCOPE,
+        "selector": selector,
+        "verifier": verifier,
+    }
+
+
+def write_operator_local_grant(
+    *,
+    mailbox: str,
+    selector: str,
+    pepper: bytes,
+    now: int,
+    expires_at: int,
+    grant_file: object,
+    key_file: object,
+) -> dict[str, object]:
+    """Write the local grant. The returned document has no mailbox address."""
+
+    from pathlib import Path
+
+    from swingtrade.gmail_credential.identity import CANONICAL_TARGET
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        READONLY_CAMPAIGN,
+        READONLY_SCOPE,
+        STANDING_DECISION,
+        grant_mac,
+    )
+
+    if not isinstance(grant_file, Path) or not isinstance(key_file, Path):
+        raise LocalOAuthProbeRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
+    digest = mailbox_commitment(mailbox, pepper)
+    document = {
+        "budget_id": READONLY_CAMPAIGN,
+        "campaign": READONLY_CAMPAIGN,
+        "capability": "readonly",
+        "custody_target": CANONICAL_TARGET,
+        "decision": STANDING_DECISION,
+        "endpoints": [
+            "https://oauth2.googleapis.com/token",
+            "https://gmail.googleapis.com/gmail/v1/users/me/",
+        ],
+        "expires_at": expires_at,
+        "mailbox_hash": digest,
+        "methods": ["GET", "POST"],
+        "not_before": now,
+        "revoked": False,
+        "runtime": "win32",
+        "scope": READONLY_SCOPE,
+        "selector": selector,
+    }
+    envelope = {"document": document, "mac": grant_mac(document, pepper)}
+    grant_file.parent.mkdir(parents=True, exist_ok=True)
+    key_file.write_bytes(pepper)
+    grant_file.write_text(json.dumps(envelope, separators=(",", ":")), encoding="utf-8")
+    return document
 
 
 def initialize_windows_readonly_budget() -> str:

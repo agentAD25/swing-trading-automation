@@ -345,6 +345,8 @@ def test_pilot_source_has_no_live_or_economic_path() -> None:
     assert "urlopen" not in source
     assert READONLY_SCOPE in source
     assert "gmail.metadata" not in source
+    assert "hash-object" not in source
+    assert "HEAD:{_PILOT_PATH}" in source
 
 
 def _token_form() -> tuple[tuple[str, str], ...]:
@@ -1423,6 +1425,8 @@ def test_authorized_runtime_fails_closed_until_a_real_grant(tmp_path: Path) -> N
     assert inspected.message_count == 1  # type: ignore[attr-defined]
     assert inspected.classifications == ("NON_ACTIONABLE",)  # type: ignore[attr-defined]
     assert inspected.senders == ("signals@example.invalid",)  # type: ignore[attr-defined]
+    assert inspected.provider_refs == ("provider-1",)  # type: ignore[attr-defined]
+    assert inspected.signal_hints == (True,)  # type: ignore[attr-defined]
     assert inspected.subjects == ("Desk note",)  # type: ignore[attr-defined]
     received = ("Sat, 14 Nov 2026 17:00:00 +0000",)
     assert inspected.received_at == received  # type: ignore[attr-defined]

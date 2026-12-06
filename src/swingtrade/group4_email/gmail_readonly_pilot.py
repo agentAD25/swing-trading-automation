@@ -1532,6 +1532,8 @@ class RuntimeInspection:
     subjects: tuple[str, ...]
     received_at: tuple[str, ...]
     reasons: tuple[str, ...]
+    provider_refs: tuple[str, ...]
+    signal_hints: tuple[bool, ...]
     token_attempts: int
     read_gets: int
     transport_mode: str
@@ -1724,7 +1726,7 @@ def _require_live_anchor(now: int) -> dict[str, object]:
         now=now,
         ancestor=_git_ancestor(commit),
         tree=_git_text(["rev-parse", f"{commit}^{{tree}}"]),
-        source_blob=_git_text(["hash-object", _PILOT_PATH]),
+        source_blob=_git_text(["rev-parse", f"HEAD:{_PILOT_PATH}"]),
         recorded_blob=_git_text(["rev-parse", f"{commit}:{_PILOT_PATH}"]),
     )
     if code != "GMAIL_CANONICAL_GRANT_SHAPE_PASS":
@@ -2027,6 +2029,11 @@ def _inspection(
         subjects=tuple(message.subject for message in evidence.messages),
         received_at=tuple(message.received_at for message in evidence.messages),
         reasons=tuple(",".join(message.reasons) for message in evidence.messages),
+        provider_refs=tuple(message.provider_message_id for message in evidence.messages),
+        signal_hints=tuple(
+            "NON_FIXTURE_MESSAGE_ID" in message.reasons or message.classification == "ACCEPT"
+            for message in evidence.messages
+        ),
         token_attempts=tokens,
         read_gets=gets,
         transport_mode=mode,
