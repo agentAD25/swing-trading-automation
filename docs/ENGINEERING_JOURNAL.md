@@ -4900,6 +4900,28 @@ development rule. Pull requests #80, #90, #92, and #94 are not merged.
 call a provider, read a credential, connect to PostgreSQL, or submit
 an order. It does not embed its own hash.
 
+## 2026-12-06 — Lane 3 Windows grant ACL and missing-refresh diagnostics
+
+Operator direction required a source correction on PR #102 before merge.
+Microsoft `icacls` rejected the concatenated argument `/grant:r{user}:(F)`
+with status 87. The setup helper now looks up the attended process SID,
+calls `/grant:r` and `*{SID}:(F)` as separate arguments, sets owner in a
+second `icacls` invocation, writes grant and key files through staging
+paths, and deletes those files if ACL protection fails. Existing grant,
+key, budget, and public files are still refused rather than replaced.
+
+A missing Credential Manager refresh token is classified
+`GMAIL_PILOT_CUSTODY_ABSENT` and may start the attended browser login.
+A Windows custody error remains `GMAIL_PILOT_CUSTODY_REJECTED` and does
+not open consent. Refresh `invalid_grant` remains
+`GMAIL_OAUTH_REFRESH_REVOKED`. Tests used disposable local files and
+injected transports. No Google call, production token, or Credential
+Manager target was opened. Verifier
+`bc-a7af2d46-05e3-4dd7-8c2b-d746b5233bb1` does not certify this source.
+
+`DRY_RUN` remains the only authorized trading mode. This entry does not
+embed its own hash.
+
 ## 2026-11-14 — ADR-0011 connectivity autonomy proposed
 
 ADR-0010 Option A development authority is already effective for
@@ -4963,3 +4985,23 @@ clock observation. The seven Gate C2 flags stay false. `DRY_RUN`
 remains the sole offline execution mode. `LIVE` remains unauthorized.
 This entry does not call a provider, read a credential, or submit an
 order. It does not embed its own hash.
+
+## 2026-12-06 — ADR-0012 reconciled onto current main for Lane 2 autonomy
+
+Canonical main advanced to
+`27a93fc377328025e825a629a387ce0e7142dfd1`, tree
+`3ce6ab98d19528f9dd86b3256e972d95c721e78a`. Prior policy commit
+`01ebabb8df45ae299afb97a2d0fdeea917f6f149` is reconciled onto that
+main. Lane 3 Gmail history from PR #102 and PR #104 is preserved.
+Lane 3 and Lane 4 branches are not modified. ADR-0011 is not reopened.
+
+ADR-0010 Option A already covers ordinary Lane 2 `alpaca_paper*`
+development, repairs, and tests. This candidate adds Lane 2
+exception-based coordination and the five-stage lifecycle: policy
+preparation, exact-candidate Operator approval, canonical integration,
+technical readiness, and signed operational activation. The
+fourteen-day window starts at signed operational activation. Account
+read does not wait for Lane 4 durability. Order mutations stay at
+`ORDER_DURABILITY_UNAVAILABLE`. `LIVE` stays unauthorized. This entry
+does not call a provider, read a credential, or submit an order. It
+does not embed its own hash.

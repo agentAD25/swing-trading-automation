@@ -57,6 +57,7 @@ _SELECTOR = re.compile(r"^(from|label):[A-Za-z0-9][A-Za-z0-9._+@-]{0,63}$")
 _MESSAGE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _PAGE_TOKEN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+_WINDOWS_ERROR_NOT_FOUND = 1168
 
 
 class PilotRejected(Exception):
@@ -292,6 +293,7 @@ def acquire_readonly_messages(
     budget: DailyBudget | ProtectedBudget | None = None,
     expected_mailbox: str | None = None,
     expected_mailbox_hash: str | None = None,
+    mailbox_verifier: Callable[[str], bool] | None = None,
     limit: int = MAX_LIST_RESULTS,
     registry: MessageIdentityRegistry | None = None,
     seen_provider_ids: set[str] | None = None,
@@ -320,13 +322,16 @@ def acquire_readonly_messages(
         raise PilotRejected("GMAIL_PILOT_SCOPE_REJECTED")
     active_budget = _budget(budget)
     assert isinstance(grant, TokenGrant)
-    if expected_mailbox_hash is None:
+    if mailbox_verifier is not None and not callable(mailbox_verifier):
+        raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
+    if mailbox_verifier is None and expected_mailbox_hash is None:
         if type(expected_mailbox) is not str or expected_mailbox == "":
             raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
-    elif type(expected_mailbox_hash) is not str or len(expected_mailbox_hash) != 64:
-        raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
-    elif any(character not in "0123456789abcdef" for character in expected_mailbox_hash):
-        raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
+    elif mailbox_verifier is None:
+        if type(expected_mailbox_hash) is not str or len(expected_mailbox_hash) != 64:
+            raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
+        if any(character not in "0123456789abcdef" for character in expected_mailbox_hash):
+            raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
     active_registry = MessageIdentityRegistry() if registry is None else registry
     seen = set() if seen_provider_ids is None else seen_provider_ids
     seen_rfc: dict[str, str] = {}
@@ -335,10 +340,12 @@ def acquire_readonly_messages(
     mailbox = profile.get("emailAddress")
     if type(mailbox) is not str or mailbox == "":
         raise PilotRejected("GMAIL_PILOT_MALFORMED")
-    if expected_mailbox_hash is None:
+    if mailbox_verifier is not None:
+        matched = mailbox_verifier(mailbox) is True
+    elif expected_mailbox_hash is None:
         matched = mailbox == expected_mailbox
     else:
-        matched = mailbox_hash(mailbox) == expected_mailbox_hash
+        matched = hmac.compare_digest(mailbox_hash(mailbox), expected_mailbox_hash)
     if not matched:
         raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
     labels = session.get_object(_LABELS)
@@ -978,6 +985,7 @@ def run_readonly_connection(
     refresh_token: str | None = None,
     limit: int = MAX_LIST_RESULTS,
     expected_mailbox_hash: str | None = None,
+    mailbox_verifier: Callable[[str], bool] | None = None,
     registry: MessageIdentityRegistry | None = None,
     seen_provider_ids: set[str] | None = None,
     refresh_sink: Callable[[str], None] | None = None,
@@ -1036,6 +1044,7 @@ def run_readonly_connection(
         budget=active_budget,
         expected_mailbox=expected_mailbox,
         expected_mailbox_hash=expected_mailbox_hash,
+        mailbox_verifier=mailbox_verifier,
         limit=limit,
         registry=registry,
         seen_provider_ids=seen_provider_ids,
@@ -1454,6 +1463,28 @@ def mailbox_hash(mailbox: str) -> str:
     return hashlib.sha256(mailbox.encode("utf-8")).hexdigest()
 
 
+def mailbox_commitment(mailbox: str, pepper: bytes) -> str:
+    """Return the keyed mailbox binding used by the attended runtime."""
+
+    if type(mailbox) is not str or mailbox == "" or any(ord(char) < 33 for char in mailbox):
+        raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
+    if type(pepper) is not bytes or len(pepper) < 32 or len(pepper) > 256:
+        raise PilotRejected("GMAIL_PILOT_GRANT_REJECTED")
+    return hmac.new(pepper, b"mailbox-v1:" + mailbox.encode("utf-8"), "sha256").hexdigest()
+
+
+def verify_mailbox_commitment(mailbox: str, commitment: object, pepper: bytes) -> bool:
+    """Compare one profile address to the stored HMAC. The address is not logged."""
+
+    if type(commitment) is not str or len(commitment) != 64:
+        return False
+    try:
+        expected = mailbox_commitment(mailbox, pepper)
+    except PilotRejected:
+        return False
+    return hmac.compare_digest(expected, commitment)
+
+
 def grant_mac(document: Mapping[str, object], key: bytes) -> str:
     return hmac.new(key, _grant_bytes(document), hashlib.sha256).hexdigest()
 
@@ -1532,6 +1563,8 @@ class RuntimeInspection:
     subjects: tuple[str, ...]
     received_at: tuple[str, ...]
     reasons: tuple[str, ...]
+    provider_refs: tuple[str, ...]
+    signal_hints: tuple[bool, ...]
     token_attempts: int
     read_gets: int
     transport_mode: str
@@ -1724,7 +1757,7 @@ def _require_live_anchor(now: int) -> dict[str, object]:
         now=now,
         ancestor=_git_ancestor(commit),
         tree=_git_text(["rev-parse", f"{commit}^{{tree}}"]),
-        source_blob=_git_text(["hash-object", _PILOT_PATH]),
+        source_blob=_git_text(["rev-parse", f"HEAD:{_PILOT_PATH}"]),
         recorded_blob=_git_text(["rev-parse", f"{commit}:{_PILOT_PATH}"]),
     )
     if code != "GMAIL_CANONICAL_GRANT_SHAPE_PASS":
@@ -1845,8 +1878,7 @@ def execute_trusted_runtime(
     now: int,
     transport: PilotTransport | None = None,
     custody_factory: Callable[[], object] | None = None,
-    attended_login: Callable[[PilotTransport, object, str, str, str, object], PilotEvidence]
-    | None = None,
+    attended_login: Callable[..., PilotEvidence] | None = None,
 ) -> RuntimeInspection:
     """Run one readonly refresh or first login. A local MAC cannot open the network."""
 
@@ -1877,20 +1909,26 @@ def execute_trusted_runtime(
         if not standing_network_allowed(trusted):
             raise PilotRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
         port = _custody_port(paths, trusted, custody_factory, mode)
+        pepper = bytes(key)
+        commitment = str(document["mailbox_hash"])
+
+        def _bound(address: str) -> bool:
+            return verify_mailbox_commitment(address, commitment, pepper)
+
         budget = ProtectedBudget(store, lambda: now, bytes(key))
         material = bytearray()
         try:
             try:
                 material.extend(_custody_bytes(port))
             except PilotRejected as rejected:
-                if rejected.code != "GMAIL_PILOT_CUSTODY_REJECTED" or attended_login is None:
+                if rejected.code != "GMAIL_PILOT_CUSTODY_ABSENT" or attended_login is None:
                     raise
                 evidence = attended_login(
                     active,
                     budget,
                     client_id,
                     str(document["selector"]),
-                    str(document["mailbox_hash"]),
+                    _bound,
                     port,
                 )
             else:
@@ -1905,7 +1943,7 @@ def execute_trusted_runtime(
                     selectors=(str(document["selector"]),),
                     budget=budget,
                     expected_mailbox="bound-by-hash",
-                    expected_mailbox_hash=str(document["mailbox_hash"]),
+                    mailbox_verifier=_bound,
                     refresh_token=refresh,
                 )
         finally:
@@ -2027,6 +2065,11 @@ def _inspection(
         subjects=tuple(message.subject for message in evidence.messages),
         received_at=tuple(message.received_at for message in evidence.messages),
         reasons=tuple(",".join(message.reasons) for message in evidence.messages),
+        provider_refs=tuple(message.provider_message_id for message in evidence.messages),
+        signal_hints=tuple(
+            "NON_FIXTURE_MESSAGE_ID" in message.reasons or message.classification == "ACCEPT"
+            for message in evidence.messages
+        ),
         token_attempts=tokens,
         read_gets=gets,
         transport_mode=mode,
@@ -2372,6 +2415,12 @@ def read_native_credential(target: str, bindings: _NativeBindings) -> bytes:
     return copied
 
 
+def _raise_credential_read_failure(error: object) -> NoReturn:
+    if error == _WINDOWS_ERROR_NOT_FOUND:
+        raise PilotRejected("GMAIL_PILOT_CUSTODY_ABSENT")
+    raise PilotRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+
+
 def _windows_cred_read(target: str) -> bytes:
     import ctypes
     import sys
@@ -2400,7 +2449,7 @@ def _windows_cred_read(target: str) -> bytes:
             ("user_name", ctypes.c_wchar_p),
         ]
 
-    library = ctypes.WinDLL("advapi32")
+    library = ctypes.WinDLL("advapi32", use_last_error=True)
     cred_read = library.CredReadW
     cred_read.argtypes = [
         ctypes.c_wchar_p,
@@ -2416,7 +2465,7 @@ def _windows_cred_read(target: str) -> bytes:
     copied: bytes | None = None
     try:
         if cred_read(target, 1, 0, ctypes.byref(holder)) == 0 or not holder:
-            raise PilotRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+            _raise_credential_read_failure(ctypes.get_last_error())
         size = int(holder.contents.blob_size)
         if size < 1 or size > 4096 or not holder.contents.blob:
             raise PilotRejected("GMAIL_PILOT_CUSTODY_REJECTED")

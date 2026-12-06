@@ -61,22 +61,24 @@ Operator:
    for that commit, selecting ADR-0012 Option A.
 3. That commit is an ancestor of canonical `main`.
 
-Those three facts make the campaign the sole named Alpaca PAPER authority for
-its duration. For that duration only they satisfy or supersede
+Those three facts make the campaign the sole named Alpaca PAPER policy
+authority for its duration. For that duration only they satisfy or supersede
 `LANE1_ALPACA_STANDING_PAPER_ACCOUNT_READ_AUTHORIZED` and
 `LANE1_ALPACA_STANDING_PAPER_ORDER_AUTHORIZED`. Outside the campaign those
 capabilities remain denied. No additional Operator decision is required for
 each approved endpoint, permitted retry, order-status query, cancellation, or
-replacement while the campaign remains effective and the operational gates in
-ADR-0012 are satisfied.
+replacement while the campaign remains operationally effective and the gates
+in ADR-0012 are satisfied.
 
 Those three facts do not themselves permit a credential read or an Alpaca
-request. Operational use additionally requires the activation criteria in
-ADR-0012, including Lane 2 verification that production account-read honors
-`authorize_campaign()`, a trusted public modulus with matching signed
-campaign bundles, approved Windows identity and PAPER account, and ADR-0008
-credential targets. Read-only use may proceed when those read gates pass.
-Order mutations remain unavailable while `ORDER_DURABILITY_UNAVAILABLE` is the
+request and do not start the fourteen-day campaign window. The window begins
+at signed operational activation. Operational use additionally requires the
+activation criteria in ADR-0012, including Lane 2 verification that
+production account-read honors `authorize_campaign()`, a trusted public
+modulus with matching signed campaign bundles, approved Windows identity and
+PAPER account, and ADR-0008 credential targets. Read-only use may proceed
+when those read gates pass and does not wait for order durability. Order
+mutations remain unavailable while `ORDER_DURABILITY_UNAVAILABLE` is the
 production stop.
 
 Until current state records the campaign as operationally effective,

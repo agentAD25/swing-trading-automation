@@ -13,8 +13,9 @@ alwaysApply: true
   TradeStation `SIM`, and not `LIVE`. It remains unauthorized until
   `docs/CURRENT_STATE.md` records campaign
   `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED` as
-  operationally effective under ADR-0012. That one campaign is the only
-  broker-network exception. It is not standing permission for unattended
+  operationally effective under ADR-0012. Policy approval and canonical
+  integration do not start the fourteen-day window. That one campaign is the
+  only broker-network exception. It is not standing permission for unattended
   trading and does not enable generic Gate C2 flags.
 - TradeStation `SIM` is a future broker-network capability. It is unauthorized
   until a later explicit phase separately approves credentials, connectivity,

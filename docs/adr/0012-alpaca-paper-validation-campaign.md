@@ -9,12 +9,16 @@
 
 ## Context
 
-Canonical `main` at authoring is `c1c72d788e6f99c69ad8b51938acaef5dccadf97`,
-tree `28c8dc6024664d0b7cf4a51be2184a638962e602`. Draft PR #92 head
+Canonical `main` at first authoring was `c1c72d788e6f99c69ad8b51938acaef5dccadf97`,
+tree `28c8dc6024664d0b7cf4a51be2184a638962e602`. This reconciled candidate
+preserves that policy package on current main
+`27a93fc377328025e825a629a387ce0e7142dfd1`, tree
+`3ce6ab98d19528f9dd86b3256e972d95c721e78a`. Lane 3 Gmail history on that
+main is preserved and is not reopened. Draft PR #92 head
 `676ced37e074529d58c5fafc68167998d17d1bc1`, tree
-`503dd60ccece934eb6c2ae94b266c522ce126f93`, contains that main and is
-preserved. This ADR does not merge that pull request and does not rewrite
-Lane 2 or Lane 4 source.
+`503dd60ccece934eb6c2ae94b266c522ce126f93`, is preserved. This ADR does not
+merge that pull request and does not rewrite Lane 2, Lane 3, or Lane 4
+source.
 
 `docs/AGENT_AUTHORITY.md`, `.cursor/rules/10-trading-safety.mdc`, and
 `docs/CURRENT_STATE.md` deny credentials, broker or account network activity,
@@ -42,6 +46,16 @@ are satisfied. This is not standing permission for unattended trading.
 `DEP-CORE-001` and `DEP-CORE-002` stay open. This campaign does not accept a
 general quantity-rounding policy or a market calendar. It uses exactly one
 whole share and actual broker-clock observation.
+
+ADR-0010 Option A development authority is already effective for
+`92ea9527236647773312d0713c76da418bd2fcfc`. That package already covers Lane
+2 offline Alpaca implementation, remediation, synthetic and adversarial
+testing, and campaign-authorization compatibility repairs on `alpaca_paper*`
+paths. Ordinary Lane 2 commits, tests, and draft pull requests inside that
+package do not need a new current-state item, a new Operator decision, or a
+Lane 1 progress review. This ADR does not restart ADR-0011. ADR-0011 remains
+Proposed and is not required for this campaign. This ADR does not change
+Lane 3 or Lane 4 authority.
 
 ## Safety impact
 
@@ -117,10 +131,27 @@ create the single campaign envelope.
 Leave blank while status is `Proposed`. On 2026-12-06 the Operator selected
 Option A as the intended operating model. That selection does not activate
 brokerage access. `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED`
-is not issued by this file. Effectiveness still requires independent
-exact-tree verification of the exact commit the Operator names, that Operator
-decision recorded in current state, canonical ancestry of that commit, and
-the operational activation criteria below.
+is not issued by this file.
+
+The stages are distinct and are not circular:
+
+1. Policy preparation — this candidate.
+2. Exact-candidate Operator approval of the independently verified commit.
+3. Canonical integration of that commit.
+4. Technical readiness — Lane 2 campaign-wired account-read, tests, trusted
+   modulus source, and Windows configuration under existing ADR-0010
+   development authority. Account-read readiness does not wait for Lane 4
+   durability.
+5. Signed operational campaign activation — trusted public modulus and
+   matching signed `campaign.bundle` and `campaign-revocation.bundle` on the
+   approved Windows identity. The fourteen-day window and two-hour attended
+   sessions begin at this stage, not at stages 1 through 4.
+
+Stages 2 and 3 make the campaign the sole named Alpaca PAPER policy
+authority. They do not start the fourteen-day window and do not permit a
+credential read or an Alpaca request. Stage 5 is local Operator attendance
+requested by Lane 2. It is not a second Lane 1 policy review and not a
+per-endpoint Operator cycle.
 
 ## Integrator package
 
@@ -197,10 +228,12 @@ following remain required before any credential read or Alpaca request:
 
 Lane 2 keeps the existing PR #92 branch. After this policy is independently
 verified, Operator-authorized, and on canonical `main`, Lane 2 may complete
+campaign-authorization repairs, independent technical verification,
 Windows-local installation, trusted grant deployment, authenticated account
 validation, broker feature tests, and approved PAPER order testing inside the
 envelope without another Lane 1 policy review and without per-endpoint
-Operator decisions. Lane 1 does not duplicate Lane 3 or Lane 4 work.
+Operator decisions. Lane 1 does not duplicate Lane 3 or Lane 4 work and does
+not supervise ordinary Lane 2 package activity.
 
 This file authorizes no provider call, credential read, or order.
 

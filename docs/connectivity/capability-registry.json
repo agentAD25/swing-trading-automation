@@ -152,7 +152,7 @@
       "governing_policy": "ADR-0012 Option A",
       "authorization_status": "INACTIVE",
       "campaign_identifier": "OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED",
-      "expiration_policy": "named in the Operator decision; at most 14 calendar days; two attended hours per session; 30 account GETs and 100 additional broker GETs per America/New_York day; AAPL one-whole-share limit DAY envelope",
+      "expiration_policy": "named in the signed campaign bundle at operational activation, not at policy approval; at most 14 calendar days from that activation; two attended hours per session; 30 account GETs and 100 additional broker GETs per America/New_York day; AAPL one-whole-share limit DAY envelope",
       "revocation_policy": "named in the Operator decision or expiry of the signed campaign window",
       "evidence_reference": "docs/adr/0012-alpaca-paper-validation-campaign.md. Registry status is not authorization. PRODUCTION_PUBLIC_MODULUS is absent. PR #92 is not merged. Order mutations stay at ORDER_DURABILITY_UNAVAILABLE until independently verified durable client_order_id correlation exists."
     }
