@@ -73,6 +73,27 @@ class _Row:
         return list(self._rows)
 
 
+class _SqlTransaction:
+    def __init__(self, connection: _Connection) -> None:
+        self.connection = connection
+
+    def commit(self) -> None:
+        if not self.connection.active:
+            raise RuntimeError("commit without an open transaction")
+        self.connection.active = False
+        self.connection.commits += 1
+        self.connection.events.append("commit")
+        self.connection.persisted = list(self.connection.statements)
+
+    def rollback(self) -> None:
+        if not self.connection.active:
+            return
+        self.connection.active = False
+        self.connection.rollbacks += 1
+        self.connection.events.append("rollback")
+        self.connection.persisted = []
+
+
 class _Connection:
     def __init__(
         self,
@@ -82,18 +103,38 @@ class _Connection:
         version_table: object,
         versions: list[object],
         fail_sql: str | None = None,
+        fail_begin: bool = False,
     ) -> None:
         self.identity = identity
         self.system_id = system_id
         self.version_table = version_table
         self.versions = versions
         self.fail_sql = fail_sql
+        self.fail_begin = fail_begin
         self.statements: list[str] = []
+        self.events: list[str] = []
+        self.persisted: list[str] = []
         self.closed = False
+        self.active = False
+        self.commits = 0
+        self.rollbacks = 0
+
+    def begin(self) -> _SqlTransaction:
+        if self.fail_begin:
+            raise RuntimeError("begin failed")
+        if self.active:
+            raise RuntimeError("transaction already begun")
+        self.active = True
+        self.events.append("begin")
+        return _SqlTransaction(self)
 
     def execute(self, statement: object, *args: object, **kwargs: object) -> _Row:
         sql = str(statement)
         self.statements.append(sql)
+        self.events.append("sql")
+        if not self.active:
+            self.active = True
+            self.events.append("autobegin")
         if self.fail_sql is not None and self.fail_sql in sql:
             raise RuntimeError("identity proof unavailable")
         if "pg_control_system" in sql:
@@ -108,6 +149,12 @@ class _Connection:
 
     def close(self) -> None:
         self.closed = True
+        self.events.append("close")
+        if self.active:
+            self.active = False
+            self.rollbacks += 1
+            self.events.append("close-rollback")
+            self.persisted = []
 
 
 class _Transaction:
@@ -164,6 +211,15 @@ class _Proxy:
         count = self._state["migrations"]
         assert isinstance(count, int)
         self._state["migrations"] = count + 1
+        partial = self._state.get("partial_ddl")
+        if isinstance(partial, list):
+            connection = self.get_bind()
+            if isinstance(connection, _Connection):
+                connection.statements.extend(str(item) for item in partial)
+                connection.events.extend("sql" for _item in partial)
+        error = self._state.get("migration_error")
+        if isinstance(error, BaseException):
+            raise error
 
     def get_bind(self) -> object:
         if self._state["bind"] is not None:
@@ -214,6 +270,7 @@ def _good_connection(**changes: object) -> _Connection:
         version_table=changes.get("version_table"),
         versions=versions,
         fail_sql=changes.get("fail_sql") if isinstance(changes.get("fail_sql"), str) else None,
+        fail_begin=changes.get("fail_begin") is True,
     )
 
 
@@ -543,6 +600,11 @@ def test_mocked_valid_path_is_not_a_migration_pass(monkeypatch: pytest.MonkeyPat
         env.SYSTEM_IDENTIFIER_SQL,
         env.VERSION_TABLE_SQL,
     ]
+    assert connection.events == ["begin", "sql", "sql", "sql", "commit", "close"]
+    assert connection.commits == 1
+    assert connection.rollbacks == 0
+    assert connection.persisted == connection.statements
+    assert "close-rollback" not in connection.events
     for sql in connection.statements:
         upper = sql.upper()
         assert "GRANT" not in upper
@@ -724,3 +786,191 @@ def test_libpq_environment_cannot_retarget(monkeypatch: pytest.MonkeyPatch) -> N
     _assert_rejected(env.run_migrations_online, "unexpected_environment", state)
     assert state["urls"] == []
     assert state["connects"] == 0
+
+
+def test_successful_transaction_commits_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    connection = _good_connection()
+    state = _install(monkeypatch, url=_url(), connection=connection)
+    env.run_migrations_online()
+    assert connection.events[0] == "begin"
+    assert connection.events.index("begin") < connection.events.index("sql")
+    assert connection.events.index("commit") > connection.events.index("sql")
+    assert connection.commits == 1
+    assert connection.rollbacks == 0
+    assert connection.closed is True
+    assert "close-rollback" not in connection.events
+    assert connection.persisted == [
+        env.IDENTITY_SQL,
+        env.SYSTEM_IDENTIFIER_SQL,
+        env.VERSION_TABLE_SQL,
+    ]
+    assert state["migrations"] == 1
+    assert state["connects"] == 1
+    configured = state["configured"]
+    assert isinstance(configured, list)
+    assert configured[0]["connection"] is connection
+
+
+def test_identity_failure_rolls_back_without_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    wrong_role = _good_connection(
+        identity=("postgres", env.REQUIRED_DATABASE, env.REQUIRED_HOST, env.REQUIRED_PORT)
+    )
+    state = _install(monkeypatch, url=_url(), connection=wrong_role)
+    _assert_rejected(env.run_migrations_online, "identity_check_failed", state)
+    assert wrong_role.commits == 0
+    assert wrong_role.rollbacks == 1
+    assert wrong_role.persisted == []
+    assert state["migrations"] == 0
+    wrong_cluster = _good_connection(system_id=1)
+    state = _install(monkeypatch, url=_url(), connection=wrong_cluster)
+    _assert_rejected(env.run_migrations_online, "wrong_system_identifier", state)
+    assert wrong_cluster.commits == 0
+    assert wrong_cluster.rollbacks == 1
+    assert wrong_cluster.events[0] == "begin"
+
+
+def test_unsupported_revision_does_not_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    state = _install(monkeypatch, url=_url(), destination="0004_instruction_receipts")
+    _assert_rejected(env.run_migrations_online, "revision_0004", state)
+    assert state["connects"] == 0
+    assert state["migrations"] == 0
+    current = _good_connection(
+        version_table="alembic_version",
+        versions=["0004_instruction_receipts"],
+    )
+    state = _install(monkeypatch, url=_url(), connection=current)
+    _assert_rejected(env.run_migrations_online, "revision_0004", state)
+    assert current.commits == 0
+    assert current.rollbacks == 1
+    assert state["migrations"] == 0
+    unknown = _good_connection(version_table="alembic_version", versions=["9999_other"])
+    state = _install(monkeypatch, url=_url(), connection=unknown)
+    _assert_rejected(env.run_migrations_online, "unsupported_revision", state)
+    assert unknown.commits == 0
+    assert unknown.rollbacks == 1
+
+
+def test_migration_exception_rolls_back_and_is_not_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = _good_connection()
+    state = _install(monkeypatch, url=_url(), connection=connection)
+    state["migration_error"] = RuntimeError("migration failed")
+    with pytest.raises(RuntimeError, match="migration failed"):
+        env.run_migrations_online()
+    assert state["migrations"] == 1
+    assert connection.commits == 0
+    assert connection.rollbacks == 1
+    assert connection.persisted == []
+    assert connection.closed is True
+
+
+def test_partial_ddl_failure_does_not_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    connection = _good_connection()
+    state = _install(monkeypatch, url=_url(), connection=connection)
+    state["partial_ddl"] = [
+        "CREATE TABLE domain_events ()",
+        "CREATE TABLE order_intents ()",
+    ]
+    state["migration_error"] = RuntimeError("0003 failed after earlier ddl")
+    with pytest.raises(RuntimeError, match="0003 failed after earlier ddl"):
+        env.run_migrations_online()
+    assert "CREATE TABLE domain_events ()" in connection.statements
+    assert "CREATE TABLE order_intents ()" in connection.statements
+    assert connection.commits == 0
+    assert connection.rollbacks == 1
+    assert connection.persisted == []
+
+
+def test_connection_failure_does_not_retry_or_expose_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _install(
+        monkeypatch,
+        url=_url(),
+        connect_error=RuntimeError(f"authentication failed for {SECRET}"),
+    )
+    rejected = _assert_rejected(env.run_migrations_online, "wrong_credential", state)
+    assert state["connects"] == 1
+    assert SECRET not in str(rejected)
+    assert SECRET not in str(state["urls"][0])
+    begin_failure = _good_connection(fail_begin=True)
+    state = _install(monkeypatch, url=_url(), connection=begin_failure)
+    rejected = _assert_rejected(env.run_migrations_online, "connection_failed", state)
+    assert begin_failure.commits == 0
+    assert begin_failure.rollbacks == 0
+    assert state["migrations"] == 0
+    assert SECRET not in str(rejected)
+    attempts: list[int] = []
+
+    def connect() -> object:
+        return object()
+
+    env._connect_once(SimpleNamespace(connect=connect), attempts)
+    with pytest.raises(env.AlembicTargetRejected) as caught:
+        env._connect_once(SimpleNamespace(connect=connect), attempts)
+    assert caught.value.code == "unsafe_retry"
+
+
+def test_migration_uses_the_verified_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    connection = _good_connection()
+    state = _install(monkeypatch, url=_url(), connection=connection)
+    env.run_migrations_online()
+    configured = state["configured"]
+    assert isinstance(configured, list)
+    assert configured[0]["connection"] is connection
+    assert connection.commits == 1
+    replaced = _good_connection()
+    state = _install(monkeypatch, url=_url(), connection=replaced, bind=object())
+    _assert_rejected(env.run_migrations_online, "connection_replaced", state)
+    assert replaced.commits == 0
+    assert replaced.rollbacks == 1
+    assert state["migrations"] == 0
+    assert state["connects"] == 1
+
+
+def test_sqlalchemy2_original_ordering_rolls_back_and_repair_commits() -> None:
+    """SQLAlchemy 2 semantics. This is not a PostgreSQL durability certificate."""
+
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as setup:
+        setup.execute(text("CREATE TABLE marker (id INTEGER PRIMARY KEY)"))
+
+    original = engine.connect()
+    try:
+        original.execute(text("INSERT INTO marker (id) VALUES (1)"))
+        assert original.in_transaction() is True
+    finally:
+        original.close()
+    with engine.connect() as check:
+        assert check.execute(text("SELECT count(*) FROM marker")).scalar_one() == 0
+
+    repaired = engine.connect()
+    owned = repaired.begin()
+    try:
+        assert repaired.in_transaction() is True
+        repaired.execute(text("INSERT INTO marker (id) VALUES (1)"))
+        repaired.execute(text("INSERT INTO marker (id) VALUES (2)"))
+        owned.commit()
+    except Exception:
+        owned.rollback()
+        raise
+    finally:
+        repaired.close()
+    with engine.connect() as check:
+        assert check.execute(text("SELECT count(*) FROM marker")).scalar_one() == 2
+
+    failed = engine.connect()
+    owned = failed.begin()
+    try:
+        failed.execute(text("INSERT INTO marker (id) VALUES (3)"))
+        raise RuntimeError("later revision failed")
+    except RuntimeError:
+        owned.rollback()
+    finally:
+        failed.close()
+    with engine.connect() as check:
+        assert check.execute(text("SELECT count(*) FROM marker")).scalar_one() == 2
+    engine.dispose()
