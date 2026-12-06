@@ -290,10 +290,14 @@ def test_duplicate_outbox_and_identity_mismatch_do_not_replace_the_row() -> None
 
 
 def test_synthetic_concurrent_first_writer_is_not_postgresql_proof() -> None:
+    """Both workers start before either result is read. The lock is not isolation."""
+
     connection = FakeConnection()
     intent = make_intent()
+    started = threading.Barrier(2, timeout=5)
 
     def worker() -> AdmittedIntent:
+        started.wait(timeout=5)
         connection.begin()
         try:
             result = PostgresIntentOutboxAdmission(connection).admit(intent, effective_at=NOW)
@@ -304,7 +308,8 @@ def test_synthetic_concurrent_first_writer_is_not_postgresql_proof() -> None:
         return result
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = [pool.submit(worker).result() for _ in range(2)]
+        futures = [pool.submit(worker) for _ in range(2)]
+        results = [future.result(timeout=10) for future in futures]
     assert {item.outcome for item in results} == {
         AdmissionOutcome.ADMITTED,
         AdmissionOutcome.REPLAY,
