@@ -1,0 +1,317 @@
+"""Signed PAPER campaign envelope. Production access stays closed.
+
+The pinned public modulus is the grant module constant. This module does not
+accept a caller-supplied key and does not contain a private key. Lane 4's
+outbox has no client-order column, so order submission stays unavailable.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from swingtrade.alpaca_paper_grant import (
+    PRODUCTION_PUBLIC_EXPONENT,
+    PRODUCTION_PUBLIC_MODULUS,
+    GrantError,
+    program_data_directory,
+    split_bundle,
+    verify_pkcs1_sha256,
+)
+
+CAMPAIGN_NAME = "OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED"
+PAPER_HOST = "paper-api.alpaca.markets"
+LIVE_HOST = "api.alpaca.markets"
+ACCOUNT_GET_CEILING = 30
+BROKER_GET_CEILING = 100
+MAX_CAMPAIGN_DAYS = 14
+MAX_SESSION_HOURS = 2
+DURABLE_FIELDS = ("intent_id", "idempotency_key", "client_order_id")
+DURABLE_OUTBOX_READY = False
+READ_PATHS = (
+    "/v2/account",
+    "/v2/assets/AAPL",
+    "/v2/calendar",
+    "/v2/clock",
+    "/v2/orders",
+    "/v2/positions",
+)
+_ORDER_PATH = "/v2/orders/"
+_LOOKUP = "/v2/orders:by_client_order_id"
+
+
+class _Issue:
+    pass
+
+
+_ISSUE = _Issue()
+
+
+class VerifiedCampaign:
+    """One checked campaign. Construction from outside verification is refused."""
+
+    __slots__ = ("_fields", "_issue")
+
+    def __init__(self, fields: dict[str, object], issue: _Issue) -> None:
+        if issue is not _ISSUE:
+            raise GrantError("CAMPAIGN_UNVERIFIED")
+        self._fields = fields
+        self._issue = issue
+
+    def ensure(self) -> None:
+        if self._issue is not _ISSUE:
+            raise GrantError("CAMPAIGN_UNVERIFIED")
+
+    def __repr__(self) -> str:
+        return "VerifiedCampaign()"
+
+
+def authorize_campaign() -> VerifiedCampaign:
+    """Production entry. It accepts no caller key, path, clock, or boolean."""
+    modulus = PRODUCTION_PUBLIC_MODULUS
+    if modulus is None:
+        raise GrantError("CAMPAIGN_ANCHOR_ABSENT")
+    if sys.platform != "win32":
+        raise GrantError("RUNTIME_PLATFORM_DENIED")
+    root = program_data_directory() / "swing-trading" / "alpaca-paper-account-read"
+    grant_blob = _read_exact(root / "campaign.bundle")
+    revocation_blob = _read_exact(root / "campaign-revocation.bundle")
+    from datetime import UTC
+
+    return load_verified_campaign(
+        grant_blob,
+        revocation_blob,
+        modulus,
+        PRODUCTION_PUBLIC_EXPONENT,
+        observed_sid=_observed_sid(),
+        now=datetime.now(UTC),
+    )
+
+
+def load_verified_campaign(
+    grant_blob: bytes,
+    revocation_blob: bytes,
+    modulus: int,
+    exponent: int,
+    *,
+    observed_sid: str,
+    now: datetime,
+) -> VerifiedCampaign:
+    """Verify two bundles. Production code does not let the caller choose the path."""
+    payload, signature = split_bundle(grant_blob)
+    revocation_payload, revocation_signature = split_bundle(revocation_blob)
+    return verify_campaign(
+        payload,
+        signature,
+        modulus,
+        exponent,
+        observed_sid=observed_sid,
+        now=now,
+        revocation_payload=revocation_payload,
+        revocation_signature=revocation_signature,
+    )
+
+
+def verify_campaign(
+    payload: bytes,
+    signature: bytes,
+    modulus: int,
+    exponent: int,
+    *,
+    observed_sid: str,
+    now: datetime,
+    revocation_payload: bytes,
+    revocation_signature: bytes,
+) -> VerifiedCampaign:
+    """Check one campaign grant. A test modulus is not the production anchor."""
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise GrantError("GRANT_CLOCK_DENIED")
+    if not verify_pkcs1_sha256(payload, signature, modulus, exponent):
+        raise GrantError("GRANT_SIGNATURE_INVALID")
+    if not verify_pkcs1_sha256(revocation_payload, revocation_signature, modulus, exponent):
+        raise GrantError("REVOCATION_SIGNATURE_INVALID")
+    fields = _object(payload)
+    revocation = _object(revocation_payload)
+    _require_terms(fields)
+    if payload != canonical_campaign(fields):
+        raise GrantError("GRANT_MALFORMED")
+    if fields["windows_sid"] != observed_sid:
+        raise GrantError("IDENTITY_MISMATCH")
+    _window(str(fields["activated_at"]), str(fields["expires_at"]), now)
+    generation = fields["revocation_generation"]
+    if revocation.get("generation") != generation:
+        raise GrantError("GRANT_REVOCATION_MISMATCH")
+    revoked = revocation.get("revoked_grant_ids")
+    if type(revoked) is not list or any(type(item) is not str for item in revoked):
+        raise GrantError("GRANT_REVOCATION_MISMATCH")
+    if fields["grant_id"] in revoked:
+        raise GrantError("GRANT_REVOKED")
+    return VerifiedCampaign(fields, _ISSUE)
+
+
+def canonical_campaign(fields: dict[str, object]) -> bytes:
+    """Canonical campaign bytes. The signature input must equal this encoding."""
+    body = {key: fields.get(key) for key in _KEYS}
+    return json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def classify_route(method: str, url: str) -> str:
+    """Return READ or ORDER. Every other route is refused."""
+    if type(method) is not str or type(url) is not str:
+        raise GrantError("ROUTE_DENIED")
+    host, separator, path = url.removeprefix("https://").partition("/")
+    if separator != "/" or host == LIVE_HOST:
+        raise GrantError("LIVE_HOST_DENIED" if host == LIVE_HOST else "ROUTE_DENIED")
+    if host != PAPER_HOST:
+        raise GrantError("HOST_DENIED")
+    path = f"/{path}"
+    if "?" in path or "#" in path or ".." in path:
+        raise GrantError("ROUTE_DENIED")
+    if method == "GET" and (path in READ_PATHS or path == _LOOKUP or _order_lookup(path)):
+        return "READ"
+    if method in {"POST", "PATCH", "DELETE"} and _order_mutation(method, path):
+        raise GrantError("ORDER_DURABILITY_UNAVAILABLE")
+    raise GrantError("ROUTE_DENIED")
+
+
+def require_same_account(granted: str, observed: str) -> None:
+    """Refuse an account that does not match the signed grant. Ids are not echoed."""
+    if (
+        type(granted) is not str
+        or type(observed) is not str
+        or granted == ""
+        or granted != observed
+    ):
+        raise GrantError("ACCOUNT_MISMATCH")
+
+
+def read_budget_allowed(kind: str, spent: int) -> None:
+    """Refuse a read past the campaign ceiling. This does not create a ledger."""
+    if kind == "account":
+        ceiling = ACCOUNT_GET_CEILING
+    elif kind == "broker":
+        ceiling = BROKER_GET_CEILING
+    else:
+        raise GrantError("READ_BUDGET_EXHAUSTED")
+    if type(spent) is not int or isinstance(spent, bool) or spent < 0 or spent >= ceiling:
+        raise GrantError("READ_BUDGET_EXHAUSTED")
+
+
+def _order_lookup(path: str) -> bool:
+    if not path.startswith(_ORDER_PATH) or path == "/v2/orders/":
+        return False
+    segment = path[len(_ORDER_PATH) :]
+    return segment != "" and "/" not in segment and segment != "by_client_order_id"
+
+
+def _order_mutation(method: str, path: str) -> bool:
+    if method == "POST":
+        return path == "/v2/orders"
+    return method in {"PATCH", "DELETE"} and _order_lookup(path)
+
+
+def _require_terms(fields: dict[str, object]) -> None:
+    if (
+        fields.get("campaign_id") != CAMPAIGN_NAME
+        or fields.get("host") != PAPER_HOST
+        or fields.get("attendance") != "attended"
+        or fields.get("account_get_ceiling") != ACCOUNT_GET_CEILING
+        or fields.get("broker_get_ceiling") != BROKER_GET_CEILING
+        or fields.get("max_qty") != "1"
+        or fields.get("max_notional") != "500"
+        or fields.get("max_new_per_day") != 3
+        or fields.get("max_new_campaign") != 8
+        or fields.get("max_replace_per_day") != 4
+        or fields.get("max_withdraw_per_day") != 8
+        or fields.get("session_hours") != MAX_SESSION_HOURS
+        or fields.get("read_paths") != list(READ_PATHS)
+        or fields.get("durable_fields") != list(DURABLE_FIELDS)
+        or type(fields.get("account_id")) is not str
+        or fields.get("account_id") == ""
+        or type(fields.get("windows_sid")) is not str
+        or type(fields.get("grant_id")) is not str
+        or type(fields.get("revocation_generation")) is not int
+    ):
+        raise GrantError("CAMPAIGN_TERMS_REJECTED")
+
+
+def _window(activated: str, expires: str, now: datetime) -> None:
+    start = _moment(activated)
+    stop = _moment(expires)
+    if stop <= start or stop - start > timedelta(days=MAX_CAMPAIGN_DAYS):
+        raise GrantError("CAMPAIGN_WINDOW_REJECTED")
+    if now < start:
+        raise GrantError("GRANT_NOT_ACTIVE")
+    if now >= stop:
+        raise GrantError("GRANT_EXPIRED")
+
+
+def _moment(value: str) -> datetime:
+    try:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        raise GrantError("GRANT_MALFORMED") from None
+
+
+def _object(payload: bytes) -> dict[str, object]:
+    try:
+        parsed: Any = json.loads(payload.decode("utf-8"), object_pairs_hook=_pairs)
+    except (UnicodeError, json.JSONDecodeError, ValueError):
+        raise GrantError("GRANT_MALFORMED") from None
+    if type(parsed) is not dict:
+        raise GrantError("GRANT_MALFORMED")
+    return parsed
+
+
+def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    found: dict[str, object] = {}
+    for key, value in pairs:
+        if key in found:
+            raise ValueError("duplicate")
+        found[key] = value
+    return found
+
+
+def _read_exact(path: Path) -> bytes:
+    if path.is_symlink():
+        raise GrantError("CAMPAIGN_NOT_INSTALLED")
+    try:
+        payload = path.read_bytes()
+    except OSError:
+        raise GrantError("CAMPAIGN_NOT_INSTALLED") from None
+    if not 0 < len(payload) <= 65536:
+        raise GrantError("CAMPAIGN_NOT_INSTALLED")
+    return payload
+
+
+def _observed_sid() -> str:
+    from swingtrade.alpaca_paper_grant import current_windows_sid
+
+    return current_windows_sid()
+
+
+_KEYS = (
+    "account_get_ceiling",
+    "account_id",
+    "activated_at",
+    "attendance",
+    "broker_get_ceiling",
+    "campaign_id",
+    "durable_fields",
+    "expires_at",
+    "grant_id",
+    "host",
+    "max_new_campaign",
+    "max_new_per_day",
+    "max_notional",
+    "max_qty",
+    "max_replace_per_day",
+    "max_withdraw_per_day",
+    "read_paths",
+    "revocation_generation",
+    "session_hours",
+    "windows_sid",
+)

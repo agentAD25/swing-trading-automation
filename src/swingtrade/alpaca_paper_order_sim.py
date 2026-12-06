@@ -8,6 +8,7 @@ durable and is not tamper-proof. Lane 4 owns durable outbox persistence.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -25,17 +26,19 @@ MAX_NEW_CAMPAIGN = 8
 MAX_POSITION = Decimal("1")
 MAX_REPLACE_PER_DAY = 4
 MAX_CANCEL_PER_DAY = 8
-_TYPES = frozenset({"market", "limit"})
 _FIELDS = frozenset({"client_order_id", "id", "status", "qty", "filled_qty", "remaining_qty"})
+_LOCK = threading.Lock()
 
 
 class ScriptedOrderTransport:
     """One injected fixture. It has no network method."""
 
-    __slots__ = ("calls", "_fault", "_fixture")
+    __slots__ = ("calls", "entered", "release", "_fault", "_fixture")
 
     def __init__(self, fixture: dict[str, object], *, fault: str | None = None) -> None:
         self.calls = 0
+        self.entered = threading.Event()
+        self.release = threading.Event()
         self._fault = fault
         self._fixture = fixture
 
@@ -43,6 +46,9 @@ class ScriptedOrderTransport:
         self.calls += 1
         if self._fault == "timeout":
             raise TimeoutError
+        if self._fault == "wait":
+            self.entered.set()
+            self.release.wait(timeout=2)
         delivered = {
             key: value
             for key, value in self._fixture.items()
@@ -96,7 +102,10 @@ class OrderLifecycleResult:
 
 def submit_campaign_order() -> None:
     """Privileged order entry. No argument can select a host or a transport."""
-    raise GrantError("ORDER_CAMPAIGN_INACTIVE")
+    from swingtrade.alpaca_paper_campaign import authorize_campaign
+
+    authorize_campaign()
+    raise GrantError("ORDER_DURABILITY_UNAVAILABLE")
 
 
 def mutation_allowed(kind: str, count: int) -> None:
@@ -125,6 +134,9 @@ def observe_scripted(
     campaign_count: int = 0,
     position: Decimal = Decimal("0"),
     session_attested: bool = False,
+    market_open: bool | None = None,
+    inventory_known: bool = False,
+    open_orders_known: bool = False,
 ) -> OrderLifecycleResult:
     """Classify one injected fixture. A repeated identity does not exchange again."""
     request = broker_request(
@@ -138,20 +150,28 @@ def observe_scripted(
         campaign_count=campaign_count,
         position=position,
         session_attested=session_attested,
+        market_open=market_open,
+        inventory_known=inventory_known,
+        open_orders_known=open_orders_known,
     )
     client_order_id = request["client_order_id"]
-    prior = journal.get(client_order_id)
-    if prior is not None:
-        if prior.reason == "RECONCILE_BEFORE_RESUBMIT":
-            raise GrantError("RECONCILE_REQUIRED")
-        return prior
     if type(transport) is not ScriptedOrderTransport:
         raise GrantError("SYNTHETIC_BOUNDARY_REQUIRED")
+    with _LOCK:
+        prior = journal.get(client_order_id)
+        if prior is not None:
+            if prior.reason in {"RECONCILE_BEFORE_RESUBMIT", "SUBMISSION_PENDING"}:
+                raise GrantError("RECONCILE_REQUIRED")
+            return prior
+        journal[client_order_id] = _result(
+            intent, client_order_id, "SUBMISSION_PENDING", None, None, None
+        )
     try:
         fixture = transport.exchange(request)
     except TimeoutError:
         unknown = _result(intent, client_order_id, "RECONCILE_BEFORE_RESUBMIT", None, None, None)
-        journal[client_order_id] = unknown
+        with _LOCK:
+            journal[client_order_id] = unknown
         return unknown
     evidence = evaluate_paper_fixtures([fixture])
     item = evidence[0]
@@ -170,7 +190,8 @@ def observe_scripted(
         item.filled_qty,
         item.qty,
     )
-    journal[client_order_id] = result
+    with _LOCK:
+        journal[client_order_id] = result
     return result
 
 
@@ -186,6 +207,9 @@ def broker_request(
     campaign_count: int,
     position: Decimal,
     session_attested: bool,
+    market_open: bool | None = None,
+    inventory_known: bool = False,
+    open_orders_known: bool = False,
 ) -> dict[str, str]:
     """Build one unsent request. Values outside the campaign envelope are refused."""
     if type(intent) is not OrderIntent:
@@ -194,19 +218,21 @@ def broker_request(
         raise GrantError("MODE_REJECTED")
     if not session_attested:
         raise GrantError("SESSION_UNATTESTED")
+    if market_open is not True:
+        raise GrantError("MARKET_CLOSED" if market_open is False else "CLOCK_UNCONFIRMED")
+    if not inventory_known:
+        raise GrantError("INVENTORY_UNCONFIRMED")
+    if not open_orders_known:
+        raise GrantError("OPEN_ORDERS_UNCONFIRMED")
     if symbol != SYMBOL or intent.instrument_id != SYMBOL:
         raise GrantError("SYMBOL_REJECTED")
-    if order_type not in _TYPES:
+    if order_type != "limit":
         raise GrantError("ORDER_TYPE_REJECTED")
     if intent.quantity != MAX_QTY:
         raise GrantError("QUANTITY_REJECTED")
     if type(notional) is not Decimal or notional <= 0 or notional > MAX_NOTIONAL:
         raise GrantError("NOTIONAL_REJECTED")
-    if order_type == "limit" and (
-        type(limit_price) is not Decimal or limit_price <= 0 or limit_price > MAX_NOTIONAL
-    ):
-        raise GrantError("LIMIT_REJECTED")
-    if order_type == "market" and limit_price is not None:
+    if type(limit_price) is not Decimal or limit_price <= 0 or limit_price > MAX_NOTIONAL:
         raise GrantError("LIMIT_REJECTED")
     if open_count < 0 or open_count >= MAX_OPEN:
         raise GrantError("OPEN_ORDER_REJECTED")

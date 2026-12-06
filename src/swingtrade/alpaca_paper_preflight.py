@@ -15,6 +15,7 @@ from pathlib import Path
 
 from swingtrade.alpaca_paper_account_read import ACCOUNT_URL
 from swingtrade.alpaca_paper_boundary import evaluate_paper_boundary
+from swingtrade.alpaca_paper_campaign import DURABLE_OUTBOX_READY
 from swingtrade.alpaca_paper_grant import (
     DAILY_CEILING,
     GRANT_NAME,
@@ -36,10 +37,14 @@ class PreflightReport:
 
     __slots__ = (
         "anchor_present",
+        "campaign_authorized",
         "fails_closed",
         "identity_observed",
+        "offline_implementation_ready",
+        "order_execution_ready",
         "order_route_available",
         "platform_compatible",
+        "read_connectivity_ready",
         "reasons",
     )
 
@@ -48,17 +53,25 @@ class PreflightReport:
         reasons: tuple[str, ...],
         *,
         anchor_present: bool,
+        campaign_authorized: bool,
         fails_closed: bool,
         identity_observed: bool,
+        offline_implementation_ready: bool,
+        order_execution_ready: bool,
         order_route_available: bool,
         platform_compatible: bool,
+        read_connectivity_ready: bool,
     ) -> None:
         self.reasons = reasons
         self.anchor_present = anchor_present
+        self.campaign_authorized = campaign_authorized
         self.fails_closed = fails_closed
         self.identity_observed = identity_observed
+        self.offline_implementation_ready = offline_implementation_ready
+        self.order_execution_ready = order_execution_ready
         self.order_route_available = order_route_available
         self.platform_compatible = platform_compatible
+        self.read_connectivity_ready = read_connectivity_ready
 
     def __repr__(self) -> str:
         return (
@@ -116,13 +129,25 @@ def inspect_installation(
     reasons.append("FAIL_CLOSED" if closed else "FAIL_OPEN")
     route = _route_open()
     reasons.append("ORDER_ROUTE_CLOSED" if not route else "ORDER_ROUTE_AVAILABLE")
+    campaign_authorized = False
+    read_ready = False
+    order_ready = False
+    offline_ready = closed and not route and not DURABLE_OUTBOX_READY
+    reasons.append("OFFLINE_IMPLEMENTATION_PRESENT" if offline_ready else "OFFLINE_INCOMPLETE")
+    reasons.append("CAMPAIGN_AUTHORIZED" if campaign_authorized else "CAMPAIGN_UNAUTHORIZED")
+    reasons.append("READ_CONNECTIVITY_READY" if read_ready else "READ_CONNECTIVITY_CLOSED")
+    reasons.append("ORDER_EXECUTION_READY" if order_ready else "ORDER_DURABILITY_UNAVAILABLE")
     return PreflightReport(
         tuple(reasons),
         anchor_present=anchor_present,
+        campaign_authorized=campaign_authorized,
         fails_closed=closed,
         identity_observed=identity_observed,
+        offline_implementation_ready=offline_ready,
+        order_execution_ready=order_ready,
         order_route_available=route,
         platform_compatible=sys.platform == "win32",
+        read_connectivity_ready=read_ready,
     )
 
 
@@ -141,7 +166,7 @@ def _route_open() -> bool:
     try:
         submit_campaign_order()
     except GrantError as error:
-        if error.reason != "ORDER_CAMPAIGN_INACTIVE":
+        if error.reason not in {"CAMPAIGN_ANCHOR_ABSENT", "ORDER_DURABILITY_UNAVAILABLE"}:
             return True
     else:
         return True

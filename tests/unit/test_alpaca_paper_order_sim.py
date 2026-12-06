@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 from decimal import Decimal
+from threading import Thread
 
 import pytest
 
@@ -23,7 +24,7 @@ def test_production_order_entry_is_closed() -> None:
     assert inspect.signature(submit_campaign_order).parameters == {}
     with pytest.raises(GrantError) as caught:
         submit_campaign_order()
-    assert caught.value.reason == "ORDER_CAMPAIGN_INACTIVE"
+    assert caught.value.reason == "CAMPAIGN_ANCHOR_ABSENT"
 
 
 def test_accepted_buy_replays_without_a_second_exchange() -> None:
@@ -116,6 +117,52 @@ def test_limits_refuse_before_exchange() -> None:
     assert replace.value.reason == "MUTATION_COUNT_REJECTED"
 
 
+def test_market_clock_and_unknown_inventory_are_refused() -> None:
+    market = _limits()
+    market["order_type"] = "market"
+    market["limit_price"] = None
+    with pytest.raises(GrantError) as kind:
+        broker_request(_intent(), **market)  # type: ignore[arg-type]
+    assert kind.value.reason == "ORDER_TYPE_REJECTED"
+    closed = _limits()
+    closed["market_open"] = False
+    with pytest.raises(GrantError) as clock:
+        broker_request(_intent(), **closed)  # type: ignore[arg-type]
+    assert clock.value.reason == "MARKET_CLOSED"
+    unknown = _limits()
+    unknown["inventory_known"] = False
+    with pytest.raises(GrantError) as inventory:
+        broker_request(_intent(), **unknown)  # type: ignore[arg-type]
+    assert inventory.value.reason == "INVENTORY_UNCONFIRMED"
+
+
+def test_overlapping_submission_exchanges_once() -> None:
+    intent = _intent()
+    transport = ScriptedOrderTransport(
+        {"id": "broker9", "status": "new", "qty": "1", "filled_qty": "0", "remaining_qty": "1"},
+        fault="wait",
+    )
+    journal: dict[str, OrderLifecycleResult] = {}
+    errors: list[str] = []
+
+    def once() -> None:
+        try:
+            observe_scripted(intent, transport, journal, **_limits())
+        except GrantError as error:
+            errors.append(error.reason)
+
+    first = Thread(target=once)
+    second = Thread(target=once)
+    first.start()
+    second.start()
+    assert transport.entered.wait(2)
+    transport.release.set()
+    first.join()
+    second.join()
+    assert transport.calls == 1
+    assert errors == ["RECONCILE_REQUIRED"]
+
+
 def _observe(fixture: dict[str, object]) -> OrderLifecycleResult:
     return observe_scripted(
         _intent(key=str(fixture["id"])),
@@ -149,4 +196,7 @@ def _limits() -> dict[str, object]:
         "campaign_count": 0,
         "position": Decimal("0"),
         "session_attested": True,
+        "market_open": True,
+        "inventory_known": True,
+        "open_orders_known": True,
     }

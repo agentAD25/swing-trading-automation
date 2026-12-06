@@ -36,7 +36,8 @@ order submission could be considered. They are not accepted here.
 `DRY_RUN` remains the only authorized execution mode. The seven Gate C2 flags
 stay false. No LIVE host, LIVE credential, real-capital order, or unattended
 session is included. The production order entry accepts no transport and
-raises `ORDER_CAMPAIGN_INACTIVE`. The production account entry still stops at
+raises `CAMPAIGN_ANCHOR_ABSENT` and would then stop at
+`ORDER_DURABILITY_UNAVAILABLE`. The production account entry still stops at
 `GRANT_ANCHOR_ABSENT` while the public modulus is absent. Same-user replacement
 of local ledger files is not tamper-proof.
 
@@ -58,8 +59,30 @@ the current inactive gates and does not create the single campaign envelope.
 
 ## Decision
 
-The Operator has not selected Option A or Option B.
+On 2026-12-06 the Operator selected Option A as the intended operating model.
+That selection does not activate brokerage access. This ADR stays Proposed.
 `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED` is not issued.
+Effectiveness still requires the integrator package below, independent
+exact-tree verification, and an Operator record in current state.
+
+## Integrator package
+
+Lane 1 applies these coordinator-owned edits. This proposal does not apply
+them.
+
+1. `docs/AGENT_AUTHORITY.md`: add one narrow `PAPER_VALIDATION` exception for
+   `paper-api.alpaca.markets` under the campaign envelope. Keep `DRY_RUN` as
+   the only offline execution mode and keep `LIVE` unauthorized.
+2. `.cursor/rules/10-trading-safety.mdc`: state that the same campaign is the
+   only broker exception and that it does not authorize `LIVE` or real capital.
+3. `docs/CURRENT_STATE.md`: record the exact verified commit, the verifier,
+   and that this one campaign replaces
+   `LANE1_ALPACA_STANDING_PAPER_ACCOUNT_READ_AUTHORIZED` and
+   `LANE1_ALPACA_STANDING_PAPER_ORDER_AUTHORIZED` for its duration.
+4. `docs/WORKSTREAM_DEPENDENCIES.md`: leave `DEP-CORE-001` and `DEP-CORE-002`
+   open. The campaign uses one whole share and the broker clock. It does not
+   accept a rounding policy or a market calendar.
+5. Do not set the seven Gate C2 flags to true.
 
 ## Consequences
 
