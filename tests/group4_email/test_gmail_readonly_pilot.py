@@ -1586,7 +1586,9 @@ def test_authorized_runtime_fails_closed_until_a_real_grant(tmp_path: Path) -> N
     assert inspected.classifications == ("NON_ACTIONABLE",)  # type: ignore[attr-defined]
     assert inspected.senders == ("signals@example.invalid",)  # type: ignore[attr-defined]
     assert inspected.provider_refs == ("provider-1",)  # type: ignore[attr-defined]
-    assert inspected.signal_hints == (True,)  # type: ignore[attr-defined]
+    assert inspected.signal_hints == (False,)  # type: ignore[attr-defined]
+    assert inspected.signal_categories == ("MARKET_COMMENTARY",)  # type: ignore[attr-defined]
+    assert inspected.rfc_recognized == (True,)  # type: ignore[attr-defined]
     assert inspected.subjects == ("Desk note",)  # type: ignore[attr-defined]
     received = ("Sat, 14 Nov 2026 17:00:00 +0000",)
     assert inspected.received_at == received  # type: ignore[attr-defined]
@@ -2159,3 +2161,13 @@ def test_invalid_request_is_classified_without_leaking_provider_text() -> None:
     assert _counts(store) == (5, 0)
     source = MODULE.read_text(encoding="utf-8")
     assert "client_secret" not in source
+
+
+def test_refresh_token_presence_discards_secret_and_does_not_reset_budget() -> None:
+    from swingtrade.group4_email.gmail_readonly_pilot import refresh_token_presence_from_port
+
+    present = refresh_token_presence_from_port(_Port())
+    missing = refresh_token_presence_from_port(_Port(fail="GMAIL_PILOT_CUSTODY_ABSENT"))
+    assert present == "CRED_PRESENT"
+    assert missing == "CRED_ABSENT"
+    assert "synthetic-refresh" not in present

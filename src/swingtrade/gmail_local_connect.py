@@ -283,7 +283,41 @@ def format_runtime_inspection(result: RuntimeInspection) -> str:
                 f"signal_hint={hint}",
             ]
         )
+        if index < len(result.signal_categories):
+            lines.append(f"signal_category={result.signal_categories[index]}")
+        if index < len(result.evidence_bases):
+            lines.append(f"evidence_basis={result.evidence_bases[index]}")
+        if index < len(result.completeness):
+            lines.append(f"completeness={result.completeness[index]}")
+        if index < len(result.rfc_recognized):
+            recognized = "yes" if result.rfc_recognized[index] else "no"
+            lines.append(f"rfc_recognized={recognized}")
+        if index < len(result.source_auth):
+            lines.append(f"source_auth={result.source_auth[index]}")
+        if index < len(result.extracted_symbols):
+            symbol = result.extracted_symbols[index] or "NONE"
+            lines.append(f"extracted_symbol={symbol}")
     return "\n".join(lines)
+
+
+def report_refresh_token_presence() -> str:
+    """Local custody presence. This does not call Google or print a token."""
+
+    import time
+
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        PilotRejected,
+        inspect_local_refresh_custody,
+        production_runtime_paths,
+    )
+
+    if sys.platform != "win32":
+        raise LocalOAuthProbeRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
+    try:
+        code = inspect_local_refresh_custody(production_runtime_paths(), int(time.time()))
+    except PilotRejected as rejected:
+        raise ReadonlyRuntimeRejected(rejected.code) from None
+    return f"refresh_token_custody={code}"
 
 
 def mailbox_commitment(mailbox: str, pepper: bytes) -> str:
