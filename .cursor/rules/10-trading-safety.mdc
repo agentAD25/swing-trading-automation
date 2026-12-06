@@ -10,13 +10,14 @@ alwaysApply: true
   Do not redefine `DRY_RUN` to contact Alpaca.
 - `PAPER_VALIDATION` is a separately named attended capability for
   `https://paper-api.alpaca.markets` only. It is not `DRY_RUN`, not
-  TradeStation `SIM`, and not `LIVE`. It remains unauthorized until
-  `docs/CURRENT_STATE.md` records campaign
-  `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED` as
-  operationally effective under ADR-0012. Policy approval and canonical
-  integration do not start the fourteen-day window. That one campaign is the
-  only broker-network exception. It is not standing permission for unattended
-  trading and does not enable generic Gate C2 flags.
+  TradeStation `SIM`, and not `LIVE`. ADR-0012 Option A is the accepted
+  policy. Policy approval and source integration establish that authority.
+  Locally verified signed operational activation establishes whether it may
+  be exercised. A later current-state evidence note is not a second
+  permission. Policy approval and canonical integration do not start the
+  fourteen-day window. That one campaign is the only broker-network
+  exception. It is not standing permission for unattended trading and does
+  not enable generic Gate C2 flags.
 - TradeStation `SIM` is a future broker-network capability. It is unauthorized
   until a later explicit phase separately approves credentials, connectivity,
   isolation, and broker-specific controls.
