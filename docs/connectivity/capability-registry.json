@@ -90,7 +90,7 @@
       "campaign_identifier": null,
       "expiration_policy": "named in the Operator decision; 30 requests per America/New_York day",
       "revocation_policy": "named in the Operator decision",
-      "evidence_reference": "ADR-0008 paper credential targets; account binding stays on the Windows runtime"
+      "evidence_reference": "ADR-0008 paper credential targets; account binding stays on the Windows runtime. When OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED is operationally effective, that campaign supersedes this grant for its duration only. Outside the campaign this grant remains denied."
     },
     {
       "name": "LANE1_POSTGRES_STANDING_RECEIPT_CLUSTER_AUTHORIZED",
@@ -134,7 +134,27 @@
       "campaign_identifier": null,
       "expiration_policy": "not selected",
       "revocation_policy": "not selected",
-      "evidence_reference": "DEP-CORE-001 and DEP-CORE-002 remain blocking"
+      "evidence_reference": "DEP-CORE-001 and DEP-CORE-002 remain blocking. When OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED is operationally effective, that campaign supersedes this grant for its duration only. Order mutations remain unavailable while ORDER_DURABILITY_UNAVAILABLE is the production stop. Outside the campaign this grant remains denied."
+    },
+    {
+      "name": "OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED",
+      "owning_lane": 2,
+      "kind": "attended_diagnostic_grant",
+      "approved_operations": [
+        "PAPER authentication and account GET",
+        "approved PAPER broker GET",
+        "PAPER order-status and position GET",
+        "bounded PAPER limit DAY order POST",
+        "PAPER order PATCH replacement",
+        "PAPER order DELETE cancellation"
+      ],
+      "endpoint_or_cluster": "https://paper-api.alpaca.markets",
+      "governing_policy": "ADR-0012 Option A",
+      "authorization_status": "INACTIVE",
+      "campaign_identifier": "OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED",
+      "expiration_policy": "named in the signed campaign bundle at operational activation, not at policy approval; at most 14 calendar days from that activation; two attended hours per session; 30 account GETs and 100 additional broker GETs per America/New_York day; AAPL one-whole-share limit DAY envelope",
+      "revocation_policy": "named in the Operator decision or expiry of the signed campaign window",
+      "evidence_reference": "docs/adr/0012-alpaca-paper-validation-campaign.md. Policy integrated at 0ce3712c05316c198743592de6fbd38f0c89ba25. Registry status is not authorization and remains INACTIVE until signed operational activation. PRODUCTION_PUBLIC_MODULUS is absent. PR #92 is not merged. Order mutations stay at ORDER_DURABILITY_UNAVAILABLE until independently verified durable client_order_id correlation exists."
     }
   ]
 }

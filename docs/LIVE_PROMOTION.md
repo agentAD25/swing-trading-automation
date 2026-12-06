@@ -5,7 +5,9 @@
 Promotion to `LIVE` is unauthorized and out of scope. There is no promotion
 date, procedure, credential plan, live adapter, or approved broker behavior.
 This document lists conjunctive prerequisites so future TradeStation `SIM`
-work cannot accidentally be treated as live readiness.
+work cannot accidentally be treated as live readiness. An Alpaca
+`PAPER_VALIDATION` campaign is not `LIVE` promotion, uses no live capital,
+and does not satisfy any prerequisite below.
 
 No instruction, approval, ADR, repository edit, current-state edit,
 configuration, waiver, emergency claim, or test result can authorize `LIVE`

@@ -345,6 +345,8 @@ def test_pilot_source_has_no_live_or_economic_path() -> None:
     assert "urlopen" not in source
     assert READONLY_SCOPE in source
     assert "gmail.metadata" not in source
+    assert "hash-object" not in source
+    assert "HEAD:{_PILOT_PATH}" in source
 
 
 def _token_form() -> tuple[tuple[str, str], ...]:
@@ -1078,8 +1080,14 @@ def test_fixture_receipt_handoff_does_not_admit_real_message_ids() -> None:
     assert "synthetic-access" not in repr(first)
 
 
+_GRANT_KEY = b"k" * 32
+
+
 def _grant_document() -> dict[str, object]:
-    from swingtrade.group4_email.gmail_readonly_pilot import READONLY_CAMPAIGN, mailbox_hash
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        READONLY_CAMPAIGN,
+        mailbox_commitment,
+    )
 
     return {
         "budget_id": READONLY_CAMPAIGN,
@@ -1094,7 +1102,7 @@ def _grant_document() -> dict[str, object]:
             "https://gmail.googleapis.com/gmail/v1/users/me/",
         ],
         "expires_at": FIXED + 3600,
-        "mailbox_hash": mailbox_hash(MAILBOX),
+        "mailbox_hash": mailbox_commitment(MAILBOX, _GRANT_KEY),
         "methods": ["GET", "POST"],
         "not_before": FIXED - 10,
         "revoked": False,
@@ -1423,6 +1431,8 @@ def test_authorized_runtime_fails_closed_until_a_real_grant(tmp_path: Path) -> N
     assert inspected.message_count == 1  # type: ignore[attr-defined]
     assert inspected.classifications == ("NON_ACTIONABLE",)  # type: ignore[attr-defined]
     assert inspected.senders == ("signals@example.invalid",)  # type: ignore[attr-defined]
+    assert inspected.provider_refs == ("provider-1",)  # type: ignore[attr-defined]
+    assert inspected.signal_hints == (True,)  # type: ignore[attr-defined]
     assert inspected.subjects == ("Desk note",)  # type: ignore[attr-defined]
     received = ("Sat, 14 Nov 2026 17:00:00 +0000",)
     assert inspected.received_at == received  # type: ignore[attr-defined]
@@ -1746,3 +1756,205 @@ def test_canonical_decision_rejects_forged_grants_and_does_not_open_network() ->
     with pytest.raises(PilotRejected) as mismatch:
         _match_grant_to_anchor(other, anchor)
     assert mismatch.value.code == "GMAIL_PILOT_MAILBOX_REJECTED"
+
+
+def test_hmac_profile_binding_rejects_sha256_and_wrong_keys() -> None:
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        mailbox_commitment,
+        mailbox_hash,
+        verify_mailbox_commitment,
+    )
+
+    pepper = _GRANT_KEY
+    other = b"o" * 32
+    bound = mailbox_commitment(MAILBOX, pepper)
+    raw = plain_message(body("tday_dated.txt"), "<pilot-hmac@example.invalid>")
+
+    def accept(address: str) -> bool:
+        return verify_mailbox_commitment(address, bound, pepper)
+
+    def wrong_key(address: str) -> bool:
+        return verify_mailbox_commitment(address, bound, other)
+
+    def missing_key(address: str) -> bool:
+        return verify_mailbox_commitment(address, bound, b"short")
+
+    def foreign(address: str) -> bool:
+        return verify_mailbox_commitment(
+            address,
+            mailbox_commitment("other@example.invalid", pepper),
+            pepper,
+        )
+
+    evidence = _acquire(
+        Scripted([*_ready(_listed("provider-hmac"), _rfc822("provider-hmac", raw))]),
+        ("label:synthetic",),
+        mailbox_verifier=accept,
+    )
+    with pytest.raises(PilotRejected) as wrong_box:
+        _acquire(
+            Scripted([*_ready(_listed("provider-hmac"), _rfc822("provider-hmac", raw))]),
+            ("label:synthetic",),
+            mailbox_verifier=foreign,
+        )
+    with pytest.raises(PilotRejected) as bad_key:
+        _acquire(
+            Scripted([*_ready(_listed("provider-hmac"), _rfc822("provider-hmac", raw))]),
+            ("label:synthetic",),
+            mailbox_verifier=wrong_key,
+        )
+    with pytest.raises(PilotRejected) as missing:
+        _acquire(
+            Scripted([*_ready(_listed("provider-hmac"), _rfc822("provider-hmac", raw))]),
+            ("label:synthetic",),
+            mailbox_verifier=missing_key,
+        )
+    legacy = _acquire(
+        Scripted([*_ready(_listed("provider-hmac"), _rfc822("provider-hmac", raw))]),
+        ("label:synthetic",),
+        expected_mailbox_hash=mailbox_hash(MAILBOX),
+    )
+
+    assert evidence.messages[0].provider_message_id == "provider-hmac"
+    assert bound != mailbox_hash(MAILBOX)
+    assert verify_mailbox_commitment(MAILBOX, bound, pepper) is True
+    assert verify_mailbox_commitment(MAILBOX, bound, other) is False
+    assert verify_mailbox_commitment(MAILBOX, mailbox_hash(MAILBOX), pepper) is False
+    assert wrong_box.value.code == "GMAIL_PILOT_MAILBOX_REJECTED"
+    assert bad_key.value.code == "GMAIL_PILOT_MAILBOX_REJECTED"
+    assert missing.value.code == "GMAIL_PILOT_MAILBOX_REJECTED"
+    assert MAILBOX not in f"{wrong_box.value} {bad_key.value} {missing.value}"
+    assert "synthetic-access" not in f"{wrong_box.value} {evidence!r}"
+    assert legacy.messages[0].provider_message_id == "provider-hmac"
+
+
+def test_trusted_runtime_hmac_happy_path_rejects_legacy_sha256(tmp_path: Path) -> None:
+    import inspect
+
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        execute_trusted_runtime,
+        mailbox_hash,
+        verify_mailbox_commitment,
+    )
+
+    raw = (
+        b"Message-ID: <outside@signals.example>\r\n"
+        b"From: signals@example.invalid\r\n"
+        b"Subject: Desk note\r\n"
+        b"Date: Sat, 14 Nov 2026 17:00:00 +0000\r\n"
+        b"\r\n"
+        b"not a signal\r\n"
+    )
+    hmac_paths = _prepare(tmp_path / "hmac")
+    _seal(hmac_paths)
+    inspected = execute_trusted_runtime(
+        hmac_paths,  # type: ignore[arg-type]
+        now=FIXED,
+        transport=Scripted(
+            [
+                _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                _profile(),
+                _labels(),
+                _listed("provider-1"),
+                _rfc822("provider-1", raw),
+            ]
+        ),
+        custody_factory=lambda: _Port(),
+    )
+    sha_doc = _grant_document()
+    sha_doc["mailbox_hash"] = mailbox_hash(MAILBOX)
+    sha_paths = _prepare(tmp_path / "sha", sha_doc)
+    _seal(sha_paths)
+    with pytest.raises(PilotRejected) as legacy:
+        execute_trusted_runtime(
+            sha_paths,  # type: ignore[arg-type]
+            now=FIXED,
+            transport=Scripted(
+                [
+                    _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                    _profile(),
+                ]
+            ),
+            custody_factory=lambda: _Port(),
+        )
+    parameters = inspect.signature(execute_trusted_runtime).parameters
+
+    assert inspected.code == "READONLY_RUNTIME_INJECTED_PASS"  # type: ignore[attr-defined]
+    assert inspected.profile_matched is True  # type: ignore[attr-defined]
+    assert inspected.message_count == 1  # type: ignore[attr-defined]
+    assert legacy.value.code == "GMAIL_PILOT_MAILBOX_REJECTED"
+    assert "mailbox_verifier" not in parameters
+    assert MAILBOX not in str(legacy.value)
+    assert "synthetic-access" not in f"{legacy.value} {inspected!r}"
+    digest = str(_grant_document()["mailbox_hash"])
+    assert verify_mailbox_commitment(MAILBOX, digest, _GRANT_KEY) is True
+
+
+def test_missing_refresh_token_starts_login_without_custody_or_grant_loop(
+    tmp_path: Path,
+) -> None:
+    from swingtrade.group4_email.contract import EMAIL_RETENTION_POLICY
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        DURABLE_STATE,
+        PilotEvidence,
+        _raise_credential_read_failure,
+        execute_trusted_runtime,
+    )
+
+    empty = PilotEvidence(
+        durable_state=DURABLE_STATE,
+        economic_dispatch=False,
+        scope=READONLY_SCOPE,
+        retention_policy=EMAIL_RETENTION_POLICY,
+        messages=(),
+        content_retained=False,
+        request_count=0,
+        ignored_attachment_count=0,
+    )
+    logins: list[str] = []
+
+    def login(*_args: object) -> PilotEvidence:
+        logins.append("login")
+        return empty
+
+    absent_paths = _prepare(tmp_path / "absent")
+    _seal(absent_paths)
+    inspected = execute_trusted_runtime(
+        absent_paths,  # type: ignore[arg-type]
+        now=FIXED,
+        transport=Scripted([]),
+        custody_factory=lambda: _Port(fail="GMAIL_PILOT_CUSTODY_ABSENT"),
+        attended_login=login,
+    )
+    custody_paths = _prepare(tmp_path / "custody")
+    _seal(custody_paths)
+    with pytest.raises(PilotRejected) as custody:
+        execute_trusted_runtime(
+            custody_paths,  # type: ignore[arg-type]
+            now=FIXED,
+            transport=Scripted([]),
+            custody_factory=lambda: _Port(fail="GMAIL_PILOT_CUSTODY_REJECTED"),
+            attended_login=login,
+        )
+    revoked_paths = _prepare(tmp_path / "revoked")
+    _seal(revoked_paths)
+    with pytest.raises(PilotRejected) as revoked:
+        execute_trusted_runtime(
+            revoked_paths,  # type: ignore[arg-type]
+            now=FIXED,
+            transport=Scripted([(400, b'{"error":"invalid_grant"}')]),
+            custody_factory=lambda: _Port(),
+            attended_login=login,
+        )
+    with pytest.raises(PilotRejected) as missing:
+        _raise_credential_read_failure(1168)
+    with pytest.raises(PilotRejected) as failed:
+        _raise_credential_read_failure(5)
+
+    assert inspected.code == "READONLY_RUNTIME_INJECTED_PASS"
+    assert logins == ["login"]
+    assert custody.value.code == "GMAIL_PILOT_CUSTODY_REJECTED"
+    assert revoked.value.code == "GMAIL_OAUTH_REFRESH_REVOKED"
+    assert missing.value.code == "GMAIL_PILOT_CUSTODY_ABSENT"
+    assert failed.value.code == "GMAIL_PILOT_CUSTODY_REJECTED"
+    assert "synthetic-refresh" not in f"{custody.value} {revoked.value} {inspected!r}"

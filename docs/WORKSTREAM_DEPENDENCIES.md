@@ -145,7 +145,7 @@ documentation or by the Operator preference
 | Severity | `BLOCKING` for any path that would invent rounding |
 | Blocking/nonblocking | Blocking for that economic path; nonblocking for unrelated docs-only lanes |
 | Resolution authority | `OPERATOR` (`CROSS_WORKSTREAM_CONTRACT_CONFLICT` if specialist branches diverge) |
-| Current state | `OPEN` — `UNRESOLVED` on main after Group 4A integration |
+| Current state | `OPEN` — `UNRESOLVED` on main after Group 4A integration. Proposed ADR-0012 Option A uses an exact one-whole-share campaign exception and does not accept a general rounding policy. This row is not resolved. |
 
 ### DEP-CORE-002
 
@@ -160,7 +160,7 @@ documentation or by the Operator preference
 | Severity | `BLOCKING` for calendar-dependent economic acceptance |
 | Blocking/nonblocking | Blocking for that path; nonblocking for unrelated docs-only lanes |
 | Resolution authority | `OPERATOR` (`CROSS_WORKSTREAM_CONTRACT_CONFLICT` if specialist branches diverge) |
-| Current state | `OPEN` — timezone `UNSTATED`; market calendar `UNRESOLVED` on main |
+| Current state | `OPEN` — timezone `UNSTATED`; market calendar `UNRESOLVED` on main. Proposed ADR-0012 Option A uses actual broker-clock observation for the campaign envelope and does not accept a market calendar or timezone policy. This row is not resolved. |
 
 ## Conflict return token
 

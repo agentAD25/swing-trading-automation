@@ -1617,3 +1617,75 @@ def test_offline_readonly_acquisition_is_separate_from_the_windows_command() -> 
     assert transport.authenticated == [False, True, True, True]
     assert "connector-synthetic-access" not in repr(evidence)
     assert denied.code == "GMAIL_OAUTH_SCOPE_REJECTED"
+
+
+def test_inventory_and_mailbox_commitment_stay_non_identifying(tmp_path: Path) -> None:
+    from swingtrade.gmail_local_connect import (
+        format_runtime_inspection,
+        mailbox_commitment,
+        public_standing_authorization,
+        write_operator_local_grant,
+    )
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        RuntimeInspection,
+        evaluate_canonical_authorization,
+    )
+
+    pepper = b"p" * 32
+    mailbox = "operator@example.invalid"
+    digest = mailbox_commitment(mailbox, pepper)
+    inspection = RuntimeInspection(
+        code="GMAIL_READONLY_SIGNAL_DISCOVERY_CONNECTED",
+        profile_matched=True,
+        message_count=1,
+        classifications=("NON_ACTIONABLE",),
+        dispositions=("QUARANTINE",),
+        senders=("signals@example.invalid",),
+        subjects=("Desk note",),
+        received_at=("2026-11-14 12:00:00 EST",),
+        reasons=("NON_FIXTURE_MESSAGE_ID",),
+        provider_refs=("provider-1",),
+        signal_hints=(True,),
+        token_attempts=1,
+        read_gets=4,
+        transport_mode="injected",
+        economic_dispatch=False,
+    )
+    rendered = format_runtime_inspection(inspection)
+    public = public_standing_authorization(
+        mailbox_commitment_hex=digest,
+        selector="label:synthetic",
+        not_before=1,
+        expires_at=2,
+        integrated_commit="a" * 40,
+        integrated_tree="b" * 40,
+        verifier="bc-415f255c-3372-486d-acce-0c987c86fe2b",
+    )
+    local = write_operator_local_grant(
+        mailbox=mailbox,
+        selector="label:synthetic",
+        pepper=pepper,
+        now=1,
+        expires_at=2,
+        grant_file=tmp_path / "standing-grant.json",
+        key_file=tmp_path / "grant-key.bin",
+    )
+    facts = {
+        "now": 1,
+        "ancestor": True,
+        "tree": "b" * 40,
+        "source_blob": "c" * 40,
+        "recorded_blob": "c" * 40,
+    }
+
+    assert digest != hashlib.sha256(mailbox.encode()).hexdigest()
+    assert mailbox not in digest
+    assert mailbox not in rendered
+    assert "Desk note" in rendered
+    assert "signal_hint=yes" in rendered
+    assert "remaining=19" in rendered
+    assert public["mailbox_hash"] == digest
+    assert local["mailbox_hash"] == digest
+    assert mailbox not in json.dumps(public)
+    assert mailbox not in json.dumps(local)
+    assert evaluate_canonical_authorization(public, **facts) == "GMAIL_CANONICAL_GRANT_SHAPE_PASS"

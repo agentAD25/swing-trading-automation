@@ -21,6 +21,7 @@ def test_registry_cannot_authorize_runtime_access() -> None:
     assert document["registry_status_is_not_authorization"] is True
     names = [item["name"] for item in document["capabilities"]]
     assert names.count("LANE1_GMAIL_STANDING_READONLY_CONNECTION_AUTHORIZED") == 1
+    assert names.count("OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED") == 1
     assert "gmail.readonly" in json.dumps(document)
     assert "paper-api.alpaca.markets/v2/account" in json.dumps(document)
     assert "5432" not in json.dumps(document)

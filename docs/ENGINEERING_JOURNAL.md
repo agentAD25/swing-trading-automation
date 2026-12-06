@@ -4900,6 +4900,28 @@ development rule. Pull requests #80, #90, #92, and #94 are not merged.
 call a provider, read a credential, connect to PostgreSQL, or submit
 an order. It does not embed its own hash.
 
+## 2026-12-06 — Lane 3 Windows grant ACL and missing-refresh diagnostics
+
+Operator direction required a source correction on PR #102 before merge.
+Microsoft `icacls` rejected the concatenated argument `/grant:r{user}:(F)`
+with status 87. The setup helper now looks up the attended process SID,
+calls `/grant:r` and `*{SID}:(F)` as separate arguments, sets owner in a
+second `icacls` invocation, writes grant and key files through staging
+paths, and deletes those files if ACL protection fails. Existing grant,
+key, budget, and public files are still refused rather than replaced.
+
+A missing Credential Manager refresh token is classified
+`GMAIL_PILOT_CUSTODY_ABSENT` and may start the attended browser login.
+A Windows custody error remains `GMAIL_PILOT_CUSTODY_REJECTED` and does
+not open consent. Refresh `invalid_grant` remains
+`GMAIL_OAUTH_REFRESH_REVOKED`. Tests used disposable local files and
+injected transports. No Google call, production token, or Credential
+Manager target was opened. Verifier
+`bc-a7af2d46-05e3-4dd7-8c2b-d746b5233bb1` does not certify this source.
+
+`DRY_RUN` remains the only authorized trading mode. This entry does not
+embed its own hash.
+
 ## 2026-11-14 — ADR-0011 connectivity autonomy proposed
 
 ADR-0010 Option A development authority is already effective for
@@ -4926,3 +4948,82 @@ it, and that commit is an ancestor of canonical `main`. Pull requests
 authorized trading mode. This entry does not call a provider, read a
 credential, connect to PostgreSQL, or submit an order. It does not
 embed its own hash.
+
+## 2026-12-06 — ADR-0012 Alpaca PAPER validation campaign proposed
+
+Operator direction selects ADR-0012 Option A as the intended model
+and authorizes this policy candidate only. Parent main is
+`c1c72d788e6f99c69ad8b51938acaef5dccadf97`, tree
+`28c8dc6024664d0b7cf4a51be2184a638962e602`. Draft PR #92 head
+`676ced37e074529d58c5fafc68167998d17d1bc1`, tree
+`503dd60ccece934eb6c2ae94b266c522ce126f93`, contains that main and is
+preserved. This candidate does not merge it.
+
+ADR-0012 is Proposed. Its Decision is blank. The integrator package
+edits coordinator-owned policy files only. Lane 2 and Lane 4 source
+are unchanged. `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED`
+is not issued.
+
+When an independent verifier has passed the commit that contains this
+entry, the Operator issues that campaign decision for that commit, and
+that commit is an ancestor of canonical `main`, the campaign is the
+sole named Alpaca PAPER authority for its duration and, for that
+duration only, satisfies or supersedes
+`LANE1_ALPACA_STANDING_PAPER_ACCOUNT_READ_AUTHORIZED` and
+`LANE1_ALPACA_STANDING_PAPER_ORDER_AUTHORIZED`. Those three facts do
+not themselves permit a credential read or an Alpaca request.
+
+PR #92 production account-read still calls `authorize_production()`
+and inspects `grant.bundle` against
+`LANE1_ALPACA_STANDING_PAPER_ACCOUNT_READ_AUTHORIZED`. Unified-campaign
+use requires Lane 2 to verify that production account-read, budget
+reservation, and preflight honor `authorize_campaign()`. Lane 1 does
+not rewrite that source. `PRODUCTION_PUBLIC_MODULUS` is absent. Order
+mutations stay at `ORDER_DURABILITY_UNAVAILABLE`. `DEP-CORE-001` and
+`DEP-CORE-002` stay open. The campaign uses one whole share and broker
+clock observation. The seven Gate C2 flags stay false. `DRY_RUN`
+remains the sole offline execution mode. `LIVE` remains unauthorized.
+This entry does not call a provider, read a credential, or submit an
+order. It does not embed its own hash.
+
+## 2026-12-06 — ADR-0012 reconciled onto current main for Lane 2 autonomy
+
+Canonical main advanced to
+`27a93fc377328025e825a629a387ce0e7142dfd1`, tree
+`3ce6ab98d19528f9dd86b3256e972d95c721e78a`. Prior policy commit
+`01ebabb8df45ae299afb97a2d0fdeea917f6f149` is reconciled onto that
+main. Lane 3 Gmail history from PR #102 and PR #104 is preserved.
+Lane 3 and Lane 4 branches are not modified. ADR-0011 is not reopened.
+
+ADR-0010 Option A already covers ordinary Lane 2 `alpaca_paper*`
+development, repairs, and tests. This candidate adds Lane 2
+exception-based coordination and the five-stage lifecycle: policy
+preparation, exact-candidate Operator approval, canonical integration,
+technical readiness, and signed operational activation. The
+fourteen-day window starts at signed operational activation. Account
+read does not wait for Lane 4 durability. Order mutations stay at
+`ORDER_DURABILITY_UNAVAILABLE`. `LIVE` stays unauthorized. This entry
+does not call a provider, read a credential, or submit an order. It
+does not embed its own hash.
+
+## 2026-12-06 — ADR-0012 Option A policy integrated
+
+Operator decision
+`OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED`
+selected Option A and authorized one non-forced fast-forward of
+`0ce3712c05316c198743592de6fbd38f0c89ba25`, tree
+`d6cc6dcc679954c5972def73ac69784dd710536a`, onto
+`27a93fc377328025e825a629a387ce0e7142dfd1`. Verifier
+`4afb2640-071f-4a4f-a743-9a7a1a9ab21c` returned
+`INDEPENDENT_EXACT_TREE_PASS`. GitHub `main` fast-forwarded
+`27a93fc..0ce3712`. Local, `origin/main`, and GitHub
+`refs/heads/main` agreed at that SHA.
+
+ADR-0012 Option A is the effective policy. ADR-0010 remains Lane 2
+development authority. ADR-0011 stays Proposed. Signed operational
+activation has not occurred. The fourteen-day window has not started.
+PR #92 is not merged. Lane 2 continues independently and requests
+Operator attendance directly. Lane 3 and Lane 4 were not modified.
+The seven Gate C2 flags stay false. `LIVE` stays unauthorized. This
+entry does not call a provider, read a credential, or submit an
+order. It does not embed its own hash.
