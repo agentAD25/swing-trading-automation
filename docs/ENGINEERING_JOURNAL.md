@@ -5709,3 +5709,33 @@ Focused tests: `python -m ruff check` passed; focused Gmail pytest
 returned 289 passed. Linux Python 3.12 and the full suite were
 `NOT_RUN`. Production renewal, Google calls, and `schtasks` were not
 executed. This entry does not embed its own hash.
+
+## 2026-12-07 — PR #115 Gmail reliability source integrated
+
+Operator decision `LANE1_PR115_GMAIL_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`bbc11ad4edae8553d4a408ccf1181e3482d18e38`, tree
+`035168a459aa3aacc7e372c7976e0f567512bf45`, onto
+`9a267b46286b46f1974848c2170e600cd806a3a3`, tree
+`9b8d9a66e7136cd72cdc3f7b15a40dcb4867573e`. Independent verifier
+`0eaab87d-5ba1-4194-9e35-63da807c0299` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `9a267b4..bbc11ad`. GitHub PR
+#115 is `MERGED` at `2026-12-07T20:58:05Z` with `mergeCommit.oid` equal
+to that SHA.
+
+New Gmail pilot blob is `65210fffcea9bbff1a7eea5a47faf56c6692fbfd`.
+Public JSON still names `ceaeb7d2f957fd354e0a2ae8d50b4c7d61e3b265` /
+`610f86b118c36781cc8d0a867bc4f9da8cc37efc` /
+`bc-86c8aa7d-aeed-487a-8de3-ec9e2bccaf3c` / prior pilot
+`64a45d6dd24a263603883d2c0fe727abe8d7611a`. Live runtime stays
+fail-closed until a later public amendment. Focused Gmail tests were
+289 passed. Ruff returned 0 findings. Linux Python 3.12 and the full
+suite were not run. This record does not authorize `YES_RENEW_7D`,
+`YES_RENEW_90D`, private grant replacement, public JSON rebinding,
+Google access, the four-hour scheduler, credentials, budget changes, or
+`LIVE`. `DEP-GMAIL-001` stays OPEN. Lane 3 independently owns the next
+attended renewal only after a later explicit Operator decision. This
+entry does not call Google, replace a grant, or enable `LIVE`. It does
+not embed its own hash.
