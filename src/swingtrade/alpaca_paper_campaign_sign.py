@@ -106,6 +106,7 @@ def install_verified_bundles(
     campaign, revocation, generation = _verified_pair(source, modulus, exponent)
     _reject_redirect(destination)
     destination.mkdir(parents=True, exist_ok=True)
+    _protect_tree_if_windows(destination)
     if _would_roll_back(destination, generation):
         raise SignError("REVOCATION_ROLLBACK")
     if _same_publication(destination, campaign, revocation, generation):
@@ -272,8 +273,10 @@ def _publish_pair(destination: Path, campaign: bytes, revocation: bytes, generat
         raise SignError("INSTALL_INCOMPLETE") from None
     seal_incoming = destination / "authorization.seal.incoming"
     _exclusive_write(seal_incoming, publication_seal(generation, campaign, revocation))
+    _protect_existing(seal_incoming)
     os.replace(seal_incoming, destination / "authorization.seal")
     _advance_high(destination, generation)
+    _protect_tree_if_windows(destination)
 
 
 def _commit_second(source: Path, destination: Path) -> None:
@@ -314,7 +317,9 @@ def _write_bytes(path: Path, payload: bytes) -> None:
     _reject_redirect(path)
     temporary = path.with_name(path.name + ".incoming")
     _exclusive_write(temporary, payload)
+    _protect_existing(temporary)
     os.replace(temporary, path)
+    _protect_existing(path)
 
 
 def _reject_redirect(path: Path) -> None:
@@ -380,31 +385,156 @@ def stop_local_campaign(destination: Path) -> str:
 
 
 def restrict_authorization_directory(destination: Path) -> str:
-    """Drop inherited ACLs and grant only the current user on one directory.
+    """Restrict one authorization directory and its publication files.
 
-    This does not change any other directory. A passing test on a disposable
-    directory is not evidence about the production ProgramData directory.
+    A passing result on a disposable directory is not evidence about the
+    production ProgramData directory. SYSTEM and Administrators are not removed.
     """
+    return protect_authorization_tree(destination)
+
+
+def protect_authorization_tree(destination: Path) -> str:
+    """Restrict the directory, publication files, recovery files, and ledger files."""
     if sys.platform != "win32":
         raise SignError("RUNTIME_PLATFORM_DENIED")
     _reject_redirect(destination)
+    _reject_reparse(destination)
     if not destination.is_dir():
         raise SignError("INSTALL_ABSENT")
+    _restrict_one(destination, container=True)
+    for path in _protected_paths(destination):
+        _reject_redirect(path)
+        _reject_reparse(path)
+        _restrict_one(path, container=path.is_dir())
+    _assert_restricted(destination)
+    for path in _protected_paths(destination):
+        _assert_restricted(path)
+    return "ACL_RESTRICTED"
+
+
+def protect_ledger_directory(directory: Path) -> str:
+    """Restrict one ledger directory and the files already inside it."""
+    if sys.platform != "win32":
+        raise SignError("RUNTIME_PLATFORM_DENIED")
+    _reject_redirect(directory)
+    _reject_reparse(directory)
+    if not directory.is_dir():
+        raise SignError("INSTALL_ABSENT")
+    _restrict_one(directory, container=True)
+    paths = [directory]
+    for name in ("ledger.json", "ledger.high"):
+        path = directory / name
+        if path.exists() or path.is_symlink():
+            paths.append(path)
+    paths.extend(directory.glob("*.tmp"))
+    paths.extend(directory.glob("*.incoming"))
+    for path in paths[1:]:
+        _reject_redirect(path)
+        _reject_reparse(path)
+        _restrict_one(path, container=False)
+    for path in paths:
+        _assert_restricted(path)
+    return "ACL_RESTRICTED"
+
+
+def _protect_tree_if_windows(destination: Path) -> None:
+    if sys.platform != "win32":
+        return
+    protect_authorization_tree(destination)
+
+
+def _protect_existing(path: Path) -> None:
+    if sys.platform != "win32" or path.is_symlink() or not path.exists():
+        return
+    _reject_reparse(path)
+    _restrict_one(path, container=path.is_dir())
+    _assert_restricted(path)
+
+
+def _protected_paths(root: Path) -> list[Path]:
+    names = (
+        "campaign.bundle",
+        "campaign-revocation.bundle",
+        "authorization.seal",
+        "revocation.high",
+        "attended-session.txt",
+    )
+    found = [root / name for name in names if (root / name).exists() or (root / name).is_symlink()]
+    found.extend(root.glob("*.incoming"))
+    found.extend(_preserved_paths(root))
+    for child in root.iterdir():
+        if child.name == "preserved" or not child.is_dir() or child.is_symlink():
+            continue
+        if _is_reparse(child):
+            found.append(child)
+            continue
+        for name in ("ledger.json", "ledger.high"):
+            ledger = child / name
+            if ledger.exists() or ledger.is_symlink():
+                found.extend((child, ledger))
+    return found
+
+
+def _preserved_paths(root: Path) -> list[Path]:
+    preserved = root / "preserved"
+    if not preserved.exists() and not preserved.is_symlink():
+        return []
+    found = [preserved]
+    if preserved.is_symlink() or _is_reparse(preserved) or not preserved.is_dir():
+        return found
+    for folder in preserved.iterdir():
+        found.append(folder)
+        if folder.is_symlink() or _is_reparse(folder) or not folder.is_dir():
+            continue
+        found.extend(folder.iterdir())
+    return found
+
+
+def _restrict_one(path: Path, *, container: bool) -> None:
     user = getuser()
-    _icacls(destination, "/inheritance:r")
-    _icacls(destination, "/grant:r", f"{user}:(OI)(CI)F")
-    _icacls(destination, "/remove:g", "Everyone", required=False)
-    _icacls(destination, "/remove:g", "BUILTIN\\Users", required=False)
+    _icacls(path, "/inheritance:r")
+    grant = f"{user}:(OI)(CI)F" if container else f"{user}:F"
+    _icacls(path, "/grant:r", grant)
+    _icacls(path, "/remove:g", "Everyone", required=False)
+    _icacls(path, "/remove:g", "BUILTIN\\Users", required=False)
+    _icacls(path, "/remove:g", "NT AUTHORITY\\Authenticated Users", required=False)
+
+
+def _assert_restricted(path: Path) -> None:
     listing = subprocess.check_output(
-        ["icacls", os.fspath(destination)],
+        ["icacls", os.fspath(path)],
         text=True,
         encoding="utf-8",
     )
-    if "Everyone:" in listing or "(I)" in listing.splitlines()[0]:
+    aces = [line.strip() for line in listing.splitlines() if ":(" in line]
+    if aces == []:
         raise SignError("ACL_REJECTED")
-    if user not in listing:
+    text = "\n".join(aces)
+    if "Everyone:" in text or "BUILTIN\\Users:" in text or "Authenticated Users:" in text:
         raise SignError("ACL_REJECTED")
-    return "ACL_RESTRICTED"
+    if "(I)" in text or getuser() not in text:
+        raise SignError("ACL_REJECTED")
+
+
+def _reject_reparse(path: Path) -> None:
+    if _is_reparse(path):
+        raise SignError("PATH_SUBSTITUTE")
+
+
+def _is_reparse(path: Path) -> bool:
+    junction = getattr(path, "is_junction", None)
+    if path.is_symlink() or (callable(junction) and junction()):
+        return True
+    if sys.platform != "win32" or not path.exists():
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.GetFileAttributesW.argtypes = (wintypes.LPCWSTR,)
+    kernel.GetFileAttributesW.restype = wintypes.DWORD
+    attributes = int(kernel.GetFileAttributesW(os.fspath(path)))
+    return attributes == 0xFFFFFFFF or bool(attributes & 0x400)
 
 
 def prompt_and_sign(private_key: Path, fields: Path, destination: Path) -> None:

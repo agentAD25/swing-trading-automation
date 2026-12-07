@@ -23,7 +23,7 @@ from swingtrade.alpaca_paper_account_read import ACCOUNT_URL, _body_reason, _req
 from swingtrade.alpaca_paper_campaign import VerifiedCampaign
 from swingtrade.alpaca_paper_custody import PAPER_KEY_ID_TARGET, PAPER_SECRET_TARGET
 from swingtrade.alpaca_paper_grant import GrantError, VerifiedGrant
-from swingtrade.alpaca_paper_request_budget import BoundLedger, BudgetError, reserve_for_production
+from swingtrade.alpaca_paper_request_budget import BoundLedger, BudgetError, reserve_granted
 
 TIMEOUT_SECONDS = 10.0
 MAX_BODY = 65536
@@ -227,9 +227,14 @@ class NativeCredentialReader(Protocol):
 
 
 def read_paper_account() -> RuntimeDecision:
-    """Privileged account read. The caller cannot supply a grant or a transport."""
+    """Privileged account read. The caller cannot supply a grant or a transport.
+
+    The same grant is checked again immediately before the credential read.
+    Provider I/O that has already started is not cancelled.
+    """
     grant = _authorized_grant()
-    reserve_for_production()
+    _reserve_granted(grant)
+    _confirm_granted(grant)
     material = _cred_read_native()
     status, body, redirected = _open_network(material)
     return _interpret(status, body, redirected, grant.account_id)
@@ -237,7 +242,8 @@ def read_paper_account() -> RuntimeDecision:
 
 def load_privileged_credentials() -> tuple[bytes, bytes]:
     """Privileged custody read. A caller-selected reader is not accepted."""
-    _authorized_grant()
+    grant = _authorized_grant()
+    _confirm_granted(grant)
     return _cred_read_native()
 
 
@@ -355,6 +361,22 @@ def _authorized_grant() -> VerifiedCampaign:
     try:
         return authorize_campaign()
     except GrantError as error:
+        raise AccountRuntimeError(error.reason) from None
+
+
+def _confirm_granted(grant: VerifiedCampaign) -> None:
+    from swingtrade.alpaca_paper_campaign import confirm_campaign
+
+    try:
+        confirm_campaign(grant)
+    except GrantError as error:
+        raise AccountRuntimeError(error.reason) from None
+
+
+def _reserve_granted(grant: VerifiedCampaign) -> None:
+    try:
+        reserve_granted(grant)
+    except (GrantError, BudgetError) as error:
         raise AccountRuntimeError(error.reason) from None
 
 

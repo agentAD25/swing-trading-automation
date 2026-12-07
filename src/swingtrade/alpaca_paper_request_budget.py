@@ -145,16 +145,40 @@ def reserve_for_production() -> int:
     """Reserve one account read. The caller cannot choose a path or a grant."""
     from swingtrade.alpaca_paper_campaign import authorize_campaign
 
-    campaign = authorize_campaign()
-    return _production_ledger(campaign).reserve(campaign, datetime.now(UTC))
+    return reserve_granted(authorize_campaign())
+
+
+def reserve_granted(campaign: BudgetGrant) -> int:
+    """Reserve against one already bound grant. A changed publication is refused."""
+    from swingtrade.alpaca_paper_campaign import VerifiedCampaign, confirm_campaign
+
+    if type(campaign) is not VerifiedCampaign:
+        raise BudgetError("LEDGER_BINDING_MISMATCH")
+    confirm_campaign(campaign)
+    result = _production_ledger(campaign).reserve(campaign, datetime.now(UTC))
+    _protect_ledger(_production_ledger(campaign)._directory)
+    return result
 
 
 def initialize_for_production() -> None:
     """Create the fixed ledger once. A missing ledger is not treated as zero later."""
-    from swingtrade.alpaca_paper_campaign import authorize_campaign
+    from swingtrade.alpaca_paper_campaign import authorize_campaign, confirm_campaign
 
     campaign = authorize_campaign()
+    confirm_campaign(campaign)
     _production_ledger(campaign).initialize(campaign, datetime.now(UTC))
+    _protect_ledger(_production_ledger(campaign)._directory)
+
+
+def _protect_ledger(directory: Path) -> None:
+    if sys.platform != "win32":
+        return
+    from swingtrade.alpaca_paper_campaign_sign import SignError, protect_ledger_directory
+
+    try:
+        protect_ledger_directory(directory)
+    except SignError:
+        raise BudgetError("LEDGER_PERMISSION_DENIED") from None
 
 
 def _production_ledger(grant: BudgetGrant) -> BoundLedger:

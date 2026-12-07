@@ -13,10 +13,14 @@ import pytest
 from swingtrade.alpaca_paper_campaign import (
     CAMPAIGN_NAME,
     READ_PATHS,
+    _authorize_published,
+    _confirm_bound,
     _session_start,
     authorize_campaign,
     canonical_campaign,
     classify_route,
+    publication_high,
+    publication_seal,
     read_budget_allowed,
     require_attended_session,
     require_same_account,
@@ -121,6 +125,49 @@ def test_session_file_is_reread_and_rejects_a_bad_timestamp(tmp_path: Path) -> N
     assert malformed.value.reason == "SESSION_UNATTESTED"
     (tmp_path / "attended-session.txt").write_bytes(b"2026-12-06T15:00:00Z\n")
     assert _session_start(tmp_path) == _session_start(tmp_path)
+
+
+def test_publication_swap_does_not_return_the_earlier_grant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "published"
+    current = _publish(root, generation=1, grant_id="campaign0001", revoked=[])
+    verified = _authorize_published(
+        root,
+        modulus=MODULUS,
+        exponent=EXPONENT,
+        observed_sid=SID,
+        now=_WHEN,
+    )
+    assert verified.grant_id == "campaign0001"
+    assert verified.generation == 1
+    replacement = _publish_bytes(generation=2, grant_id="campaign0002", revoked=["campaign0001"])
+    original = current["_read_exact"]
+    seen = {"session": 0}
+
+    def swapping(path: Path) -> bytes:
+        blob = original(path)
+        if path.name == "attended-session.txt":
+            seen["session"] += 1
+            if seen["session"] == 1:
+                for name, payload in replacement.items():
+                    (root / name).write_bytes(payload)
+        return blob
+
+    monkeypatch.setattr("swingtrade.alpaca_paper_campaign._read_exact", swapping)
+    with pytest.raises(GrantError) as caught:
+        _authorize_published(
+            root,
+            modulus=MODULUS,
+            exponent=EXPONENT,
+            observed_sid=SID,
+            now=_WHEN,
+        )
+    assert caught.value.reason == "AUTHORIZATION_NOT_COMMITTED"
+    monkeypatch.undo()
+    with pytest.raises(GrantError) as stale:
+        _confirm_bound(verified, root)
+    assert stale.value.reason == "AUTHORIZATION_NOT_COMMITTED"
 
 
 def test_signed_campaign_binds_the_envelope() -> None:
@@ -241,6 +288,39 @@ def _revocation(revoked: list[str]) -> tuple[bytes, bytes]:
         sort_keys=True,
     ).encode("utf-8")
     return payload, sign(payload)
+
+
+def _publish(
+    root: Path, *, generation: int, grant_id: str, revoked: list[str]
+) -> dict[str, object]:
+    from swingtrade import alpaca_paper_campaign as campaign
+
+    root.mkdir(parents=True)
+    for name, payload in _publish_bytes(
+        generation=generation, grant_id=grant_id, revoked=revoked
+    ).items():
+        (root / name).write_bytes(payload)
+    return {"_read_exact": campaign._read_exact}
+
+
+def _publish_bytes(*, generation: int, grant_id: str, revoked: list[str]) -> dict[str, bytes]:
+    import json
+
+    payload = canonical_campaign(_fields(revocation_generation=generation, grant_id=grant_id))
+    revocation = json.dumps(
+        {"generation": generation, "revoked_grant_ids": revoked},
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    campaign = b"SWTG1\n" + sign(payload).hex().encode("ascii") + b"\n" + payload
+    revocation_bundle = b"SWTG1\n" + sign(revocation).hex().encode("ascii") + b"\n" + revocation
+    return {
+        "campaign.bundle": campaign,
+        "campaign-revocation.bundle": revocation_bundle,
+        "authorization.seal": publication_seal(generation, campaign, revocation_bundle),
+        "revocation.high": publication_high(generation),
+        "attended-session.txt": b"2026-12-06T15:00:00Z\n",
+    }
 
 
 def _fields(**overrides: object) -> dict[str, object]:
