@@ -113,6 +113,12 @@ _STOP = re.compile(
 )
 _TARGET = re.compile(r"(?i)\b(?:target|take\s+profit)\b.{0,24}?\$(\d+(?:\.\d+)?)")
 _SPAN_LIMIT = 240
+_WATCHLIST_NONE = "NONE"
+_WATCHLIST_PARTIAL = "PARTIAL_SUPPORTED"
+_WATCHLIST_PAYWALL = "PAYWALL_PREVIEW"
+_WATCHLIST_CONFLICT = "CONFLICTING_EVIDENCE"
+_WATCHLIST_UNSAFE = "UNSAFE_BODY"
+_SUPPORTED_INSTRUMENT = frozenset({"EXPLICIT_TICKER", "CONTEXT_TICKER", "AMBIGUOUS"})
 
 
 @dataclass(frozen=True)
@@ -241,15 +247,16 @@ def classify_signal(
     category, horizon, role, direction = _from_body(main_text, symbol, entry)
     if category == SignalCategory.UNSUPPORTED_OR_AMBIGUOUS and not ambiguity:
         ambiguity = "MIXED_OR_CONFLICTING_STATEMENTS"
+    selected_entry = entry
     if ambiguity:
         category = SignalCategory.UNSUPPORTED_OR_AMBIGUOUS
         horizon = TradeHorizon.UNKNOWN.value
         role = ContentRole.UNKNOWN.value
         direction = ""
         symbol = ""
-        entry = ""
+        selected_entry = ""
     timing_text, timing_resolution = _timing_status(main_text)
-    missing = _missing(category, symbol, direction, entry, stop)
+    missing = _missing(category, symbol, direction, selected_entry, stop)
     if ambiguity:
         missing = tuple(dict.fromkeys((*missing, *ambiguity.split("+"), "ambiguous_selection")))
     complete = (
@@ -257,9 +264,9 @@ def classify_signal(
         and not missing
         and not ambiguity
         and bool(symbol)
-        and bool(entry or category is not SignalCategory.NEW_ENTRY_CANDIDATE)
+        and bool(selected_entry or category is not SignalCategory.NEW_ENTRY_CANDIDATE)
     )
-    if category == SignalCategory.NEW_ENTRY_CANDIDATE and not entry:
+    if category == SignalCategory.NEW_ENTRY_CANDIDATE and not selected_entry:
         complete = False
         if "entry_price_or_trigger" not in missing:
             missing = (*missing, "entry_price_or_trigger")
@@ -271,10 +278,24 @@ def classify_signal(
     article_access = (
         "PAYWALL_OR_PREVIEW" if _PAYWALL.search(haystack) else "EMAIL_BODY_ONLY"
     )
+    if len(unique_entries) > 1:
+        entry_spans = unique_entries
+    elif selected_entry:
+        entry_spans = (selected_entry,)
+    else:
+        entry_spans = ()
     spans = tuple(
-        item
-        for item in (subject_text, _clip(evidence), _clip(entry), _clip(stop), _clip(target))
-        if item
+        dict.fromkeys(
+            item
+            for item in (
+                subject_text,
+                _clip(evidence),
+                *(_clip(item) for item in entry_spans),
+                _clip(stop),
+                _clip(target),
+            )
+            if item
+        )
     )
     return _candidate(
         category=category.value if isinstance(category, SignalCategory) else category,
@@ -285,7 +306,7 @@ def classify_signal(
         source_authentication=auth,
         symbol=symbol,
         direction=direction,
-        entry_text=_clip(entry),
+        entry_text=_clip(selected_entry),
         stop_text=_clip(stop),
         target_text=_clip(target),
         timing_text=_clip(timing_text),
@@ -650,6 +671,35 @@ class NoOrderHandoff:
     evidence_basis: str
     executable: bool = False
     order_intent: None = None
+
+
+def research_watchlist(candidate: SignalCandidate) -> str:
+    """Mark partial supported evidence for research. This is not an order."""
+
+    if candidate.completeness == Completeness.COMPLETE_FOR_REVIEW.value:
+        return _WATCHLIST_NONE
+    if candidate.category == SignalCategory.COMPLETED_HISTORICAL_TRADE.value:
+        if "MIXED_OR_CONFLICTING_STATEMENTS" not in candidate.ambiguity:
+            return _WATCHLIST_NONE
+    supported = bool(candidate.mentioned_symbols) and (
+        candidate.instrument_confidence in _SUPPORTED_INSTRUMENT
+    )
+    if candidate.completeness == Completeness.UNSAFE_TO_EXTRACT.value:
+        return _WATCHLIST_UNSAFE if supported else _WATCHLIST_NONE
+    if not supported:
+        return _WATCHLIST_NONE
+    if candidate.ambiguity:
+        return _WATCHLIST_CONFLICT
+    if candidate.article_access == "PAYWALL_OR_PREVIEW":
+        return _WATCHLIST_PAYWALL
+    if candidate.category in {
+        SignalCategory.NEW_ENTRY_CANDIDATE.value,
+        SignalCategory.CONDITIONAL_ENTRY.value,
+        SignalCategory.SUBSCRIPTION_PREVIEW.value,
+        SignalCategory.INSUFFICIENT_INFORMATION.value,
+    }:
+        return _WATCHLIST_PARTIAL
+    return _WATCHLIST_NONE
 
 
 def no_order_handoff(candidate: SignalCandidate, content_digest: str) -> NoOrderHandoff | None:

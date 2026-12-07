@@ -17,7 +17,11 @@ from swingtrade.group4_email.normalize import (
     inspect_visible_source,
 )
 from swingtrade.group4_email.parse import parse_email
-from swingtrade.group4_email.signal_candidate import classify_signal, no_order_handoff
+from swingtrade.group4_email.signal_candidate import (
+    classify_signal,
+    no_order_handoff,
+    research_watchlist,
+)
 from swingtrade.group4_email.signal_taxonomy import (
     Completeness,
     EvidenceBasis,
@@ -558,3 +562,121 @@ def test_report_does_not_advertise_handoff_on_empty_digest() -> None:
     assert "mentioned_symbols=RXST" in rendered
     assert "mentioned_symbols=NPK" in rendered
     assert "content_digest=NONE" in rendered
+    assert "economic_dispatch=False" in rendered
+    assert "research_watchlist=PARTIAL_SUPPORTED" in rendered
+
+
+def test_research_watchlist_keeps_partial_evidence_without_inventing_fields() -> None:
+    incomplete = report_from_mime(
+        subject="Rubrik exact buy",
+        received_at="2026-12-07",
+        mime=_mime(
+            "Here's my exact buy in $RBRK. I like the product cycle.",
+            "<rbrk2@mail.example.com>",
+        ),
+        provider_message_id="provider-watch-rbrk",
+        disposition="NO_ORDER",
+    )
+    paywall = classify_signal(
+        subject="Evening Note: free pick RXST",
+        visible=inspect_visible_source(
+            _mime(
+                "Evening Note: free pick RXST. Subscribers only. Continue reading.",
+                "<rxst-pay@mail.example.com>",
+            )
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-watch-paywall",
+    )
+    conflict = classify_signal(
+        subject="Conflicting prices",
+        visible=inspect_visible_source(
+            _mime(
+                "Here's my exact buy in $RBRK. Buy $12.00. Buy $14.50. Stop-loss $10.00.",
+                "<prices2@mail.example.com>",
+            )
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-watch-prices",
+    )
+    mixed = classify_signal(
+        subject="Completed sell and new buy",
+        visible=inspect_visible_source(
+            _mime(
+                "I sold $RBRK today and booked +36%. "
+                "Here's my exact buy in $RBRK at $12.00 stop $10.00.",
+                "<mixed2@mail.example.com>",
+            )
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-watch-mixed",
+    )
+    company = classify_signal(
+        subject="Rubrik: Here's my exact buy",
+        visible=inspect_visible_source(
+            _mime("Here's my exact buy. I like the product cycle.", "<name2@mail.example.com>")
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-watch-name",
+    )
+    completed = classify_signal(
+        subject="Completed sell order reporting +36%",
+        visible=inspect_visible_source(
+            _mime(
+                "I sold $XYZ today and booked +36%. The trade is closed.",
+                "<done2@mail.example.com>",
+            )
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-watch-done",
+    )
+    oversized = classify_signal(
+        subject="Exact buy $RBRK",
+        visible=inspect_visible_source(
+            _mime(
+                "pad",
+                "<huge2@mail.example.com>",
+                html="<p>" + ("A" * 70_000) + " buy $RBRK at $12.00 stop $10.00</p>",
+            )
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-watch-huge",
+    )
+    complete = classify_signal(
+        subject="Rubrik exact buy",
+        visible=inspect_visible_source(
+            _mime(
+                "Here's my exact buy in $RBRK. Buy $12.00. Stop-loss $10.00. Target $16.00.",
+                "<complete2@mail.example.com>",
+            )
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-watch-complete",
+    )
+
+    assert research_watchlist(incomplete.candidate) == "PARTIAL_SUPPORTED"
+    assert incomplete.candidate.entry_text == ""
+    assert incomplete.candidate.symbol == "RBRK"
+    assert no_order_handoff(incomplete.candidate, incomplete.content_digest) is None
+    assert research_watchlist(paywall) == "PAYWALL_PREVIEW"
+    assert paywall.entry_text == ""
+    assert research_watchlist(conflict) == "CONFLICTING_EVIDENCE"
+    assert conflict.entry_text == ""
+    assert any("12.00" in span for span in conflict.supporting_spans)
+    assert any("14.50" in span for span in conflict.supporting_spans)
+    assert research_watchlist(mixed) == "CONFLICTING_EVIDENCE"
+    assert mixed.entry_text == ""
+    assert mixed.mentioned_symbols == ("RBRK",)
+    assert research_watchlist(company) == "NONE"
+    assert company.symbol == ""
+    assert research_watchlist(completed) == "NONE"
+    assert completed.entry_text == ""
+    assert research_watchlist(oversized) == "UNSAFE_BODY"
+    assert oversized.entry_text == ""
+    assert oversized.omitted is True
+    assert oversized.symbol == ""
+    assert research_watchlist(complete) == "NONE"
+    assert complete.entry_text != ""
+    rendered = subject_only_baseline_report()
+    assert "research_watchlist=NONE" in rendered
+    assert "order_intent=NONE" in rendered

@@ -6066,3 +6066,34 @@ runtime readiness. Lane 3 independently owns remaining operational
 validation. Lane 2 remains released for one attended Alpaca PAPER
 account GET retry. Lane 4 is not redirected. This entry does not
 embed its own hash.
+
+## 2026-12-07 — Lane 3 research-watchlist for partial Gmail evidence
+
+Gmail read-only connectivity is Operator-confirmed on Windows. Task
+`swing-trading-lane3-gmail-poll` is installed as interactive,
+limited, four-hour, run-as AlphaDrip, from
+`D:\swing-trading-automation` at `ce5880b`. Last Run Time is the
+Windows never-run sentinel `11/30/1999`. Last Result `267011` is
+`SCHED_S_TASK_HAS_NOT_RUN`. Next Run Time was `12/7/2026 10:00:00 PM`.
+The first natural scheduler run is not claimed. Local `health.json`
+matches two manual validations: code
+`GMAIL_READONLY_SIGNAL_DISCOVERY_CONNECTED`, `message_count=10`,
+`skipped=10`, `read_gets=27`, `token_attempts=2`,
+`economic_dispatch=false`, `order_intent=NONE`. No Gmail call was made
+from this candidate.
+
+Classification gaps addressed without changing
+`gmail_readonly_pilot.py`: incomplete exact-buy, paywall preview,
+conflicting entry prices, mixed historical/prospective text, and
+omitted oversized bodies with a supported ticker now emit a
+non-executable `research_watchlist` label. Observed conflicting price
+spans are retained. Selected entry, stop, target, and instrument stay
+empty unless already supported. Company names are not inferred.
+`no_order_handoff` remains complete-review only.
+
+Offline tests: `test_signal_candidate.py`, `test_attacks.py`, and
+`test_gmail_readonly_pilot.py` returned 103 passed. Checkpoint skip,
+partial retry, paging past seen ids, and budget deferral tests passed.
+Ruff returned 0 findings. Linux Python 3.12 and the full suite were
+`NOT_RUN`. This entry does not reset checkpoints, rewrite grants,
+contact Google, or enable `LIVE`. It does not embed its own hash.
