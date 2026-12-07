@@ -5923,3 +5923,38 @@ remains offline-only. Lane 3 independently owns attended ninety-day
 renewal. Lane 4 independently owns the two-file guard and later
 attended execution after a separate exact Operator execution decision.
 This entry does not embed its own hash.
+
+## 2026-12-07 — PR #122 Alpaca PAPER HTTP transport hotfix integrated
+
+Operator decision
+`LANE1_ALPACA_PR120_RECONCILED_EXACT_INTEGRATION_AUTHORIZED` authorized
+one non-forced fast-forward of
+`8c38617bf2de98a3fde4c03455f6e193681524dc`, tree
+`a58f11f320e49825a5796272e746bf42a8cfad4c`, onto
+`f10fb3f33833e86a126c3158d910a5ce3c669483`, tree
+`b7c8401f4ed4261db462a8244653438574f45567`. Independent verifier
+`d51ea9c4-794c-488e-9286-967989c662ae` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `f10fb3f..8c38617`. GitHub PR
+#122 is `MERGED` at `2026-12-07T22:38:07Z` with `mergeCommit.oid`
+equal to that SHA.
+
+Original PR #120 commit
+`2e0b0de788237e8d05d932483530513055363d4a` remains an unmodified
+ancestor. Original hotfix `7830bb75557ff3c7098d297464532ca2cd77d258`
+remains an unmodified ancestor. GitHub's same-SHA `MERGED` mark on PR
+#120 is incorporated ancestry, not a second integration. Prior
+verifier `80e06a09-01e0-43c6-b431-f199bb2ed5d7` certified `2e0b0de`
+only and does not certify `8c38617`. Focused Alpaca tests on the
+reconciled SHA were 52 passed, 0 failed, 0 skipped. Ruff returned 0
+findings. Linux Python 3.12 and the full suite were `NOT_RUN`. The
+opener now registers `HTTPDefaultErrorHandler` so a non-2xx status is
+classified instead of returned as a missing response. Accepted
+ADR-0012 Option A is unchanged. `ORDER_DURABILITY_UNAVAILABLE` remains
+the production order-mutation stop. `LIVE` stays unauthorized. No
+PAPER order mutation is authorized. The fourteen-day window, signing
+key, campaign, credentials, and request ledger are not reset. Lane 2
+independently owns one attended account GET retry. This entry does not
+call Alpaca, read a credential, or submit an order. It does not embed
+its own hash.
