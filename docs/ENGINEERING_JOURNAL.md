@@ -5682,3 +5682,30 @@ queued separately and is not this integration. Lane 2 independently
 owns the next attended, authenticated Alpaca PAPER account GET against
 this integrated source. This entry does not call Alpaca, read a
 credential, or submit an order. It does not embed its own hash.
+
+## 2026-12-07 — Lane 3 Gmail checkpoint and four-hour poll correction
+
+Operator direction required a non-forced merge of canonical main
+`9a267b46286b46f1974848c2170e600cd806a3a3` into draft PR #115, then a
+checkpoint-semantics repair. Completed checkpoints now include only
+fully processed messages. Partial, oversized, and conflicting identities
+remain retryable. Incremental HMAC saves survive a crash after the first
+successful message. List collection pages past already seen ids, up to
+five pages, so more than ten new messages are not stuck behind completed
+newest ids.
+
+Default poll interval is four hours. Six baseline polls consume about 18
+of 50 daily GETs. Remaining GETs below three return
+`GMAIL_PILOT_BUDGET_INSUFFICIENT`. `poll-once` never opens a browser and
+exits `1` on authorization or operational failure. The Task Scheduler
+command is generated, not installed.
+
+Local grant confirmation accepts `YES_RENEW_7D` or `YES_RENEW_90D` with
+the matching typed timestamp. The 90-day window is Operator-bounded and
+is not an automatic extension. Google OAuth lifetime stays separate.
+Cloud publishing is not changed by this candidate.
+
+Focused tests: `python -m ruff check` passed; focused Gmail pytest
+returned 289 passed. Linux Python 3.12 and the full suite were
+`NOT_RUN`. Production renewal, Google calls, and `schtasks` were not
+executed. This entry does not embed its own hash.

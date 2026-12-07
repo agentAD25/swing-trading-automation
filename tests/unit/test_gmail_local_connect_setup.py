@@ -387,6 +387,57 @@ def test_renewal_accepts_expired_envelope_and_does_not_widen_access(tmp_path: Pa
     assert binding["source_blob"] == BLOB
 
 
+def test_renewal_accepts_operator_confirmed_90_day_window(tmp_path: Path) -> None:
+    from swingtrade.gmail_local_connect import write_operator_local_grant
+    from swingtrade.group4_email.gmail_readonly_pilot import validate_operator_grant
+
+    grant = tmp_path / "standing-grant.json"
+    key = tmp_path / "grant-key.bin"
+    public = tmp_path / "public-authorization.json"
+    pepper = b"p" * 32
+    now = 1_800_000_000
+    write_operator_local_grant(
+        mailbox=MAILBOX,
+        selector="label:StatsEdgeSignals",
+        pepper=pepper,
+        now=now - 86_400,
+        expires_at=now - 60,
+        grant_file=grant,
+        key_file=key,
+    )
+    document = run_grant_renewal(
+        confirm="YES_RENEW_90D",
+        approved_expires_at=now + 90 * 86400,
+        now=now,
+        verifier=VERIFIER,
+        git=_certified_git(pepper),
+        pepper=pepper,
+        grant_file=grant,
+        key_file=key,
+        public_file=public,
+        protect=lambda _path: None,
+    )
+    with pytest.raises(GrantSetupRejected) as mismatched:
+        run_grant_renewal(
+            confirm="YES_RENEW_90D",
+            approved_expires_at=now + 7 * 86400,
+            now=now,
+            verifier=VERIFIER,
+            git=_certified_git(pepper),
+            pepper=pepper,
+            grant_file=grant,
+            key_file=key,
+            public_file=public,
+            protect=lambda _path: None,
+        )
+    renewed = json.loads(grant.read_text(encoding="utf-8"))
+    live = validate_operator_grant(renewed["document"], renewed["mac"], pepper, now)
+    assert document["expires_at"] == now + 90 * 86400
+    assert live.expires_at == now + 90 * 86400
+    assert mismatched.value.code == "GMAIL_PILOT_GRANT_REJECTED"
+    assert MAILBOX not in public.read_text(encoding="utf-8")
+
+
 def test_renewal_keeps_original_grant_when_mac_is_wrong(tmp_path: Path) -> None:
     from swingtrade.gmail_local_connect import write_operator_local_grant
 

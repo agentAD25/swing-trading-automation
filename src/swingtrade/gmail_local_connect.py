@@ -51,6 +51,9 @@ _SHAPE_PASS = "GMAIL_OAUTH_PROFILE_SHAPE_PASS"
 _REAL_PASS = "GMAIL_GATE_C_REAL_CONNECTIVITY_PASS"
 _REAL_BLOCKED = "GMAIL_GATE_C_REAL_CONNECTIVITY_BLOCKED"
 _POLL_PASS = "GMAIL_READONLY_POLL_COMPLETE"
+_POLL_INTERVAL_HOURS = 4
+_POLL_PYTHON = r"C:\Users\AlphaDrip\AppData\Local\Programs\Python\Python313\python.exe"
+_POLL_TASK = "swing-trading-lane3-gmail-poll"
 _CUSTODY_KEYS = frozenset({"access_token", "refresh_token", "id_token", "private_key", "token"})
 _OFFLINE_KEYS = frozenset({"access_type", "prompt"})
 
@@ -235,6 +238,26 @@ def run_local_windows_readonly_poll() -> str:
     """Scheduled Windows readonly poll. It never opens a browser."""
 
     return _run_local_windows_readonly(attended=False)
+
+
+def windows_poll_scheduler_command(repo_root: object) -> str:
+    """Return the four-hour Task Scheduler command. It does not create the task."""
+
+    from pathlib import Path
+
+    if not isinstance(repo_root, Path) or not repo_root.is_absolute():
+        raise LocalOAuthProbeRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
+    root = str(repo_root)
+    if any(marker in root for marker in {'"', "&", "|", "^", "%"}):
+        raise LocalOAuthProbeRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
+    inner = (
+        f"cd /d {root} && set PYTHONPATH=src&& set PYTHONUTF8=1&& "
+        f"{_POLL_PYTHON} -m swingtrade.gmail_local_connect poll-once"
+    )
+    return (
+        f'schtasks /Create /TN "{_POLL_TASK}" /SC HOURLY /MO {_POLL_INTERVAL_HOURS} '
+        f'/RL LIMITED /F /TR "cmd.exe /c {inner}"'
+    )
 
 
 def _run_local_windows_readonly(*, attended: bool) -> str:
@@ -965,8 +988,9 @@ def _pairs_from_request(raw: bytes) -> tuple[tuple[str, str], ...]:
 
 
 if __name__ == "__main__":
+    poll = len(sys.argv) > 1 and sys.argv[1] == "poll-once"
     try:
-        if len(sys.argv) > 1 and sys.argv[1] == "poll-once":
+        if poll:
             run_local_windows_readonly_poll()
             print(_POLL_PASS)
         else:
@@ -976,3 +1000,5 @@ if __name__ == "__main__":
         raise
     except (LocalOAuthProbeRejected, ReadonlyRuntimeRejected) as rejected:
         print(rejected.code)
+        if poll:
+            raise SystemExit(1) from None

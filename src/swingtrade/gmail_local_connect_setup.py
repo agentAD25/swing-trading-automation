@@ -33,6 +33,7 @@ _ANCHOR_PATH = "docs/connectivity/gmail-standing-authorization.json"
 _MAX_DAYS = 366
 _RENEWAL_DAYS = 7
 _RENEWAL_CONFIRM = "YES_RENEW_7D"
+_RENEWAL_WINDOWS = {"YES_RENEW_7D": 7, "YES_RENEW_90D": 90}
 _REQUIRED_SELECTOR = "label:StatsEdgeSignals"
 _VERIFIER = r"^bc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 _WINDOWS_SID = re.compile(r"^S-1-5(-\d+)+$")
@@ -244,9 +245,9 @@ def run_grant_renewal(
 ) -> dict[str, object]:
     """Prepare a seven-day replacement. The live grant is replaced once."""
 
-    if confirm != _RENEWAL_CONFIRM:
+    if confirm not in _RENEWAL_WINDOWS:
         raise GrantSetupRejected("GMAIL_OAUTH_GRANT_NOT_CONFIRMED")
-    _require_renewal_window(now, approved_expires_at)
+    _require_renewal_window(confirm, now, approved_expires_at)
     if type(pepper) is not bytes or len(pepper) < 32:
         raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
     if not grant_file.is_file() or not key_file.is_file():
@@ -423,10 +424,11 @@ def recover_grant_renewal(
     return "GMAIL_RENEWAL_INCOMPLETE_DISCARDED"
 
 
-def _require_renewal_window(now: int, approved_expires_at: int) -> None:
-    if type(now) is not int or type(approved_expires_at) is not int:
+def _require_renewal_window(confirm: str, now: int, approved_expires_at: int) -> None:
+    days = _RENEWAL_WINDOWS.get(confirm)
+    if days is None or type(now) is not int or type(approved_expires_at) is not int:
         raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
-    if approved_expires_at != now + _RENEWAL_DAYS * 86400:
+    if approved_expires_at != now + days * 86400:
         raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
 
 
@@ -789,16 +791,19 @@ def renewal_main() -> int:
     try:
         pepper = paths.key_file.read_bytes()
         now = int(time.time())
-        approved = now + _RENEWAL_DAYS * 86400
+        approved_7 = now + _RENEWAL_DAYS * 86400
+        approved_90 = now + _RENEWAL_WINDOWS["YES_RENEW_90D"] * 86400
         print(f"campaign={READONLY_CAMPAIGN}")
         print(f"scope={READONLY_SCOPE}")
         print(f"selector={_REQUIRED_SELECTOR}")
-        print(f"proposed_expires_at={approved}")
+        print(f"proposed_expires_at={approved_7}")
+        print(f"proposed_expires_at_7d={approved_7}")
+        print(f"proposed_expires_at_90d={approved_90}")
         print("refresh_login=NOT_REQUIRED")
         print("decision_required=OPERATOR_LANE3_READONLY_GRANT_RENEWAL_7D_AUTHORIZED")
         print("recovery_entry=python -m swingtrade.gmail_local_connect_setup recover-7d")
-        confirm = input("type YES_RENEW_7D to approve> ").strip()
-        expires_text = input("type proposed_expires_at to confirm> ").strip()
+        confirm = input("type YES_RENEW_7D or YES_RENEW_90D to approve> ").strip()
+        expires_text = input("type matching proposed_expires_at to confirm> ").strip()
         verifier = input("certified_source_verifier> ").strip()
         public = run_grant_renewal(
             confirm=confirm,

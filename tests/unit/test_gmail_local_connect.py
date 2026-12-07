@@ -1699,3 +1699,11 @@ def test_poll_once_entry_does_not_open_a_browser() -> None:
     assert 'sys.argv[1] == "poll-once"' in source
     assert "run_local_windows_readonly_poll" in source
     assert "attended_login=_attended_browser_login if attended else None" in source
+    assert "raise SystemExit(1)" in source
+    command = connect.windows_poll_scheduler_command(Path("D:/swing-trading-automation"))
+    assert "/SC HOURLY /MO 4" in command
+    assert "poll-once" in command
+    assert "PYTHONPATH=src" in command
+    assert "PYTHONUTF8=1" in command
+    assert "webbrowser" not in command
+    assert "attended_login" not in command
