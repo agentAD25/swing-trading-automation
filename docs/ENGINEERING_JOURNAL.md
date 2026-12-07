@@ -5874,3 +5874,52 @@ guard, start PostgreSQL, or connect to a database.
 `LANE1_POSTGRES_REVISION_0004_EXECUTION_AUTHORIZED` is not issued.
 Item 40 remains `EFFECTIVE`. This entry grants no credential, broker,
 PAPER order, or `LIVE` capability. It does not embed its own hash.
+
+## 2026-12-07 — PR #119 combined Gmail correction and Item 42 integrated
+
+Operator decisions
+`LANE1_PR118_GMAIL_RENEWAL_CORRECTION_EXACT_INTEGRATION_AUTHORIZED` and
+`OPERATOR_LANE4_REVISION_0004_ALLOWLIST_SOURCE_AUTHORIZED` authorized
+one non-forced fast-forward of
+`617c11d5bf91bbb915e415cfd7dd961dd15f7f42`, tree
+`dc8620c53f5ce540922065faf6df749ff707ed98`, onto
+`28baddbd985c8f9194333c4452275f5c5658dc43`, tree
+`669e2d5802741998fb1ceedcec4ecac9becf8e39`. Independent verifier
+`ff54b2c6-b48b-40d6-9b26-8c01cee8d59b` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `28baddb..617c11d`. GitHub PR
+#119 is `MERGED` at `2026-12-07T22:16:19Z` with `mergeCommit.oid`
+equal to that SHA.
+
+Original PR #118 commit
+`92f36cf0737ba99eb4c812b8354d2fa5fdb76a7f` and original PR #114 commit
+`d2d4ab8b966ce03f49c7d8c6d0260bafaddae867` remain unmodified ancestors.
+GitHub `MERGED` marks on PR #118 (`mergeCommit.oid` `2195df0`) and PR
+#114 (`mergeCommit.oid` `617c11d`) are incorporated ancestry, not
+additional independent merge operations. Sentences in `617c11d` that
+call Item 42 a candidate or not effective are authoring text. Item 42
+is `EFFECTIVE`. Revised Item 42 provisions in that commit govern over
+earlier proposal wording. Destination `head` does not grant
+revision-0004 execution.
+
+Certified Gmail source remains
+`bbc11ad4edae8553d4a408ccf1181e3482d18e38`, tree
+`035168a459aa3aacc7e372c7976e0f567512bf45`, pilot
+`65210fffcea9bbff1a7eea5a47faf56c6692fbfd`, verifier
+`0eaab87d-5ba1-4194-9e35-63da807c0299`. Operator decision
+`OPERATOR_LANE3_READONLY_GRANT_RENEWAL_90D_AUTHORIZED` remains
+unchanged. Public JSON is unchanged. Setup tests were 16 passed.
+Alembic guard tests were 38 passed. Broader Gmail collection was 435
+passed with two inherited Windows CRLF working-tree digest failures.
+Ruff returned 0 findings. Linux Python 3.12, the full suite,
+production renewal, provider validation, scheduler activation, and
+PostgreSQL revision 0004 were `NOT_RUN`. This record does not authorize
+private Gmail renewal, public JSON rebinding, Google access, scheduler
+installation, executing revision `0004`, starting PostgreSQL,
+connecting to a database, a credential read, a broker action, PAPER
+orders, or `LIVE`. Accepted ADR-0012 Option A is unchanged. `DRY_RUN`
+remains offline-only. Lane 3 independently owns attended ninety-day
+renewal. Lane 4 independently owns the two-file guard and later
+attended execution after a separate exact Operator execution decision.
+This entry does not embed its own hash.
