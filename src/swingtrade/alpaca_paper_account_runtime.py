@@ -229,14 +229,14 @@ class NativeCredentialReader(Protocol):
 def read_paper_account() -> RuntimeDecision:
     """Privileged account read. The caller cannot supply a grant or a transport.
 
-    The same grant is checked again immediately before the credential read.
-    Provider I/O that has already started is not cancelled.
+    The same grant is checked again immediately before the request is sent.
+    A request that has already started is not cancelled.
     """
     grant = _authorized_grant()
     _reserve_granted(grant)
     _confirm_granted(grant)
     material = _cred_read_native()
-    status, body, redirected = _open_network(material)
+    status, body, redirected = _open_network(material, grant)
     return _interpret(status, body, redirected, grant.account_id)
 
 
@@ -508,14 +508,17 @@ def _read_target(library: Any, target: str) -> bytes:
         library.CredFree(pointer)
 
 
-def _open_network(material: tuple[bytes, bytes]) -> tuple[int, bytes, bool]:
-    _authorized_grant()
+def _open_network(
+    material: tuple[bytes, bytes], grant: VerifiedCampaign
+) -> tuple[int, bytes, bool]:
+    """Open one account GET. The same grant is checked again immediately before it is sent."""
+    request = account_request("GET", ACCOUNT_URL, material)
+    opener = build_controlled_opener()
+    _confirm_granted(grant)
     if sys.platform != "win32":
         raise AccountRuntimeError("RUNTIME_PLATFORM_DENIED")
     global PRIVILEGED_IO_ATTEMPTS
     PRIVILEGED_IO_ATTEMPTS += 1
-    request = account_request("GET", ACCOUNT_URL, material)
-    opener = build_controlled_opener()
     try:
         response = opener.open(request, timeout=TIMEOUT_SECONDS)
     except AccountRuntimeError:

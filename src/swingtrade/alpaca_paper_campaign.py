@@ -293,7 +293,9 @@ def confirm_campaign(grant: VerifiedCampaign) -> None:
     if PRODUCTION_PUBLIC_MODULUS is None:
         raise GrantError("CAMPAIGN_ANCHOR_ABSENT")
     root = program_data_directory() / "swing-trading" / "alpaca-paper-account-read"
-    _confirm_bound(grant, root)
+    _confirm_bound(grant, root, now=datetime.now(UTC))
+    if _observed_sid() != grant.windows_sid:
+        raise GrantError("IDENTITY_MISMATCH")
 
 
 def _authorize_published(
@@ -332,11 +334,13 @@ def _authorize_published(
     return verified
 
 
-def _confirm_bound(grant: VerifiedCampaign, root: Path) -> None:
-    """Re-read publication and refuse a different grant or generation."""
+def _confirm_bound(grant: VerifiedCampaign, root: Path, *, now: datetime) -> None:
+    """Re-read one publication and refuse a stale, expired, or unattended grant."""
     grant.ensure()
     if grant._campaign_sha256 is None or grant._revocation_sha256 is None:
         raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise GrantError("GRANT_CLOCK_DENIED")
     first = _read_commitment(root, session=True)
     generation, grant_id = _committed_identity(first)
     second = _read_commitment(root, session=True)
@@ -352,6 +356,7 @@ def _confirm_bound(grant: VerifiedCampaign, root: Path) -> None:
     third = _read_commitment(root, session=True)
     if not first.matches(third):
         raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    _require_current(grant, third, now)
 
 
 def _require_restricted(root: Path) -> None:
@@ -394,6 +399,21 @@ def _committed_identity(publication: _Commitment) -> tuple[int, str]:
     if recorded != generation:
         raise GrantError("AUTHORIZATION_NOT_COMMITTED")
     return generation, grant_id
+
+
+def _require_current(grant: VerifiedCampaign, publication: _Commitment, now: datetime) -> None:
+    """Check revocation, campaign expiry, and the attended session on one snapshot."""
+    payload, _signature = split_bundle(publication.campaign)
+    revocation_payload, _revocation_signature = split_bundle(publication.revocation)
+    fields = _object(payload)
+    revocation = _object(revocation_payload)
+    revoked = revocation.get("revoked_grant_ids")
+    if type(revoked) is not list or grant.grant_id in revoked:
+        raise GrantError("GRANT_REVOKED")
+    _window(str(fields.get("activated_at")), str(fields.get("expires_at")), now)
+    if publication.session is None:
+        raise GrantError("SESSION_UNATTESTED")
+    require_attended_session(_session_moment(publication.session), now)
 
 
 def _read_named(path: Path, missing: str) -> bytes:

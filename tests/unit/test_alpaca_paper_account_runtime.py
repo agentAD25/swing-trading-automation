@@ -199,6 +199,28 @@ def test_account_read_rechecks_publication_before_credentials(
     assert called["credentials"] is False
 
 
+def test_network_rechecks_the_same_grant_immediately_before_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened = {"count": 0}
+
+    class Guard:
+        def open(self, *_args: object, **_kwargs: object) -> object:
+            opened["count"] += 1
+            raise AssertionError("network")
+
+    def refuse(grant: object) -> None:
+        del grant
+        raise AccountRuntimeError("SESSION_EXPIRED")
+
+    monkeypatch.setattr(runtime, "_confirm_granted", refuse)
+    monkeypatch.setattr(runtime, "build_controlled_opener", lambda: Guard())
+    with pytest.raises(AccountRuntimeError) as caught:
+        runtime._open_network((b"synthetic-paper-key", b"synthetic-paper-secret"), object())  # type: ignore[arg-type]
+    assert caught.value.reason == "SESSION_EXPIRED"
+    assert opened["count"] == 0
+
+
 def test_privileged_entry_has_no_side_effect(monkeypatch: pytest.MonkeyPatch) -> None:
     def denied(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("privileged io")

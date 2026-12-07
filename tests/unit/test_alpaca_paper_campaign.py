@@ -166,8 +166,23 @@ def test_publication_swap_does_not_return_the_earlier_grant(
     assert caught.value.reason == "AUTHORIZATION_NOT_COMMITTED"
     monkeypatch.undo()
     with pytest.raises(GrantError) as stale:
-        _confirm_bound(verified, root)
+        _confirm_bound(verified, root, now=_WHEN)
     assert stale.value.reason == "AUTHORIZATION_NOT_COMMITTED"
+    _publish(root, generation=1, grant_id="campaign0001", revoked=[])
+    current = _authorize_published(
+        root,
+        modulus=MODULUS,
+        exponent=EXPONENT,
+        observed_sid=SID,
+        now=_WHEN,
+    )
+    with pytest.raises(GrantError) as expired:
+        _confirm_bound(current, root, now=datetime(2026, 12, 14, tzinfo=UTC))
+    assert expired.value.reason == "GRANT_EXPIRED"
+    (root / "attended-session.txt").write_bytes(b"2026-12-06T12:00:00Z\n")
+    with pytest.raises(GrantError) as session:
+        _confirm_bound(current, root, now=_WHEN)
+    assert session.value.reason == "SESSION_EXPIRED"
 
 
 def test_signed_campaign_binds_the_envelope() -> None:
@@ -295,7 +310,7 @@ def _publish(
 ) -> dict[str, object]:
     from swingtrade import alpaca_paper_campaign as campaign
 
-    root.mkdir(parents=True)
+    root.mkdir(parents=True, exist_ok=True)
     for name, payload in _publish_bytes(
         generation=generation, grant_id=grant_id, revoked=revoked
     ).items():
