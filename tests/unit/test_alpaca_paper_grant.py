@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -39,7 +40,9 @@ from tests.unit.test_alpaca_paper_support import (
 )
 
 
-def test_production_anchor_rejects_every_caller_argument() -> None:
+def test_production_anchor_rejects_every_caller_argument(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     assert PRODUCTION_PUBLIC_MODULUS is not None
     assert PRODUCTION_PUBLIC_MODULUS.bit_length() == 3072
     assert inspect.signature(authorize_production).parameters == {}
@@ -48,6 +51,10 @@ def test_production_anchor_rejects_every_caller_argument() -> None:
         authorize_production()
     assert caught.value.reason == "STANDING_GRANT_SUPERSEDED"
     issue()
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign.program_data_directory",
+        lambda: tmp_path / "absent-program-data",
+    )
     with pytest.raises(AccountRuntimeError) as runtime:
         read_paper_account()
     assert runtime.value.reason in {

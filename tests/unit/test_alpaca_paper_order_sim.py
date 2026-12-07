@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 from decimal import Decimal
+from pathlib import Path
 from threading import Thread
 
 import pytest
@@ -20,8 +21,14 @@ from swingtrade.alpaca_paper_order_sim import (
 from swingtrade.domain import ExecutionMode, OrderIntent, Side
 
 
-def test_production_order_entry_is_closed() -> None:
+def test_production_order_entry_is_closed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     assert inspect.signature(submit_campaign_order).parameters == {}
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign.program_data_directory",
+        lambda: tmp_path / "absent-program-data",
+    )
     with pytest.raises(GrantError) as caught:
         submit_campaign_order()
     assert caught.value.reason in {
