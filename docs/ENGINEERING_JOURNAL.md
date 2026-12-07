@@ -5739,3 +5739,25 @@ Google access, the four-hour scheduler, credentials, budget changes, or
 attended renewal only after a later explicit Operator decision. This
 entry does not call Google, replace a grant, or enable `LIVE`. It does
 not embed its own hash.
+
+## 2026-12-07 — Operator 90-day Gmail grant renewal authorized
+
+Operator decision `OPERATOR_LANE3_READONLY_GRANT_RENEWAL_90D_AUTHORIZED`
+is effective because `bbc11ad4edae8553d4a408ccf1181e3482d18e38` is an
+ancestor of canonical `main`
+`11e63aa2daad3c7f1b662e20ed8180c24d086ac0`. This is not
+`OPERATOR_LANE3_READONLY_GRANT_RENEWAL_7D_AUTHORIZED` and is not
+`YES_RENEW_7D`. The only new authority is one Operator-attended
+Windows-local `renew-7d` confirmation using `YES_RENEW_90D` and the
+printed `proposed_expires_at_90d`. Private grant replacement was not
+executed by this record. Public JSON was not rebound. Mailbox HMAC,
+scope, selector, custody, `revoked=false`, and daily budgets stay
+required. The Google refresh token is not exported. Google publishing
+is unchanged. `canonical_standing_access_effective()` stays false until
+Lane 1 records a later public amendment naming `bbc11ad` / `035168a` /
+pilot `65210fffcea9bbff1a7eea5a47faf56c6692fbfd`, the verifier that
+certified that source, and the new 90-day expiration. Do not reuse
+`bc-86c8aa7d` for that tree. No inventory, `poll-once`, `schtasks`, or
+Google call is authorized until that public record is canonical. This
+entry does not call Google or enable `LIVE`. It does not embed its own
+hash.
