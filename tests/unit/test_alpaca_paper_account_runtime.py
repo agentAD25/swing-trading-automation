@@ -78,6 +78,44 @@ def test_active_account_is_observed_and_not_trade_ready(tmp_path: Path) -> None:
     assert decision.reason == "ACCOUNT_NOT_READY"
 
 
+def test_current_account_schema_is_observed_without_disclosure(tmp_path: Path) -> None:
+    body = _payload(
+        pattern_day_trader=False,
+        daytrade_count=0,
+        daytrading_buying_power="1.00",
+        crypto_tier=1,
+        effective_buying_power="1.00",
+        options_buying_power="1.00",
+        options_approved_level=2,
+        options_trading_level=1,
+        balance_asof="2026-12-07",
+        future_provider_field="ignored",
+    )
+    decision = _read(tmp_path, body, ledger_id="schema001")
+    assert decision.classification is RuntimeClassification.ACCEPTED
+    assert decision.reason == "ACCOUNT_OBSERVED"
+    assert "ignored" not in repr(decision)
+    assert ACCOUNT not in repr(decision)
+    _assert_flags(decision)
+    _runtime_deny(
+        tmp_path,
+        _payload(account=""),
+        "MALFORMED_IDENTITY",
+        ledger_id="schema002",
+    )
+    _runtime_deny(
+        tmp_path,
+        _payload(currency="EUR"),
+        "UNSUPPORTED_CURRENCY",
+        ledger_id="schema003",
+    )
+    blocked = _read(tmp_path, _payload(account_blocked=True), ledger_id="schema004")
+    assert blocked.reason == "ACCOUNT_NOT_READY"
+    suspended = _read(tmp_path, _payload(trade_suspended_by_user=True), ledger_id="schema005")
+    assert suspended.reason == "ACCOUNT_NOT_READY"
+    assert suspended.submit_permitted is False
+
+
 def test_binding_duplicate_and_incomplete_bodies_are_refused(tmp_path: Path) -> None:
     _runtime_deny(tmp_path, _payload(account="other-account"), "ACCOUNT_BINDING_MISMATCH")
     error = _runtime_deny(
