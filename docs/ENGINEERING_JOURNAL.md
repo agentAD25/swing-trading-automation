@@ -5826,3 +5826,51 @@ custody, and `YES_RENEW_90D` confirmation are unchanged. Public JSON is
 not rewritten here. Production renewal and Google calls were not
 executed. The PR #117 attestation above is preserved. This entry does
 not embed its own hash.
+
+## 2026-12-07 — Item 42 revision-0004 allowlist source-authority proposal
+
+This candidate reuses existing Item 42 / PR #114 ancestry
+`d2d4ab8b966ce03f49c7d8c6d0260bafaddae867` and reconciles it onto
+attested post-ledger main
+`28baddbd985c8f9194333c4452275f5c5658dc43`. The prior pass of
+`cd296f2a-9e3c-4fbd-b717-2f853540e31c` certified that earlier commit
+only. Historical Accepted ADR-0009 text that refuses revision `0004`
+is preserved. A prospective exception is added beside that text and
+stays inactive until Item 42 is effective. Fail-closed identity,
+isolation, owned-transaction, and port-5432 controls are not weakened.
+`docs/lane4/revision_0004_allowlist_proposal.md` is not blindly
+applied. Generic destination `head` does not grant revision-0004
+execution. Actual execution requires committed revision
+`0003_durable_dry_run_observation` and explicit destination
+`0004_instruction_receipts`. A fresh database must not receive an
+unrestricted upgrade through revision `0004`. Other `0004*`
+identifiers, later unknown revisions, downgrade, stamping, and
+version-row modification stay refused.
+
+Item 42 becomes effective only when an independent verifier has passed
+this exact commit, Operator decision
+`OPERATOR_LANE4_REVISION_0004_ALLOWLIST_SOURCE_AUTHORIZED` has
+authorized integration of that exact commit, and that commit is an
+ancestor of canonical `main`. This entry does not issue that decision
+and does not fast-forward this candidate.
+
+When later effective, the only new source authority is offline
+authorship and synthetic verification in `migrations/env.py` and
+`tests/unit/test_alembic_target_guard.py` for exactly
+`0004_instruction_receipts` as successor of
+`0003_durable_dry_run_observation`. After that source is independently
+verified, the human Operator may issue
+`LANE1_POSTGRES_REVISION_0004_EXECUTION_AUTHORIZED` directly in the
+Lane 4 conversation, naming that exact execution-source commit and
+tree. Execution from an independently verified specialist checkout
+before canonical integration is permitted only when that decision
+names that checkout as the execution source. Canonical integration
+still follows the serialized protocol. Lane 4 has no self-merge
+authority. Optional restart and restricted-role tests require their
+own explicit grants. Host, port, database, role, system identifier,
+port `5432` prohibition, and the owned SQLAlchemy transaction
+correction stay unchanged. This candidate does not implement the
+guard, start PostgreSQL, or connect to a database.
+`LANE1_POSTGRES_REVISION_0004_EXECUTION_AUTHORIZED` is not issued.
+Item 40 remains `EFFECTIVE`. This entry grants no credential, broker,
+PAPER order, or `LIVE` capability. It does not embed its own hash.
