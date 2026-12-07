@@ -15,6 +15,7 @@ from swingtrade.gmail_local_connect_setup import (
     _package_dir,
     _seal_intent,
     _sha256,
+    canonical_certified_verifier,
     confirm_desktop_client,
     inspect_certified_gmail_binding,
     inspect_source_identity,
@@ -768,9 +769,146 @@ def test_recover_completes_replacement_and_discards_stale_or_revoked_packages(
 
 
 NEW_VERIFIER = "bc-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+SOURCE = "12" * 20
+SOURCE_TREE = "13" * 20
+NEW_BLOB = "14" * 20
+CANONICAL_MAIN = "542a1db8bd4407b4cf3f627af8da595eafe2e7e9"
+CANONICAL_MAIN_TREE = "2007282783843df83d36aac72b0c688d9df8c32a"
+CERTIFIED_SOURCE = "bbc11ad4edae8553d4a408ccf1181e3482d18e38"
+CERTIFIED_TREE = "035168a459aa3aacc7e372c7976e0f567512bf45"
+NEW_PILOT = "65210fffcea9bbff1a7eea5a47faf56c6692fbfd"
+OLD_SOURCE = "ceaeb7d2f957fd354e0a2ae8d50b4c7d61e3b265"
+OLD_TREE = "610f86b118c36781cc8d0a867bc4f9da8cc37efc"
+OLD_PILOT = "64a45d6dd24a263603883d2c0fe727abe8d7611a"
+OLD_PUBLIC_VERIFIER = "bc-86c8aa7d-aeed-487a-8de3-ec9e2bccaf3c"
+INDEPENDENT_VERIFIER = "0eaab87d-5ba1-4194-9e35-63da807c0299"
+CANONICAL_SOURCE_VERIFIER = "bc-0eaab87d-5ba1-4194-9e35-63da807c0299"
 
 
-def test_renewal_rebinds_canonical_head_when_pilot_blob_changes(tmp_path: Path) -> None:
+def _changed_blob_git(
+    pepper: bytes,
+    *,
+    head: str = MAIN,
+    head_tree: str = MAIN_TREE,
+    head_blob: str = NEW_BLOB,
+    source: str = SOURCE,
+    source_tree: str = SOURCE_TREE,
+    old_commit: str = COMMIT,
+    old_tree: str = TREE,
+    old_blob: str = "f" * 40,
+    old_verifier: str = VERIFIER,
+    origin: str | None = None,
+):
+    digest = mailbox_commitment(MAILBOX, pepper)
+    main = origin if origin is not None else head
+    anchor = {
+        "campaign": READONLY_CAMPAIGN,
+        "custody_target": CANONICAL_TARGET,
+        "decision": "LANE1_GMAIL_STANDING_READONLY_CONNECTION_AUTHORIZED",
+        "expires_at": 1,
+        "integrated_commit": old_commit,
+        "integrated_tree": old_tree,
+        "mailbox_hash": digest,
+        "not_before": 0,
+        "revoked": False,
+        "runtime": "win32",
+        "scope": READONLY_SCOPE,
+        "selector": "label:StatsEdgeSignals",
+        "verifier": old_verifier,
+    }
+
+    def git(args: list[str]) -> str:
+        if args[:2] == ["ls-remote", "origin"]:
+            return main + "\trefs/heads/main"
+        if args[:2] == ["merge-base", "--is-ancestor"]:
+            return "0"
+        if args[:2] == ["rev-list", "-1"]:
+            return source
+        if args[:1] == ["show"] and args[-1].endswith("gmail-standing-authorization.json"):
+            return json.dumps(anchor)
+        target = args[-1]
+        if target == "origin/main":
+            return main
+        if target == "HEAD":
+            return head
+        if target == f"{old_commit}^{{tree}}":
+            return old_tree
+        if target == f"{source}^{{tree}}":
+            return source_tree
+        if target == "HEAD^{tree}":
+            return head_tree
+        if target.endswith("^{tree}"):
+            return head_tree
+        if target == f"{old_commit}:src/swingtrade/group4_email/gmail_readonly_pilot.py":
+            return old_blob
+        if target == f"{source}:src/swingtrade/group4_email/gmail_readonly_pilot.py":
+            return head_blob
+        if target.endswith("gmail_readonly_pilot.py"):
+            return head_blob
+        raise AssertionError(args)
+
+    return git
+
+
+def test_canonical_verifier_prefixes_independent_uuid() -> None:
+    assert canonical_certified_verifier(CANONICAL_SOURCE_VERIFIER) == CANONICAL_SOURCE_VERIFIER
+    assert canonical_certified_verifier(INDEPENDENT_VERIFIER) == CANONICAL_SOURCE_VERIFIER
+    with pytest.raises(GrantSetupRejected) as rejected:
+        canonical_certified_verifier("bc-86c8aa7d")
+    assert rejected.value.code == "GMAIL_PILOT_GRANT_REJECTED"
+
+
+def test_binding_selects_certified_source_ancestor_not_head() -> None:
+    pepper = b"p" * 32
+    git = _changed_blob_git(
+        pepper,
+        head=CANONICAL_MAIN,
+        head_tree=CANONICAL_MAIN_TREE,
+        head_blob=NEW_PILOT,
+        source=CERTIFIED_SOURCE,
+        source_tree=CERTIFIED_TREE,
+        old_commit=OLD_SOURCE,
+        old_tree=OLD_TREE,
+        old_blob=OLD_PILOT,
+        old_verifier=OLD_PUBLIC_VERIFIER,
+    )
+    prefixed = inspect_certified_gmail_binding(git, CANONICAL_SOURCE_VERIFIER)
+    independent = inspect_certified_gmail_binding(git, INDEPENDENT_VERIFIER)
+    with pytest.raises(GrantSetupRejected) as old_verifier:
+        inspect_certified_gmail_binding(git, OLD_PUBLIC_VERIFIER)
+    with pytest.raises(GrantSetupRejected) as old_uuid:
+        inspect_certified_gmail_binding(git, "86c8aa7d-aeed-487a-8de3-ec9e2bccaf3c")
+    with pytest.raises(GrantSetupRejected) as malformed:
+        inspect_certified_gmail_binding(git, "not-a-verifier")
+    with pytest.raises(GrantSetupRejected) as empty:
+        inspect_certified_gmail_binding(git, "")
+
+    def wrong_source_blob(args: list[str]) -> str:
+        if args[-1] == f"{CERTIFIED_SOURCE}:src/swingtrade/group4_email/gmail_readonly_pilot.py":
+            return OLD_PILOT
+        return git(args)
+
+    with pytest.raises(GrantSetupRejected) as blob:
+        inspect_certified_gmail_binding(wrong_source_blob, CANONICAL_SOURCE_VERIFIER)
+
+    assert prefixed["commit"] == CERTIFIED_SOURCE
+    assert prefixed["tree"] == CERTIFIED_TREE
+    assert prefixed["source_blob"] == NEW_PILOT
+    assert prefixed["verifier"] == CANONICAL_SOURCE_VERIFIER
+    assert independent["commit"] == CERTIFIED_SOURCE
+    assert independent["verifier"] == CANONICAL_SOURCE_VERIFIER
+    assert prefixed["commit"] != CANONICAL_MAIN
+    assert prefixed["tree"] != CANONICAL_MAIN_TREE
+    assert old_verifier.value.code == "GMAIL_PILOT_CANONICAL_MISMATCH"
+    assert old_uuid.value.code == "GMAIL_PILOT_CANONICAL_MISMATCH"
+    assert malformed.value.code == "GMAIL_PILOT_GRANT_REJECTED"
+    assert empty.value.code == "GMAIL_PILOT_GRANT_REJECTED"
+    assert blob.value.code == "GMAIL_PILOT_CANONICAL_MISMATCH"
+
+
+def test_renewal_rebinds_blob_introducing_ancestor_when_pilot_blob_changes(
+    tmp_path: Path,
+) -> None:
     from swingtrade.gmail_local_connect import write_operator_local_grant
 
     grant = tmp_path / "standing-grant.json"
@@ -787,17 +925,8 @@ def test_renewal_rebinds_canonical_head_when_pilot_blob_changes(tmp_path: Path) 
         grant_file=grant,
         key_file=key,
     )
-    base = _certified_git(pepper)
-
-    def rebind(args: list[str]) -> str:
-        if args[-1] == f"{COMMIT}:src/swingtrade/group4_email/gmail_readonly_pilot.py":
-            return "f" * 40
-        return base(args)
-
-    def diverged(args: list[str]) -> str:
-        if args[-1] == "HEAD":
-            return "1" * 40
-        return rebind(args)
+    rebind = _changed_blob_git(pepper)
+    diverged = _changed_blob_git(pepper, head="1" * 40, origin=MAIN)
 
     with pytest.raises(GrantSetupRejected) as old_verifier:
         run_grant_renewal(
@@ -837,10 +966,62 @@ def test_renewal_rebinds_canonical_head_when_pilot_blob_changes(tmp_path: Path) 
         public_file=public,
         protect=lambda _path: None,
     )
+    grant_90 = tmp_path / "standing-grant-90.json"
+    key_90 = tmp_path / "grant-key-90.bin"
+    public_90 = tmp_path / "public-authorization-90.json"
+    write_operator_local_grant(
+        mailbox=MAILBOX,
+        selector="label:StatsEdgeSignals",
+        pepper=pepper,
+        now=now - 86_400,
+        expires_at=now - 60,
+        grant_file=grant_90,
+        key_file=key_90,
+    )
+    ninety = run_grant_renewal(
+        confirm="YES_RENEW_90D",
+        approved_expires_at=now + 90 * 86400,
+        now=now,
+        verifier=INDEPENDENT_VERIFIER,
+        git=_changed_blob_git(
+            pepper,
+            head=CANONICAL_MAIN,
+            head_tree=CANONICAL_MAIN_TREE,
+            head_blob=NEW_PILOT,
+            source=CERTIFIED_SOURCE,
+            source_tree=CERTIFIED_TREE,
+            old_commit=OLD_SOURCE,
+            old_tree=OLD_TREE,
+            old_blob=OLD_PILOT,
+            old_verifier=OLD_PUBLIC_VERIFIER,
+        ),
+        pepper=pepper,
+        grant_file=grant_90,
+        key_file=key_90,
+        public_file=public_90,
+        protect=lambda _path: None,
+    )
     assert old_verifier.value.code == "GMAIL_PILOT_CANONICAL_MISMATCH"
     assert not_canonical.value.code == "GMAIL_PILOT_CANONICAL_MISMATCH"
-    assert document["integrated_commit"] == MAIN
-    assert document["integrated_tree"] == MAIN_TREE
+    assert document["integrated_commit"] == SOURCE
+    assert document["integrated_tree"] == SOURCE_TREE
+    assert document["integrated_commit"] != MAIN
     assert document["verifier"] == NEW_VERIFIER
     assert document["expires_at"] == now + 7 * 86400
+    assert ninety["integrated_commit"] == CERTIFIED_SOURCE
+    assert ninety["integrated_tree"] == CERTIFIED_TREE
+    assert ninety["integrated_commit"] != CANONICAL_MAIN
+    assert ninety["verifier"] == CANONICAL_SOURCE_VERIFIER
+    assert ninety["expires_at"] == now + 90 * 86400
     assert MAILBOX not in public.read_text(encoding="utf-8")
+    assert MAILBOX not in public_90.read_text(encoding="utf-8")
+
+
+def test_renewal_main_prints_90d_decision_and_window() -> None:
+    source = (
+        Path(__file__).parents[2] / "src" / "swingtrade" / "gmail_local_connect_setup.py"
+    ).read_text(encoding="utf-8")
+    assert "decision_required_90d=OPERATOR_LANE3_READONLY_GRANT_RENEWAL_90D_AUTHORIZED" in source
+    assert "decision_required=OPERATOR_LANE3_READONLY_GRANT_RENEWAL_7D_AUTHORIZED" not in source
+    assert 'print(f"proposed_expires_at={approved_7}")' not in source
+    assert "proposed_expires_at_7d or proposed_expires_at_90d" in source

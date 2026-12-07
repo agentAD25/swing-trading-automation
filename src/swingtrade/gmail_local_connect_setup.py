@@ -36,6 +36,9 @@ _RENEWAL_CONFIRM = "YES_RENEW_7D"
 _RENEWAL_WINDOWS = {"YES_RENEW_7D": 7, "YES_RENEW_90D": 90}
 _REQUIRED_SELECTOR = "label:StatsEdgeSignals"
 _VERIFIER = r"^bc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+_INDEPENDENT_VERIFIER = (
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+)
 _WINDOWS_SID = re.compile(r"^S-1-5(-\d+)+$")
 
 
@@ -74,14 +77,23 @@ def inspect_source_identity(git: Callable[[list[str]], str]) -> dict[str, str]:
     }
 
 
+def canonical_certified_verifier(verifier: str) -> str:
+    """Map an independent verifier UUID to the public `bc-UUID` record form."""
+
+    if re.fullmatch(_VERIFIER, verifier) is not None:
+        return verifier
+    if re.fullmatch(_INDEPENDENT_VERIFIER, verifier) is not None:
+        return f"bc-{verifier}"
+    raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+
+
 def inspect_certified_gmail_binding(
     git: Callable[[list[str]], str],
     verifier: str,
 ) -> dict[str, str]:
-    """Bind renewal to the certified Gmail source named on origin/main."""
+    """Bind renewal to the certified Gmail source ancestor on origin/main."""
 
-    if re.fullmatch(_VERIFIER, verifier) is None:
-        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+    canonical = canonical_certified_verifier(verifier)
     origin = git(["rev-parse", "origin/main"])
     remote = git(["ls-remote", "origin", "refs/heads/main"]).split()[0]
     head = git(["rev-parse", "HEAD"])
@@ -116,23 +128,33 @@ def inspect_certified_gmail_binding(
     if ancestor_main != "0" or ancestor_head != "0":
         raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
     if recorded_blob == head_blob:
-        if recorded != verifier or recorded_tree != tree:
+        if recorded != canonical or recorded_tree != tree:
             raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
         source_commit = commit
         source_tree = tree
         source_blob = recorded_blob
     else:
-        if head != origin or recorded == verifier or recorded_tree != tree:
+        if head != origin or recorded == canonical or recorded_tree != tree:
             raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
-        source_commit = head
-        source_tree = head_tree
-        source_blob = head_blob
+        source_commit = git(["rev-list", "-1", "HEAD", "--", _PILOT_PATH])
+        if sha.fullmatch(source_commit) is None:
+            raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
+        source_tree = git(["rev-parse", f"{source_commit}^{{tree}}"])
+        source_blob = git(["rev-parse", f"{source_commit}:{_PILOT_PATH}"])
+        source_on_origin = git(["merge-base", "--is-ancestor", source_commit, origin])
+        source_on_head = git(["merge-base", "--is-ancestor", source_commit, "HEAD"])
+        if any(sha.fullmatch(value) is None for value in (source_tree, source_blob)):
+            raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
+        if source_on_origin != "0" or source_on_head != "0":
+            raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
+        if source_blob != head_blob or source_commit == commit:
+            raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
     return {
         "commit": source_commit,
         "tree": source_tree,
         "source_blob": source_blob,
         "recorded_blob": source_blob,
-        "verifier": verifier,
+        "verifier": canonical,
         "mailbox_hash": mailbox,
         "selector": selector,
     }
@@ -243,7 +265,7 @@ def run_grant_renewal(
     public_file: Path,
     protect: Callable[[Path], None],
 ) -> dict[str, object]:
-    """Prepare a seven-day replacement. The live grant is replaced once."""
+    """Prepare a local replacement. The live grant is replaced once."""
 
     if confirm not in _RENEWAL_WINDOWS:
         raise GrantSetupRejected("GMAIL_OAUTH_GRANT_NOT_CONFIRMED")
@@ -780,7 +802,7 @@ def main() -> int:
 
 
 def renewal_main() -> int:
-    """Attended seven-day renewal. It does not contact Google or mint a token."""
+    """Attended local renewal. It does not contact Google or mint a token."""
 
     if sys.platform != "win32":
         print("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
@@ -796,14 +818,16 @@ def renewal_main() -> int:
         print(f"campaign={READONLY_CAMPAIGN}")
         print(f"scope={READONLY_SCOPE}")
         print(f"selector={_REQUIRED_SELECTOR}")
-        print(f"proposed_expires_at={approved_7}")
         print(f"proposed_expires_at_7d={approved_7}")
         print(f"proposed_expires_at_90d={approved_90}")
         print("refresh_login=NOT_REQUIRED")
-        print("decision_required=OPERATOR_LANE3_READONLY_GRANT_RENEWAL_7D_AUTHORIZED")
+        print("decision_required_7d=OPERATOR_LANE3_READONLY_GRANT_RENEWAL_7D_AUTHORIZED")
+        print("decision_required_90d=OPERATOR_LANE3_READONLY_GRANT_RENEWAL_90D_AUTHORIZED")
         print("recovery_entry=python -m swingtrade.gmail_local_connect_setup recover-7d")
         confirm = input("type YES_RENEW_7D or YES_RENEW_90D to approve> ").strip()
-        expires_text = input("type matching proposed_expires_at to confirm> ").strip()
+        expires_text = input(
+            "type matching proposed_expires_at_7d or proposed_expires_at_90d to confirm> "
+        ).strip()
         verifier = input("certified_source_verifier> ").strip()
         public = run_grant_renewal(
             confirm=confirm,

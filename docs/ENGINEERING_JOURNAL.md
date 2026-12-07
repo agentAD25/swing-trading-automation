@@ -5761,3 +5761,28 @@ certified that source, and the new 90-day expiration. Do not reuse
 Google call is authorized until that public record is canonical. This
 entry does not call Google or enable `LIVE`. It does not embed its own
 hash.
+
+## 2026-12-07 — Lane 3 Gmail renewal-binding correction
+
+`inspect_certified_gmail_binding` selected current HEAD when the public
+JSON pilot blob differed from HEAD. Canonical main
+`542a1db8bd4407b4cf3f627af8da595eafe2e7e9` is a later descendant of
+independently certified Gmail source
+`bbc11ad4edae8553d4a408ccf1181e3482d18e38`, tree
+`035168a459aa3aacc7e372c7976e0f567512bf45`, blob
+`65210fffcea9bbff1a7eea5a47faf56c6692fbfd`. Renewal now binds to
+`git rev-list -1 HEAD -- src/swingtrade/group4_email/gmail_readonly_pilot.py`
+after proving that ancestor carries the current blob.
+
+Independent verification of that source recorded
+`0eaab87d-5ba1-4194-9e35-63da807c0299`. Public JSON and
+`evaluate_canonical_authorization` require `bc-UUID`. The stored
+verifier is `bc-` plus that UUID, matching Gate A verifier identity
+`bc-<uuid>` in `docs/PHASE_1_CLOSURE.md`. That is not a new verifier
+identity. Operator input may be the UUID or the `bc-UUID` form.
+
+Attended renewal prints `decision_required_7d` and
+`decision_required_90d`. Mailbox HMAC, protected key, budgets, OAuth
+custody, and `YES_RENEW_90D` confirmation are unchanged. Public JSON is
+not rewritten here. Production renewal and Google calls were not
+executed. This entry does not embed its own hash.
