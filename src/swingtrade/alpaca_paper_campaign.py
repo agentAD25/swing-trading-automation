@@ -56,12 +56,15 @@ class VerifiedCampaign:
     """One checked campaign. Construction from outside verification is refused."""
 
     __slots__ = (
+        "_campaign_sha256",
         "_fields",
         "_issue",
+        "_revocation_sha256",
         "account_id",
         "activated_at",
         "daily_ceiling",
         "expires_at",
+        "generation",
         "grant_id",
         "ledger_genesis",
         "ledger_id",
@@ -83,8 +86,14 @@ class VerifiedCampaign:
             or windows_sid == ""
         ):
             raise GrantError("CAMPAIGN_UNVERIFIED")
+        generation = fields.get("revocation_generation")
+        if type(generation) is not int or isinstance(generation, bool) or generation < 1:
+            raise GrantError("CAMPAIGN_UNVERIFIED")
         self._fields = fields
         self._issue = issue
+        self._campaign_sha256: str | None = None
+        self._revocation_sha256: str | None = None
+        self.generation = generation
         self.account_id = account_id
         self.grant_id = grant_id
         self.windows_sid = windows_sid
@@ -100,31 +109,38 @@ class VerifiedCampaign:
         if self._issue is not _ISSUE:
             raise GrantError("CAMPAIGN_UNVERIFIED")
 
+    def bind_publication(self, campaign: bytes, revocation: bytes) -> None:
+        """Remember the bundle bytes this grant was published from."""
+        self.ensure()
+        self._campaign_sha256 = hashlib.sha256(campaign).hexdigest()
+        self._revocation_sha256 = hashlib.sha256(revocation).hexdigest()
+
     def __repr__(self) -> str:
         return "VerifiedCampaign()"
 
 
 def authorize_campaign() -> VerifiedCampaign:
-    """Production entry. It accepts no caller key, path, clock, or boolean."""
+    """Return the grant bound to one published snapshot.
+
+    The linearization point is the last byte-identical read of the campaign
+    bundle, revocation bundle, seal, generation record, and session file,
+    after Windows ACLs are restricted. The grant id and generation come from
+    those bytes. A changed read fails closed. A new privileged request calls
+    this function again. An in-flight request is not cancelled.
+    """
     modulus = PRODUCTION_PUBLIC_MODULUS
     if modulus is None:
         raise GrantError("CAMPAIGN_ANCHOR_ABSENT")
     if sys.platform != "win32":
         raise GrantError("RUNTIME_PLATFORM_DENIED")
     root = program_data_directory() / "swing-trading" / "alpaca-paper-account-read"
-    grant_blob = _read_exact(root / "campaign.bundle")
-    revocation_blob = _read_exact(root / "campaign-revocation.bundle")
-    now = datetime.now(UTC)
-    verified = load_verified_campaign(
-        grant_blob,
-        revocation_blob,
-        modulus,
-        PRODUCTION_PUBLIC_EXPONENT,
-        observed_sid=_observed_sid(),
-        now=now,
+    return _authorize_published(
+        root,
+        modulus=modulus,
+        exponent=PRODUCTION_PUBLIC_EXPONENT,
+        observed_sid=None,
+        now=datetime.now(UTC),
     )
-    require_attended_session(_session_start(root), now)
-    return verified
 
 
 def load_verified_campaign(
@@ -222,6 +238,215 @@ def require_same_account(granted: str, observed: str) -> None:
         or granted != observed
     ):
         raise GrantError("ACCOUNT_MISMATCH")
+
+
+def publication_seal(generation: int, campaign: bytes, revocation: bytes) -> bytes:
+    """Bind a generation to the exact bundle bytes. This is not a second signature."""
+    digest_campaign = hashlib.sha256(campaign).hexdigest()
+    digest_revocation = hashlib.sha256(revocation).hexdigest()
+    return f"{generation}\n{digest_campaign}\n{digest_revocation}\n".encode("ascii")
+
+
+def publication_high(generation: int) -> bytes:
+    """Monotonic generation record. A same-user rewrite can still replace it."""
+    return f"{generation}\n".encode("ascii")
+
+
+class _Commitment:
+    """One read of the published files. Session bytes are optional."""
+
+    __slots__ = ("campaign", "high", "revocation", "seal", "session")
+
+    def __init__(
+        self,
+        campaign: bytes,
+        revocation: bytes,
+        seal: bytes,
+        high: bytes,
+        session: bytes | None,
+    ) -> None:
+        self.campaign = campaign
+        self.revocation = revocation
+        self.seal = seal
+        self.high = high
+        self.session = session
+
+    def matches(self, other: object) -> bool:
+        return (
+            type(other) is _Commitment
+            and self.campaign == other.campaign
+            and self.revocation == other.revocation
+            and self.seal == other.seal
+            and self.high == other.high
+            and self.session == other.session
+        )
+
+
+def confirm_campaign(grant: VerifiedCampaign) -> None:
+    """Fail a new request when publication no longer matches this grant.
+
+    This does not cancel a request that has already started provider I/O.
+    """
+    grant.ensure()
+    if sys.platform != "win32":
+        raise GrantError("RUNTIME_PLATFORM_DENIED")
+    if PRODUCTION_PUBLIC_MODULUS is None:
+        raise GrantError("CAMPAIGN_ANCHOR_ABSENT")
+    root = program_data_directory() / "swing-trading" / "alpaca-paper-account-read"
+    _confirm_bound(grant, root, now=datetime.now(UTC))
+    if _observed_sid() != grant.windows_sid:
+        raise GrantError("IDENTITY_MISMATCH")
+
+
+def _authorize_published(
+    root: Path,
+    *,
+    modulus: int,
+    exponent: int,
+    observed_sid: str | None,
+    now: datetime,
+) -> VerifiedCampaign:
+    """Accept one grant only when every publication read is identical."""
+    first = _read_commitment(root, session=True)
+    generation, grant_id = _committed_identity(first)
+    if first.session is None:
+        raise GrantError("SESSION_UNATTESTED")
+    sid = _observed_sid() if observed_sid is None else observed_sid
+    verified = load_verified_campaign(
+        first.campaign,
+        first.revocation,
+        modulus,
+        exponent,
+        observed_sid=sid,
+        now=now,
+    )
+    if verified.grant_id != grant_id or verified.generation != generation:
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    require_attended_session(_session_moment(first.session), now)
+    second = _read_commitment(root, session=True)
+    if not first.matches(second):
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    _require_restricted(root)
+    third = _read_commitment(root, session=True)
+    if not first.matches(third):
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    verified.bind_publication(first.campaign, first.revocation)
+    return verified
+
+
+def _confirm_bound(grant: VerifiedCampaign, root: Path, *, now: datetime) -> None:
+    """Re-read one publication and refuse a stale, expired, or unattended grant."""
+    grant.ensure()
+    if grant._campaign_sha256 is None or grant._revocation_sha256 is None:
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise GrantError("GRANT_CLOCK_DENIED")
+    first = _read_commitment(root, session=True)
+    generation, grant_id = _committed_identity(first)
+    second = _read_commitment(root, session=True)
+    if not first.matches(second):
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    if grant.grant_id != grant_id or grant.generation != generation:
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    campaign_digest = hashlib.sha256(first.campaign).hexdigest()
+    revocation_digest = hashlib.sha256(first.revocation).hexdigest()
+    if campaign_digest != grant._campaign_sha256 or revocation_digest != grant._revocation_sha256:
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    _require_restricted(root)
+    third = _read_commitment(root, session=True)
+    if not first.matches(third):
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    _require_current(grant, third, now)
+
+
+def _require_restricted(root: Path) -> None:
+    """Restrict the publication tree on Windows before authorization succeeds."""
+    if sys.platform != "win32":
+        return
+    from swingtrade.alpaca_paper_campaign_sign import SignError, protect_authorization_tree
+
+    try:
+        protect_authorization_tree(root)
+    except SignError:
+        raise GrantError("ACL_REJECTED") from None
+
+
+def _read_commitment(root: Path, *, session: bool) -> _Commitment:
+    _reject_link(root)
+    campaign = _read_exact(root / "campaign.bundle")
+    revocation = _read_exact(root / "campaign-revocation.bundle")
+    seal = _read_named(root / "authorization.seal", "AUTHORIZATION_NOT_COMMITTED")
+    high = _read_named(root / "revocation.high", "AUTHORIZATION_NOT_COMMITTED")
+    attended = _read_named(root / "attended-session.txt", "SESSION_UNATTESTED") if session else None
+    return _Commitment(campaign, revocation, seal, high, attended)
+
+
+def _committed_identity(publication: _Commitment) -> tuple[int, str]:
+    payload, _signature = split_bundle(publication.campaign)
+    fields = _object(payload)
+    generation = fields.get("revocation_generation")
+    grant_id = fields.get("grant_id")
+    if type(generation) is not int or isinstance(generation, bool) or generation < 1:
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    if type(grant_id) is not str or grant_id == "":
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    expected = publication_seal(generation, publication.campaign, publication.revocation)
+    if publication.seal != expected:
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    recorded = _parse_high_bytes(publication.high)
+    if recorded > generation:
+        raise GrantError("REVOCATION_ROLLBACK")
+    if recorded != generation:
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    return generation, grant_id
+
+
+def _require_current(grant: VerifiedCampaign, publication: _Commitment, now: datetime) -> None:
+    """Check revocation, campaign expiry, and the attended session on one snapshot."""
+    payload, _signature = split_bundle(publication.campaign)
+    revocation_payload, _revocation_signature = split_bundle(publication.revocation)
+    fields = _object(payload)
+    revocation = _object(revocation_payload)
+    revoked = revocation.get("revoked_grant_ids")
+    if type(revoked) is not list or grant.grant_id in revoked:
+        raise GrantError("GRANT_REVOKED")
+    _window(str(fields.get("activated_at")), str(fields.get("expires_at")), now)
+    if publication.session is None:
+        raise GrantError("SESSION_UNATTESTED")
+    require_attended_session(_session_moment(publication.session), now)
+
+
+def _read_named(path: Path, missing: str) -> bytes:
+    try:
+        return _read_exact(path)
+    except GrantError as error:
+        if error.reason == "CAMPAIGN_NOT_INSTALLED":
+            raise GrantError(missing) from None
+        raise
+
+
+def _parse_high_bytes(blob: bytes) -> int:
+    if not blob.endswith(b"\n"):
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    try:
+        text = blob[:-1].decode("ascii")
+    except UnicodeError:
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED") from None
+    if text == "" or not text.isdigit() or (len(text) > 1 and text.startswith("0")):
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    return int(text)
+
+
+def require_published(root: Path) -> None:
+    """Refuse a partial, substituted, or rolled-back publication.
+
+    Restoring every publication file, including the generation record, is a
+    same-user rewrite. ADR-0011 requires that limit to be stated. The files
+    are not tamper-proof. An older bundle set with a newer generation record
+    is refused. Removing the seal stops a new request. It does not cancel an
+    in-flight request or an existing broker order.
+    """
+    _committed_identity(_read_commitment(root, session=False))
 
 
 def require_attended_session(started: datetime, now: datetime) -> None:
@@ -331,8 +556,7 @@ def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def _read_exact(path: Path) -> bytes:
-    if path.is_symlink():
-        raise GrantError("CAMPAIGN_NOT_INSTALLED")
+    _reject_link(path)
     try:
         payload = path.read_bytes()
     except OSError:
@@ -342,13 +566,17 @@ def _read_exact(path: Path) -> bytes:
     return payload
 
 
+def _reject_link(path: Path) -> None:
+    junction = getattr(path, "is_junction", None)
+    if path.is_symlink() or (callable(junction) and junction()):
+        raise GrantError("PATH_SUBSTITUTE")
+
+
 def _session_start(root: Path) -> datetime:
-    try:
-        blob = _read_exact(root / "attended-session.txt")
-    except GrantError as error:
-        if error.reason == "CAMPAIGN_NOT_INSTALLED":
-            raise GrantError("SESSION_UNATTESTED") from None
-        raise
+    return _session_moment(_read_named(root / "attended-session.txt", "SESSION_UNATTESTED"))
+
+
+def _session_moment(blob: bytes) -> datetime:
     if blob.endswith(b"\n"):
         blob = blob[:-1]
     try:
