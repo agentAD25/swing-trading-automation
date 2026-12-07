@@ -114,8 +114,11 @@ def _labels() -> tuple[int, bytes]:
     return _json({"labels": [{"id": "LABEL_1", "name": "synthetic"}]})
 
 
-def _listed(*ids: str) -> tuple[int, bytes]:
-    return _json({"messages": [{"id": item} for item in ids]})
+def _listed(*ids: str, next_page: str | None = None) -> tuple[int, bytes]:
+    payload: dict[str, object] = {"messages": [{"id": item} for item in ids]}
+    if next_page is not None:
+        payload["nextPageToken"] = next_page
+    return _json(payload)
 
 
 def _rfc822(provider_id: str, raw: bytes) -> tuple[int, bytes]:
@@ -2319,3 +2322,207 @@ def test_refresh_token_presence_discards_secret_and_does_not_reset_budget() -> N
     assert present == "CRED_PRESENT"
     assert missing == "CRED_ABSENT"
     assert "synthetic-refresh" not in present
+
+
+def test_checkpoint_skips_repeat_fetch_and_lock_rejects_overlap(tmp_path: Path) -> None:
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        PersistentCheckpoint,
+        RuntimeLock,
+        execute_trusted_runtime,
+    )
+
+    raw = (
+        b"Message-ID: <outside@signals.example>\r\n"
+        b"From: signals@example.invalid\r\n"
+        b"Subject: Desk note\r\n"
+        b"Date: Sat, 14 Nov 2026 17:00:00 +0000\r\n"
+        b"\r\n"
+        b"not a signal\r\n"
+    )
+    paths = _prepare(tmp_path / "repeat")
+    _seal(paths)
+    first = execute_trusted_runtime(
+        paths,  # type: ignore[arg-type]
+        now=FIXED,
+        transport=Scripted(
+            [
+                _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                _profile(),
+                _labels(),
+                _listed("provider-1"),
+                _rfc822("provider-1", raw),
+            ]
+        ),
+        custody_factory=lambda: _Port(),
+    )
+    second = execute_trusted_runtime(
+        paths,  # type: ignore[arg-type]
+        now=FIXED,
+        transport=Scripted(
+            [
+                _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                _profile(),
+                _labels(),
+                _listed("provider-1"),
+            ]
+        ),
+        custody_factory=lambda: _Port(),
+    )
+    held = RuntimeLock(paths.grant_file.parent / "runtime.lock")  # type: ignore[attr-defined]
+    held.acquire()
+    try:
+        with pytest.raises(PilotRejected) as busy:
+            execute_trusted_runtime(
+                paths,  # type: ignore[arg-type]
+                now=FIXED,
+                transport=Scripted([]),
+                custody_factory=lambda: _Port(),
+            )
+    finally:
+        held.release()
+    checkpoint = PersistentCheckpoint(paths.budget_dir, b"k" * 32)  # type: ignore[attr-defined]
+    health = (paths.grant_file.parent / "health.json").read_text(encoding="utf-8")  # type: ignore[attr-defined]
+    assert first.message_count == 1
+    assert first.skipped_count == 0
+    assert second.message_count == 0
+    assert second.skipped_count == 1
+    assert "provider-1" in checkpoint.load()
+    assert busy.value.code == "GMAIL_PILOT_RUNTIME_BUSY"
+    assert '"economic_dispatch":false' in health
+    assert "order_intent" in health
+    assert "synthetic-access" not in health
+    assert "synthetic-refresh" not in health
+
+
+def _note_raw() -> bytes:
+    return (
+        b"Message-ID: <outside@signals.example>\r\n"
+        b"From: signals@example.invalid\r\n"
+        b"Subject: Desk note\r\n"
+        b"Date: Sat, 14 Nov 2026 17:00:00 +0000\r\n"
+        b"\r\n"
+        b"not a signal\r\n"
+    )
+
+
+def test_checkpoint_omits_partials_and_retries_after_crash(tmp_path: Path) -> None:
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        PersistentCheckpoint,
+        execute_trusted_runtime,
+    )
+
+    raw = _note_raw()
+    missing = _prepare(tmp_path / "partial")
+    _seal(missing)
+    first = execute_trusted_runtime(
+        missing,  # type: ignore[arg-type]
+        now=FIXED,
+        transport=Scripted(
+            [
+                _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                _profile(),
+                _labels(),
+                _listed("provider-partial"),
+                (404, b"{}"),
+            ]
+        ),
+        custody_factory=lambda: _Port(),
+    )
+    checkpoint = PersistentCheckpoint(missing.budget_dir, b"k" * 32)  # type: ignore[attr-defined]
+    assert first.message_count == 1
+    assert first.dispositions == ("QUARANTINE",)
+    assert "provider-partial" not in checkpoint.load()
+    recovered = execute_trusted_runtime(
+        missing,  # type: ignore[arg-type]
+        now=FIXED,
+        transport=Scripted(
+            [
+                _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                _profile(),
+                _labels(),
+                _listed("provider-partial"),
+                _rfc822("provider-partial", raw),
+            ]
+        ),
+        custody_factory=lambda: _Port(),
+    )
+    assert recovered.message_count == 1
+    assert "provider-partial" in checkpoint.load()
+    crashed = _prepare(tmp_path / "crash")
+    _seal(crashed)
+    with pytest.raises(PilotRejected) as timeout:
+        execute_trusted_runtime(
+            crashed,  # type: ignore[arg-type]
+            now=FIXED,
+            transport=TimeoutAt(
+                5,
+                [
+                    _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                    _profile(),
+                    _labels(),
+                    _listed("provider-kept", "provider-lost"),
+                    _rfc822("provider-kept", raw),
+                    _rfc822("provider-lost", raw),
+                ],
+            ),
+            custody_factory=lambda: _Port(),
+        )
+    saved = PersistentCheckpoint(crashed.budget_dir, b"k" * 32)  # type: ignore[attr-defined]
+    assert timeout.value.code == "GMAIL_PILOT_TIMEOUT"
+    assert "provider-kept" in saved.load()
+    assert "provider-lost" not in saved.load()
+
+
+def test_checkpoint_pages_past_seen_ids_and_defers_thin_budget(tmp_path: Path) -> None:
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        PersistentCheckpoint,
+        ProtectedBudget,
+        SealedFileStore,
+        execute_trusted_runtime,
+    )
+
+    first_raw = _note_raw()
+    second_raw = first_raw.replace(b"outside@signals.example", b"later@signals.example")
+    paged = _prepare(tmp_path / "paged")
+    _seal(paged)
+    older = [f"oldid{index}" for index in range(10)]
+    PersistentCheckpoint(paged.budget_dir, b"k" * 32).save(  # type: ignore[attr-defined]
+        set(older),
+        status="CHECKPOINT",
+        skipped=0,
+        processed=10,
+    )
+    inspected = execute_trusted_runtime(
+        paged,  # type: ignore[arg-type]
+        now=FIXED,
+        transport=Scripted(
+            [
+                _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                _profile(),
+                _labels(),
+                _listed(*older, next_page="page-two"),
+                _listed("provider-new", "provider-next"),
+                _rfc822("provider-new", first_raw),
+                _rfc822("provider-next", second_raw),
+            ]
+        ),
+        custody_factory=lambda: _Port(),
+    )
+    checkpoint = PersistentCheckpoint(paged.budget_dir, b"k" * 32)  # type: ignore[attr-defined]
+    assert inspected.message_count == 2
+    assert inspected.skipped_count == 10
+    assert "provider-new" in checkpoint.load()
+    assert "provider-next" in checkpoint.load()
+    thin = _prepare(tmp_path / "thin")
+    _seal(thin)
+    budget = ProtectedBudget(SealedFileStore(thin.budget_dir), lambda: FIXED, b"k" * 32)  # type: ignore[arg-type]
+    for _count in range(48):
+        budget.consume_get()
+    with pytest.raises(PilotRejected) as deferred:
+        execute_trusted_runtime(
+            thin,  # type: ignore[arg-type]
+            now=FIXED,
+            transport=Scripted([]),
+            custody_factory=lambda: _Port(),
+        )
+    assert deferred.value.code == "GMAIL_PILOT_BUDGET_INSUFFICIENT"

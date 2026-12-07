@@ -13,6 +13,7 @@ import hmac
 import json
 import os
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -45,8 +46,17 @@ from swingtrade.group4_email.source_authentication import assess_source_authenti
 READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 DURABLE_STATE = "UNAVAILABLE"
 MAX_LIST_RESULTS = 10
+_LIST_PAGES = 5
+_POLL_MINIMUM_GETS = 3
 _MAX_TOKEN_ATTEMPTS = 20
 _MAX_READ_GETS = 50
+_RETRYABLE_REASONS = frozenset(
+    {
+        "CONFLICTING_DUPLICATE",
+        "GMAIL_PILOT_MESSAGE_OVERSIZED",
+        "GMAIL_PILOT_PARTIAL",
+    }
+)
 _MAX_RESPONSE_BYTES = 65536
 _MAX_MESSAGE_BYTES = 524288
 _METADATA_QUERY = (
@@ -158,6 +168,7 @@ class PilotEvidence:
     content_retained: bool
     request_count: int
     ignored_attachment_count: int
+    skipped_count: int = 0
 
     def __post_init__(self) -> None:
         if self.durable_state != DURABLE_STATE or self.economic_dispatch is not False:
@@ -337,6 +348,7 @@ def acquire_readonly_messages(
     not_before_ms: int | None = None,
     ledger: IngestionLedger | None = None,
     on_mailbox_verified: Callable[[], None] | None = None,
+    on_completed: Callable[[str], None] | None = None,
 ) -> PilotEvidence:
     """Read at most ten messages through the injected transport.
 
@@ -365,6 +377,8 @@ def acquire_readonly_messages(
         raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
     if on_mailbox_verified is not None and not callable(on_mailbox_verified):
         raise PilotRejected("GMAIL_PILOT_TRANSPORT_REJECTED")
+    if on_completed is not None and not callable(on_completed):
+        raise PilotRejected("GMAIL_PILOT_TRANSPORT_REJECTED")
     if mailbox_verifier is None and expected_mailbox_hash is None:
         if type(expected_mailbox) is not str or expected_mailbox == "":
             raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
@@ -374,7 +388,7 @@ def acquire_readonly_messages(
         if any(character not in "0123456789abcdef" for character in expected_mailbox_hash):
             raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
     active_registry = MessageIdentityRegistry() if registry is None else registry
-    seen = set() if seen_provider_ids is None else seen_provider_ids
+    skip = set() if seen_provider_ids is None else seen_provider_ids
     seen_rfc: dict[str, str] = {}
     session = _Session(transport, active_budget, grant.access_token)
     profile = session.get_object(_PROFILE)
@@ -394,14 +408,15 @@ def acquire_readonly_messages(
     labels = session.get_object(_LABELS)
     if type(labels.get("labels")) is not list:
         raise PilotRejected("GMAIL_PILOT_LABELS_MALFORMED")
-    rows = _collect_ids(session, selectors, limit)
+    rows, skipped_listed = _collect_ids(session, selectors, limit, skip)
     messages: list[AcquiredMessage] = []
     ignored = 0
+    in_run: set[str] = set()
     for provider_id in rows:
-        if provider_id in seen:
+        if provider_id in skip or provider_id in in_run:
             messages.append(_duplicate(provider_id))
             continue
-        seen.add(provider_id)
+        in_run.add(provider_id)
         oversized = False
         try:
             fetched, payload, internal_ms = session.get_message(_message_url(provider_id))
@@ -417,9 +432,11 @@ def acquire_readonly_messages(
             and internal_ms is not None
             and internal_ms < not_before_ms
         ):
+            acquired = _pre_cutover(provider_id)
             if ledger is not None:
                 ledger.complete(provider_id)
-            messages.append(_pre_cutover(provider_id))
+            _remember_completed(acquired, on_completed, skip)
+            messages.append(acquired)
             continue
         sender, subject, received_at = _payload_inventory(
             payload if type(payload) is dict else {}
@@ -500,6 +517,7 @@ def acquire_readonly_messages(
             raise PilotRejected("GMAIL_PILOT_IDENTITY_REJECTED")
         if ledger is not None:
             ledger.complete(provider_id)
+        _remember_completed(acquired, on_completed, skip)
         messages.append(acquired)
     return PilotEvidence(
         durable_state=DURABLE_STATE,
@@ -510,6 +528,7 @@ def acquire_readonly_messages(
         content_retained=False,
         request_count=session.request_count,
         ignored_attachment_count=ignored,
+        skipped_count=skipped_listed,
     )
 
 
@@ -559,6 +578,7 @@ class _Session:
             if status in _REDIRECT_STATUSES:
                 raise PilotRejected("GMAIL_PILOT_REDIRECT_REJECTED")
             if status in _RETRY_STATUSES and attempt + 1 < _GET_ATTEMPTS:
+                _retry_wait(attempt)
                 continue
             if status in _RETRY_STATUSES:
                 if status == 429:
@@ -866,6 +886,163 @@ class IngestionLedger:
         return ledger
 
 
+_MAX_CHECKPOINT_IDS = 512
+_CHECKPOINT_FILE = "checkpoint.json"
+_HEALTH_FILE = "health.json"
+_RUNTIME_LOCK = "runtime.lock"
+
+
+def _retry_wait(attempt: int) -> None:
+    delay = min(2**attempt, 4) * 0.05
+    if delay > 0:
+        time.sleep(delay)
+
+
+class RuntimeLock:
+    """Exclusive local lock. A dead process does not keep the lock."""
+
+    def __init__(self, path: Path) -> None:
+        if not isinstance(path, Path) or not path.is_absolute():
+            raise PilotRejected("GMAIL_PILOT_TRANSPORT_REJECTED")
+        if path.name != _RUNTIME_LOCK:
+            raise PilotRejected("GMAIL_PILOT_TRANSPORT_REJECTED")
+        self._path = path
+        self._handle: object | None = None
+
+    def acquire(self) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(self._path, "a+b")
+        try:
+            handle.seek(0)
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            raise PilotRejected("GMAIL_PILOT_RUNTIME_BUSY") from None
+        self._handle = handle
+
+    def release(self) -> None:
+        handle = self._handle
+        self._handle = None
+        if handle is None:
+            return
+        try:
+            handle.seek(0)
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        handle.close()
+
+
+class PersistentCheckpoint:
+    """HMAC-sealed completed provider ids. Bodies and mailboxes are not stored."""
+
+    def __init__(self, directory: Path, key: bytes) -> None:
+        if not isinstance(directory, Path) or not directory.is_absolute():
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        if directory.name != READONLY_CAMPAIGN:
+            raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+        if type(key) is not bytes or len(key) < 32:
+            raise PilotRejected("GMAIL_PILOT_GRANT_REJECTED")
+        self._path = directory / _CHECKPOINT_FILE
+        self._key = key
+
+    def load(self) -> set[str]:
+        if not self._path.is_file():
+            return set()
+        try:
+            parsed = json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            raise PilotRejected("GMAIL_PILOT_MALFORMED") from None
+        if type(parsed) is not dict or set(parsed) != {"document", "mac"}:
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        document = parsed.get("document")
+        mac = parsed.get("mac")
+        if type(document) is not dict or type(mac) is not str:
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        expected = hmac.new(self._key, _checkpoint_bytes(document), "sha256").hexdigest()
+        if not hmac.compare_digest(mac, expected):
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        ids = document.get("ids")
+        if type(ids) is not list or len(ids) > _MAX_CHECKPOINT_IDS:
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        seen: set[str] = set()
+        for item in ids:
+            if type(item) is not str or _MESSAGE_ID.fullmatch(item) is None:
+                raise PilotRejected("GMAIL_PILOT_MALFORMED")
+            seen.add(item)
+        return seen
+
+    def save(self, ids: set[str], *, status: str, skipped: int, processed: int) -> None:
+        if type(status) is not str or status == "" or len(status) > 80:
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        if type(skipped) is not int or type(processed) is not int:
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        if skipped < 0 or processed < 0:
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        ordered = sorted(item for item in ids if _MESSAGE_ID.fullmatch(item) is not None)
+        if len(ordered) > _MAX_CHECKPOINT_IDS:
+            ordered = ordered[-_MAX_CHECKPOINT_IDS:]
+        document = {
+            "ids": ordered,
+            "processed": processed,
+            "skipped": skipped,
+            "status": status,
+        }
+        digest = hmac.new(self._key, _checkpoint_bytes(document), "sha256").hexdigest()
+        payload = json.dumps(
+            {"document": document, "mac": digest},
+            separators=(",", ":"),
+        )
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self._path.with_name(self._path.name + ".tmp")
+        temporary.write_text(payload, encoding="utf-8", newline="\n")
+        os.replace(temporary, self._path)
+
+
+def _checkpoint_bytes(document: Mapping[str, object]) -> bytes:
+    return json.dumps(document, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def write_local_health(directory: Path, payload: Mapping[str, object]) -> None:
+    """Write a local health record. Tokens and mailboxes are refused."""
+
+    allowed = {
+        "code",
+        "economic_dispatch",
+        "message_count",
+        "order_intent",
+        "read_gets",
+        "skipped",
+        "token_attempts",
+    }
+    if not isinstance(directory, Path) or not directory.is_absolute():
+        raise PilotRejected("GMAIL_PILOT_MALFORMED")
+    if set(payload) - allowed:
+        raise PilotRejected("GMAIL_PILOT_MALFORMED")
+    text = json.dumps(dict(payload), separators=(",", ":"))
+    if "@" in text or "secret" in text.lower():
+        raise PilotRejected("GMAIL_PILOT_MALFORMED")
+    path = directory / _HEALTH_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(text + "\n", encoding="utf-8", newline="\n")
+    os.replace(temporary, path)
+
+
 def _provider_ref(provider_id: str) -> str:
     import hashlib
 
@@ -1060,28 +1237,63 @@ def _partial(
     )
 
 
-def _collect_ids(session: _Session, selectors: tuple[str, ...], limit: int) -> list[str]:
-    collected: list[str] = []
+def _checkpoint_complete(message: AcquiredMessage) -> bool:
+    if message.duplicate:
+        return True
+    if "GMAIL_PILOT_BEFORE_CUTOFF" in message.reasons:
+        return True
+    if any(reason in _RETRYABLE_REASONS for reason in message.reasons):
+        return False
+    return message.content_digest != ""
+
+
+def _remember_completed(
+    message: AcquiredMessage,
+    on_completed: Callable[[str], None] | None,
+    skip: set[str],
+) -> None:
+    if not _checkpoint_complete(message):
+        return
+    skip.add(message.provider_message_id)
+    if on_completed is not None:
+        on_completed(message.provider_message_id)
+
+
+def _collect_ids(
+    session: _Session,
+    selectors: tuple[str, ...],
+    limit: int,
+    skip_ids: set[str],
+) -> tuple[list[str], int]:
+    unseen: list[str] = []
+    skipped = 0
     page_token: str | None = None
-    for _page in range(2):
+    for _page in range(_LIST_PAGES):
         listed = session.get_object(_list_url(selectors, limit, page_token))
         rows = listed.get("messages", [])
         if type(rows) is not list:
             raise PilotRejected("GMAIL_PILOT_LIST_MALFORMED")
+        page_count = 0
         for row in rows:
             provider_id = row.get("id") if type(row) is dict else None
             if type(provider_id) is not str or _MESSAGE_ID.fullmatch(provider_id) is None:
                 raise PilotRejected("GMAIL_PILOT_LIST_MALFORMED")
-            collected.append(provider_id)
-            if len(collected) > limit:
+            page_count += 1
+            if page_count > limit:
                 raise PilotRejected("GMAIL_PILOT_LIST_MALFORMED")
+            if provider_id in skip_ids:
+                skipped += 1
+                continue
+            unseen.append(provider_id)
+            if len(unseen) >= limit:
+                return unseen, skipped
         token = listed.get("nextPageToken")
-        if len(collected) >= limit or token is None:
-            return collected
+        if token is None:
+            return unseen, skipped
         if type(token) is not str or _PAGE_TOKEN.fullmatch(token) is None:
             raise PilotRejected("GMAIL_PILOT_LIST_MALFORMED")
         page_token = token
-    return collected
+    return unseen, skipped
 
 
 def _list_url(selectors: tuple[str, ...], limit: int, page_token: str | None = None) -> str:
@@ -1240,6 +1452,7 @@ def run_readonly_connection(
     not_before_ms: int | None = None,
     ledger: IngestionLedger | None = None,
     desktop_secret: str | None = None,
+    on_completed: Callable[[str], None] | None = None,
 ) -> PilotEvidence:
     """Connect one explicit readonly selection to injected Gmail reads.
 
@@ -1311,6 +1524,7 @@ def run_readonly_connection(
         not_before_ms=not_before_ms,
         ledger=ledger,
         on_mailbox_verified=retain,
+        on_completed=on_completed,
     )
 
 
@@ -1884,6 +2098,7 @@ class RuntimeInspection:
     source_auth: tuple[str, ...] = ()
     extracted_symbols: tuple[str, ...] = ()
     no_order_report: str = ""
+    skipped_count: int = 0
 
     def __post_init__(self) -> None:
         if self.economic_dispatch is not False or self.transport_mode not in {"injected", "live"}:
@@ -2204,6 +2419,8 @@ def execute_trusted_runtime(
     if transport is None:
         anchor = _require_live_anchor(now)
     document, key = _authenticated_key(paths, now)
+    lock = RuntimeLock(paths.grant_file.parent / _RUNTIME_LOCK)
+    lock.acquire()
     try:
         if anchor is not None:
             _match_grant_to_anchor(document, anchor)
@@ -2223,16 +2440,35 @@ def execute_trusted_runtime(
         current = store.read()
         if current is None:
             raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
-        _open_budget(current, bytes(key), now)
+        opened = _open_budget(current, bytes(key), now)
+        if attended_login is None:
+            gets = opened.get("read_gets")
+            tokens = opened.get("token_attempts")
+            if type(gets) is not int or type(tokens) is not int:
+                raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+            if gets > _MAX_READ_GETS - _POLL_MINIMUM_GETS or tokens >= _MAX_TOKEN_ATTEMPTS:
+                raise PilotRejected("GMAIL_PILOT_BUDGET_INSUFFICIENT")
         trusted = TrustedRuntime(campaign=READONLY_CAMPAIGN, proof=_TRUSTED)
         if not standing_network_allowed(trusted):
             raise PilotRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
         port = _custody_port(paths, trusted, custody_factory, mode)
         pepper = bytes(key)
         commitment = str(document["mailbox_hash"])
+        checkpoint = PersistentCheckpoint(paths.budget_dir, pepper)
+        prior = checkpoint.load()
+        completed = set(prior)
 
         def _bound(address: str) -> bool:
             return verify_mailbox_commitment(address, commitment, pepper)
+
+        def _remember(provider_id: str) -> None:
+            completed.add(provider_id)
+            checkpoint.save(
+                completed,
+                status="CHECKPOINT",
+                skipped=0,
+                processed=len(completed),
+            )
 
         budget = ProtectedBudget(store, lambda: now, bytes(key))
         material = bytearray()
@@ -2266,13 +2502,51 @@ def execute_trusted_runtime(
                     mailbox_verifier=_bound,
                     refresh_token=refresh,
                     desktop_secret=desktop_secret,
+                    seen_provider_ids=prior,
+                    on_completed=_remember,
                 )
         finally:
             _wipe(material)
             _release_port(port)
         opened = _open_budget(store.read() or "", bytes(key), now)
-        return _inspection(evidence, opened, mode)
+        inspected = _inspection(evidence, opened, mode)
+        for message in evidence.messages:
+            if _checkpoint_complete(message):
+                completed.add(message.provider_message_id)
+        skipped = inspected.skipped_count
+        checkpoint.save(
+            completed,
+            status=inspected.code,
+            skipped=skipped,
+            processed=inspected.message_count,
+        )
+        write_local_health(
+            paths.grant_file.parent,
+            {
+                "code": inspected.code,
+                "message_count": inspected.message_count,
+                "skipped": skipped,
+                "token_attempts": inspected.token_attempts,
+                "read_gets": inspected.read_gets,
+                "economic_dispatch": False,
+                "order_intent": "NONE",
+            },
+        )
+        return inspected
+    except PilotRejected as rejected:
+        write_local_health(
+            paths.grant_file.parent,
+            {
+                "code": rejected.code,
+                "message_count": 0,
+                "skipped": 0,
+                "economic_dispatch": False,
+                "order_intent": "NONE",
+            },
+        )
+        raise
     finally:
+        lock.release()
         _wipe(key)
 
 
@@ -2380,12 +2654,14 @@ def _inspection(
     gets = opened.get("read_gets")
     if type(tokens) is not int or type(gets) is not int:
         raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+    skipped = evidence.skipped_count + sum(1 for message in evidence.messages if message.duplicate)
     if mode == "live":
-        code = (
-            "GMAIL_READONLY_SIGNAL_DISCOVERY_CONNECTED"
-            if evidence.messages
-            else "GMAIL_READONLY_CONNECTED_NO_MATCHING_SIGNALS"
-        )
+        if evidence.messages:
+            code = "GMAIL_READONLY_SIGNAL_DISCOVERY_CONNECTED"
+        elif skipped > 0:
+            code = "GMAIL_IDEMPOTENT_REPLAY_PASS"
+        else:
+            code = "GMAIL_READONLY_CONNECTED_NO_MATCHING_SIGNALS"
     else:
         code = "READONLY_RUNTIME_INJECTED_PASS"
     return RuntimeInspection(
@@ -2413,6 +2689,7 @@ def _inspection(
         source_auth=tuple(message.source_authentication for message in evidence.messages),
         extracted_symbols=tuple(message.extracted_symbol for message in evidence.messages),
         no_order_report=_runtime_no_order_report(evidence.messages),
+        skipped_count=skipped,
     )
 
 

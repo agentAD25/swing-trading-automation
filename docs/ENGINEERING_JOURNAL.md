@@ -5571,6 +5571,88 @@ entry does not authorize `LANE1_POSTGRES_REVISION_0004_EXECUTION_AUTHORIZED`,
 a credential read, a broker action, or a `LIVE` route. It does not
 embed its own hash.
 
+## 2026-12-07 — Lane 3 seven-day Gmail renewal remediation
+
+Operator direction
+`LANE3_PR112_INTEGRATED_EXISTING_GRANT_PRESERVED_RENEWAL_REMEDIATION_REQUIRED`
+returned specialist ownership after PR #112. Canonical parent after
+PR #113 is `e3c89fe30952f28456b28904ca79c57cc66160dd`, tree
+`0138a1dc6fca0a3cff7ddd378402c2b0a7fd49a7`. Certified Gmail source
+`ceaeb7d2f957fd354e0a2ae8d50b4c7d61e3b265` remains an ancestor. Public
+JSON still names that source, tree
+`610f86b118c36781cc8d0a867bc4f9da8cc37efc`, verifier
+`bc-86c8aa7d-aeed-487a-8de3-ec9e2bccaf3c`, and pilot blob
+`64a45d6dd24a263603883d2c0fe727abe8d7611a`. This candidate does not
+rebind that triple to an attestation descendant.
+
+`inspect_certified_gmail_binding` requires the Operator-entered verifier
+to equal the recorded source verifier, git-proves the recorded commit
+tree and unchanged pilot blob, and requires that commit as an ancestor
+of `origin/main` and HEAD. Unrelated later canonical commits do not
+invalidate a correctly certified Gmail source while the pilot blob is
+unchanged.
+
+`run_grant_renewal` writes a sealed package under
+`standing-grant.json.renewal/` and replaces the live grant once through
+a sibling `.install` file. Incomplete packages cannot authorize
+provider access. `recover-7d` discards STAGING or unsealed intent,
+preserves the original when READY and the grant is unchanged, completes
+public staging when the grant already matches the replacement, and does
+not restore a revoked original. Failed ACL protection on the install
+file leaves the original grant. The protected key is not rewritten.
+Stale completed packages with a different `expires_at` are discarded
+before a later attended window. Sealed request budgets are not reset.
+
+Exact duration remains `now + 7*86400` after `YES_RENEW_7D` and typed
+confirmation of `proposed_expires_at`. Google External/Testing refresh
+expiry stays a separate `invalid_grant` path. Classification files from
+PR #112 are not reopened.
+
+Focused tests: `python -m ruff check` passed;
+`python -m pytest tests/unit/test_gmail_local_connect_setup.py tests/unit/test_gmail_local_connect.py tests/group4_email/test_signal_candidate.py tests/group4_email/test_gmail_readonly_pilot.py tests/group4_email/test_attacks.py tests/group4_email/test_local_oauth_probe.py`
+returned 283 passed. Those counts do not transfer the historical PR
+#112 279 or 181 results. Linux Python 3.12 and the full suite were
+`NOT_RUN`. Production `renew-7d` was not executed. The seven-day grant
+is not issued. Private installation is `NOT_READY`. Public
+authorization is `NOT_ISSUED`. Provider validation is `NOT_RUN`. This
+entry does not embed its own hash.
+
+## 2026-12-07 — Lane 3 persistent Gmail ingest on the PR #115 candidate
+
+Operator direction asked for restart-safe, idempotent StatsEdge ingestion
+and a long-running Google refresh path without extra governance cycles.
+This descendant keeps the recoverable seven-day renewal and adds a
+HMAC-sealed checkpoint of completed provider ids, an exclusive
+`runtime.lock`, local `health.json`, GET backoff, and
+`python -m swingtrade.gmail_local_connect poll-once` which never opens a
+browser. A second injected run of the same provider id does not GET the
+message body again. Overlap is `GMAIL_PILOT_RUNTIME_BUSY`.
+
+Changing `gmail_readonly_pilot.py` changes the certified blob. After this
+source is canonical, attended renewal on matching HEAD may rebind the
+public proposal to that HEAD with a new `bc-` verifier. The previous
+source verifier cannot certify the new blob. Public JSON is not amended
+here.
+
+Google documentation accessed 2026-12-07:
+[Using OAuth 2.0 to Access Google APIs](https://developers.google.com/identity/protocols/oauth2)
+states that an External app in Testing is issued a refresh token expiring
+in 7 days when scopes are not limited to identity. `gmail.readonly` is a
+restricted Gmail scope
+([Gmail API scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)).
+[Restricted scope verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification)
+and [OAuth 2.0 Policies](https://developers.google.com/identity/protocols/oauth2/policies)
+describe a personal-use exception when the app is not shared or is used
+by fewer than 100 people known to the operator. This candidate does not
+change Cloud publishing status. Keep the existing Desktop client. A
+Testing-issued refresh token is not assumed to survive Publish; one later
+attended consent through the existing `invalid_grant` path is the recovery
+when Google invalidates it.
+
+Focused tests returned 286 passed. Linux Python 3.12 and the full suite
+were `NOT_RUN`. Production renewal and Google calls were not executed.
+This entry does not embed its own hash.
+
 ## 2026-12-07 — PR #116 Alpaca PAPER activation safeguards integrated
 
 Operator decision `LANE1_ALPACA_PR116_EXACT_INTEGRATION_AUTHORIZED`
@@ -5600,3 +5682,82 @@ queued separately and is not this integration. Lane 2 independently
 owns the next attended, authenticated Alpaca PAPER account GET against
 this integrated source. This entry does not call Alpaca, read a
 credential, or submit an order. It does not embed its own hash.
+
+## 2026-12-07 — Lane 3 Gmail checkpoint and four-hour poll correction
+
+Operator direction required a non-forced merge of canonical main
+`9a267b46286b46f1974848c2170e600cd806a3a3` into draft PR #115, then a
+checkpoint-semantics repair. Completed checkpoints now include only
+fully processed messages. Partial, oversized, and conflicting identities
+remain retryable. Incremental HMAC saves survive a crash after the first
+successful message. List collection pages past already seen ids, up to
+five pages, so more than ten new messages are not stuck behind completed
+newest ids.
+
+Default poll interval is four hours. Six baseline polls consume about 18
+of 50 daily GETs. Remaining GETs below three return
+`GMAIL_PILOT_BUDGET_INSUFFICIENT`. `poll-once` never opens a browser and
+exits `1` on authorization or operational failure. The Task Scheduler
+command is generated, not installed.
+
+Local grant confirmation accepts `YES_RENEW_7D` or `YES_RENEW_90D` with
+the matching typed timestamp. The 90-day window is Operator-bounded and
+is not an automatic extension. Google OAuth lifetime stays separate.
+Cloud publishing is not changed by this candidate.
+
+Focused tests: `python -m ruff check` passed; focused Gmail pytest
+returned 289 passed. Linux Python 3.12 and the full suite were
+`NOT_RUN`. Production renewal, Google calls, and `schtasks` were not
+executed. This entry does not embed its own hash.
+
+## 2026-12-07 — PR #115 Gmail reliability source integrated
+
+Operator decision `LANE1_PR115_GMAIL_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`bbc11ad4edae8553d4a408ccf1181e3482d18e38`, tree
+`035168a459aa3aacc7e372c7976e0f567512bf45`, onto
+`9a267b46286b46f1974848c2170e600cd806a3a3`, tree
+`9b8d9a66e7136cd72cdc3f7b15a40dcb4867573e`. Independent verifier
+`0eaab87d-5ba1-4194-9e35-63da807c0299` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `9a267b4..bbc11ad`. GitHub PR
+#115 is `MERGED` at `2026-12-07T20:58:05Z` with `mergeCommit.oid` equal
+to that SHA.
+
+New Gmail pilot blob is `65210fffcea9bbff1a7eea5a47faf56c6692fbfd`.
+Public JSON still names `ceaeb7d2f957fd354e0a2ae8d50b4c7d61e3b265` /
+`610f86b118c36781cc8d0a867bc4f9da8cc37efc` /
+`bc-86c8aa7d-aeed-487a-8de3-ec9e2bccaf3c` / prior pilot
+`64a45d6dd24a263603883d2c0fe727abe8d7611a`. Live runtime stays
+fail-closed until a later public amendment. Focused Gmail tests were
+289 passed. Ruff returned 0 findings. Linux Python 3.12 and the full
+suite were not run. This record does not authorize `YES_RENEW_7D`,
+`YES_RENEW_90D`, private grant replacement, public JSON rebinding,
+Google access, the four-hour scheduler, credentials, budget changes, or
+`LIVE`. `DEP-GMAIL-001` stays OPEN. Lane 3 independently owns the next
+attended renewal only after a later explicit Operator decision. This
+entry does not call Google, replace a grant, or enable `LIVE`. It does
+not embed its own hash.
+
+## 2026-12-07 — Operator 90-day Gmail grant renewal authorized
+
+Operator decision `OPERATOR_LANE3_READONLY_GRANT_RENEWAL_90D_AUTHORIZED`
+is effective because `bbc11ad4edae8553d4a408ccf1181e3482d18e38` is an
+ancestor of canonical `main`
+`11e63aa2daad3c7f1b662e20ed8180c24d086ac0`. This is not
+`OPERATOR_LANE3_READONLY_GRANT_RENEWAL_7D_AUTHORIZED` and is not
+`YES_RENEW_7D`. The only new authority is one Operator-attended
+Windows-local `renew-7d` confirmation using `YES_RENEW_90D` and the
+printed `proposed_expires_at_90d`. Private grant replacement was not
+executed by this record. Public JSON was not rebound. Mailbox HMAC,
+scope, selector, custody, `revoked=false`, and daily budgets stay
+required. The Google refresh token is not exported. Google publishing
+is unchanged. `canonical_standing_access_effective()` stays false until
+Lane 1 records a later public amendment naming `bbc11ad` / `035168a` /
+pilot `65210fffcea9bbff1a7eea5a47faf56c6692fbfd`, the verifier that
+certified that source, and the new 90-day expiration. Do not reuse
+`bc-86c8aa7d` for that tree. No inventory, `poll-once`, `schtasks`, or
+Google call is authorized until that public record is canonical. This
+entry does not call Google or enable `LIVE`. It does not embed its own
+hash.
