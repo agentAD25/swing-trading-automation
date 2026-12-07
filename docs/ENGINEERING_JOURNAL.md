@@ -5570,3 +5570,33 @@ Revision `0004` remains refused. Item 40 remains `EFFECTIVE`. This
 entry does not authorize `LANE1_POSTGRES_REVISION_0004_EXECUTION_AUTHORIZED`,
 a credential read, a broker action, or a `LIVE` route. It does not
 embed its own hash.
+
+## 2026-12-07 — PR #116 Alpaca PAPER activation safeguards integrated
+
+Operator decision `LANE1_ALPACA_PR116_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`e3833508b0cd7a0b0f3e4c334794ceb8733c1591`, tree
+`6bed49b9ccb7fabdec5515e0b5a04e983db9ca41`, onto
+`e3c89fe30952f28456b28904ca79c57cc66160dd`, tree
+`0138a1dc6fca0a3cff7ddd378402c2b0a7fd49a7`. Independent verifier
+`58991ee1-bb90-4c81-bae3-abb31705c7b2` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `e3c89fe..e383350`. GitHub PR
+#116 is `MERGED` at `2026-12-07T20:19:55Z` with `mergeCommit.oid` equal
+to that SHA.
+
+Original specialist commit `2dbd8632f5b4a461aa6a93d72b8cc5f5fb28eb49`
+remains an unmodified ancestor. Publication-consistency regression and
+the final account-request boundary passed on that SHA. Focused Alpaca
+tests were 59 passed. Ruff returned 0 findings. Linux Python 3.12 and
+the full suite were not run. Approved modulus fingerprint remains
+SHA-256 `82f1929fc0a1d785aadb95b56b0b65698141e82dbd537b10b4d413f909e81a88`.
+`STANDING_GRANT_SUPERSEDED` and `ORDER_DURABILITY_UNAVAILABLE` remain
+in force. The seven Gate C2 flags stay false. `LIVE` stays unauthorized.
+No PAPER order mutation is authorized. Signed operational activation
+and the fourteen-day campaign window have not started. Item 42 remains
+queued separately and is not this integration. Lane 2 independently
+owns the next attended, authenticated Alpaca PAPER account GET against
+this integrated source. This entry does not call Alpaca, read a
+credential, or submit an order. It does not embed its own hash.
