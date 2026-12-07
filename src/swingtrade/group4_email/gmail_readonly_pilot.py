@@ -13,6 +13,7 @@ import hmac
 import json
 import os
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -559,6 +560,7 @@ class _Session:
             if status in _REDIRECT_STATUSES:
                 raise PilotRejected("GMAIL_PILOT_REDIRECT_REJECTED")
             if status in _RETRY_STATUSES and attempt + 1 < _GET_ATTEMPTS:
+                _retry_wait(attempt)
                 continue
             if status in _RETRY_STATUSES:
                 if status == 429:
@@ -864,6 +866,163 @@ class IngestionLedger:
                 raise PilotRejected("GMAIL_PILOT_MALFORMED")
             ledger._rows[ref] = (status, millis)
         return ledger
+
+
+_MAX_CHECKPOINT_IDS = 512
+_CHECKPOINT_FILE = "checkpoint.json"
+_HEALTH_FILE = "health.json"
+_RUNTIME_LOCK = "runtime.lock"
+
+
+def _retry_wait(attempt: int) -> None:
+    delay = min(2**attempt, 4) * 0.05
+    if delay > 0:
+        time.sleep(delay)
+
+
+class RuntimeLock:
+    """Exclusive local lock. A dead process does not keep the lock."""
+
+    def __init__(self, path: Path) -> None:
+        if not isinstance(path, Path) or not path.is_absolute():
+            raise PilotRejected("GMAIL_PILOT_TRANSPORT_REJECTED")
+        if path.name != _RUNTIME_LOCK:
+            raise PilotRejected("GMAIL_PILOT_TRANSPORT_REJECTED")
+        self._path = path
+        self._handle: object | None = None
+
+    def acquire(self) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(self._path, "a+b")
+        try:
+            handle.seek(0)
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            raise PilotRejected("GMAIL_PILOT_RUNTIME_BUSY") from None
+        self._handle = handle
+
+    def release(self) -> None:
+        handle = self._handle
+        self._handle = None
+        if handle is None:
+            return
+        try:
+            handle.seek(0)
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        handle.close()
+
+
+class PersistentCheckpoint:
+    """HMAC-sealed completed provider ids. Bodies and mailboxes are not stored."""
+
+    def __init__(self, directory: Path, key: bytes) -> None:
+        if not isinstance(directory, Path) or not directory.is_absolute():
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        if directory.name != READONLY_CAMPAIGN:
+            raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+        if type(key) is not bytes or len(key) < 32:
+            raise PilotRejected("GMAIL_PILOT_GRANT_REJECTED")
+        self._path = directory / _CHECKPOINT_FILE
+        self._key = key
+
+    def load(self) -> set[str]:
+        if not self._path.is_file():
+            return set()
+        try:
+            parsed = json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            raise PilotRejected("GMAIL_PILOT_MALFORMED") from None
+        if type(parsed) is not dict or set(parsed) != {"document", "mac"}:
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        document = parsed.get("document")
+        mac = parsed.get("mac")
+        if type(document) is not dict or type(mac) is not str:
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        expected = hmac.new(self._key, _checkpoint_bytes(document), "sha256").hexdigest()
+        if not hmac.compare_digest(mac, expected):
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        ids = document.get("ids")
+        if type(ids) is not list or len(ids) > _MAX_CHECKPOINT_IDS:
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        seen: set[str] = set()
+        for item in ids:
+            if type(item) is not str or _MESSAGE_ID.fullmatch(item) is None:
+                raise PilotRejected("GMAIL_PILOT_MALFORMED")
+            seen.add(item)
+        return seen
+
+    def save(self, ids: set[str], *, status: str, skipped: int, processed: int) -> None:
+        if type(status) is not str or status == "" or len(status) > 80:
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        if type(skipped) is not int or type(processed) is not int:
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        if skipped < 0 or processed < 0:
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        ordered = sorted(item for item in ids if _MESSAGE_ID.fullmatch(item) is not None)
+        if len(ordered) > _MAX_CHECKPOINT_IDS:
+            ordered = ordered[-_MAX_CHECKPOINT_IDS:]
+        document = {
+            "ids": ordered,
+            "processed": processed,
+            "skipped": skipped,
+            "status": status,
+        }
+        digest = hmac.new(self._key, _checkpoint_bytes(document), "sha256").hexdigest()
+        payload = json.dumps(
+            {"document": document, "mac": digest},
+            separators=(",", ":"),
+        )
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self._path.with_name(self._path.name + ".tmp")
+        temporary.write_text(payload, encoding="utf-8", newline="\n")
+        os.replace(temporary, self._path)
+
+
+def _checkpoint_bytes(document: Mapping[str, object]) -> bytes:
+    return json.dumps(document, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def write_local_health(directory: Path, payload: Mapping[str, object]) -> None:
+    """Write a local health record. Tokens and mailboxes are refused."""
+
+    allowed = {
+        "code",
+        "economic_dispatch",
+        "message_count",
+        "order_intent",
+        "read_gets",
+        "skipped",
+        "token_attempts",
+    }
+    if not isinstance(directory, Path) or not directory.is_absolute():
+        raise PilotRejected("GMAIL_PILOT_MALFORMED")
+    if set(payload) - allowed:
+        raise PilotRejected("GMAIL_PILOT_MALFORMED")
+    text = json.dumps(dict(payload), separators=(",", ":"))
+    if "@" in text or "secret" in text.lower():
+        raise PilotRejected("GMAIL_PILOT_MALFORMED")
+    path = directory / _HEALTH_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(text + "\n", encoding="utf-8", newline="\n")
+    os.replace(temporary, path)
 
 
 def _provider_ref(provider_id: str) -> str:
@@ -1884,6 +2043,7 @@ class RuntimeInspection:
     source_auth: tuple[str, ...] = ()
     extracted_symbols: tuple[str, ...] = ()
     no_order_report: str = ""
+    skipped_count: int = 0
 
     def __post_init__(self) -> None:
         if self.economic_dispatch is not False or self.transport_mode not in {"injected", "live"}:
@@ -2204,6 +2364,8 @@ def execute_trusted_runtime(
     if transport is None:
         anchor = _require_live_anchor(now)
     document, key = _authenticated_key(paths, now)
+    lock = RuntimeLock(paths.grant_file.parent / _RUNTIME_LOCK)
+    lock.acquire()
     try:
         if anchor is not None:
             _match_grant_to_anchor(document, anchor)
@@ -2230,6 +2392,8 @@ def execute_trusted_runtime(
         port = _custody_port(paths, trusted, custody_factory, mode)
         pepper = bytes(key)
         commitment = str(document["mailbox_hash"])
+        checkpoint = PersistentCheckpoint(paths.budget_dir, pepper)
+        seen = checkpoint.load()
 
         def _bound(address: str) -> bool:
             return verify_mailbox_commitment(address, commitment, pepper)
@@ -2266,13 +2430,50 @@ def execute_trusted_runtime(
                     mailbox_verifier=_bound,
                     refresh_token=refresh,
                     desktop_secret=desktop_secret,
+                    seen_provider_ids=seen,
                 )
         finally:
             _wipe(material)
             _release_port(port)
         opened = _open_budget(store.read() or "", bytes(key), now)
-        return _inspection(evidence, opened, mode)
+        inspected = _inspection(evidence, opened, mode)
+        completed = set(seen)
+        for message in evidence.messages:
+            completed.add(message.provider_message_id)
+        skipped = sum(1 for message in evidence.messages if message.duplicate)
+        checkpoint.save(
+            completed,
+            status=inspected.code,
+            skipped=skipped,
+            processed=inspected.message_count,
+        )
+        write_local_health(
+            paths.grant_file.parent,
+            {
+                "code": inspected.code,
+                "message_count": inspected.message_count,
+                "skipped": skipped,
+                "token_attempts": inspected.token_attempts,
+                "read_gets": inspected.read_gets,
+                "economic_dispatch": False,
+                "order_intent": "NONE",
+            },
+        )
+        return inspected
+    except PilotRejected as rejected:
+        write_local_health(
+            paths.grant_file.parent,
+            {
+                "code": rejected.code,
+                "message_count": 0,
+                "skipped": 0,
+                "economic_dispatch": False,
+                "order_intent": "NONE",
+            },
+        )
+        raise
     finally:
+        lock.release()
         _wipe(key)
 
 
@@ -2413,6 +2614,7 @@ def _inspection(
         source_auth=tuple(message.source_authentication for message in evidence.messages),
         extracted_symbols=tuple(message.extracted_symbol for message in evidence.messages),
         no_order_report=_runtime_no_order_report(evidence.messages),
+        skipped_count=sum(1 for message in evidence.messages if message.duplicate),
     )
 
 

@@ -2319,3 +2319,73 @@ def test_refresh_token_presence_discards_secret_and_does_not_reset_budget() -> N
     assert present == "CRED_PRESENT"
     assert missing == "CRED_ABSENT"
     assert "synthetic-refresh" not in present
+
+
+def test_checkpoint_skips_repeat_fetch_and_lock_rejects_overlap(tmp_path: Path) -> None:
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        PersistentCheckpoint,
+        RuntimeLock,
+        execute_trusted_runtime,
+    )
+
+    raw = (
+        b"Message-ID: <outside@signals.example>\r\n"
+        b"From: signals@example.invalid\r\n"
+        b"Subject: Desk note\r\n"
+        b"Date: Sat, 14 Nov 2026 17:00:00 +0000\r\n"
+        b"\r\n"
+        b"not a signal\r\n"
+    )
+    paths = _prepare(tmp_path / "repeat")
+    _seal(paths)
+    first = execute_trusted_runtime(
+        paths,  # type: ignore[arg-type]
+        now=FIXED,
+        transport=Scripted(
+            [
+                _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                _profile(),
+                _labels(),
+                _listed("provider-1"),
+                _rfc822("provider-1", raw),
+            ]
+        ),
+        custody_factory=lambda: _Port(),
+    )
+    second = execute_trusted_runtime(
+        paths,  # type: ignore[arg-type]
+        now=FIXED,
+        transport=Scripted(
+            [
+                _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                _profile(),
+                _labels(),
+                _listed("provider-1"),
+            ]
+        ),
+        custody_factory=lambda: _Port(),
+    )
+    held = RuntimeLock(paths.grant_file.parent / "runtime.lock")  # type: ignore[attr-defined]
+    held.acquire()
+    try:
+        with pytest.raises(PilotRejected) as busy:
+            execute_trusted_runtime(
+                paths,  # type: ignore[arg-type]
+                now=FIXED,
+                transport=Scripted([]),
+                custody_factory=lambda: _Port(),
+            )
+    finally:
+        held.release()
+    checkpoint = PersistentCheckpoint(paths.budget_dir, b"k" * 32)  # type: ignore[attr-defined]
+    health = (paths.grant_file.parent / "health.json").read_text(encoding="utf-8")  # type: ignore[attr-defined]
+    assert first.message_count == 1
+    assert first.skipped_count == 0
+    assert second.message_count == 1
+    assert second.skipped_count == 1
+    assert "provider-1" in checkpoint.load()
+    assert busy.value.code == "GMAIL_PILOT_RUNTIME_BUSY"
+    assert '"economic_dispatch":false' in health
+    assert "order_intent" in health
+    assert "synthetic-access" not in health
+    assert "synthetic-refresh" not in health

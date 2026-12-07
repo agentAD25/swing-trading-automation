@@ -5616,3 +5616,39 @@ returned 283 passed. Those counts do not transfer the historical PR
 is not issued. Private installation is `NOT_READY`. Public
 authorization is `NOT_ISSUED`. Provider validation is `NOT_RUN`. This
 entry does not embed its own hash.
+
+## 2026-12-07 — Lane 3 persistent Gmail ingest on the PR #115 candidate
+
+Operator direction asked for restart-safe, idempotent StatsEdge ingestion
+and a long-running Google refresh path without extra governance cycles.
+This descendant keeps the recoverable seven-day renewal and adds a
+HMAC-sealed checkpoint of completed provider ids, an exclusive
+`runtime.lock`, local `health.json`, GET backoff, and
+`python -m swingtrade.gmail_local_connect poll-once` which never opens a
+browser. A second injected run of the same provider id does not GET the
+message body again. Overlap is `GMAIL_PILOT_RUNTIME_BUSY`.
+
+Changing `gmail_readonly_pilot.py` changes the certified blob. After this
+source is canonical, attended renewal on matching HEAD may rebind the
+public proposal to that HEAD with a new `bc-` verifier. The previous
+source verifier cannot certify the new blob. Public JSON is not amended
+here.
+
+Google documentation accessed 2026-12-07:
+[Using OAuth 2.0 to Access Google APIs](https://developers.google.com/identity/protocols/oauth2)
+states that an External app in Testing is issued a refresh token expiring
+in 7 days when scopes are not limited to identity. `gmail.readonly` is a
+restricted Gmail scope
+([Gmail API scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)).
+[Restricted scope verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification)
+and [OAuth 2.0 Policies](https://developers.google.com/identity/protocols/oauth2/policies)
+describe a personal-use exception when the app is not shared or is used
+by fewer than 100 people known to the operator. This candidate does not
+change Cloud publishing status. Keep the existing Desktop client. A
+Testing-issued refresh token is not assumed to survive Publish; one later
+attended consent through the existing `invalid_grant` path is the recovery
+when Google invalidates it.
+
+Focused tests returned 286 passed. Linux Python 3.12 and the full suite
+were `NOT_RUN`. Production renewal and Google calls were not executed.
+This entry does not embed its own hash.

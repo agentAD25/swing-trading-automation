@@ -83,10 +83,13 @@ def inspect_certified_gmail_binding(
         raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
     origin = git(["rev-parse", "origin/main"])
     remote = git(["ls-remote", "origin", "refs/heads/main"]).split()[0]
+    head = git(["rev-parse", "HEAD"])
+    head_tree = git(["rev-parse", "HEAD^{tree}"])
     head_blob = git(["rev-parse", f"HEAD:{_PILOT_PATH}"])
     origin_blob = git(["rev-parse", f"origin/main:{_PILOT_PATH}"])
     sha = re.compile(r"^[0-9a-f]{40}$")
-    if any(sha.fullmatch(value) is None for value in (origin, remote, head_blob, origin_blob)):
+    identities = (origin, remote, head, head_tree, head_blob, origin_blob)
+    if any(sha.fullmatch(value) is None for value in identities):
         raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
     if origin != remote or head_blob != origin_blob:
         raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
@@ -101,8 +104,6 @@ def inspect_certified_gmail_binding(
     recorded = document.get("verifier")
     mailbox = document.get("mailbox_hash")
     selector = document.get("selector")
-    if recorded != verifier:
-        raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
     if type(commit) is not str or type(tree) is not str:
         raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
     if type(mailbox) is not str or type(selector) is not str:
@@ -111,15 +112,25 @@ def inspect_certified_gmail_binding(
     recorded_blob = git(["rev-parse", f"{commit}:{_PILOT_PATH}"])
     ancestor_main = git(["merge-base", "--is-ancestor", commit, origin])
     ancestor_head = git(["merge-base", "--is-ancestor", commit, "HEAD"])
-    if recorded_tree != tree or recorded_blob != head_blob or recorded_blob != origin_blob:
-        raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
     if ancestor_main != "0" or ancestor_head != "0":
         raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
+    if recorded_blob == head_blob:
+        if recorded != verifier or recorded_tree != tree:
+            raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
+        source_commit = commit
+        source_tree = tree
+        source_blob = recorded_blob
+    else:
+        if head != origin or recorded == verifier or recorded_tree != tree:
+            raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
+        source_commit = head
+        source_tree = head_tree
+        source_blob = head_blob
     return {
-        "commit": commit,
-        "tree": tree,
-        "source_blob": head_blob,
-        "recorded_blob": recorded_blob,
+        "commit": source_commit,
+        "tree": source_tree,
+        "source_blob": source_blob,
+        "recorded_blob": source_blob,
         "verifier": verifier,
         "mailbox_hash": mailbox,
         "selector": selector,

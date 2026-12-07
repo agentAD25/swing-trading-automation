@@ -714,3 +714,82 @@ def test_recover_completes_replacement_and_discards_stale_or_revoked_packages(
     assert shape != "GMAIL_CANONICAL_GRANT_SHAPE_PASS"
     assert key.read_bytes() == pepper
     assert MAILBOX not in public.read_text(encoding="utf-8")
+
+
+NEW_VERIFIER = "bc-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+
+def test_renewal_rebinds_canonical_head_when_pilot_blob_changes(tmp_path: Path) -> None:
+    from swingtrade.gmail_local_connect import write_operator_local_grant
+
+    grant = tmp_path / "standing-grant.json"
+    key = tmp_path / "grant-key.bin"
+    public = tmp_path / "public-authorization.json"
+    pepper = b"p" * 32
+    now = 1_800_000_000
+    write_operator_local_grant(
+        mailbox=MAILBOX,
+        selector="label:StatsEdgeSignals",
+        pepper=pepper,
+        now=now - 86_400,
+        expires_at=now - 60,
+        grant_file=grant,
+        key_file=key,
+    )
+    base = _certified_git(pepper)
+
+    def rebind(args: list[str]) -> str:
+        if args[-1] == f"{COMMIT}:src/swingtrade/group4_email/gmail_readonly_pilot.py":
+            return "f" * 40
+        return base(args)
+
+    def diverged(args: list[str]) -> str:
+        if args[-1] == "HEAD":
+            return "1" * 40
+        return rebind(args)
+
+    with pytest.raises(GrantSetupRejected) as old_verifier:
+        run_grant_renewal(
+            confirm="YES_RENEW_7D",
+            approved_expires_at=now + 7 * 86400,
+            now=now,
+            verifier=VERIFIER,
+            git=rebind,
+            pepper=pepper,
+            grant_file=grant,
+            key_file=key,
+            public_file=public,
+            protect=lambda _path: None,
+        )
+    with pytest.raises(GrantSetupRejected) as not_canonical:
+        run_grant_renewal(
+            confirm="YES_RENEW_7D",
+            approved_expires_at=now + 7 * 86400,
+            now=now,
+            verifier=NEW_VERIFIER,
+            git=diverged,
+            pepper=pepper,
+            grant_file=grant,
+            key_file=key,
+            public_file=public,
+            protect=lambda _path: None,
+        )
+    document = run_grant_renewal(
+        confirm="YES_RENEW_7D",
+        approved_expires_at=now + 7 * 86400,
+        now=now,
+        verifier=NEW_VERIFIER,
+        git=rebind,
+        pepper=pepper,
+        grant_file=grant,
+        key_file=key,
+        public_file=public,
+        protect=lambda _path: None,
+    )
+    assert old_verifier.value.code == "GMAIL_PILOT_CANONICAL_MISMATCH"
+    assert not_canonical.value.code == "GMAIL_PILOT_CANONICAL_MISMATCH"
+    assert document["integrated_commit"] == MAIN
+    assert document["integrated_tree"] == MAIN_TREE
+    assert document["verifier"] == NEW_VERIFIER
+    assert document["expires_at"] == now + 7 * 86400
+    assert MAILBOX not in public.read_text(encoding="utf-8")
