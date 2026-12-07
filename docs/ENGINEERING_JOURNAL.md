@@ -5570,3 +5570,35 @@ Revision `0004` remains refused. Item 40 remains `EFFECTIVE`. This
 entry does not authorize `LANE1_POSTGRES_REVISION_0004_EXECUTION_AUTHORIZED`,
 a credential read, a broker action, or a `LIVE` route. It does not
 embed its own hash.
+
+## 2026-12-07 — Item 42 revision-0004 allowlist source-authority proposal
+
+This candidate prepares the minimum prospective exception needed for
+Lane 4 to author an offline `0004_instruction_receipts` allowlist
+change. It is not effective. Parent main is
+`e3c89fe30952f28456b28904ca79c57cc66160dd`, tree
+`0138a1dc6fca0a3cff7ddd378402c2b0a7fd49a7`. Historical Accepted
+ADR-0009 text that refuses revision `0004` is preserved. A prospective
+exception is added beside that text and stays inactive until Item 42
+is effective.
+
+Item 42 becomes effective only when an independent verifier has passed
+this exact commit, Operator decision
+`OPERATOR_LANE4_REVISION_0004_ALLOWLIST_SOURCE_AUTHORIZED` has
+authorized integration of that exact commit, and that commit is an
+ancestor of canonical `main`. This entry does not issue that decision
+and does not fast-forward this candidate.
+
+When later effective, the only new authority is offline authorship and
+synthetic verification in `migrations/env.py` and
+`tests/unit/test_alembic_target_guard.py` for exactly
+`0004_instruction_receipts` as successor of
+`0003_durable_dry_run_observation`. Any other `0004*` identifier stays
+rejected. No revision beyond that name is authorized. Host, port,
+database, role, system identifier, port `5432` prohibition, and the
+owned SQLAlchemy transaction correction stay unchanged. Execution of
+revision `0004` stays unauthorized. PostgreSQL is not started. No
+database connection is made. `LANE1_POSTGRES_REVISION_0004_EXECUTION_AUTHORIZED`
+is not issued. Item 40 remains `EFFECTIVE`. This entry grants no
+credential, broker, PAPER order, or `LIVE` capability. It does not
+embed its own hash.

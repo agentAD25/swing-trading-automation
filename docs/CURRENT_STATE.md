@@ -1,5 +1,6 @@
 # Current State
 
+- Last updated: 2026-12-07 (Item 42 revision-0004 allowlist source-authority proposal). Parent main is `e3c89fe30952f28456b28904ca79c57cc66160dd`, tree `0138a1dc6fca0a3cff7ddd378402c2b0a7fd49a7`. PR #113, PR #111 repair ancestry, `migrations/env.py` blob `d6231dfae7a1c073bee1c113d2e743ee1f7717f8`, and the three-revision allowlist remain unchanged on this candidate. Item 42 is not effective. Historical Accepted ADR-0009 text that refuses revision `0004` remains operative. This candidate adds only a prospective exception and does not replace that historical restriction. Item 42 becomes effective only when an independent verifier has passed the commit that contains this sentence, Operator decision `OPERATOR_LANE4_REVISION_0004_ALLOWLIST_SOURCE_AUTHORIZED` has authorized integration of that exact commit, and that commit is an ancestor of canonical `main`. This candidate does not issue that decision. Until those three facts are true, Lane 4 must not change `ALLOWED_REVISIONS` or otherwise permit revision `0004` in `migrations/env.py` or `tests/unit/test_alembic_target_guard.py`. When effective, the only new authority is narrowly bounded OFFLINE authorship and synthetic verification in those two files so that exactly `0004_instruction_receipts` becomes the sole additional allowed successor of `0003_durable_dry_run_observation`. Any other identifier starting with `0004` stays rejected. No revision beyond `0004_instruction_receipts` is authorized. Host `127.0.0.1`, port `5433`, database `swingtrade_receipt_test`, role `swingtrade_migrator`, and system identifier `7707684291752896980` stay mandatory. Port `5432` stays prohibited. The owned SQLAlchemy transaction and commit/rollback correction stay required. This proposal does not authorize executing revision `0004`, starting PostgreSQL, connecting to a database, or `LANE1_POSTGRES_REVISION_0004_EXECUTION_AUTHORIZED`. The real database remains at committed revision `0003` until a separate execution decision. Item 40 remains `EFFECTIVE`. Item 41 assignment on draft PR #88 is not modified. This candidate grants no credential, broker, PAPER order, or `LIVE` capability. It does not embed its own hash.
 - Last updated: 2026-12-07 (PR #113 Lane 4 receipt-release integration record). Operator decision `LANE1_RECEIPT_RELEASE_RECONCILED_EXACT_INTEGRATION_AUTHORIZED` authorized one non-forced fast-forward of exact commit `b404126bfed56967587b5e71e8a1847c2d4cc2db`, tree `4cd72c52db82b20949d80a4823e228321fcbe417`, onto then-canonical main `2d85abdf63b9473fa3f02973293007bdb977e99b`, tree `ea8ae343f5d0c8e7ffc70c8767fdab1e70d740c7`. Independent verifier `6a7b8d72-2f29-477d-b01e-26b135d6e242` returned `INDEPENDENT_RECEIPT_RELEASE_RECONCILIATION_PASS` for that commit and tree only. GitHub `main` fast-forwarded `2d85abd..b404126`. GitHub PR #113 is `MERGED` at `2026-12-07T19:51:13Z` with `mergeCommit.oid` equal to that SHA. Original Alembic transaction-repair commit `d449a0c544f1b19370594dfc73d0348d17a2a984` and original receipt-test commit `29b11d67e1f3756254123d65d40635875cd02acd` remain unmodified ancestors. PR #111 source changes are included in that same fast-forward; GitHub also marks PR #111 `MERGED` at the same timestamp with the same `mergeCommit.oid`. That is not a second integration. PR #111's historical review record is preserved. `migrations/env.py` blob `d6231dfae7a1c073bee1c113d2e743ee1f7717f8` retains `ALLOWED_REVISIONS` as `0001_offline_foundation`, `0002_canonical_order_intents`, and `0003_durable_dry_run_observation`, keeps `_is_0004` refusal, and keeps the owned SQLAlchemy `_OwnedTransaction` commit/rollback correction. Focused tests on that SHA with the database URL unset were 39 passed and 12 skipped for the guard plus receipt durability/attended files; including existing store tests was 94 passed and 12 skipped. Linux Python 3.12 and the full suite were not run. No PostgreSQL connection or migration was made. Revision `0004` remains refused. Item 40 remains `EFFECTIVE`. Accepted ADR-0009, ADR-0010 Option A, and ADR-0012 Option A are unchanged. This record does not authorize executing revision `0004`, starting PostgreSQL, connecting to a database, a credential read, a broker action, or a `LIVE` route. This attestation descendant is not independently source-certified by verifier `6a7b8d72`. It does not embed its own hash.
 - Last updated: 2026-12-06 (PR #112 Gmail no-order evidence pipeline integration record). Operator decision `LANE1_PR112_GMAIL_EXACT_INTEGRATION_AUTHORIZED` authorized one non-forced fast-forward of exact commit `01ea8b441ecb501432b58ea44e2275854de1e7f3`, tree `32f4b8ca5b35be0615022fe019cb72cfc3e6273e`, onto then-canonical main `2c9db432e5d33a9b190939017751e9d2337c9635`. Certified source `ceaeb7d2f957fd354e0a2ae8d50b4c7d61e3b265`, tree `610f86b118c36781cc8d0a867bc4f9da8cc37efc`, verifier `bc-86c8aa7d-aeed-487a-8de3-ec9e2bccaf3c` returned `INDEPENDENT_EXACT_TREE_PASS` for that source only. Final-head verifier `60a46bf7-0e48-4010-97fe-79bb576ff867` returned `INDEPENDENT_EXACT_TREE_PASS` for `01ea8b4` / `32f4b8c` only. GitHub `main` fast-forwarded `2c9db43..01ea8b4`. GitHub PR #112 is `MERGED` at `2026-12-06T23:30:10Z` with `mergeCommit.oid` equal to that SHA. That commit is an ancestor of canonical `main`. This attestation descendant is not independently source-certified by those verifiers. Public JSON names that certified source, source tree, and source verifier. Pilot blob `64a45d6dd24a263603883d2c0fe727abe8d7611a` is unchanged from that source. Mailbox HMAC, selector `label:StatsEdgeSignals`, `gmail.readonly`, custody target, campaign, standing decision, `not_before=1796575027`, and `expires_at=1796661427` are unchanged. Sentences in `01ea8b4` that call this a candidate are authoring text. Focused tests on the final head were 181 passed with one inherited Windows CRLF working-tree digest failure in `test_certified_gate_b_and_item_22_blobs_stay_unchanged`; Git blob `2160891b111c215ee6a5868fbd84b190e2b24026` matches. The 279 passing tests apply to certified source `ceaeb7d` only and do not certify the final head. Linux Python 3.12 and the full suite were not run. PR #112 is not live-verified. Seven-day renewal remains `LANE1_GMAIL_7D_RENEWAL_REMEDIATION_REQUIRED`. This record does not authorize `YES_RENEW_7D`, private grant replacement, `OPERATOR_LANE3_READONLY_GRANT_RENEWAL_7D_AUTHORIZED`, or new Google access. Item 40 remains `EFFECTIVE`. Accepted ADR-0012 Option A is unchanged. `economic_dispatch=False`. No OrderIntent. This record authorizes no Google call, credential print, broker action, database mutation, or `LIVE` route. It does not embed its own hash.
 - Last updated: 2026-12-06 (Lane 3 StatsEdge no-order evidence pipeline candidate). Parent main is `2c9db432e5d33a9b190939017751e9d2337c9635`, tree `538ca38bab77bae4e43e8204da3a893bc4e0a4db`. Certified Gmail source `f76425386b8f097d41554343f2333abef999ee16`, tree `6a6614166d1c14e58dc3a881b8d67c82d6eb2319`, source verifier `bc-f73c4806-7254-4a93-870f-036a986e7095`, and prior pilot blob `09f1d0ca5f0b829b490499e610c042d30603f652` remain ancestors and are not this candidate. Operator live inventory on that main remains genuine: `GMAIL_READONLY_SIGNAL_DISCOVERY_CONNECTED`, ten messages, `FULL_VISIBLE_TEXT`, `extracted_symbol=NONE`, `economic_dispatch=False`. This candidate does not call Google, does not reset the sealed budget, and does not reconstruct those bodies. Unprefixed tickers are recognized only with bounded context (`$TICKER`, `Ticker:`/`Symbol:`, `free pick TICKER`, `TICKER free pick`, `exact buy` plus ticker). Company names are not mapped to tickers. Educational/disclaimer keywords no longer precede completed-trade and proposed-entry checks. MIME `mx.google.com` is `HEADER_REPORTED_ALIGNMENT` and is not receiving-server proof. Attended acquisition emits a local `NO_ORDER_SIGNAL_CANDIDATES` report from derived candidate fields; MIME bodies are not retained for that report; empty content digests cannot advertise a handoff. A gated `YES_RENEW_7D` path can stage a seven-day local envelope after explicit Operator approval of the new expiration; it does not execute in this candidate, does not force a new Google login, and does not widen scope, selector, mailbox HMAC, or custody. Changing `gmail_readonly_pilot.py` changes the certified blob, so the next live run fails closed until a later public authorization names this independently verified source. The current one-day window `1796575027`–`1796661427` is not extended here. Local grant, key, production budget, and CredMan files are not rewritten. This candidate does not issue `LANE3_SIGNAL_EVIDENCE_PIPELINE_READY_FOR_MERGE` as an Operator decision and does not issue a seven-day renewal approval. It authorizes no Google call, credential print, OrderIntent, paper order, or `LIVE` route. It does not embed its own hash.
@@ -3766,6 +3767,54 @@ a prohibition on later additive coordination roles.
     that call Item 40 a candidate or not effective are authoring text.
     This attestation descendant is not independently source-certified
     by that verifier. Stage E is not `PASS`.
+
+    42. Revision `0004_instruction_receipts` allowlist source
+    authority, proposed 2026-12-07. This item is not effective. Parent
+    main at authoring is `e3c89fe30952f28456b28904ca79c57cc66160dd`,
+    tree `0138a1dc6fca0a3cff7ddd378402c2b0a7fd49a7`. It becomes
+    effective only when an independent verifier has passed the commit
+    that contains this sentence, Operator decision
+    `OPERATOR_LANE4_REVISION_0004_ALLOWLIST_SOURCE_AUTHORIZED` has
+    authorized integration of that exact commit, and that commit is an
+    ancestor of canonical `main`. Until those three facts are true, the
+    historical Accepted ADR-0009 restriction remains operative:
+    allowed revisions stay `0001_offline_foundation`,
+    `0002_canonical_order_intents`, and
+    `0003_durable_dry_run_observation`, and revision `0004` stays
+    refused. Lane 4 must not change `ALLOWED_REVISIONS` before then.
+    Effective Item 39 and effective ADR-0010 keep the fail-closed
+    migration target. Item 41 on draft PR #88 is not this item and is
+    not modified.
+
+    When effective, Lane 4 may author and independently verify a
+    narrowly bounded OFFLINE change in only `migrations/env.py` and
+    `tests/unit/test_alembic_target_guard.py`. That change may add
+    exactly `0004_instruction_receipts` as the successor of
+    `0003_durable_dry_run_observation` in the allowed revision chain
+    `0001_offline_foundation`, `0002_canonical_order_intents`,
+    `0003_durable_dry_run_observation`,
+    `0004_instruction_receipts`. Any other revision identifier that
+    starts with `0004` remains rejected. No new revision beyond
+    `0004_instruction_receipts` is authorized. Existing target
+    restrictions remain unchanged: host `127.0.0.1`, port `5433`,
+    database `swingtrade_receipt_test`, role `swingtrade_migrator`,
+    system identifier `7707684291752896980`, and port `5432` remains
+    strictly prohibited. The existing explicitly owned SQLAlchemy
+    transaction and commit/rollback correction must be preserved.
+
+    This item does not authorize executing revision `0004`. It does
+    not start PostgreSQL. It does not connect to a database. It does
+    not issue `LANE1_POSTGRES_REVISION_0004_EXECUTION_AUTHORIZED`.
+    The real database remains at committed revision
+    `0003_durable_dry_run_observation` until a separate execution
+    decision. Writing or synthetically testing the allowlist is not a
+    migration. A later execution decision, if issued, still requires
+    the same-connection identity proof. This item does not reopen
+    completed Stage E or Stage F evidence, does not broaden the Lane 4
+    package, and does not reopen other ADRs. `DRY_RUN` remains the
+    only authorized trading mode. This item grants no credential, no
+    broker operation, no PAPER order, no `SIM` route, and no `LIVE`
+    route. It does not embed its own hash.
 
 ## Evidence
 
