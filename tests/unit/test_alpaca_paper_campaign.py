@@ -36,8 +36,14 @@ from tests.unit.test_alpaca_paper_support import ACCOUNT, EXPONENT, MODULUS, SID
 _WHEN = datetime(2026, 12, 6, 15, 0, tzinfo=UTC)
 
 
-def test_production_campaign_entry_has_no_caller_key() -> None:
+def test_production_campaign_entry_has_no_caller_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     assert inspect.signature(authorize_campaign).parameters == {}
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign.program_data_directory",
+        lambda: tmp_path / "absent-program-data",
+    )
     with pytest.raises(GrantError) as caught:
         authorize_campaign()
     assert caught.value.reason in {
@@ -49,11 +55,16 @@ def test_production_campaign_entry_has_no_caller_key() -> None:
 
 def test_production_read_does_not_consult_the_standing_grant(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     def denied() -> object:
         raise AssertionError("standing grant")
 
     monkeypatch.setattr("swingtrade.alpaca_paper_grant.authorize_production", denied)
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign.program_data_directory",
+        lambda: tmp_path / "absent-program-data",
+    )
     with pytest.raises(GrantError) as caught:
         authorize_campaign()
     assert caught.value.reason in {

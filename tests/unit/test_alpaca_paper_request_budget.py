@@ -30,9 +30,15 @@ _LATE = datetime(2026, 11, 14, 5, 30, tzinfo=UTC)
 _NEW_YORK = ZoneInfo("America/New_York")
 
 
-def test_production_reserve_has_no_caller_path() -> None:
+def test_production_reserve_has_no_caller_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     assert inspect.signature(reserve_for_production).parameters == {}
     assert inspect.signature(initialize_for_production).parameters == {}
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign.program_data_directory",
+        lambda: tmp_path / "absent-program-data",
+    )
     with pytest.raises(GrantError) as caught:
         reserve_for_production()
     assert caught.value.reason in {

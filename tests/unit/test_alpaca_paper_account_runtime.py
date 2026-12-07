@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import ctypes
+import email.message
 import hashlib
 import inspect
 import json
@@ -221,10 +222,19 @@ def test_network_rechecks_the_same_grant_immediately_before_open(
     assert opened["count"] == 0
 
 
-def test_privileged_entry_has_no_side_effect(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_privileged_entry_has_no_side_effect(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     def denied(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("privileged io")
 
+    def absent() -> Path:
+        return tmp_path / "absent-program-data"
+
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign.program_data_directory",
+        absent,
+    )
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_account_runtime._cred_read_native",
         denied,
@@ -269,6 +279,8 @@ def test_opener_disables_proxy_discovery_and_redirects(
     assert any(type(handler) is RedirectRefusal for handler in opener.handlers)
     assert not any(type(handler) is urllib.request.HTTPHandler for handler in opener.handlers)
     assert not any(type(handler) is urllib.request.FileHandler for handler in opener.handlers)
+    assert not any(type(handler) is urllib.request.FTPHandler for handler in opener.handlers)
+    assert not any(type(handler) is urllib.request.DataHandler for handler in opener.handlers)
     https = next(
         handler for handler in opener.handlers if type(handler) is urllib.request.HTTPSHandler
     )
@@ -283,6 +295,143 @@ def test_opener_disables_proxy_discovery_and_redirects(
     with pytest.raises(AccountRuntimeError) as redirected:
         RedirectRefusal().redirect_request(None, None, 302, None, None, "https://other")
     assert redirected.value.reason == "REDIRECT_DENIED"
+    assert any(
+        type(handler) is urllib.request.HTTPDefaultErrorHandler for handler in opener.handlers
+    )
+
+
+def test_absent_default_error_handler_hides_http_status() -> None:
+    opener = urllib.request.OpenerDirector()
+    opener.add_handler(DirectConnection())
+    opener.add_handler(urllib.request.HTTPSHandler(context=verified_tls_context()))
+    opener.add_handler(RedirectRefusal())
+    opener.add_handler(urllib.request.HTTPErrorProcessor())
+    https = next(
+        handler for handler in opener.handlers if type(handler) is urllib.request.HTTPSHandler
+    )
+
+    def open_once(request: object) -> _ScriptedHttpResponse:
+        del request
+        return _ScriptedHttpResponse(401, b"{}")
+
+    https.https_open = open_once  # type: ignore[method-assign]
+    assert opener.open(account_request("GET", ACCOUNT_URL, (_KEY, _SECRET))) is None
+
+
+def test_opener_raises_http_errors_without_another_request() -> None:
+    statuses = (
+        (200, None),
+        (401, "HTTP_401"),
+        (403, "HTTP_403"),
+        (429, "HTTP_429"),
+        (500, "HTTP_5XX"),
+        (418, "HTTP_STATUS_DENIED"),
+    )
+    for status, reason in statuses:
+        calls = {"count": 0}
+        opener = build_controlled_opener()
+        https = next(
+            handler for handler in opener.handlers if type(handler) is urllib.request.HTTPSHandler
+        )
+
+        def open_once(
+            request: object, *, code: int = status, seen: dict[str, int] = calls
+        ) -> object:
+            del request
+            seen["count"] += 1
+            return _ScriptedHttpResponse(code, b'{"status":"hidden"}')
+
+        https.https_open = open_once  # type: ignore[method-assign]
+        request = account_request("GET", ACCOUNT_URL, (_KEY, _SECRET))
+        if status == 200:
+            response = opener.open(request)
+            assert response is not None
+            with response:
+                assert int(response.status) == 200
+            assert calls["count"] == 1
+            continue
+        with pytest.raises(urllib.error.HTTPError) as caught:
+            opener.open(request)
+        assert int(caught.value.code) == status
+        assert calls["count"] == 1
+        classified = _fail_status(status, caught.value.read())
+        expected_retry = (
+            "SAME_HOST_ELIGIBLE" if reason in {"HTTP_429", "HTTP_5XX"} else "NOT_RETRYABLE"
+        )
+        assert classified.reason == reason
+        assert classified.decision.classification is RuntimeClassification.DENIED
+        assert classified.decision.retry_disposition == expected_retry
+        assert classified.decision.connect_allowed is False
+        assert classified.decision.network_permitted is False
+        assert classified.decision.submit_permitted is False
+        assert classified.decision.cancel_permitted is False
+        assert classified.decision.replace_permitted is False
+        assert classified.decision.resubmit_permitted is False
+        assert classified.decision.safe_to_retry is False
+        assert _SECRET.decode("ascii") not in str(classified)
+        assert "hidden" not in str(classified)
+
+
+def test_opener_refuses_a_redirect_without_a_second_request() -> None:
+    calls = {"count": 0}
+    opener = build_controlled_opener()
+    https = next(
+        handler for handler in opener.handlers if type(handler) is urllib.request.HTTPSHandler
+    )
+
+    def open_once(request: object) -> object:
+        del request
+        calls["count"] += 1
+        return _ScriptedHttpResponse(
+            302, b"{}", location="https://paper-api.alpaca.markets/v2/account"
+        )
+
+    https.https_open = open_once  # type: ignore[method-assign]
+    with pytest.raises(AccountRuntimeError) as caught:
+        opener.open(account_request("GET", ACCOUNT_URL, (_KEY, _SECRET)))
+    assert caught.value.reason == "REDIRECT_DENIED"
+    assert calls["count"] == 1
+    assert caught.value.decision.submit_permitted is False
+
+
+def test_missing_response_fails_closed() -> None:
+    opener = build_controlled_opener()
+    https = next(
+        handler for handler in opener.handlers if type(handler) is urllib.request.HTTPSHandler
+    )
+    processor = next(
+        handler for handler in opener.handlers if type(handler) is urllib.request.HTTPErrorProcessor
+    )
+
+    def open_once(request: object) -> _ScriptedHttpResponse:
+        del request
+        return _ScriptedHttpResponse(200, b"{}")
+
+    def drop_response(request: object, response: object) -> None:
+        del request, response
+        return None
+
+    https.https_open = open_once  # type: ignore[method-assign]
+    processor.https_response = drop_response  # type: ignore[method-assign]
+    dropped = opener.open(account_request("GET", ACCOUNT_URL, (_KEY, _SECRET)))
+    assert dropped is None
+    with pytest.raises(AccountRuntimeError) as caught:
+        runtime._require_open_result(dropped)
+    assert caught.value.reason == "TRANSPORT_EXCEPTION"
+    assert caught.value.decision.submit_permitted is False
+    assert "_require_open_result" in inspect.getsource(runtime._open_network)
+    response = _ScriptedHttpResponse(200, b"{}")
+    assert runtime._require_open_result(response) is response
+
+
+def test_failed_account_status_preserves_the_request_count(tmp_path: Path) -> None:
+    transport = ScriptedTransport((401, b"{}"))
+    error = _fail(tmp_path, transport, "budget401", "HTTP_401")
+    grant = issue(ledger_id="budget401")
+    assert BoundLedger(tmp_path / "budget401").spent(grant, WHEN) == 1
+    assert transport.calls == 1
+    assert error.decision.submit_permitted is False
+    assert _SECRET.decode("ascii") not in str(error)
 
 
 def test_request_builder_does_not_open_and_hides_material() -> None:
@@ -369,6 +518,43 @@ def test_runtime_source_has_no_forbidden_token_or_retry_loop() -> None:
     assert inspect.signature(load_privileged_credentials).parameters == {}
     assert PAPER_KEY_ID_TARGET
     assert PAPER_SECRET_TARGET
+
+
+class _ScriptedHttpResponse:
+    """Local HTTP result. It does not connect."""
+
+    def __init__(self, code: int, body: bytes, location: str | None = None) -> None:
+        self.code = code
+        self.status = code
+        self.msg = "status"
+        self._body = body
+        self._location = location
+
+    def info(self) -> email.message.Message:
+        header = email.message.Message()
+        if self._location is not None:
+            header["Location"] = self._location
+        return header
+
+    def read(self, amount: int = -1) -> bytes:
+        del amount
+        return self._body
+
+    def close(self) -> None:
+        return None
+
+    def __enter__(self) -> _ScriptedHttpResponse:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+
+def _fail_status(status: int, body: bytes) -> AccountRuntimeError:
+    with pytest.raises(AccountRuntimeError) as caught:
+        runtime._interpret(status, body, False, ACCOUNT)
+    assert _SECRET.decode("ascii") not in str(caught.value)
+    return caught.value
 
 
 def _payload(account: str = ACCOUNT, **extra: object) -> bytes:

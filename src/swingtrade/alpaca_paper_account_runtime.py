@@ -284,11 +284,15 @@ def observe_scripted(
 
 
 def build_controlled_opener() -> urllib.request.OpenerDirector:
-    """HTTPS opener with an empty proxy map and no redirect follower."""
+    """HTTPS opener with an empty proxy map and no redirect follower.
+
+    Non-success statuses are raised. They are not returned as a missing response.
+    """
     opener = urllib.request.OpenerDirector()
     opener.add_handler(DirectConnection())
     opener.add_handler(urllib.request.HTTPSHandler(context=verified_tls_context()))
     opener.add_handler(RedirectRefusal())
+    opener.add_handler(urllib.request.HTTPDefaultErrorHandler())
     opener.add_handler(urllib.request.HTTPErrorProcessor())
     return opener
 
@@ -508,6 +512,13 @@ def _read_target(library: Any, target: str) -> bytes:
         library.CredFree(pointer)
 
 
+def _require_open_result(response: Any) -> Any:
+    """Refuse a dropped HTTP response before it can be read."""
+    if response is None:
+        raise AccountRuntimeError("TRANSPORT_EXCEPTION")
+    return response
+
+
 def _open_network(
     material: tuple[bytes, bytes], grant: VerifiedCampaign
 ) -> tuple[int, bytes, bool]:
@@ -520,7 +531,7 @@ def _open_network(
     global PRIVILEGED_IO_ATTEMPTS
     PRIVILEGED_IO_ATTEMPTS += 1
     try:
-        response = opener.open(request, timeout=TIMEOUT_SECONDS)
+        response = _require_open_result(opener.open(request, timeout=TIMEOUT_SECONDS))
     except AccountRuntimeError:
         raise
     except TimeoutError:
