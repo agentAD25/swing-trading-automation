@@ -297,6 +297,8 @@ def format_runtime_inspection(result: RuntimeInspection) -> str:
         if index < len(result.extracted_symbols):
             symbol = result.extracted_symbols[index] or "NONE"
             lines.append(f"extracted_symbol={symbol}")
+    if result.no_order_report:
+        lines.append(result.no_order_report)
     return "\n".join(lines)
 
 

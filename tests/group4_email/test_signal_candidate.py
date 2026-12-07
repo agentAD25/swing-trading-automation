@@ -269,9 +269,12 @@ def test_dkim_dmarc_pass_is_alignment_not_an_order() -> None:
         authentication=assessment,
         provider_message_id="provider-pass",
     )
-    assert assessment.assessment == "AUTHENTICATED_ALIGNMENT"
+    assert assessment.assessment == "HEADER_REPORTED_ALIGNMENT"
+    assert assessment.trusted_receiver is False
+    assert assessment.trust_limitation == "MIME_AUTHSERV_ID_IS_NOT_RECEIVING_PROOF"
     assert candidate.category == SignalCategory.MARKET_COMMENTARY.value
     assert candidate.relevant is False
+    assert candidate.auth_trust_limitation == "MIME_AUTHSERV_ID_IS_NOT_RECEIVING_PROOF"
 
 
 def test_replay_keeps_candidate_id_stable() -> None:
@@ -412,3 +415,146 @@ def test_complete_body_handoff_is_not_an_order() -> None:
     assert handoff.order_intent is None
     assert handoff.symbol == "RBRK"
     assert "OrderIntent" not in str(handoff)
+    assert no_order_handoff(candidate, "") is None
+    assert no_order_handoff(candidate, "digest") is None
+
+
+def test_unprefixed_tickers_need_context_and_are_not_orders() -> None:
+    rxst = classify_signal(
+        subject="Evening Note: free pick RXST",
+        visible=inspect_visible_source(
+            _mime("Evening Note: free pick RXST. Chart attached.", "<rxst@mail.example.com>")
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-rxst",
+    )
+    npk = classify_signal(
+        subject="Free pick NPK at $155.92",
+        visible=inspect_visible_source(
+            _mime("Free pick NPK at $155.92. Upgrade for the full note.", "<npk2@mail.example.com>")
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-npk-price",
+    )
+    noise = classify_signal(
+        subject="Market note",
+        visible=inspect_visible_source(
+            _mime("THE OPEN IS WEAK AND THE CLOSE WAS FIRM.", "<noise@mail.example.com>")
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-noise",
+    )
+    assert rxst.mentioned_symbols == ("RXST",)
+    assert rxst.validated_instrument == "RXST"
+    assert rxst.trade_instrument == ""
+    assert rxst.category == SignalCategory.SUBSCRIPTION_PREVIEW.value
+    assert rxst.entry_text == ""
+    assert npk.mentioned_symbols == ("NPK",)
+    assert npk.entry_text == ""
+    assert npk.category == SignalCategory.SUBSCRIPTION_PREVIEW.value
+    assert noise.mentioned_symbols == ()
+    assert noise.symbol == ""
+
+
+def test_company_names_are_not_inferred_tickers() -> None:
+    rubrik = classify_signal(
+        subject="Rubrik: Here's my exact buy",
+        visible=inspect_visible_source(
+            _mime("Here's my exact buy. I like the product cycle.", "<name@mail.example.com>")
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-name",
+    )
+    assert rubrik.mentioned_symbols == ()
+    assert rubrik.validated_instrument == ""
+    assert rubrik.category == SignalCategory.NEW_ENTRY_CANDIDATE.value
+    assert rubrik.completeness == Completeness.INCOMPLETE.value
+    assert "symbol" in rubrik.missing_fields
+
+
+def test_disclaimer_does_not_reclassify_a_completed_or_exact_buy() -> None:
+    completed = classify_signal(
+        subject="Completed sell order reporting +36%",
+        visible=inspect_visible_source(
+            _mime(
+                "I sold $XYZ today and booked +36%. The trade is closed.\n"
+                "This is not trade advice. Past performance is not indicative.\n"
+                "Unsubscribe here.",
+                "<disc-done@mail.example.com>",
+            )
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-disc-done",
+    )
+    exact = classify_signal(
+        subject="Rubrik exact buy",
+        visible=inspect_visible_source(
+            _mime(
+                "Here's my exact buy in $RBRK. Buy $12.00. Stop-loss $10.00.\n"
+                "This is not investment advice.\n"
+                "Manage subscription.",
+                "<disc-buy@mail.example.com>",
+            )
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-disc-buy",
+    )
+    hypothetical = classify_signal(
+        subject="Teaching note",
+        visible=inspect_visible_source(
+            _mime(
+                "This is a hypothetical example of buying $RBRK at $12.00.",
+                "<hyp@mail.example.com>",
+            )
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-hyp",
+    )
+    assert completed.category == SignalCategory.COMPLETED_HISTORICAL_TRADE.value
+    assert completed.mentioned_symbols == ("XYZ",)
+    assert exact.category == SignalCategory.NEW_ENTRY_CANDIDATE.value
+    assert exact.symbol == "RBRK"
+    assert exact.completeness == Completeness.COMPLETE_FOR_REVIEW.value
+    assert hypothetical.category == SignalCategory.EDUCATIONAL_EXAMPLE.value
+    assert hypothetical.relevant is False
+
+
+def test_same_subject_splits_by_body_evidence() -> None:
+    subject = "Rubrik: Here's my exact buy"
+    preview = classify_signal(
+        subject=subject,
+        visible=inspect_visible_source(
+            _mime(
+                "Here's my exact buy. Subscribers only. Continue reading the full article.",
+                "<preview@mail.example.com>",
+            )
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-preview",
+    )
+    priced = classify_signal(
+        subject=subject,
+        visible=inspect_visible_source(
+            _mime(
+                "Here's my exact buy in $RBRK. Buy $12.00. Stop-loss $10.00. Target $16.00.",
+                "<priced@mail.example.com>",
+            )
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-priced",
+    )
+    assert preview.article_access == "PAYWALL_OR_PREVIEW"
+    assert preview.completeness == Completeness.INCOMPLETE.value
+    assert priced.article_access == "EMAIL_BODY_ONLY"
+    assert priced.symbol == "RBRK"
+    assert priced.completeness == Completeness.COMPLETE_FOR_REVIEW.value
+
+
+def test_report_does_not_advertise_handoff_on_empty_digest() -> None:
+    rendered = subject_only_baseline_report()
+    assert rendered.startswith(REPORT_BANNER)
+    assert "order_intent=NONE" in rendered
+    assert "handoff=yes" not in rendered
+    assert "mentioned_symbols=RXST" in rendered
+    assert "mentioned_symbols=NPK" in rendered
+    assert "content_digest=NONE" in rendered

@@ -5455,3 +5455,118 @@ installation and activation safeguards. Lane 3 independently owns
 Windows-local Gmail validation. Lane 4 independently continues Stage E.
 This entry does not call a provider, read a credential, or submit an
 order. It does not embed its own hash.
+
+## 2026-12-06 — Lane 3 no-order evidence pipeline after live inventory
+
+Canonical main at authoring is `2c9db432e5d33a9b190939017751e9d2337c9635`,
+tree `538ca38bab77bae4e43e8204da3a893bc4e0a4db`. The Operator live run on
+that main returned `GMAIL_READONLY_SIGNAL_DISCOVERY_CONNECTED`,
+`profile_matched=True`, `message_count=10`, `token_attempts=4`,
+`read_gets=30`, `refresh_token_custody=CRED_PRESENT`, and
+`economic_dispatch=False`. All ten messages were `FULL_VISIBLE_TEXT`.
+Every `extracted_symbol` was `NONE`. Those results are genuine. This
+entry does not reconstruct private bodies.
+
+Source review showed `_symbols()` required `$TICKER` or `Ticker:` /
+`Symbol:`, so unprefixed `RXST` and `NPK` in subjects were missed, and
+company names were not and must not be inferred. `_from_body()` tested
+educational keywords before completed-trade and proposed-entry checks, so
+generic disclaimer language could dominate. MIME `Authentication-Results`
+with authserv-id `mx.google.com` was treated as receiving-server proof.
+`no_order_handoff(candidate, '')` could advertise a handoff. The attended
+runtime inventory did not emit `no_order_report.py`.
+
+This candidate adds bounded unprefixed ticker context, separate
+`mentioned_symbols` / `validated_instrument` / `trade_instrument` fields,
+main-article versus footer splitting, trade-bearing classification before
+educational labels, `HEADER_REPORTED_ALIGNMENT` with
+`MIME_AUTHSERV_ID_IS_NOT_RECEIVING_PROOF`, a local
+`NO_ORDER_SIGNAL_CANDIDATES` report from derived fields, an empty-digest
+handoff refusal, and a gated `YES_RENEW_7D` staging path that authenticates
+an expired envelope as renewal evidence without treating it as access.
+OAuth client shape, PKCE, CredMan custody, HMAC mailbox binding, selector
+`label:StatsEdgeSignals`, `gmail.readonly`, sealed budgets, and
+`economic_dispatch=False` are unchanged. The seven-day window is not
+applied. Local grant, key, budget, and CredMan files are not rewritten.
+No Google call was made.
+
+Focused tests were 279 passed. `ruff check` on the changed Gmail files
+passed. Linux Python 3.12 and the full suite were not run. Changing
+`gmail_readonly_pilot.py` changes the certified blob; live runtime stays
+fail-closed until a later public authorization names this source. This
+entry does not issue an Operator merge or renewal decision. It does not
+embed its own hash.
+
+## 2026-12-06 — PR #112 Gmail no-order evidence pipeline integrated
+
+Operator decision `LANE1_PR112_GMAIL_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`01ea8b441ecb501432b58ea44e2275854de1e7f3`, tree
+`32f4b8ca5b35be0615022fe019cb72cfc3e6273e`, onto
+`2c9db432e5d33a9b190939017751e9d2337c9635`. Certified source
+`ceaeb7d2f957fd354e0a2ae8d50b4c7d61e3b265`, tree
+`610f86b118c36781cc8d0a867bc4f9da8cc37efc`, verifier
+`bc-86c8aa7d-aeed-487a-8de3-ec9e2bccaf3c` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that source only. Final-head verifier
+`60a46bf7-0e48-4010-97fe-79bb576ff867` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by those
+verifiers. GitHub `main` fast-forwarded `2c9db43..01ea8b4`. GitHub PR
+#112 is `MERGED` at `2026-12-06T23:30:10Z` with `mergeCommit.oid` equal
+to that SHA.
+
+Public JSON names the certified source, source tree, and source
+verifier. Pilot blob `64a45d6dd24a263603883d2c0fe727abe8d7611a` is
+unchanged from that source. Mailbox HMAC, selector, scope, custody,
+campaign, standing decision, and the one-day window `1796575027`–
+`1796661427` are unchanged. The authorization was not rebound to this
+attestation descendant.
+
+Focused tests on the final head were 181 passed. Inherited Windows CRLF
+working-tree digest failure in
+`test_certified_gate_b_and_item_22_blobs_stay_unchanged` remains
+disclosed; Git blob `2160891b111c215ee6a5868fbd84b190e2b24026` matches.
+The 279 passing tests apply to certified source `ceaeb7d` only. Linux
+Python 3.12 and the full suite were not run. PR #112 is not
+live-verified. Seven-day renewal remains
+`LANE1_GMAIL_7D_RENEWAL_REMEDIATION_REQUIRED`. This record does not
+authorize `YES_RENEW_7D`, private grant replacement, or new Google
+access. Item 40 remains `EFFECTIVE`. Accepted ADR-0012 is unchanged.
+`economic_dispatch=False`. No OrderIntent. Lane 3 independently resumes
+Windows-local validation under the existing grant and owns renewal
+remediation. This entry does not call Google, read a credential, or
+submit an order. It does not embed its own hash.
+
+## 2026-12-07 — PR #113 Lane 4 receipt release integrated
+
+Operator decision `LANE1_RECEIPT_RELEASE_RECONCILED_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`b404126bfed56967587b5e71e8a1847c2d4cc2db`, tree
+`4cd72c52db82b20949d80a4823e228321fcbe417`, onto
+`2d85abdf63b9473fa3f02973293007bdb977e99b`, tree
+`ea8ae343f5d0c8e7ffc70c8767fdab1e70d740c7`. Independent verifier
+`6a7b8d72-2f29-477d-b01e-26b135d6e242` returned
+`INDEPENDENT_RECEIPT_RELEASE_RECONCILIATION_PASS` for that commit and
+tree only. This attestation descendant is not independently
+source-certified by that verifier. GitHub `main` fast-forwarded
+`2d85abd..b404126`. GitHub PR #113 is `MERGED` at
+`2026-12-07T19:51:13Z` with `mergeCommit.oid` equal to that SHA.
+
+Original PR #111 repair `d449a0c544f1b19370594dfc73d0348d17a2a984` and
+original PR #113 receipt tests `29b11d67e1f3756254123d65d40635875cd02acd`
+remain unmodified ancestors. PR #111 was not integrated separately.
+GitHub also marks PR #111 `MERGED` at the same timestamp with the same
+`mergeCommit.oid` because that repair ancestry is contained in the
+PR #113 fast-forward. That is not a second merge.
+
+`migrations/env.py` blob `d6231dfae7a1c073bee1c113d2e743ee1f7717f8`
+keeps the three-revision allowlist, refuses revision `0004`, and keeps
+the owned SQLAlchemy transaction commit/rollback correction. Focused
+tests with the database URL unset were 39 passed and 12 skipped for the
+guard plus receipt durability/attended files. Including existing store
+tests was 94 passed and 12 skipped. Linux Python 3.12 and the full
+suite were not run. No PostgreSQL connection or migration was made.
+Revision `0004` remains refused. Item 40 remains `EFFECTIVE`. This
+entry does not authorize `LANE1_POSTGRES_REVISION_0004_EXECUTION_AUTHORIZED`,
+a credential read, a broker action, or a `LIVE` route. It does not
+embed its own hash.

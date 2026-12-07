@@ -127,9 +127,23 @@ class AcquiredMessage:
     extracted_symbol: str = ""
     extracted_direction: str = ""
     entry_text: str = ""
+    stop_text: str = ""
+    target_text: str = ""
+    timing_text: str = ""
     missing_fields: tuple[str, ...] = ()
     candidate_id: str = ""
     trade_horizon: str = "UNKNOWN"
+    content_role: str = "UNKNOWN"
+    mentioned_symbols: tuple[str, ...] = ()
+    validated_instrument: str = ""
+    trade_instrument: str = ""
+    instrument_confidence: str = "NONE"
+    instrument_evidence: str = ""
+    article_access: str = "EMAIL_BODY_UNAVAILABLE"
+    auth_trust_limitation: str = "TRUSTED_RECEIVER_UNAVAILABLE"
+    supporting_spans: tuple[str, ...] = ()
+    timing_resolution: str = "ABSENT"
+    ambiguity: str = ""
 
 
 @dataclass(frozen=True)
@@ -954,9 +968,27 @@ def _acquired(
         extracted_symbol="" if summary is None else summary.symbol,
         extracted_direction="" if summary is None else summary.direction,
         entry_text="" if summary is None else summary.entry_text,
+        stop_text="" if summary is None else summary.stop_text,
+        target_text="" if summary is None else summary.target_text,
+        timing_text="" if summary is None else summary.timing_text,
         missing_fields=() if summary is None else summary.missing_fields,
         candidate_id="" if summary is None else summary.candidate_id,
         trade_horizon="UNKNOWN" if summary is None else summary.trade_horizon,
+        content_role="UNKNOWN" if summary is None else summary.content_role,
+        mentioned_symbols=() if summary is None else summary.mentioned_symbols,
+        validated_instrument="" if summary is None else summary.validated_instrument,
+        trade_instrument="" if summary is None else summary.trade_instrument,
+        instrument_confidence="NONE" if summary is None else summary.instrument_confidence,
+        instrument_evidence="" if summary is None else summary.instrument_evidence,
+        article_access="EMAIL_BODY_UNAVAILABLE"
+        if summary is None
+        else summary.article_access,
+        auth_trust_limitation="TRUSTED_RECEIVER_UNAVAILABLE"
+        if summary is None
+        else summary.auth_trust_limitation,
+        supporting_spans=() if summary is None else summary.supporting_spans,
+        timing_resolution="ABSENT" if summary is None else summary.timing_resolution,
+        ambiguity="" if summary is None else summary.ambiguity,
     )
 
 
@@ -1720,6 +1752,19 @@ def grant_mac(document: Mapping[str, object], key: bytes) -> str:
     return hmac.new(key, _grant_bytes(document), hashlib.sha256).hexdigest()
 
 
+@dataclass(frozen=True)
+class RenewalEvidence:
+    """HMAC-authenticated local envelope. It is not provider-access authority."""
+
+    mailbox_hash: str = field(repr=False)
+    selector: str
+    not_before: int
+    expires_at: int
+    expired: bool
+    campaign: str
+    scope: str
+
+
 def validate_operator_grant(
     document: object,
     mac: object,
@@ -1743,6 +1788,38 @@ def validate_operator_grant(
         mailbox_hash=str(document["mailbox_hash"]),
         expires_at=int(document["expires_at"]),
         proof=_AUTHORIZED,
+    )
+
+
+def authenticate_local_grant_evidence(
+    document: object,
+    mac: object,
+    key: object,
+    now: object,
+) -> RenewalEvidence:
+    """Authenticate an envelope for renewal. Expiry does not confer access."""
+
+    if type(key) is not bytes or len(key) < 32 or type(mac) is not str or type(now) is not int:
+        raise PilotRejected("GMAIL_PILOT_GRANT_REJECTED")
+    payload = _grant_bytes(document)
+    expected = hmac.new(key, payload, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, mac):
+        raise PilotRejected("GMAIL_PILOT_GRANT_REJECTED")
+    if type(document) is not dict:
+        raise PilotRejected("GMAIL_PILOT_GRANT_REJECTED")
+    _require_grant_identity(document)
+    starts = document["not_before"]
+    ends = document["expires_at"]
+    if type(starts) is not int or type(ends) is not int or starts > now:
+        raise PilotRejected("GMAIL_PILOT_GRANT_REJECTED")
+    return RenewalEvidence(
+        mailbox_hash=str(document["mailbox_hash"]),
+        selector=str(document["selector"]),
+        not_before=int(starts),
+        expires_at=int(ends),
+        expired=now >= int(ends),
+        campaign=READONLY_CAMPAIGN,
+        scope=READONLY_SCOPE,
     )
 
 
@@ -1806,6 +1883,7 @@ class RuntimeInspection:
     rfc_recognized: tuple[bool, ...] = ()
     source_auth: tuple[str, ...] = ()
     extracted_symbols: tuple[str, ...] = ()
+    no_order_report: str = ""
 
     def __post_init__(self) -> None:
         if self.economic_dispatch is not False or self.transport_mode not in {"injected", "live"}:
@@ -2334,7 +2412,62 @@ def _inspection(
         rfc_recognized=tuple(message.rfc_recognized for message in evidence.messages),
         source_auth=tuple(message.source_authentication for message in evidence.messages),
         extracted_symbols=tuple(message.extracted_symbol for message in evidence.messages),
+        no_order_report=_runtime_no_order_report(evidence.messages),
     )
+
+
+def _runtime_no_order_report(messages: tuple[AcquiredMessage, ...]) -> str:
+    from swingtrade.group4_email.no_order_report import ReportRow, render_no_order_report
+    from swingtrade.group4_email.signal_candidate import SignalCandidate
+
+    rows: list[ReportRow] = []
+    for message in messages:
+        candidate = SignalCandidate(
+            category=message.signal_category,
+            relevant=message.signal_relevant,
+            completeness=message.completeness,
+            evidence_basis=message.evidence_basis,
+            rfc_recognized=message.rfc_recognized,
+            source_authentication=message.source_authentication,
+            symbol=message.extracted_symbol,
+            asset_class="",
+            direction=message.extracted_direction,
+            entry_text=message.entry_text,
+            stop_text=message.stop_text,
+            target_text=message.target_text,
+            timing_text=message.timing_text,
+            missing_fields=message.missing_fields,
+            candidate_id=message.candidate_id,
+            trade_horizon=message.trade_horizon,
+            content_role=message.content_role,
+            mime_bytes=0,
+            visible_text_bytes=0,
+            omitted=False,
+            omit_reason="",
+            supporting_spans=message.supporting_spans,
+            receipt_id="UNAVAILABLE",
+            timing_resolution=message.timing_resolution,
+            ambiguity=message.ambiguity,
+            mentioned_symbols=message.mentioned_symbols,
+            validated_instrument=message.validated_instrument,
+            trade_instrument=message.trade_instrument,
+            instrument_confidence=message.instrument_confidence,
+            instrument_evidence=message.instrument_evidence,
+            article_access=message.article_access,
+            auth_trust_limitation=message.auth_trust_limitation,
+        )
+        rows.append(
+            ReportRow(
+                subject=message.subject,
+                received_at=message.received_at,
+                candidate=candidate,
+                disposition="NO_ORDER",
+                duplicate=message.duplicate,
+                content_digest=message.content_digest,
+                provider_ref=message.provider_message_id,
+            )
+        )
+    return render_no_order_report(tuple(rows))
 
 
 def _wipe(buffer: bytearray) -> None:
@@ -2947,7 +3080,7 @@ def _grant_bytes(document: object) -> bytes:
     return json.dumps(ordered, separators=(",", ":")).encode("utf-8")
 
 
-def _require_grant_fields(document: dict[str, object], now: int) -> None:
+def _require_grant_identity(document: dict[str, object]) -> None:
     from swingtrade.gmail_credential.identity import CANONICAL_TARGET
 
     if (
@@ -2966,17 +3099,19 @@ def _require_grant_fields(document: dict[str, object], now: int) -> None:
     ):
         raise PilotRejected("GMAIL_PILOT_GRANT_REJECTED")
     digest = document.get("mailbox_hash")
-    starts = document.get("not_before")
-    ends = document.get("expires_at")
     if (
         type(digest) is not str
         or len(digest) != 64
         or any(character not in "0123456789abcdef" for character in digest)
-        or type(starts) is not int
-        or type(ends) is not int
-        or starts > now
-        or now >= ends
     ):
+        raise PilotRejected("GMAIL_PILOT_GRANT_REJECTED")
+
+
+def _require_grant_fields(document: dict[str, object], now: int) -> None:
+    _require_grant_identity(document)
+    starts = document.get("not_before")
+    ends = document.get("expires_at")
+    if type(starts) is not int or type(ends) is not int or starts > now or now >= ends:
         raise PilotRejected("GMAIL_PILOT_GRANT_REJECTED")
 
 
