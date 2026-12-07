@@ -336,6 +336,12 @@ def record_dry_run_intent(
     )
     _require_transaction(connection)
     savepoint = _begin_savepoint(connection)
+    inserted_intent = False
+    event_result: TransitionEvidence | None = None
+    domain_error: Exception | None = None
+    unexpected: Exception | None = None
+    unavailable = False
+    completed = False
     try:
         inserted_intent = _write_intent(connection, intent, effective_at)
         event_result = append_order_event(connection, evidence)
@@ -343,15 +349,128 @@ def record_dry_run_intent(
         remember_idempotency(connection, intent.idempotency_key, economic, canonical_intent(intent))
         enqueue_outbox(connection, intent.intent_id, intent.idempotency_key)
         savepoint.commit()
-    except Exception:
-        savepoint.rollback()
-        raise
+        completed = True
+    except (
+        IntentIdentityConflict,
+        NonCanonicalIntentKey,
+        DurableObservationError,
+        LedgerConflict,
+        LedgerRejected,
+        IdempotencyConflict,
+    ) as error:
+        domain_error = error
+        unavailable = _rollback_failed(savepoint)
+    except (psycopg.Error, SQLAlchemyError):
+        unavailable = True
+        _rollback_failed(savepoint)
+    except Exception as error:
+        unexpected = error
+        unavailable = _rollback_failed(savepoint)
+    if unavailable:
+        raise LedgerUnavailable()
+    if domain_error is not None:
+        raise domain_error
+    if unexpected is not None:
+        raise unexpected
+    if not completed:
+        raise LedgerUnavailable()
     return DryRunPersistence(
         intent_id=intent.intent_id,
         idempotency_key=intent.idempotency_key,
         event_id=event_id,
         outbox_state=IntentState.CREATED.value,
         inserted=inserted_intent and event_result is None,
+    )
+
+
+def load_idempotency(connection: object, key: str) -> IdempotencyRecord[dict[str, Any]] | None:
+    """Read one stored result. This does not insert or retry a write."""
+
+    if type(key) is not str or _KEY.fullmatch(key) is None:
+        raise LedgerRejected()
+    try:
+        existing = _one_mapping(connection, select(IdempotencyRow).where(IdempotencyRow.key == key))
+    except (psycopg.Error, SQLAlchemyError):
+        unavailable = True
+    else:
+        unavailable = False
+    if unavailable:
+        raise LedgerUnavailable()
+    if existing is None:
+        return None
+    digest = existing["input_digest"]
+    result = existing["canonical_result"]
+    if type(digest) is not str or _DIGEST.fullmatch(digest) is None or not isinstance(result, dict):
+        raise LedgerUnavailable()
+    return IdempotencyRecord(digest, dict(result))
+
+
+def load_outbox_state(connection: object, intent_id: str) -> str | None:
+    """Read one outbox state. A missing row is absent, not an unknown commit."""
+
+    if type(intent_id) is not str or intent_id == "":
+        raise LedgerRejected()
+    try:
+        existing = _one_mapping(
+            connection, select(OutboxRow).where(OutboxRow.intent_id == intent_id)
+        )
+    except (psycopg.Error, SQLAlchemyError):
+        unavailable = True
+    else:
+        unavailable = False
+    if unavailable:
+        raise LedgerUnavailable()
+    if existing is None:
+        return None
+    state = existing["state"]
+    if type(state) is not str or state not in {item.value for item in _PERSISTED_STATES}:
+        raise LedgerUnavailable()
+    return state
+
+
+def load_order_unit(connection: object, intent_id: str) -> DryRunPersistence | None:
+    """Reconcile the four stored rows. None means all four are absent."""
+
+    if type(intent_id) is not str or intent_id == "":
+        raise LedgerRejected()
+    try:
+        intent_row = _one_mapping(
+            connection, select(OrderIntentRow).where(OrderIntentRow.intent_id == intent_id)
+        )
+        outbox = _one_mapping(connection, select(OutboxRow).where(OutboxRow.intent_id == intent_id))
+    except (psycopg.Error, SQLAlchemyError):
+        unavailable = True
+    else:
+        unavailable = False
+    if unavailable:
+        raise LedgerUnavailable()
+    events = load_order_events(connection, intent_id)
+    if intent_row is None and outbox is None and not events:
+        return None
+    if intent_row is None or outbox is None or not events:
+        raise LedgerConflict()
+    key = intent_row["idempotency_key"]
+    if type(key) is not str or _KEY.fullmatch(key) is None or outbox["idempotency_key"] != key:
+        raise LedgerConflict()
+    stored = load_idempotency(connection, key)
+    payload = intent_row["canonical_intent"]
+    if (
+        stored is None
+        or not isinstance(payload, dict)
+        or canonical_json(stored.result) != canonical_json(payload)
+        or intent_row["input_digest"] != input_digest(payload)
+        or payload.get("mode") != ExecutionMode.DRY_RUN.value
+        or events[0].aggregate_version != 1
+        or events[0].event_type != _CREATED_EVENT
+    ):
+        raise LedgerConflict()
+    replay_order_intent(connection, intent_id)
+    return DryRunPersistence(
+        intent_id=intent_id,
+        idempotency_key=key,
+        event_id=events[0].event_id,
+        outbox_state=str(outbox["state"]),
+        inserted=False,
     )
 
 
@@ -562,6 +681,17 @@ def _require_transaction(connection: Any) -> None:
         raise LedgerUnavailable()
     if active is not True:
         raise LedgerRejected()
+
+
+def _rollback_failed(savepoint: object) -> bool:
+    rollback = getattr(savepoint, "rollback", None)
+    if not callable(rollback):
+        return True
+    try:
+        rollback()
+    except (psycopg.Error, SQLAlchemyError):
+        return True
+    return False
 
 
 def _begin_savepoint(connection: Any) -> Any:

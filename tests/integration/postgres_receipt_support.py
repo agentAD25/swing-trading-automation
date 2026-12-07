@@ -142,7 +142,7 @@ def open_engine() -> Engine:
     if (
         identity[0] != "swingtrade_migrator"
         or identity[1] != "swingtrade_receipt_test"
-        or identity[2] != "127.0.0.1"
+        or identity[2] not in {"127.0.0.1", "127.0.0.1/32"}
         or identity[3] != 5433
         or str(identity[4]) != SYSTEM_IDENTIFIER
     ):

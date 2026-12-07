@@ -15,6 +15,7 @@ from decimal import Decimal
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import URL
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.exc import SQLAlchemyError
@@ -26,13 +27,22 @@ from swingtrade.execution_ledger import (
     LedgerUnavailable,
     append_order_event,
     enqueue_outbox,
+    load_idempotency,
+    load_order_unit,
+    load_outbox_state,
     record_dry_run_intent,
     remember_idempotency,
     replay_order_intent,
     transition_outbox,
 )
-from swingtrade.idempotency import IdempotencyConflict, idempotency_key
-from swingtrade.persistence import IntentIdentityConflict, canonical_dispatch_key, canonical_intent
+from swingtrade.idempotency import IdempotencyConflict, idempotency_key, input_digest
+from swingtrade.persistence import (
+    IntentIdentityConflict,
+    OrderIntentRow,
+    canonical_dispatch_key,
+    canonical_dry_run_observation,
+    canonical_intent,
+)
 from swingtrade.state_machine import IntentState, TransitionEvidence
 
 GRANT = "SWINGTRADE_RECEIPT_POSTGRES_GRANT"
@@ -487,3 +497,236 @@ def test_ambiguous_commit_is_reconciled_by_a_later_read(database) -> None:
             {"intent_id": intent.intent_id},
         ).scalar_one()
     assert payload == canonical_intent(intent)
+
+
+def _counts(connection: object, intent_id: str, key: str) -> tuple[int, int, int, int]:
+    execute = connection.execute  # type: ignore[attr-defined]
+    row = execute(
+        text(
+            "SELECT "
+            "(SELECT count(*) FROM order_intents WHERE intent_id = :intent_id), "
+            "(SELECT count(*) FROM domain_events WHERE aggregate_id = :intent_id), "
+            "(SELECT count(*) FROM outbox_items WHERE intent_id = :intent_id), "
+            "(SELECT count(*) FROM idempotency_records WHERE key = :key)"
+        ),
+        {"intent_id": intent_id, "key": key},
+    ).one()
+    return (int(row[0]), int(row[1]), int(row[2]), int(row[3]))
+
+
+def test_failed_outbox_write_rolls_back_the_other_three_records(database) -> None:
+    class OutboxFailure:
+        def __init__(self, connection: object) -> None:
+            self._connection = connection
+            self.calls = 0
+            self.outbox_calls = 0
+
+        def in_transaction(self) -> bool:
+            return bool(self._connection.in_transaction())  # type: ignore[attr-defined]
+
+        def begin_nested(self) -> object:
+            return self._connection.begin_nested()  # type: ignore[attr-defined]
+
+        def execute(self, statement: object, *args: object, **kwargs: object) -> object:
+            self.calls += 1
+            table = getattr(statement, "table", None)
+            if getattr(table, "name", "") == "outbox_items":
+                self.outbox_calls += 1
+                raise SQLAlchemyError()
+            return self._connection.execute(statement, *args, **kwargs)  # type: ignore[attr-defined]
+
+    engine, created, keys, _preserved = database
+    intent = _intent(_token("lane4led"))
+    created.append(intent.intent_id)
+    keys.append(intent.idempotency_key)
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        proxy = OutboxFailure(connection)
+        with pytest.raises(LedgerUnavailable) as caught:
+            _record(proxy, intent)
+        remaining = _counts(connection, intent.intent_id, intent.idempotency_key)
+        transaction.commit()
+    assert str(caught.value) == "LEDGER_UNAVAILABLE"
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+    assert proxy.outbox_calls == 1
+    assert proxy.calls < 12
+    assert remaining == (0, 0, 0, 0)
+    with engine.connect() as later:
+        assert _counts(later, intent.intent_id, intent.idempotency_key) == (0, 0, 0, 0)
+
+
+def test_concurrent_event_versions_keep_one_winner(database) -> None:
+    engine, created, _keys, _preserved = database
+    intent_id = _token("lane4evt")
+    created.append(intent_id)
+    event_ids = (f"evt_{intent_id}_a", f"evt_{intent_id}_b")
+
+    def worker(event_id: str) -> bool:
+        evidence = TransitionEvidence(
+            event_id=event_id,
+            event_type="order_intent.created.v1",
+            aggregate_id=intent_id,
+            aggregate_version=1,
+            prior_state=IntentState.NONE,
+            next_state=IntentState.CREATED,
+            reason_code="recorded",
+            initiating_event_id=event_id,
+            causation_id=event_id,
+            correlation_id=f"corr_{intent_id}",
+            effective_at=WHEN,
+            recorded_at=WHEN,
+        )
+        with engine.connect() as connection:
+            transaction = connection.begin()
+            try:
+                inserted = append_order_event(connection, evidence) is None
+            except LedgerConflict:
+                transaction.rollback()
+                return False
+            transaction.commit()
+            return inserted
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(worker, event_ids))
+    assert results.count(True) == 1
+    with engine.connect() as check:
+        stored = (
+            check.execute(
+                text(
+                    "SELECT event_id FROM domain_events WHERE aggregate_id = :intent_id "
+                    "ORDER BY aggregate_version"
+                ),
+                {"intent_id": intent_id},
+            )
+            .scalars()
+            .all()
+        )
+    assert stored == [event_ids[0]] or stored == [event_ids[1]]
+
+
+def test_concurrent_outbox_transitions_keep_one_state(database) -> None:
+    engine, created, _keys, _preserved = database
+    intent_id = _token("lane4box")
+    created.append(intent_id)
+    key = idempotency_key("dispatch", intent_id, {"intent_id": intent_id})
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        assert enqueue_outbox(connection, intent_id, key) is None
+        transaction.commit()
+
+    def worker(state: IntentState) -> str:
+        with engine.connect() as connection:
+            transaction = connection.begin()
+            try:
+                transition_outbox(connection, intent_id, key, state)
+            except LedgerConflict:
+                transaction.rollback()
+                return "conflict"
+            transaction.commit()
+            return state.value
+
+    requested = (IntentState.VALIDATED, IntentState.BLOCKED)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(worker, requested))
+    assert results.count("conflict") == 1
+    winner = next(item for item in results if item != "conflict")
+    with engine.connect() as check:
+        assert load_outbox_state(check, intent_id) == winner
+
+
+def test_event_stream_replays_to_the_same_state(database) -> None:
+    engine, created, keys, _preserved = database
+    intent = _intent(_token("lane4led"))
+    created.append(intent.intent_id)
+    keys.append(intent.idempotency_key)
+    created_event = f"evt_{intent.intent_id}"
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        assert _record(connection, intent).inserted is True
+        transaction.commit()
+    validated = TransitionEvidence(
+        event_id=f"{created_event}_validated",
+        event_type="order_intent.validated.v1",
+        aggregate_id=intent.intent_id,
+        aggregate_version=2,
+        prior_state=IntentState.CREATED,
+        next_state=IntentState.VALIDATED,
+        reason_code="validated",
+        initiating_event_id=created_event,
+        causation_id=created_event,
+        correlation_id=f"corr_{intent.intent_id}",
+        effective_at=WHEN,
+        recorded_at=WHEN,
+    )
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        assert append_order_event(connection, validated) is None
+        transaction.commit()
+    with engine.connect() as first:
+        machine = replay_order_intent(first, intent.intent_id)
+    with engine.connect() as second:
+        again = replay_order_intent(second, intent.intent_id)
+    assert machine.state is IntentState.VALIDATED
+    assert machine.version == 2
+    assert (again.state, again.version) == (machine.state, machine.version)
+    with engine.connect() as check:
+        unit = load_order_unit(check, intent.intent_id)
+    assert unit is not None
+    assert unit.inserted is False
+    assert unit.event_id == created_event
+    assert unit.outbox_state == IntentState.CREATED.value
+
+
+def test_idempotency_is_readable_after_the_connection_closes(database) -> None:
+    engine, _created, keys, _preserved = database
+    scope = _token("scope")
+    key = idempotency_key("record", scope, {"value": "1"})
+    keys.append(key)
+    connection = engine.connect()
+    try:
+        transaction = connection.begin()
+        assert remember_idempotency(connection, key, {"value": "1"}, {"status": "stored"}) is None
+        transaction.commit()
+    finally:
+        connection.close()
+    with engine.connect() as later:
+        loaded = load_idempotency(later, key)
+    with engine.connect() as writer:
+        transaction = writer.begin()
+        with pytest.raises(IdempotencyConflict):
+            remember_idempotency(writer, key, {"value": "2"}, {"status": "other"})
+        transaction.rollback()
+    with engine.connect() as check:
+        digest = check.execute(
+            text("SELECT input_digest FROM idempotency_records WHERE key = :key"),
+            {"key": key},
+        ).scalar_one()
+    assert loaded is not None
+    assert digest == loaded.input_digest == input_digest({"value": "1"})
+
+
+def test_partial_unit_conflicts_and_an_absent_unit_is_empty(database) -> None:
+    engine, created, keys, _preserved = database
+    missing = _token("lane4led")
+    with engine.connect() as connection:
+        assert load_order_unit(connection, missing) is None
+        assert load_outbox_state(connection, missing) is None
+    intent = _intent(_token("lane4led"))
+    created.append(intent.intent_id)
+    keys.append(intent.idempotency_key)
+    payload = canonical_intent(intent)
+    with engine.begin() as connection:
+        connection.execute(
+            insert(OrderIntentRow).values(
+                idempotency_key=intent.idempotency_key,
+                intent_id=intent.intent_id,
+                input_digest=input_digest(payload),
+                canonical_intent=payload,
+                canonical_observation=canonical_dry_run_observation(intent, WHEN),
+            )
+        )
+    with engine.connect() as connection:
+        with pytest.raises(LedgerConflict):
+            load_order_unit(connection, intent.intent_id)
+        assert _counts(connection, intent.intent_id, intent.idempotency_key) == (1, 0, 0, 0)

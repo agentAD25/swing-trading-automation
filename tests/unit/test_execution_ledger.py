@@ -9,10 +9,12 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 
 from swingtrade.domain import ExecutionMode, OrderIntent, Side
 from swingtrade.execution_ledger import (
     LedgerRejected,
+    LedgerUnavailable,
     append_order_event,
     record_dry_run_intent,
     transition_outbox,
@@ -104,6 +106,42 @@ def test_writes_require_an_open_caller_transaction() -> None:
             event_id="evt_offline_idle",
             correlation_id="corr_offline_idle",
         )
+
+
+def test_a_failed_write_is_not_retried() -> None:
+    class Once:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def in_transaction(self) -> bool:
+            return True
+
+        def begin_nested(self) -> object:
+            return self
+
+        def commit(self) -> None:
+            return None
+
+        def rollback(self) -> None:
+            return None
+
+        def execute(self, *_args: object, **_kwargs: object) -> object:
+            self.calls += 1
+            raise SQLAlchemyError()
+
+    connection = Once()
+    with pytest.raises(LedgerUnavailable) as caught:
+        record_dry_run_intent(
+            connection,
+            _intent(),
+            WHEN,
+            event_id="evt_offline_once",
+            correlation_id="corr_offline_once",
+        )
+    assert connection.calls == 1
+    assert str(caught.value) == "LEDGER_UNAVAILABLE"
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
 
 
 def test_module_does_not_dispatch_or_commit_the_caller_transaction() -> None:
