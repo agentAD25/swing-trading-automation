@@ -5792,3 +5792,37 @@ separate queued governance candidate. This entry does not authorize
 executing revision `0004`, starting PostgreSQL, connecting to a
 database, a credential read, a broker action, PAPER orders, or `LIVE`.
 It does not embed its own hash.
+
+## 2026-12-07 — Lane 3 Gmail renewal-binding correction
+
+`inspect_certified_gmail_binding` selected current HEAD when the public
+JSON pilot blob differed from HEAD. Independently certified Gmail
+source `bbc11ad4edae8553d4a408ccf1181e3482d18e38`, tree
+`035168a459aa3aacc7e372c7976e0f567512bf45`, blob
+`65210fffcea9bbff1a7eea5a47faf56c6692fbfd`, remains the renewal
+source. Original PR #118 commit
+`92f36cf0737ba99eb4c812b8354d2fa5fdb76a7f` is preserved as an ancestor
+of this reconciliation onto attested main
+`28baddbd985c8f9194333c4452275f5c5658dc43`. Renewal binds to
+`git rev-list -1 HEAD -- src/swingtrade/group4_email/gmail_readonly_pilot.py`
+after proving that ancestor carries the current blob. It does not bind
+to a later attestation descendant merely because that descendant is
+current HEAD.
+
+Canonical governance records independent verifier
+`0eaab87d-5ba1-4194-9e35-63da807c0299` as
+`INDEPENDENT_EXACT_TREE_PASS` for that source. Independently retrieved
+verifier evidence is that UUID's subagent transcript, which also
+recorded parent_store `6435d863-1d89-4126-8ff6-8ee0469d3f93`. Public
+JSON and `evaluate_canonical_authorization` require `bc-UUID`. The
+stored verifier is `bc-` plus that UUID, matching Gate A verifier
+identity `bc-<uuid>` in `docs/PHASE_1_CLOSURE.md`. That is not a new
+verifier identity. Operator input may be the UUID or the `bc-UUID`
+form.
+
+Attended renewal prints `decision_required_7d` and
+`decision_required_90d`. Mailbox HMAC, protected key, budgets, OAuth
+custody, and `YES_RENEW_90D` confirmation are unchanged. Public JSON is
+not rewritten here. Production renewal and Google calls were not
+executed. The PR #117 attestation above is preserved. This entry does
+not embed its own hash.

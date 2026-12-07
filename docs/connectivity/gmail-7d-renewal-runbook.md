@@ -1,10 +1,11 @@
 # Gmail renewal and persistent poll runbook
 
-Do not run production `renew-7d`, `poll-once`, Google Console Publish, or
-`schtasks` until Lane 1 has integrated the independently verified PR #115
-source and the Operator has issued
-`OPERATOR_LANE3_READONLY_GRANT_RENEWAL_7D_AUTHORIZED`. This document does
-not issue that decision. It does not authorize `LIVE`.
+Do not run production `renew-7d` until Lane 1 has integrated this
+renewal-binding correction. PR #115 is merged.
+`OPERATOR_LANE3_READONLY_GRANT_RENEWAL_90D_AUTHORIZED` is already
+effective. This document does not re-issue those decisions. Do not run
+`poll-once`, Google Console Publish, or `schtasks` until the public JSON
+amendment is canonical. This document does not authorize `LIVE`.
 
 Python:
 
@@ -107,12 +108,15 @@ git rev-parse HEAD:src/swingtrade/group4_email/gmail_readonly_pilot.py
 
 Record the independent verifier named in the integration packet. That
 verifier is not `bc-86c8aa7d-aeed-487a-8de3-ec9e2bccaf3c` if the pilot
-blob changed.
+blob changed. Enter the independent UUID or its public `bc-UUID` form
+at `certified_source_verifier`. The command stores the `bc-UUID` form
+and binds to the blob-introducing certified ancestor, not current HEAD.
 
 ### 2. Private renewal
 
-Only after `OPERATOR_LANE3_READONLY_GRANT_RENEWAL_7D_AUTHORIZED` names the
-integrated commit.
+Only after the already-effective
+`OPERATOR_LANE3_READONLY_GRANT_RENEWAL_90D_AUTHORIZED` decision, or a
+later `OPERATOR_LANE3_READONLY_GRANT_RENEWAL_7D_AUTHORIZED` decision.
 
 ```
 cd /d D:\swing-trading-automation
@@ -122,8 +126,10 @@ C:\Users\AlphaDrip\AppData\Local\Programs\Python\Python313\python.exe -m swingtr
 ```
 
 Type `YES_RENEW_90D` (preferred) or `YES_RENEW_7D`, the matching printed
-timestamp, and the verifier printed as `certified_source_verifier` (new
-`bc-` verifier when the blob changed). Interrupted:
+`proposed_expires_at_90d` or `proposed_expires_at_7d`, and
+`certified_source_verifier`. For source `bbc11ad`, that verifier is
+`0eaab87d-5ba1-4194-9e35-63da807c0299` or
+`bc-0eaab87d-5ba1-4194-9e35-63da807c0299`. Interrupted:
 
 ```
 C:\Users\AlphaDrip\AppData\Local\Programs\Python\Python313\python.exe -m swingtrade.gmail_local_connect_setup recover-7d
