@@ -35,9 +35,14 @@ class _Revision:
 class _Script:
     def __init__(self, pairs: list[tuple[str, str | None]]) -> None:
         self._pairs = pairs
+        self.upgrade_targets: list[str] = []
 
     def walk_revisions(self) -> list[_Revision]:
         return [_Revision(revision, down) for revision, down in self._pairs]
+
+    def _upgrade_revs(self, destination: str, _rev: object) -> list[object]:
+        self.upgrade_targets.append(destination)
+        return []
 
 
 class _Config:
@@ -307,6 +312,7 @@ def _install(
         script=_Script(list(VALID_PAIRS if pairs is None else pairs)),
         state=state,
     )
+    state["proxy"] = proxy
     monkeypatch.setattr(env.context, "_proxy", proxy, raising=False)
     if url is None:
         monkeypatch.delenv(env.TARGET_ENV, raising=False)
@@ -533,11 +539,81 @@ def test_revision_0004(monkeypatch: pytest.MonkeyPatch) -> None:
     assert state["connects"] == 1
 
 
+def _receipt_pairs() -> list[tuple[str, str | None]]:
+    return [(env.EXPLICIT_RECEIPT_REVISION, HEAD), *VALID_PAIRS]
+
+
+def _pinned_target(state: dict[str, object]) -> str:
+    proxy = state["proxy"]
+    assert isinstance(proxy, _Proxy)
+    target = proxy.context_opts["destination_rev"]
+    assert isinstance(target, str)
+    proxy.context_opts["fn"]((), None)
+    assert proxy.script.upgrade_targets == [target]
+    return target
+
+
+def test_head_does_not_upgrade_through_revision_0004(monkeypatch: pytest.MonkeyPatch) -> None:
+    fresh = _good_connection()
+    state = _install(
+        monkeypatch,
+        url=_url(),
+        destination="head",
+        pairs=_receipt_pairs(),
+        connection=fresh,
+    )
+    env.run_migrations_online()
+    assert state["migrations"] == 1
+    assert fresh.commits == 1
+    assert _pinned_target(state) == HEAD
+    predecessor = _good_connection(
+        version_table="alembic_version",
+        versions=[env.ALLOWED_REVISIONS[1]],
+    )
+    state = _install(
+        monkeypatch,
+        url=_url(),
+        destination=env.EXPLICIT_RECEIPT_REVISION,
+        pairs=_receipt_pairs(),
+        connection=predecessor,
+    )
+    _assert_rejected(env.run_migrations_online, "revision_0004", state)
+    assert predecessor.commits == 0
+    assert predecessor.rollbacks == 1
+    assert state["connects"] == 1
+
+
+def test_explicit_receipt_revision_runs_only_from_0003(monkeypatch: pytest.MonkeyPatch) -> None:
+    for destination in ("0004_other", "00040_instruction_receipts"):
+        state = _install(
+            monkeypatch,
+            url=_url(),
+            destination=destination,
+            pairs=_receipt_pairs(),
+        )
+        _assert_rejected(env.run_migrations_online, "revision_0004", state)
+        assert state["connects"] == 0
+    current = _good_connection(version_table="alembic_version", versions=[HEAD])
+    state = _install(
+        monkeypatch,
+        url=_url(),
+        destination=env.EXPLICIT_RECEIPT_REVISION,
+        pairs=_receipt_pairs(),
+        connection=current,
+    )
+    env.run_migrations_online()
+    assert state["migrations"] == 1
+    assert current.commits == 1
+    assert current.rollbacks == 0
+    assert _pinned_target(state) == env.EXPLICIT_RECEIPT_REVISION
+
+
 def test_revision_prefix_rules() -> None:
     pairs = list(VALID_PAIRS)
     assert env.validate_revision_transition(None, "head", pairs) == HEAD
-    assert env.validate_revision_transition(None, env.ALLOWED_REVISIONS[0], pairs) == (
-        env.ALLOWED_REVISIONS[0]
+    assert (
+        env.validate_revision_transition(None, env.ALLOWED_REVISIONS[0], pairs)
+        == (env.ALLOWED_REVISIONS[0])
     )
     assert env.validate_revision_transition(env.ALLOWED_REVISIONS[0], HEAD, pairs) == HEAD
     assert env.validate_revision_transition(HEAD, HEAD, pairs) == HEAD
@@ -552,9 +628,20 @@ def test_repository_revision_chain() -> None:
 
     script = ScriptDirectory.from_config(Config(str(ROOT / "alembic.ini")))
     pairs = [(rev.revision, rev.down_revision) for rev in script.walk_revisions()]
+    assert env.validate_revision_transition(None, "head", pairs) == HEAD
+    assert env.validate_revision_transition(HEAD, "head", pairs) == HEAD
     with pytest.raises(env.AlembicTargetRejected) as caught:
-        env.validate_revision_transition(None, "head", pairs)
+        env.validate_revision_transition(None, env.EXPLICIT_RECEIPT_REVISION, pairs)
     assert caught.value.code == "revision_0004"
+    assert (
+        env.validate_revision_transition(HEAD, env.EXPLICIT_RECEIPT_REVISION, pairs)
+        == env.EXPLICIT_RECEIPT_REVISION
+    )
+    with pytest.raises(env.AlembicTargetRejected) as earlier:
+        env.validate_revision_transition(
+            env.ALLOWED_REVISIONS[1], env.EXPLICIT_RECEIPT_REVISION, pairs
+        )
+    assert earlier.value.code == "revision_0004"
 
 
 def test_failed_identity_check(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -681,8 +768,7 @@ def test_no_protected_environment_modification(monkeypatch: pytest.MonkeyPatch) 
     assert list(sys.path) == before_path
     assert logging.Logger.handle is before_handle
     assert before_filters == {
-        name: list(logging.getLogger(name).filters)
-        for name in before_filters
+        name: list(logging.getLogger(name).filters) for name in before_filters
     }
     assert _revision_bytes() == before_files
     assert sorted(path.name for path in (ROOT / "migrations" / "versions").glob("*.py")) == (
