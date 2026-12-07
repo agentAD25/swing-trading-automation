@@ -78,8 +78,8 @@ def test_first_writer_commits_and_a_new_connection_sees_the_receipt(database) ->
     stored = receipt("<first-writer@example.invalid>")
     keys.append(stored.receipt_key)
     with engine.connect() as connection:
-        before = order_intent_count(connection)
         transaction = connection.begin()
+        before = order_intent_count(connection)
         inserted = PostgresReceiptStore(connection).compare_and_insert(stored.receipt_key, stored)
         assert inserted is None
         transaction.commit()
