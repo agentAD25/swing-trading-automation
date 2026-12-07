@@ -5761,3 +5761,34 @@ certified that source, and the new 90-day expiration. Do not reuse
 Google call is authorized until that public record is canonical. This
 entry does not call Google or enable `LIVE`. It does not embed its own
 hash.
+
+## 2026-12-07 — PR #117 execution-ledger source integrated
+
+Operator decision `LANE1_EXECUTION_LEDGER_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`b918c21743fa915fddab59ce2363317cac18d90d`, tree
+`75f24f9a57a1f93da083625998c7568d7fc567de`, onto
+`542a1db8bd4407b4cf3f627af8da595eafe2e7e9`, tree
+`2007282783843df83d36aac72b0c688d9df8c32a`. Independent verifier
+`c50fd2a2-ed5f-43b4-8a2e-771a41fdee73` returned
+`INDEPENDENT_EXECUTION_LEDGER_HARDENING_PASS` for that commit and tree
+only. This attestation descendant is not independently source-certified
+by that verifier. GitHub `main` fast-forwarded `542a1db..b918c21`.
+GitHub PR #117 is `MERGED` at `2026-12-07T21:49:31Z` with
+`mergeCommit.oid` equal to that SHA.
+
+Original ledger implementation
+`d754c4a9f3abef59530e02a9f5fab0d9176784b4` remains an unmodified
+ancestor. The six-file net change is on canonical `main`. The ledger
+does not commit or roll back the caller's transaction and writes only
+`DRY_RUN` intents. Reported real PostgreSQL evidence was 21 passed, 1
+skipped against committed revision `0003`. Reported offline evidence
+was 62 passed, 28 skipped. Skipped tests remain `NOT_RUN`. This record
+does not establish completed revision-0004 instruction-receipt
+persistence. `ALLOWED_REVISIONS` still ends at
+`0003_durable_dry_run_observation`. Revision `0004` remains refused.
+No PostgreSQL connection or migration was made. Item 42 remains a
+separate queued governance candidate. This entry does not authorize
+executing revision `0004`, starting PostgreSQL, connecting to a
+database, a credential read, a broker action, PAPER orders, or `LIVE`.
+It does not embed its own hash.

@@ -23,6 +23,7 @@ from tests.integration.postgres_receipt_support import (
     RESTRICTED_URL,
     ROLE_GRANT,
     ROLE_NOT_RUN,
+    delete_key,
     fetch_row,
     open_engine,
     receipt,
@@ -53,6 +54,7 @@ def test_committed_receipt_survives_an_attended_restart() -> None:
             row = fetch_row(connection, RESTART_KEY)
         assert row is not None
         assert row["content_digest"] == DIGEST_A
+        delete_key(engine, RESTART_KEY)
     finally:
         engine.dispose()
 
