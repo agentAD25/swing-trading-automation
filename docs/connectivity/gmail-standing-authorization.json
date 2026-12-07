@@ -2,14 +2,14 @@
   "campaign": "GMAIL-READONLY-SIGNAL-DISCOVERY-20261114-R1",
   "custody_target": "swing-trading/lane3/gmail/dev/refresh-token",
   "decision": "LANE1_GMAIL_STANDING_READONLY_CONNECTION_AUTHORIZED",
-  "expires_at": 1796661427,
-  "integrated_commit": "ceaeb7d2f957fd354e0a2ae8d50b4c7d61e3b265",
-  "integrated_tree": "610f86b118c36781cc8d0a867bc4f9da8cc37efc",
+  "expires_at": 1804457911,
+  "integrated_commit": "bbc11ad4edae8553d4a408ccf1181e3482d18e38",
+  "integrated_tree": "035168a459aa3aacc7e372c7976e0f567512bf45",
   "mailbox_hash": "6567776506f356a5221f45d1cd8e34ddb4a1e7b9b2ffafd45413ecb7ef49827f",
-  "not_before": 1796575027,
+  "not_before": 1796681911,
   "revoked": false,
   "runtime": "win32",
   "scope": "https://www.googleapis.com/auth/gmail.readonly",
   "selector": "label:StatsEdgeSignals",
-  "verifier": "bc-86c8aa7d-aeed-487a-8de3-ec9e2bccaf3c"
+  "verifier": "bc-0eaab87d-5ba1-4194-9e35-63da807c0299"
 }

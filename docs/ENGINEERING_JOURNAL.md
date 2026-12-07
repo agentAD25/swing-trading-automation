@@ -5923,3 +5923,29 @@ remains offline-only. Lane 3 independently owns attended ninety-day
 renewal. Lane 4 independently owns the two-file guard and later
 attended execution after a separate exact Operator execution decision.
 This entry does not embed its own hash.
+
+## 2026-12-07 — Attended 90-day Gmail private staging
+
+Operator instruction `LANE3_PR118_INTEGRATED_ATTENDED_90D_RENEWAL_READY`
+released the already-effective
+`OPERATOR_LANE3_READONLY_GRANT_RENEWAL_90D_AUTHORIZED` sitting. Canonical
+main was `f10fb3f33833e86a126c3158d910a5ce3c669483`, tree
+`b7c8401f4ed4261db462a8244653438574f45567`. Detached `origin/main`
+`renew-7d` accepted `YES_RENEW_90D`, printed
+`proposed_expires_at_90d=1804457911`, and independent verifier UUID
+`0eaab87d-5ba1-4194-9e35-63da807c0299`. Stdout was
+`GMAIL_LOCAL_GRANT_RENEWAL_STAGED` with
+`integrated_commit=bbc11ad4edae8553d4a408ccf1181e3482d18e38` and
+`integrated_tree=035168a459aa3aacc7e372c7976e0f567512bf45`.
+
+Staged public JSON `not_before=1796681911`, `expires_at=1804457911`,
+verifier `bc-0eaab87d-5ba1-4194-9e35-63da807c0299`. Mailbox HMAC,
+selector, scope, custody, campaign, `revoked=false`, and standing
+decision are unchanged from the prior public record. `grant-key.bin`
+SHA-256 remained
+`B5057A058026A365376903B2B303F7B0DC2AA5CABAA5A9493E8C93FFD88293B3`.
+CredMan was not used. Google was not contacted. Local shape check
+returned `GMAIL_CANONICAL_GRANT_SHAPE_PASS`. The prior public JSON is
+expired at current now. A four-hour scheduler command was printed and
+not executed. This entry does not activate Google access, `poll-once`,
+`schtasks`, or `LIVE`. It does not embed its own hash.
