@@ -8,19 +8,29 @@ from pathlib import Path
 
 import pytest
 
+from swingtrade.gmail_credential.identity import CANONICAL_TARGET
+from swingtrade.gmail_local_connect import mailbox_commitment
 from swingtrade.gmail_local_connect_setup import (
     GrantSetupRejected,
+    _package_dir,
+    _seal_intent,
+    _sha256,
     confirm_desktop_client,
+    inspect_certified_gmail_binding,
     inspect_source_identity,
     protect_windows_file,
+    recover_grant_renewal,
     run_grant_renewal,
     run_grant_setup,
     selector_warning,
 )
+from swingtrade.group4_email.gmail_readonly_pilot import READONLY_CAMPAIGN, READONLY_SCOPE
 
 COMMIT = "a" * 40
 TREE = "b" * 40
 BLOB = "c" * 40
+MAIN = "d" * 40
+MAIN_TREE = "e" * 40
 VERIFIER = "bc-a40df664-c1fa-4c88-8ee1-009fc39422d9"
 CLIENT = json.dumps({"installed": {"client_id": "synthetic-desktop-client"}})
 MAILBOX = "operator@example.invalid"
@@ -39,6 +49,45 @@ def _git(args: list[str]) -> str:
     if target.endswith("gmail_readonly_pilot.py"):
         return BLOB
     raise AssertionError(args)
+
+
+def _certified_git(pepper: bytes, *, verifier: str = VERIFIER):
+    digest = mailbox_commitment(MAILBOX, pepper)
+    anchor = {
+        "campaign": READONLY_CAMPAIGN,
+        "custody_target": CANONICAL_TARGET,
+        "decision": "LANE1_GMAIL_STANDING_READONLY_CONNECTION_AUTHORIZED",
+        "expires_at": 1,
+        "integrated_commit": COMMIT,
+        "integrated_tree": TREE,
+        "mailbox_hash": digest,
+        "not_before": 0,
+        "revoked": False,
+        "runtime": "win32",
+        "scope": READONLY_SCOPE,
+        "selector": "label:StatsEdgeSignals",
+        "verifier": verifier,
+    }
+
+    def git(args: list[str]) -> str:
+        if args[:2] == ["ls-remote", "origin"]:
+            return MAIN + "\trefs/heads/main"
+        if args[:2] == ["merge-base", "--is-ancestor"]:
+            return "0"
+        if args[:1] == ["show"] and args[-1].endswith("gmail-standing-authorization.json"):
+            return json.dumps(anchor)
+        target = args[-1]
+        if target in {"origin/main", "HEAD"}:
+            return MAIN
+        if target == f"{COMMIT}^{{tree}}":
+            return TREE
+        if target.endswith("^{tree}"):
+            return MAIN_TREE
+        if target.endswith("gmail_readonly_pilot.py"):
+            return BLOB
+        raise AssertionError(args)
+
+    return git
 
 
 def test_setup_writes_hmac_public_record_without_the_mailbox(tmp_path: Path) -> None:
@@ -265,6 +314,7 @@ def test_renewal_accepts_expired_envelope_and_does_not_widen_access(tmp_path: Pa
     )
     original_key = key.read_bytes()
     original_grant = grant.read_bytes()
+    git = _certified_git(pepper)
     envelope = json.loads(grant.read_text(encoding="utf-8"))
     evidence = authenticate_local_grant_evidence(
         envelope["document"],
@@ -280,7 +330,7 @@ def test_renewal_accepts_expired_envelope_and_does_not_widen_access(tmp_path: Pa
             approved_expires_at=now + 7 * 86400,
             now=now,
             verifier=VERIFIER,
-            git=_git,
+            git=git,
             pepper=pepper,
             grant_file=grant,
             key_file=key,
@@ -293,7 +343,7 @@ def test_renewal_accepts_expired_envelope_and_does_not_widen_access(tmp_path: Pa
             approved_expires_at=now + 8 * 86400,
             now=now,
             verifier=VERIFIER,
-            git=_git,
+            git=git,
             pepper=pepper,
             grant_file=grant,
             key_file=key,
@@ -305,7 +355,7 @@ def test_renewal_accepts_expired_envelope_and_does_not_widen_access(tmp_path: Pa
         approved_expires_at=now + 7 * 86400,
         now=now,
         verifier=VERIFIER,
-        git=_git,
+        git=git,
         pepper=pepper,
         grant_file=grant,
         key_file=key,
@@ -325,9 +375,16 @@ def test_renewal_accepts_expired_envelope_and_does_not_widen_access(tmp_path: Pa
     assert document["mailbox_hash"] == evidence.mailbox_hash
     assert document["selector"] == "label:StatsEdgeSignals"
     assert document["scope"].endswith("gmail.readonly")
+    assert document["integrated_commit"] == COMMIT
+    assert document["integrated_tree"] == TREE
+    assert document["verifier"] == VERIFIER
     assert live.expires_at == now + 7 * 86400
     assert MAILBOX not in public.read_text(encoding="utf-8")
     assert MAILBOX not in grant.read_text(encoding="utf-8")
+    binding = inspect_certified_gmail_binding(git, VERIFIER)
+    assert binding["commit"] == COMMIT
+    assert binding["tree"] == TREE
+    assert binding["source_blob"] == BLOB
 
 
 def test_renewal_keeps_original_grant_when_mac_is_wrong(tmp_path: Path) -> None:
@@ -357,7 +414,7 @@ def test_renewal_keeps_original_grant_when_mac_is_wrong(tmp_path: Path) -> None:
             approved_expires_at=1 + 7 * 86400,
             now=1,
             verifier=VERIFIER,
-            git=_git,
+            git=_certified_git(pepper),
             pepper=pepper,
             grant_file=grant,
             key_file=key,
@@ -369,3 +426,291 @@ def test_renewal_keeps_original_grant_when_mac_is_wrong(tmp_path: Path) -> None:
     assert grant.read_bytes() != original
     assert not public.exists()
     assert key.read_bytes() == pepper
+
+
+def test_renewal_rejects_unassociated_verifier_and_revoked_evidence(tmp_path: Path) -> None:
+    from swingtrade.gmail_local_connect import write_operator_local_grant
+    from swingtrade.group4_email.gmail_readonly_pilot import grant_mac
+
+    grant = tmp_path / "standing-grant.json"
+    key = tmp_path / "grant-key.bin"
+    public = tmp_path / "public-authorization.json"
+    pepper = b"p" * 32
+    write_operator_local_grant(
+        mailbox=MAILBOX,
+        selector="label:StatsEdgeSignals",
+        pepper=pepper,
+        now=1,
+        expires_at=10,
+        grant_file=grant,
+        key_file=key,
+    )
+    original = grant.read_bytes()
+    with pytest.raises(GrantSetupRejected) as verifier:
+        run_grant_renewal(
+            confirm="YES_RENEW_7D",
+            approved_expires_at=1 + 7 * 86400,
+            now=1,
+            verifier="bc-00000000-0000-0000-0000-000000000000",
+            git=_certified_git(pepper),
+            pepper=pepper,
+            grant_file=grant,
+            key_file=key,
+            public_file=public,
+            protect=lambda _path: None,
+        )
+    envelope = json.loads(grant.read_text(encoding="utf-8"))
+    envelope["document"]["revoked"] = True
+    envelope["mac"] = grant_mac(envelope["document"], pepper)
+    grant.write_text(json.dumps(envelope, separators=(",", ":")), encoding="utf-8")
+    revoked = grant.read_bytes()
+    with pytest.raises(GrantSetupRejected) as refused:
+        run_grant_renewal(
+            confirm="YES_RENEW_7D",
+            approved_expires_at=1 + 7 * 86400,
+            now=1,
+            verifier=VERIFIER,
+            git=_certified_git(pepper),
+            pepper=pepper,
+            grant_file=grant,
+            key_file=key,
+            public_file=public,
+            protect=lambda _path: None,
+        )
+    assert verifier.value.code == "GMAIL_PILOT_CANONICAL_MISMATCH"
+    assert refused.value.code == "GMAIL_PILOT_GRANT_REJECTED"
+    assert grant.read_bytes() == revoked
+    assert original != revoked
+    assert not public.exists()
+    assert key.read_bytes() == pepper
+
+
+def test_interrupted_renewal_keeps_original_then_completes_ready_package(
+    tmp_path: Path,
+) -> None:
+    from swingtrade.gmail_local_connect import write_operator_local_grant
+
+    grant = tmp_path / "standing-grant.json"
+    key = tmp_path / "grant-key.bin"
+    public = tmp_path / "public-authorization.json"
+    budget = tmp_path / "budget.json"
+    budget.write_text('{"token_attempts":4,"read_gets":30}', encoding="utf-8")
+    pepper = b"p" * 32
+    now = 1_800_000_000
+    write_operator_local_grant(
+        mailbox=MAILBOX,
+        selector="label:StatsEdgeSignals",
+        pepper=pepper,
+        now=now - 86_400,
+        expires_at=now - 60,
+        grant_file=grant,
+        key_file=key,
+    )
+    original = grant.read_bytes()
+    git = _certified_git(pepper)
+
+    def fail_install(path: Path) -> None:
+        if path.name.endswith(".install"):
+            raise GrantSetupRejected("GMAIL_PILOT_CUSTODY_REJECTED")
+
+    with pytest.raises(GrantSetupRejected) as blocked:
+        run_grant_renewal(
+            confirm="YES_RENEW_7D",
+            approved_expires_at=now + 7 * 86400,
+            now=now,
+            verifier=VERIFIER,
+            git=git,
+            pepper=pepper,
+            grant_file=grant,
+            key_file=key,
+            public_file=public,
+            protect=fail_install,
+        )
+    assert grant.read_bytes() == original
+    recovered = recover_grant_renewal(
+        grant_file=grant,
+        key_file=key,
+        public_file=public,
+        pepper=pepper,
+        now=now,
+        protect=lambda _path: None,
+    )
+    document = run_grant_renewal(
+        confirm="YES_RENEW_7D",
+        approved_expires_at=now + 7 * 86400,
+        now=now,
+        verifier=VERIFIER,
+        git=git,
+        pepper=pepper,
+        grant_file=grant,
+        key_file=key,
+        public_file=public,
+        protect=lambda _path: None,
+    )
+    again = run_grant_renewal(
+        confirm="YES_RENEW_7D",
+        approved_expires_at=now + 7 * 86400,
+        now=now,
+        verifier=VERIFIER,
+        git=git,
+        pepper=pepper,
+        grant_file=grant,
+        key_file=key,
+        public_file=public,
+        protect=lambda _path: None,
+    )
+    assert blocked.value.code == "GMAIL_PILOT_CUSTODY_REJECTED"
+    assert recovered == "GMAIL_RENEWAL_ORIGINAL_PRESERVED"
+    assert document["expires_at"] == now + 7 * 86400
+    assert again["expires_at"] == now + 7 * 86400
+    assert again["integrated_commit"] == COMMIT
+    assert key.read_bytes() == pepper
+    assert budget.read_text(encoding="utf-8") == '{"token_attempts":4,"read_gets":30}'
+    assert MAILBOX not in public.read_text(encoding="utf-8")
+
+
+def test_certified_binding_rejects_tree_and_blob_mismatch() -> None:
+    pepper = b"p" * 32
+    base = _certified_git(pepper)
+
+    def wrong_tree(args: list[str]) -> str:
+        if args[-1] == f"{COMMIT}^{{tree}}":
+            return "f" * 40
+        return base(args)
+
+    def wrong_blob(args: list[str]) -> str:
+        if args[-1] == f"{COMMIT}:src/swingtrade/group4_email/gmail_readonly_pilot.py":
+            return "f" * 40
+        return base(args)
+
+    with pytest.raises(GrantSetupRejected) as tree:
+        inspect_certified_gmail_binding(wrong_tree, VERIFIER)
+    with pytest.raises(GrantSetupRejected) as blob:
+        inspect_certified_gmail_binding(wrong_blob, VERIFIER)
+    binding = inspect_certified_gmail_binding(base, VERIFIER)
+    assert tree.value.code == "GMAIL_PILOT_CANONICAL_MISMATCH"
+    assert blob.value.code == "GMAIL_PILOT_CANONICAL_MISMATCH"
+    assert binding["commit"] == COMMIT
+    assert binding["tree"] == TREE
+    assert binding["source_blob"] == BLOB
+
+
+def test_recover_completes_replacement_and_discards_stale_or_revoked_packages(
+    tmp_path: Path,
+) -> None:
+    from swingtrade.gmail_local_connect import write_operator_local_grant
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        evaluate_canonical_authorization,
+        grant_mac,
+    )
+
+    grant = tmp_path / "standing-grant.json"
+    key = tmp_path / "grant-key.bin"
+    public = tmp_path / "public-authorization.json"
+    pepper = b"p" * 32
+    now = 1_800_000_000
+    write_operator_local_grant(
+        mailbox=MAILBOX,
+        selector="label:StatsEdgeSignals",
+        pepper=pepper,
+        now=now - 86_400,
+        expires_at=now - 60,
+        grant_file=grant,
+        key_file=key,
+    )
+    original = grant.read_bytes()
+    first = run_grant_renewal(
+        confirm="YES_RENEW_7D",
+        approved_expires_at=now + 7 * 86400,
+        now=now,
+        verifier=VERIFIER,
+        git=_certified_git(pepper),
+        pepper=pepper,
+        grant_file=grant,
+        key_file=key,
+        public_file=public,
+        protect=lambda _path: None,
+    )
+    replacement = grant.read_bytes()
+    public.unlink()
+    recovered = recover_grant_renewal(
+        grant_file=grant,
+        key_file=key,
+        public_file=public,
+        pepper=pepper,
+        now=now,
+        protect=lambda _path: None,
+    )
+    later = now + 60
+    second = run_grant_renewal(
+        confirm="YES_RENEW_7D",
+        approved_expires_at=later + 7 * 86400,
+        now=later,
+        verifier=VERIFIER,
+        git=_certified_git(pepper),
+        pepper=pepper,
+        grant_file=grant,
+        key_file=key,
+        public_file=public,
+        protect=lambda _path: None,
+    )
+    envelope = json.loads(original.decode("utf-8"))
+    envelope["document"]["revoked"] = True
+    envelope["mac"] = grant_mac(envelope["document"], pepper)
+    revoked_raw = json.dumps(envelope, separators=(",", ":")).encode("utf-8")
+    current = grant.read_bytes()
+    package = _package_dir(grant)
+    for child in package.glob("*"):
+        child.unlink()
+    (package / "original.json").write_bytes(revoked_raw)
+    (package / "replacement.json").write_bytes(b"{}")
+    (package / "public.json").write_bytes(b"{}")
+    intent = _seal_intent(
+        {
+            "state": "READY",
+            "original_sha256": _sha256(revoked_raw),
+            "replacement_sha256": _sha256(b"{}"),
+            "public_sha256": _sha256(b"{}"),
+            "expires_at": later + 7 * 86400,
+            "not_before": later,
+            "source_commit": COMMIT,
+        },
+        pepper,
+    )
+    (package / "intent.json").write_text(
+        json.dumps(intent, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    discarded = recover_grant_renewal(
+        grant_file=grant,
+        key_file=key,
+        public_file=public,
+        pepper=pepper,
+        now=later,
+        protect=lambda _path: None,
+    )
+    expired_public = dict(first)
+    expired_public["expires_at"] = now - 1
+    expired_public["not_before"] = now - 86_400
+    shape = evaluate_canonical_authorization(
+        expired_public,
+        now=later,
+        ancestor=True,
+        tree=TREE,
+        source_blob=BLOB,
+        recorded_blob=BLOB,
+    )
+    assert recovered == "GMAIL_LOCAL_GRANT_RENEWAL_STAGED"
+    assert public.exists()
+    assert grant.read_bytes() == current
+    assert first["expires_at"] == now + 7 * 86400
+    assert second["expires_at"] == later + 7 * 86400
+    assert second["expires_at"] != first["expires_at"]
+    assert discarded == "GMAIL_RENEWAL_INCOMPLETE_DISCARDED"
+    assert grant.read_bytes() == current
+    assert grant.read_bytes() != revoked_raw
+    assert grant.read_bytes() != original
+    assert replacement != original
+    assert shape != "GMAIL_CANONICAL_GRANT_SHAPE_PASS"
+    assert key.read_bytes() == pepper
+    assert MAILBOX not in public.read_text(encoding="utf-8")

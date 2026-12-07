@@ -5536,3 +5536,49 @@ access. Item 40 remains `EFFECTIVE`. Accepted ADR-0012 is unchanged.
 Windows-local validation under the existing grant and owns renewal
 remediation. This entry does not call Google, read a credential, or
 submit an order. It does not embed its own hash.
+
+## 2026-12-07 — Lane 3 seven-day Gmail renewal remediation
+
+Operator direction
+`LANE3_PR112_INTEGRATED_EXISTING_GRANT_PRESERVED_RENEWAL_REMEDIATION_REQUIRED`
+returned specialist ownership after PR #112. Canonical parent is
+`2d85abdf63b9473fa3f02973293007bdb977e99b`, tree
+`ea8ae343f5d0c8e7ffc70c8767fdab1e70d740c7`. Certified Gmail source
+`ceaeb7d2f957fd354e0a2ae8d50b4c7d61e3b265` remains an ancestor. Public
+JSON still names that source, tree
+`610f86b118c36781cc8d0a867bc4f9da8cc37efc`, verifier
+`bc-86c8aa7d-aeed-487a-8de3-ec9e2bccaf3c`, and pilot blob
+`64a45d6dd24a263603883d2c0fe727abe8d7611a`. This candidate does not
+rebind that triple to an attestation descendant.
+
+`inspect_certified_gmail_binding` requires the Operator-entered verifier
+to equal the recorded source verifier, git-proves the recorded commit
+tree and unchanged pilot blob, and requires that commit as an ancestor
+of `origin/main` and HEAD. Unrelated later canonical commits do not
+invalidate a correctly certified Gmail source while the pilot blob is
+unchanged.
+
+`run_grant_renewal` writes a sealed package under
+`standing-grant.json.renewal/` and replaces the live grant once through
+a sibling `.install` file. Incomplete packages cannot authorize
+provider access. `recover-7d` discards STAGING or unsealed intent,
+preserves the original when READY and the grant is unchanged, completes
+public staging when the grant already matches the replacement, and does
+not restore a revoked original. Failed ACL protection on the install
+file leaves the original grant. The protected key is not rewritten.
+Stale completed packages with a different `expires_at` are discarded
+before a later attended window. Sealed request budgets are not reset.
+
+Exact duration remains `now + 7*86400` after `YES_RENEW_7D` and typed
+confirmation of `proposed_expires_at`. Google External/Testing refresh
+expiry stays a separate `invalid_grant` path. Classification files from
+PR #112 are not reopened.
+
+Focused tests: `python -m ruff check` passed;
+`python -m pytest tests/unit/test_gmail_local_connect_setup.py tests/unit/test_gmail_local_connect.py tests/group4_email/test_signal_candidate.py tests/group4_email/test_gmail_readonly_pilot.py tests/group4_email/test_attacks.py tests/group4_email/test_local_oauth_probe.py`
+returned 283 passed. Those counts do not transfer the historical PR
+#112 279 or 181 results. Linux Python 3.12 and the full suite were
+`NOT_RUN`. Production `renew-7d` was not executed. The seven-day grant
+is not issued. Private installation is `NOT_READY`. Public
+authorization is `NOT_ISSUED`. Provider validation is `NOT_RUN`. This
+entry does not embed its own hash.

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -68,6 +70,59 @@ def inspect_source_identity(git: Callable[[list[str]], str]) -> dict[str, str]:
         "tree": origin_tree,
         "source_blob": source,
         "recorded_blob": recorded,
+    }
+
+
+def inspect_certified_gmail_binding(
+    git: Callable[[list[str]], str],
+    verifier: str,
+) -> dict[str, str]:
+    """Bind renewal to the certified Gmail source named on origin/main."""
+
+    if re.fullmatch(_VERIFIER, verifier) is None:
+        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+    origin = git(["rev-parse", "origin/main"])
+    remote = git(["ls-remote", "origin", "refs/heads/main"]).split()[0]
+    head_blob = git(["rev-parse", f"HEAD:{_PILOT_PATH}"])
+    origin_blob = git(["rev-parse", f"origin/main:{_PILOT_PATH}"])
+    sha = re.compile(r"^[0-9a-f]{40}$")
+    if any(sha.fullmatch(value) is None for value in (origin, remote, head_blob, origin_blob)):
+        raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
+    if origin != remote or head_blob != origin_blob:
+        raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
+    try:
+        document = json.loads(git(["show", f"origin/main:{_ANCHOR_PATH}"]))
+    except (json.JSONDecodeError, TypeError, ValueError) as rejected:
+        raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH") from rejected
+    if type(document) is not dict:
+        raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
+    commit = document.get("integrated_commit")
+    tree = document.get("integrated_tree")
+    recorded = document.get("verifier")
+    mailbox = document.get("mailbox_hash")
+    selector = document.get("selector")
+    if recorded != verifier:
+        raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
+    if type(commit) is not str or type(tree) is not str:
+        raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
+    if type(mailbox) is not str or type(selector) is not str:
+        raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
+    recorded_tree = git(["rev-parse", f"{commit}^{{tree}}"])
+    recorded_blob = git(["rev-parse", f"{commit}:{_PILOT_PATH}"])
+    ancestor_main = git(["merge-base", "--is-ancestor", commit, origin])
+    ancestor_head = git(["merge-base", "--is-ancestor", commit, "HEAD"])
+    if recorded_tree != tree or recorded_blob != head_blob or recorded_blob != origin_blob:
+        raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
+    if ancestor_main != "0" or ancestor_head != "0":
+        raise GrantSetupRejected("GMAIL_PILOT_CANONICAL_MISMATCH")
+    return {
+        "commit": commit,
+        "tree": tree,
+        "source_blob": head_blob,
+        "recorded_blob": recorded_blob,
+        "verifier": verifier,
+        "mailbox_hash": mailbox,
+        "selector": selector,
     }
 
 
@@ -176,39 +231,39 @@ def run_grant_renewal(
     public_file: Path,
     protect: Callable[[Path], None],
 ) -> dict[str, object]:
-    """Stage a seven-day replacement. Existing files are kept until replace."""
+    """Prepare a seven-day replacement. The live grant is replaced once."""
 
     if confirm != _RENEWAL_CONFIRM:
         raise GrantSetupRejected("GMAIL_OAUTH_GRANT_NOT_CONFIRMED")
-    if type(now) is not int or type(approved_expires_at) is not int:
-        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
-    if approved_expires_at != now + _RENEWAL_DAYS * 86400:
-        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
-    if re.fullmatch(_VERIFIER, verifier) is None:
-        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+    _require_renewal_window(now, approved_expires_at)
     if type(pepper) is not bytes or len(pepper) < 32:
         raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
     if not grant_file.is_file() or not key_file.is_file():
         raise GrantSetupRejected("GMAIL_OAUTH_GRANT_MISSING")
-    stored_key = key_file.read_bytes()
-    if stored_key != pepper:
+    if key_file.read_bytes() != pepper:
         raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+    recovered = recover_grant_renewal(
+        grant_file=grant_file,
+        key_file=key_file,
+        public_file=public_file,
+        pepper=pepper,
+        now=now,
+        protect=protect,
+    )
+    if recovered == "GMAIL_LOCAL_GRANT_RENEWAL_STAGED":
+        current = json.loads(public_file.read_text(encoding="utf-8"))
+        if current.get("expires_at") == approved_expires_at:
+            return current
+        _discard_package(_package_dir(grant_file))
+    identity = inspect_certified_gmail_binding(git, verifier)
     envelope = json.loads(grant_file.read_text(encoding="utf-8"))
-    if type(envelope) is not dict:
+    evidence = _renewal_evidence(envelope, pepper, now)
+    if evidence.mailbox_hash != identity["mailbox_hash"]:
+        raise GrantSetupRejected("GMAIL_PILOT_MAILBOX_REJECTED")
+    if evidence.selector != identity["selector"] or evidence.selector != _REQUIRED_SELECTOR:
         raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
-    try:
-        evidence = authenticate_local_grant_evidence(
-            envelope.get("document"),
-            envelope.get("mac"),
-            pepper,
-            now,
-        )
-    except Exception as rejected:
-        code = getattr(rejected, "code", "GMAIL_PILOT_GRANT_REJECTED")
-        raise GrantSetupRejected(code) from None
-    if evidence.selector != _REQUIRED_SELECTOR or evidence.scope != READONLY_SCOPE:
+    if evidence.scope != READONLY_SCOPE:
         raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
-    identity = inspect_source_identity(git)
     public = public_standing_authorization(
         mailbox_commitment_hex=evidence.mailbox_hash,
         selector=evidence.selector,
@@ -216,7 +271,7 @@ def run_grant_renewal(
         expires_at=approved_expires_at,
         integrated_commit=identity["commit"],
         integrated_tree=identity["tree"],
-        verifier=verifier,
+        verifier=identity["verifier"],
     )
     if (
         public["mailbox_hash"] != evidence.mailbox_hash
@@ -225,6 +280,9 @@ def run_grant_renewal(
         or public["campaign"] != READONLY_CAMPAIGN
         or public["expires_at"] != approved_expires_at
         or public["not_before"] != now
+        or public["integrated_commit"] != identity["commit"]
+        or public["integrated_tree"] != identity["tree"]
+        or public["verifier"] != identity["verifier"]
     ):
         raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
     shape = evaluate_canonical_authorization(
@@ -238,46 +296,142 @@ def run_grant_renewal(
     if shape != "GMAIL_CANONICAL_GRANT_SHAPE_PASS":
         raise GrantSetupRejected(shape)
     replacement = _renewal_document(envelope["document"], now, approved_expires_at)
-    if replacement["mailbox_hash"] != public["mailbox_hash"]:
-        raise GrantSetupRejected("GMAIL_PILOT_MAILBOX_REJECTED")
-    if replacement["selector"] != public["selector"]:
-        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
-    if replacement["expires_at"] != public["expires_at"]:
-        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
-    grant_stage = _stage_path(grant_file)
-    public_stage = _stage_path(public_file)
-    staged = (grant_stage, public_stage)
-    _discard(staged)
-    committed: list[Path] = []
-    original_grant = grant_file.read_bytes()
+    replacement_raw = json.dumps(
+        {"document": replacement, "mac": grant_mac(replacement, pepper)},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    public_raw = (json.dumps(public, indent=2) + "\n").encode("utf-8")
+    original_raw = grant_file.read_bytes()
     original_key = key_file.read_bytes()
+    if _sha256(replacement_raw) == _sha256(original_raw) and public_file.is_file():
+        current = json.loads(public_file.read_text(encoding="utf-8"))
+        if current == public:
+            return public
+    package = _package_dir(grant_file)
+    install = _install_path(grant_file)
+    _discard_package(package)
+    _discard((install,))
     try:
-        grant_stage.write_text(
-            json.dumps(
-                {"document": replacement, "mac": grant_mac(replacement, pepper)},
-                separators=(",", ":"),
-            ),
-            encoding="utf-8",
+        package.mkdir(parents=True, exist_ok=True)
+        original_path = package / "original.json"
+        replacement_path = package / "replacement.json"
+        public_path = package / "public.json"
+        original_path.write_bytes(original_raw)
+        protect(original_path)
+        replacement_path.write_bytes(replacement_raw)
+        protect(replacement_path)
+        public_path.write_bytes(public_raw)
+        protect(public_path)
+        intent = _seal_intent(
+            {
+                "state": "READY",
+                "original_sha256": _sha256(original_raw),
+                "replacement_sha256": _sha256(replacement_raw),
+                "public_sha256": _sha256(public_raw),
+                "expires_at": approved_expires_at,
+                "not_before": now,
+                "source_commit": identity["commit"],
+            },
+            pepper,
         )
-        protect(grant_stage)
-        public_stage.parent.mkdir(parents=True, exist_ok=True)
-        public_stage.write_text(json.dumps(public, indent=2) + "\n", encoding="utf-8")
-        protect(public_stage)
-        for source, destination in (
-            (grant_stage, grant_file),
-            (public_stage, public_file),
-        ):
-            os.replace(source, destination)
-            committed.append(destination)
-            protect(destination)
+        intent_path = package / "intent.json"
+        intent_path.write_text(json.dumps(intent, separators=(",", ":")), encoding="utf-8")
+        protect(intent_path)
+        _commit_ready_package(
+            grant_file=grant_file,
+            public_file=public_file,
+            package=package,
+            pepper=pepper,
+            protect=protect,
+        )
         if key_file.read_bytes() != original_key:
             raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
     except BaseException:
-        _discard(staged)
-        if grant_file.read_bytes() != original_grant and original_grant:
-            grant_file.write_bytes(original_grant)
+        _abort_install(grant_file, original_raw)
+        _discard((install,))
+        if grant_file.read_bytes() != original_raw:
+            grant_file.write_bytes(original_raw)
+            protect(grant_file)
         raise
     return public
+
+
+def recover_grant_renewal(
+    *,
+    grant_file: Path,
+    key_file: Path,
+    public_file: Path,
+    pepper: bytes,
+    now: int,
+    protect: Callable[[Path], None],
+) -> str:
+    """Finish or discard an interrupted renewal. Revoked originals are not restored."""
+
+    if type(pepper) is not bytes or len(pepper) < 32:
+        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+    if not grant_file.is_file() or not key_file.is_file():
+        raise GrantSetupRejected("GMAIL_OAUTH_GRANT_MISSING")
+    if key_file.read_bytes() != pepper:
+        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+    package = _package_dir(grant_file)
+    intent_path = package / "intent.json"
+    if not intent_path.is_file():
+        _discard_package(package)
+        return "GMAIL_RENEWAL_NOT_IN_PROGRESS"
+    try:
+        intent = _open_intent(intent_path.read_text(encoding="utf-8"), pepper)
+    except GrantSetupRejected:
+        _discard_package(package)
+        return "GMAIL_RENEWAL_INCOMPLETE_DISCARDED"
+    state = intent.get("state")
+    original_path = package / "original.json"
+    if state == "STAGING" or not original_path.is_file():
+        _discard_package(package)
+        return "GMAIL_RENEWAL_INCOMPLETE_DISCARDED"
+    original_raw = original_path.read_bytes()
+    if _sha256(original_raw) != intent.get("original_sha256"):
+        _discard_package(package)
+        return "GMAIL_RENEWAL_INCOMPLETE_DISCARDED"
+    if _revoked_envelope(original_raw):
+        _discard_package(package)
+        return "GMAIL_RENEWAL_INCOMPLETE_DISCARDED"
+    current = grant_file.read_bytes()
+    if state == "READY" and _sha256(current) == intent.get("original_sha256"):
+        _discard_package(package)
+        return "GMAIL_RENEWAL_ORIGINAL_PRESERVED"
+    if state in {"READY", "COMMITTED"} and _sha256(current) == intent.get("replacement_sha256"):
+        _commit_ready_package(
+            grant_file=grant_file,
+            public_file=public_file,
+            package=package,
+            pepper=pepper,
+            protect=protect,
+        )
+        return "GMAIL_LOCAL_GRANT_RENEWAL_STAGED"
+    _discard_package(package)
+    return "GMAIL_RENEWAL_INCOMPLETE_DISCARDED"
+
+
+def _require_renewal_window(now: int, approved_expires_at: int) -> None:
+    if type(now) is not int or type(approved_expires_at) is not int:
+        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+    if approved_expires_at != now + _RENEWAL_DAYS * 86400:
+        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+
+
+def _renewal_evidence(envelope: object, pepper: bytes, now: int) -> object:
+    if type(envelope) is not dict:
+        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+    try:
+        return authenticate_local_grant_evidence(
+            envelope.get("document"),
+            envelope.get("mac"),
+            pepper,
+            now,
+        )
+    except Exception as rejected:
+        code = getattr(rejected, "code", "GMAIL_PILOT_GRANT_REJECTED")
+        raise GrantSetupRejected(code) from None
 
 
 def _renewal_document(
@@ -291,6 +445,124 @@ def _renewal_document(
     document["not_before"] = now
     document["expires_at"] = expires_at
     return document
+
+
+def _package_dir(grant_file: Path) -> Path:
+    return grant_file.with_name(grant_file.name + ".renewal")
+
+
+def _install_path(grant_file: Path) -> Path:
+    return grant_file.with_name(grant_file.name + ".install")
+
+
+def _sha256(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _seal_intent(body: dict[str, object], key: bytes) -> dict[str, object]:
+    ordered = {name: body[name] for name in sorted(body)}
+    sealed = dict(ordered)
+    sealed["seal"] = hmac.new(key, _intent_payload(ordered), "sha256").hexdigest()
+    return sealed
+
+
+def _open_intent(raw: str, key: bytes) -> dict[str, object]:
+    try:
+        body = json.loads(raw)
+    except json.JSONDecodeError as rejected:
+        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED") from rejected
+    if type(body) is not dict or "seal" not in body:
+        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+    expected = hmac.new(key, _intent_payload({k: body[k] for k in body if k != "seal"}), "sha256")
+    if not hmac.compare_digest(str(body["seal"]), expected.hexdigest()):
+        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+    return body
+
+
+def _intent_payload(body: dict[str, object]) -> bytes:
+    ordered = {name: body[name] for name in sorted(body)}
+    return json.dumps(ordered, separators=(",", ":")).encode("utf-8")
+
+
+def _commit_ready_package(
+    *,
+    grant_file: Path,
+    public_file: Path,
+    package: Path,
+    pepper: bytes,
+    protect: Callable[[Path], None],
+) -> None:
+    intent = _open_intent((package / "intent.json").read_text(encoding="utf-8"), pepper)
+    replacement_raw = (package / "replacement.json").read_bytes()
+    public_raw = (package / "public.json").read_bytes()
+    original_raw = (package / "original.json").read_bytes()
+    if _sha256(replacement_raw) != intent.get("replacement_sha256"):
+        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+    if _sha256(public_raw) != intent.get("public_sha256"):
+        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+    if _sha256(original_raw) != intent.get("original_sha256"):
+        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+    current = grant_file.read_bytes()
+    if _sha256(current) not in {intent.get("original_sha256"), intent.get("replacement_sha256")}:
+        raise GrantSetupRejected("GMAIL_PILOT_GRANT_REJECTED")
+    install = _install_path(grant_file)
+    try:
+        if _sha256(current) == intent.get("original_sha256"):
+            install.write_bytes(replacement_raw)
+            protect(install)
+            os.replace(install, grant_file)
+            protect(grant_file)
+        public_file.parent.mkdir(parents=True, exist_ok=True)
+        public_install = public_file.with_name(public_file.name + ".install")
+        public_install.write_bytes(public_raw)
+        protect(public_install)
+        os.replace(public_install, public_file)
+        protect(public_file)
+        committed = dict(intent)
+        committed["state"] = "COMMITTED"
+        committed.pop("seal", None)
+        sealed = _seal_intent(committed, pepper)
+        (package / "intent.json").write_text(
+            json.dumps(sealed, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        protect(package / "intent.json")
+    except BaseException:
+        _abort_install(grant_file, original_raw)
+        _discard((install, public_file.with_name(public_file.name + ".install")))
+        raise
+
+
+def _abort_install(grant_file: Path, original_raw: bytes) -> None:
+    if _revoked_envelope(original_raw):
+        return
+    if not grant_file.exists():
+        grant_file.write_bytes(original_raw)
+        return
+    if grant_file.read_bytes() != original_raw:
+        grant_file.write_bytes(original_raw)
+
+
+def _revoked_envelope(raw: bytes) -> bool:
+    try:
+        envelope = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError):
+        return True
+    if type(envelope) is not dict:
+        return True
+    document = envelope.get("document")
+    return type(document) is dict and document.get("revoked") is not False
+
+
+def _discard_package(package: Path) -> None:
+    if not package.exists():
+        return
+    for child in package.glob("*"):
+        _discard((child,))
+    try:
+        package.rmdir()
+    except OSError:
+        return
 
 
 def selector_warning(selector: str) -> str:
@@ -512,9 +784,11 @@ def renewal_main() -> int:
         print(f"selector={_REQUIRED_SELECTOR}")
         print(f"proposed_expires_at={approved}")
         print("refresh_login=NOT_REQUIRED")
+        print("decision_required=OPERATOR_LANE3_READONLY_GRANT_RENEWAL_7D_AUTHORIZED")
+        print("recovery_entry=python -m swingtrade.gmail_local_connect_setup recover-7d")
         confirm = input("type YES_RENEW_7D to approve> ").strip()
         expires_text = input("type proposed_expires_at to confirm> ").strip()
-        verifier = input("verifier> ").strip()
+        verifier = input("certified_source_verifier> ").strip()
         public = run_grant_renewal(
             confirm=confirm,
             approved_expires_at=int(expires_text),
@@ -539,12 +813,48 @@ def renewal_main() -> int:
     print("GMAIL_LOCAL_GRANT_RENEWAL_STAGED")
     print(f"campaign={public['campaign']}")
     print(f"expires_at={public['expires_at']}")
+    print(f"integrated_commit={public['integrated_commit']}")
+    print(f"integrated_tree={public['integrated_tree']}")
     print("operator_public_record_required=yes")
     print("google_refresh_separate=yes")
+    print(f"repo_file={_ANCHOR_PATH}")
+    return 0
+
+
+def recovery_main() -> int:
+    """Recover an interrupted seven-day renewal. It does not contact Google."""
+
+    if sys.platform != "win32":
+        print("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
+        return 1
+    import time
+
+    paths = production_runtime_paths()
+    try:
+        code = recover_grant_renewal(
+            grant_file=paths.grant_file,
+            key_file=paths.key_file,
+            public_file=paths.grant_file.parent / "public-authorization-renewal.json",
+            pepper=paths.key_file.read_bytes(),
+            now=int(time.time()),
+            protect=protect_windows_file,
+        )
+    except (
+        GrantSetupRejected,
+        LocalOAuthProbeRejected,
+        OSError,
+        ValueError,
+    ) as rejected:
+        printed = getattr(rejected, "code", "GMAIL_PILOT_GRANT_REJECTED")
+        print(printed)
+        return 1
+    print(code)
     return 0
 
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "renew-7d":
         raise SystemExit(renewal_main())
+    if len(sys.argv) > 1 and sys.argv[1] == "recover-7d":
+        raise SystemExit(recovery_main())
     raise SystemExit(main())
