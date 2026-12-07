@@ -5958,3 +5958,64 @@ key, campaign, credentials, and request ledger are not reset. Lane 2
 independently owns one attended account GET retry. This entry does not
 call Alpaca, read a credential, or submit an order. It does not embed
 its own hash.
+
+## 2026-12-07 — Attended 90-day Gmail private staging
+
+Operator instruction `LANE3_PR118_INTEGRATED_ATTENDED_90D_RENEWAL_READY`
+released the already-effective
+`OPERATOR_LANE3_READONLY_GRANT_RENEWAL_90D_AUTHORIZED` sitting. Canonical
+main was `f10fb3f33833e86a126c3158d910a5ce3c669483`, tree
+`b7c8401f4ed4261db462a8244653438574f45567`. Detached `origin/main`
+`renew-7d` accepted `YES_RENEW_90D`, printed
+`proposed_expires_at_90d=1804457911`, and independent verifier UUID
+`0eaab87d-5ba1-4194-9e35-63da807c0299`. Stdout was
+`GMAIL_LOCAL_GRANT_RENEWAL_STAGED` with
+`integrated_commit=bbc11ad4edae8553d4a408ccf1181e3482d18e38` and
+`integrated_tree=035168a459aa3aacc7e372c7976e0f567512bf45`.
+
+Staged public JSON `not_before=1796681911`, `expires_at=1804457911`,
+verifier `bc-0eaab87d-5ba1-4194-9e35-63da807c0299`. Mailbox HMAC,
+selector, scope, custody, campaign, `revoked=false`, and standing
+decision are unchanged from the prior public record. `grant-key.bin`
+SHA-256 remained
+`B5057A058026A365376903B2B303F7B0DC2AA5CABAA5A9493E8C93FFD88293B3`.
+CredMan was not used. Google was not contacted. Local shape check
+returned `GMAIL_CANONICAL_GRANT_SHAPE_PASS`. The prior public JSON is
+expired at current now. A four-hour scheduler command was printed and
+not executed. This entry does not activate Google access, `poll-once`,
+`schtasks`, or `LIVE`. It does not embed its own hash.
+
+## 2026-12-07 — Reconciled PR #121 public authorization and scheduler provision
+
+Original PR #121 commit
+`9d4a1555ca091d34b73629849734a7e885bcd17c`, tree
+`582089dbed3ce1245fc8d2f71b5f2b11c4e5924e`, is preserved as an
+unmodified ancestor after a non-forced merge onto attested main
+`062da46291c4fbe3d7365adc317b0d244023488d`, tree
+`ac245d36a42dfae36d0a3239e8d16530827ee858`. Historical Operator
+decision `LANE1_PR121_GMAIL_PUBLIC_AUTHORIZATION_EXACT_INTEGRATION_AUTHORIZED`
+is not transferred. Prior verifier `73dcc26d-8695-4d09-b23d-bc4111469b6b`
+certified that original commit only.
+
+Public JSON blob `16d02c4b31b745dcd9109174970565aea5eedae6` is
+preserved unmodified. Duration `1804457911-1796681911=7776000` is 90
+days exactly. Certified source remains
+`bbc11ad4edae8553d4a408ccf1181e3482d18e38`, tree
+`035168a459aa3aacc7e372c7976e0f567512bf45`, pilot
+`65210fffcea9bbff1a7eea5a47faf56c6692fbfd`. Public authorization is
+not bound to this reconciled candidate. Private grant and credentials
+are not modified. `OPERATOR_LANE3_READONLY_GRANT_RENEWAL_90D_AUTHORIZED`
+is not re-requested.
+
+This candidate records bounded scheduler provision
+`OPERATOR_LANE3_GMAIL_FOUR_HOUR_READONLY_POLLING_AUTHORIZED` and does
+not issue it. When later issued for the independently verified commit
+that contains this entry, the only new authority is the existing
+four-hour read-only poll, task `swing-trading-lane3-gmail-poll`, from
+an approved stable local runtime checkout. It must not outlive the
+current ninety-day grant and must fail closed on expiration,
+revocation, inconsistency, or missing runtime prerequisites. No
+economic dispatch, OrderIntent, Gmail write, broker execution, or
+`LIVE`. The task is not created here. PR #120, PR #122, Item 42, and
+PR #117 evidence are preserved. This entry does not embed its own
+hash.
