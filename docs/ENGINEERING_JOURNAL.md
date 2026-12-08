@@ -6194,3 +6194,23 @@ Gmail `group4_email` plus `test_gmail_local_connect_setup` tests were
 digest failure is `test_protected_modules_stay_unchanged`. Ruff
 returned 0 findings. Linux Python 3.12 and the full suite were
 `NOT_RUN`. This entry does not embed its own hash.
+
+## 2026-12-08 — Lane 3 Gmail atomic backlog public-authorization amendment
+
+Direct parent is independently verified Commit S
+`b78b5448b596f9aa8db50d92739512ce706dcce0`, tree
+`f1379772855e02d2b082ddcac18b59af5bba4b50`, Gmail pilot blob
+`d60da48b377331d47d7c63e5396db1950bc9eb92`. Independent source
+verifier `f5830bca-0c51-423b-91d7-a47da6f88dd0` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that source only.
+
+This descendant updates public JSON so `integrated_commit` and
+`integrated_tree` name Commit S and `verifier` is
+`bc-f5830bca-0c51-423b-91d7-a47da6f88dd0`. Mailbox HMAC, scope,
+selector, custody, campaign, standing decision, `not_before=1796681911`,
+`expires_at=1804457911`, `revoked=false`, runtime, and 20/50 budgets
+are unchanged. The Gmail pilot blob is not rewritten. Proposed
+ADR-0013 remains Proposed. Draft PR #132 `976b57f` is preserved.
+PR #127 is not included. No Gmail call, scheduler change, grant
+rewrite, or checkpoint reset was performed. This entry does not
+embed its own hash.
