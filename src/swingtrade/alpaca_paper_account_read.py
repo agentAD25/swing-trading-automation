@@ -64,6 +64,18 @@ _DOCUMENTED = frozenset(
         "sma",
         "last_maintenance_margin",
         "regt_buying_power",
+        "pattern_day_trader",
+        "daytrade_count",
+        "daytrading_buying_power",
+        "crypto_tier",
+        "effective_buying_power",
+        "position_market_value",
+        "options_buying_power",
+        "options_approved_level",
+        "options_trading_level",
+        "balance_asof",
+        "intraday_adjustments",
+        "pending_reg_taf_fees",
     }
 )
 _MISSING = object()
@@ -326,7 +338,10 @@ def _body_reason(body: object) -> str | None:
         return "NULL_BODY"
     if type(body) is not dict:
         return "MALFORMED_BODY"
-    if any(type(key) is not str or key not in _DOCUMENTED for key in body):
+    # Documented optional names are listed in _DOCUMENTED. A later provider
+    # field is ignored. It is not logged and cannot change identity, status,
+    # currency, or the block flags. A non-string key is still refused.
+    if any(type(key) is not str for key in body):
         return "UNRECOGNIZED_FIELD"
     for name in _REQUIRED:
         if name not in body:
