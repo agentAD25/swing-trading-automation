@@ -6146,3 +6146,27 @@ already permits offline Lane 4 development in the authorized
 execution-ledger and receipt-store package. Lane 4 does not wait for
 successful Alpaca account observation. Lane 3 is not redirected. This
 entry does not embed its own hash.
+
+## 2026-12-08 — PR #131 Alpaca PAPER broker-read integrated
+
+The Operator authorized one non-forced fast-forward of
+`71e471222f9ff4c902907e0cb80f176ca647f6bf`, tree
+`a315e2d2102f9b4d0ab0eb6388fc55c013392828`, onto
+`1e88362ca24bbfba6ab6046dc338e71c0d6433e7`, tree
+`c028020c03d0720cf9835736dedbc67f5c3c6e68`. Independent verifier
+`19cdee45-cc55-4d9d-b880-8c658fc17363` returned PASS for that commit
+and tree only. This attestation descendant is not independently
+source-certified by that verifier. GitHub `main` fast-forwarded
+`1e88362..71e4712`. GitHub PR #131 is `MERGED` at
+`2026-12-08T21:29:25Z` with `merge_commit_sha` equal to that SHA.
+
+The change is eight Lane 2 files. Focused Alpaca tests on the
+certified SHA were 154 passed. Ruff and mypy returned no findings.
+M5 remains complete and is not repeated. Campaign expiration remains
+`2026-12-21T21:33:36Z`. The account ledger and PAPER credentials are
+unchanged. The next attended validation is one GET each for clock,
+AAPL asset, orders, and positions. Calendar is not operational. No
+account GET and no broker call were made here. `ORDER_DURABILITY_UNAVAILABLE`
+remains. The seven Gate C2 flags stay false. No PAPER order mutation
+and no `LIVE` route are authorized. Lane 4 was not modified. This
+entry does not embed its own hash.
