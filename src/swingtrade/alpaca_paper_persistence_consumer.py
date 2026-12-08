@@ -32,6 +32,7 @@ class PersistenceSnapshot:
         "broker_status",
         "committed",
         "filled_qty",
+        "intent_id",
         "restart_class",
         "stored_client_order_id",
     )
@@ -45,6 +46,7 @@ class PersistenceSnapshot:
         broker_status: str | None = None,
         filled_qty: str | None = None,
         committed: bool = False,
+        intent_id: str | None = None,
         restart_class: str | None = None,
         stored_client_order_id: str | None = None,
     ) -> None:
@@ -54,6 +56,7 @@ class PersistenceSnapshot:
         self.broker_status = broker_status
         self.filled_qty = filled_qty
         self.committed = committed
+        self.intent_id = intent_id
         self.restart_class = restart_class
         self.stored_client_order_id = stored_client_order_id
 
@@ -90,6 +93,8 @@ def assess_snapshot(intent: OrderIntent, snapshot: PersistenceSnapshot) -> Consu
     client_order_id = broker_client_order_id(intent.idempotency_key)
     if client_order_id.startswith("coi1") or ":" in client_order_id:
         raise GrantError("CLIENT_ORDER_ID_REJECTED")
+    if snapshot.intent_id is not None and snapshot.intent_id != intent.intent_id:
+        raise GrantError("INTENT_MISMATCH")
     stored = snapshot.stored_client_order_id
     if stored is not None and stored != client_order_id:
         raise GrantError("CLIENT_ORDER_MISMATCH")
