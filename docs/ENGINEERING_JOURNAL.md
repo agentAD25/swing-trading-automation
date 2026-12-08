@@ -6170,3 +6170,49 @@ account GET and no broker call were made here. `ORDER_DURABILITY_UNAVAILABLE`
 remains. The seven Gate C2 flags stay false. No PAPER order mutation
 and no `LIVE` route are authorized. Lane 4 was not modified. This
 entry does not embed its own hash.
+
+## 2026-12-08 — PR #134 M4B durable correlation foundation integrated
+
+Operator decision
+`LANE1_PR130_M4B_RECONCILED_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`0fcfe612cbdca458bdae415787f73af2dcf05cd2`, tree
+`ebd6f4e88ea67fc74f2f7749d241364b80b939e4`, onto
+`7542e99f917498ef2ae38c94ad5835796b89aefe`, tree
+`29d3000cf57e6d6f9ba3ba2ea38ea98fc1150a3d`. Independent verifier
+`27443533-fb47-498f-b8da-fd85c86687a6` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `7542e99..0fcfe61`. GitHub PR
+#134 is `MERGED` at `2026-12-08T21:48:45Z` with `merge_commit_sha`
+equal to that SHA.
+
+Original PR #130 commit
+`c4c8392c97707d42d14b1e0a79bffae9d0e1cafe`, tree
+`2feb29fe8dad33fb950afe2ec4654885e719eb24`, and hardening commit
+`71742021c73767533a4b7f459430f1c026667934` remain unmodified
+ancestors. GitHub's same-SHA `MERGED` mark on PR #130 is incorporated
+ancestry, not a second integration. Historical approval of `c4c8392`
+onto `1e88362` is not transferred. Prior verifier `7e8b3f57` certified
+tree `2feb29fe` only. PR #131 `71e4712`, PR #129 `39fcac4`, and PR
+#126 `0ea0cdc` remain ancestors. The four original blobs are
+unchanged.
+
+Offline tests on the reconciled SHA were 54 passed, 12 skipped, 0
+failed. Ruff returned 0 findings. `git diff --check` was clean.
+Inherited mypy `attr-defined` errors at original lines 388 and 408
+concern savepoint commits on `connection: object` and are not a
+mypy PASS. Inherited real-PostgreSQL 11 passed, 0 failed, 0 skipped
+applies to original tree `2feb29fe` only and was not re-executed
+against `0fcfe61`. Revision remained `0004_instruction_receipts`.
+
+Milestone M4A remains `COMPLETE`. M4B.1 is `COMPLETE`. M4B.2 and
+M4B.3 are `IN_PROGRESS` upon specialist release. Overall M4B remains
+incomplete. Full ADR-0012 durability readiness is not claimed.
+`ORDER_DURABILITY_UNAVAILABLE` remains. The seven Gate C2 flags stay
+false. No PAPER order mutation and no `LIVE` route are authorized.
+Lane 4 is released for offline M4B.2 under ADR-0010. Lane 2 continues
+M4B.3. Neither waits for Gmail integration. Operator decision
+`OPERATOR_ADR0013_OPTION_A_ACCEPTED` is issued; ADR-0013 is not yet
+canonical. M5 remains `COMPLETE`. Lane 3 is not redirected. This
+entry does not embed its own hash.
