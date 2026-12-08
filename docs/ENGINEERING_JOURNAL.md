@@ -6066,3 +6066,41 @@ runtime readiness. Lane 3 independently owns remaining operational
 validation. Lane 2 remains released for one attended Alpaca PAPER
 account GET retry. Lane 4 is not redirected. This entry does not
 embed its own hash.
+
+## 2026-12-07 — PR #126 PostgreSQL persistence final integrated
+
+Operator decision
+`LANE1_PR126_POSTGRES_FINAL_EXACT_INTEGRATION_AUTHORIZED` authorized
+one non-forced fast-forward of
+`0ea0cdca485585d14a2852d18a062c2971659e01`, tree
+`a7c88950ff4035a7bd7f4755852943a7a934e2ce`, onto
+`ce5880b2c8c842b31d4d91cb5f5af113689aab08`, tree
+`3efa97cf83646b5a5480b36d8f3b62a8d3ddacc6`. Independent verifier
+`8682bcdf-9cee-492d-9173-356dc42fb765` returned
+`INDEPENDENT_POSTGRES_FINAL_CANDIDATE_PASS` for that commit and tree
+only. This attestation descendant is not independently source-certified
+by that verifier. GitHub `main` fast-forwarded `ce5880b..0ea0cdc`.
+GitHub-generated merge SHA `30ed009314287cd4c06bfb903aca738dd1b76483`
+was not used.
+
+Original PR #123 `ce865dfb8e5cb883b383e73b36e5f289af19ccef` and
+original PR #125 `cb5320c7ac8bbe2f9c397a97ba68f61662a75b87` remain
+unmodified ancestors. The six-file net change is the caller-owned
+persistence contract, the revision-0004 guard, and the receipt tests.
+No Gmail, Alpaca, or production-store source changed.
+`LANE4_POSTGRESQL_PERSISTENCE_INTEGRATED_COMPLETE`. Milestone M4A is
+`COMPLETE`. M4B remains incomplete. DRY_RUN persistence is not
+production PAPER order durability. An outbox row is not a broker
+order.
+
+Revision `0004_instruction_receipts` was already executed under
+`LANE1_POSTGRES_REVISION_0004_EXECUTION_AUTHORIZED` from `ce865df` on
+`127.0.0.1:5433` / `swingtrade_receipt_test`. Receipt durability was
+11 passed. Historical PR #126 text recorded attended-restart
+`NOT_RUN` after elevated-window password rejection. Later Lane 4
+conversation `80fad89c-8f72-4f35-8774-5f8026bbdaa4` reported restart
+write 1 passed and restart/read 1 passed. That is specialist plus
+Operator evidence, not a second independent certification of
+`0ea0cdc`. Restricted-role remains `NOT_RUN`. Offline tests were 102
+passed, 12 skipped. This entry does not reconnect to PostgreSQL. Lane
+4 is complete for this approved scope. It does not embed its own hash.
