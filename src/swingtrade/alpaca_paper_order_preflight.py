@@ -13,6 +13,7 @@ from swingtrade.alpaca_paper_observations import (
     FRESHNESS,
     AssetObservation,
     ClockObservation,
+    OrderEvidence,
     OrdersObservation,
     PositionsObservation,
 )
@@ -21,7 +22,16 @@ from swingtrade.alpaca_paper_persistence_consumer import (
     PersistenceSnapshot,
     assess_snapshot,
 )
-from swingtrade.domain import OrderIntent
+from swingtrade.domain import OrderIntent, Side
+
+# A mock snapshot cannot supply these. PR #130 still has no ownership binding.
+OWNERSHIP_EVIDENCE_UNAVAILABLE = (
+    "verified campaign binding",
+    "verified account binding",
+    "intent identity",
+    "broker order id",
+    "historical filled quantity",
+)
 
 
 class PreflightDecision:
@@ -83,12 +93,22 @@ def diagnose_order(
     limit_price: Decimal,
     day_count: int,
     campaign_count: int,
+    campaign_id: str,
+    account_id: str,
 ) -> PreflightDecision:
     """Combine one session's observations with the existing order envelope."""
     if type(intent) is not OrderIntent:
         raise GrantError("INTENT_REJECTED")
     reason = _observation_reason(
-        clock, asset, orders, positions, session_id=session_id, now=now
+        clock,
+        asset,
+        orders,
+        positions,
+        intent=intent,
+        session_id=session_id,
+        campaign_id=campaign_id,
+        account_id=account_id,
+        now=now,
     )
     if reason is not None:
         return PreflightDecision(reason)
@@ -100,6 +120,10 @@ def diagnose_order(
         return PreflightDecision(error.reason)
     if consumed.reason != "DURABILITY_UNAVAILABLE":
         return PreflightDecision(consumed.reason, consumed.client_order_id)
+    if not orders.historical_fills_included and intent.side is Side.SELL:
+        blocked = _sell_block(orders, positions)
+        if blocked is not None:
+            return PreflightDecision(blocked)
     owned = [item for item in orders.orders if item.campaign_owned]
     open_count = sum(1 for item in owned if item.open_order)
     position = _campaign_position(orders, positions)
@@ -126,18 +150,49 @@ def diagnose_order(
     return PreflightDecision("DURABILITY_UNAVAILABLE", str(request["client_order_id"]))
 
 
+def campaign_order_confirmed(
+    order: object,
+    *,
+    intent: OrderIntent,
+    campaign_id: str,
+    account_id: str,
+    persistence: PersistenceSnapshot | None,
+) -> bool:
+    """Matching synthetic identifiers are not a verified campaign binding."""
+    if type(order) is not OrderEvidence or persistence is None:
+        return False
+    matched = (
+        order.client_id_recognized
+        and persistence.stored_client_order_id == order.client_order_id
+        and persistence.broker_order_id == order.broker_order_id
+        and persistence.intent_id == intent.intent_id
+        and campaign_id != ""
+        and account_id != ""
+    )
+    if not matched:
+        return False
+    return False
+
+
 def _observation_reason(
     clock: ClockObservation,
     asset: AssetObservation,
     orders: OrdersObservation,
     positions: PositionsObservation,
     *,
+    intent: OrderIntent,
     session_id: str,
+    campaign_id: str,
+    account_id: str,
     now: datetime,
 ) -> str | None:
     readings = (clock, asset, orders, positions)
     if any(item.session_id != session_id for item in readings):
         return "SESSION_MISMATCH"
+    if any(item.campaign_id != campaign_id for item in readings):
+        return "CAMPAIGN_IDENTITY_MISMATCH"
+    if any(item.account_id != account_id for item in readings):
+        return "ACCOUNT_MISMATCH"
     if _stale(now, clock.observed_at) or _stale(now, clock.provider_at):
         return "STALE_CLOCK"
     if any(_stale(now, item.observed_at) for item in (asset, orders, positions)):
@@ -150,25 +205,41 @@ def _observation_reason(
         return "OPEN_ORDERS_UNCONFIRMED"
     if positions.unexpected:
         return "INVENTORY_UNCONFIRMED"
-    if _campaign_position(orders, positions) is None:
+    recognized = [
+        item for item in orders.orders if item.client_id_recognized and not item.campaign_owned
+    ]
+    if recognized:
+        if intent.side is Side.SELL and _fills_conflict(orders, positions):
+            return "INVENTORY_UNCONFIRMED"
+        return "OWNERSHIP_UNCONFIRMED"
+    if intent.side is not Side.SELL and _campaign_position(orders, positions) is None:
         return "INVENTORY_UNCONFIRMED"
     return None
+
+
+def _sell_block(orders: OrdersObservation, positions: PositionsObservation) -> str | None:
+    """A closing sell needs a historical fill. The open-order list is not one."""
+    if positions.flat:
+        return None
+    if _fills_conflict(orders, positions):
+        return "INVENTORY_UNCONFIRMED"
+    if not orders.historical_fills_included:
+        return "HISTORICAL_FILL_UNCONFIRMED"
+    return "OWNERSHIP_UNCONFIRMED"
+
+
+def _fills_conflict(orders: OrdersObservation, positions: PositionsObservation) -> bool:
+    visible = sum((item.filled_qty for item in orders.orders), Decimal("0"))
+    return visible > 0 and visible != positions.qty
 
 
 def _campaign_position(
     orders: OrdersObservation, positions: PositionsObservation
 ) -> Decimal | None:
-    """A share is campaign-owned only when a lane2 fill accounts for it."""
-    filled = sum(
-        (item.filled_qty for item in orders.orders if item.campaign_owned),
-        Decimal("0"),
-    )
-    if positions.flat:
-        if filled == 0 and positions.qty == 0:
-            return Decimal("0")
-        return None
-    if filled == positions.qty and filled > 0:
-        return positions.qty
+    """Only a flat book is known. Open-order fills do not prove a campaign share."""
+    visible = sum((item.filled_qty for item in orders.orders), Decimal("0"))
+    if positions.flat and visible == 0 and positions.qty == 0:
+        return Decimal("0")
     return None
 
 

@@ -36,7 +36,7 @@ _KNOWN = _OPEN | {
 class ClockObservation:
     """One market-clock reading bound to the session that observed it."""
 
-    __slots__ = ("is_open", "observed_at", "provider_at", "session_id")
+    __slots__ = ("account_id", "campaign_id", "is_open", "observed_at", "provider_at", "session_id")
 
     def __init__(
         self,
@@ -45,11 +45,15 @@ class ClockObservation:
         is_open: bool,
         observed_at: datetime,
         session_id: str,
+        campaign_id: str,
+        account_id: str,
     ) -> None:
         self.provider_at = provider_at
         self.is_open = is_open
         self.observed_at = observed_at
         self.session_id = session_id
+        self.campaign_id = campaign_id
+        self.account_id = account_id
 
     def __repr__(self) -> str:
         return "ClockObservation()"
@@ -58,7 +62,15 @@ class ClockObservation:
 class AssetObservation:
     """One AAPL asset reading. Extra provider fields are not retained."""
 
-    __slots__ = ("active", "observed_at", "session_id", "symbol", "tradable")
+    __slots__ = (
+        "account_id",
+        "active",
+        "campaign_id",
+        "observed_at",
+        "session_id",
+        "symbol",
+        "tradable",
+    )
 
     def __init__(
         self,
@@ -68,23 +80,28 @@ class AssetObservation:
         tradable: bool,
         observed_at: datetime,
         session_id: str,
+        campaign_id: str,
+        account_id: str,
     ) -> None:
         self.symbol = symbol
         self.active = active
         self.tradable = tradable
         self.observed_at = observed_at
         self.session_id = session_id
+        self.campaign_id = campaign_id
+        self.account_id = account_id
 
     def __repr__(self) -> str:
         return "AssetObservation()"
 
 
 class OrderEvidence:
-    """One order row. The repr does not include identifiers."""
+    """One open-order row. A lane2 prefix is not campaign ownership."""
 
     __slots__ = (
         "broker_order_id",
         "campaign_owned",
+        "client_id_recognized",
         "client_order_id",
         "filled_qty",
         "open_order",
@@ -100,7 +117,7 @@ class OrderEvidence:
         status: str,
         qty: Decimal,
         filled_qty: Decimal,
-        campaign_owned: bool,
+        client_id_recognized: bool,
         open_order: bool,
     ) -> None:
         self.broker_order_id = broker_order_id
@@ -108,7 +125,8 @@ class OrderEvidence:
         self.status = status
         self.qty = qty
         self.filled_qty = filled_qty
-        self.campaign_owned = campaign_owned
+        self.client_id_recognized = client_id_recognized
+        self.campaign_owned = False
         self.open_order = open_order
 
     def __repr__(self) -> str:
@@ -116,9 +134,17 @@ class OrderEvidence:
 
 
 class OrdersObservation:
-    """The order list from one session. Unrecognized rows are not campaign orders."""
+    """Open-order inventory from one session. This is not a historical fill record."""
 
-    __slots__ = ("observed_at", "orders", "session_id", "unrecognized")
+    __slots__ = (
+        "account_id",
+        "campaign_id",
+        "historical_fills_included",
+        "observed_at",
+        "orders",
+        "session_id",
+        "unrecognized",
+    )
 
     def __init__(
         self,
@@ -127,11 +153,16 @@ class OrdersObservation:
         unrecognized: bool,
         observed_at: datetime,
         session_id: str,
+        campaign_id: str,
+        account_id: str,
     ) -> None:
         self.orders = orders
         self.unrecognized = unrecognized
         self.observed_at = observed_at
         self.session_id = session_id
+        self.campaign_id = campaign_id
+        self.account_id = account_id
+        self.historical_fills_included = False
 
     def __repr__(self) -> str:
         return "OrdersObservation()"
@@ -141,6 +172,8 @@ class PositionsObservation:
     """Position evidence. An unrelated position is not treated as campaign-owned."""
 
     __slots__ = (
+        "account_id",
+        "campaign_id",
         "campaign_owned",
         "flat",
         "observed_at",
@@ -157,25 +190,35 @@ class PositionsObservation:
         qty: Decimal,
         flat: bool,
         unexpected: bool,
-        campaign_owned: bool,
         observed_at: datetime,
         session_id: str,
+        campaign_id: str,
+        account_id: str,
     ) -> None:
         self.symbol = symbol
         self.qty = qty
         self.flat = flat
         self.unexpected = unexpected
-        self.campaign_owned = campaign_owned
+        self.campaign_owned = False
         self.observed_at = observed_at
         self.session_id = session_id
+        self.campaign_id = campaign_id
+        self.account_id = account_id
 
     def __repr__(self) -> str:
         return "PositionsObservation()"
 
 
-def parse_clock(body: object, *, observed_at: datetime, session_id: str) -> ClockObservation:
+def parse_clock(
+    body: object,
+    *,
+    observed_at: datetime,
+    session_id: str,
+    campaign_id: str,
+    account_id: str,
+) -> ClockObservation:
     """Classify one clock document. A naive timestamp is rejected."""
-    _require_session(observed_at, session_id)
+    _require_session(observed_at, session_id, campaign_id, account_id)
     if not isinstance(body, dict) or type(body.get("is_open")) is not bool:
         raise BrokerReadError("MALFORMED_BODY")
     if not _explicit_timestamp(body.get("timestamp")):
@@ -185,12 +228,21 @@ def parse_clock(body: object, *, observed_at: datetime, session_id: str) -> Cloc
         is_open=body["is_open"],
         observed_at=observed_at,
         session_id=session_id,
+        campaign_id=campaign_id,
+        account_id=account_id,
     )
 
 
-def parse_asset(body: object, *, observed_at: datetime, session_id: str) -> AssetObservation:
+def parse_asset(
+    body: object,
+    *,
+    observed_at: datetime,
+    session_id: str,
+    campaign_id: str,
+    account_id: str,
+) -> AssetObservation:
     """Accept only an AAPL asset document. Other symbols are rejected."""
-    _require_session(observed_at, session_id)
+    _require_session(observed_at, session_id, campaign_id, account_id)
     if not isinstance(body, dict) or body.get("symbol") != "AAPL":
         raise BrokerReadError("ASSET_REJECTED")
     if type(body.get("tradable")) is not bool or type(body.get("status")) is not str:
@@ -201,12 +253,21 @@ def parse_asset(body: object, *, observed_at: datetime, session_id: str) -> Asse
         tradable=body["tradable"] is True,
         observed_at=observed_at,
         session_id=session_id,
+        campaign_id=campaign_id,
+        account_id=account_id,
     )
 
 
-def parse_orders(body: object, *, observed_at: datetime, session_id: str) -> OrdersObservation:
-    """Classify an order list. A duplicate or unknown row fails closed."""
-    _require_session(observed_at, session_id)
+def parse_orders(
+    body: object,
+    *,
+    observed_at: datetime,
+    session_id: str,
+    campaign_id: str,
+    account_id: str,
+) -> OrdersObservation:
+    """Classify open-order inventory. A lane2 prefix does not prove ownership."""
+    _require_session(observed_at, session_id, campaign_id, account_id)
     if not isinstance(body, list):
         raise BrokerReadError("MALFORMED_BODY")
     if len(body) > 32:
@@ -219,7 +280,7 @@ def parse_orders(body: object, *, observed_at: datetime, session_id: str) -> Ord
         if evidence.client_order_id in seen:
             raise BrokerReadError("DUPLICATE_CLIENT_ORDER_ID")
         seen.add(evidence.client_order_id)
-        if evidence.status == "submission_unknown" or not evidence.campaign_owned:
+        if evidence.status == "submission_unknown" or not evidence.client_id_recognized:
             unrecognized = True
         found.append(evidence)
     return OrdersObservation(
@@ -227,14 +288,21 @@ def parse_orders(body: object, *, observed_at: datetime, session_id: str) -> Ord
         unrecognized=unrecognized,
         observed_at=observed_at,
         session_id=session_id,
+        campaign_id=campaign_id,
+        account_id=account_id,
     )
 
 
 def parse_positions(
-    body: object, *, observed_at: datetime, session_id: str
+    body: object,
+    *,
+    observed_at: datetime,
+    session_id: str,
+    campaign_id: str,
+    account_id: str,
 ) -> PositionsObservation:
-    """Classify positions. Only a flat book or one AAPL quantity is recognizable."""
-    _require_session(observed_at, session_id)
+    """Classify positions. A quantity is not campaign-owned by itself."""
+    _require_session(observed_at, session_id, campaign_id, account_id)
     if not isinstance(body, list):
         raise BrokerReadError("MALFORMED_BODY")
     if len(body) > 32:
@@ -245,41 +313,46 @@ def parse_positions(
             qty=Decimal("0"),
             flat=True,
             unexpected=False,
-            campaign_owned=False,
             observed_at=observed_at,
             session_id=session_id,
+            campaign_id=campaign_id,
+            account_id=account_id,
         )
     if len(body) != 1 or not isinstance(body[0], dict):
-        return _unexpected(observed_at, session_id)
+        return _unexpected(observed_at, session_id, campaign_id, account_id)
     item = body[0]
     if item.get("symbol") != "AAPL":
-        return _unexpected(observed_at, session_id)
+        return _unexpected(observed_at, session_id, campaign_id, account_id)
     try:
         qty = _decimal(item.get("qty"))
     except BrokerReadError:
         raise BrokerReadError("INVENTORY_UNCONFIRMED") from None
     if qty > Decimal("1"):
-        return _unexpected(observed_at, session_id)
+        return _unexpected(observed_at, session_id, campaign_id, account_id)
     return PositionsObservation(
         symbol="AAPL",
         qty=qty,
         flat=qty == 0,
         unexpected=False,
-        campaign_owned=False,
         observed_at=observed_at,
         session_id=session_id,
+        campaign_id=campaign_id,
+        account_id=account_id,
     )
 
 
-def _unexpected(observed_at: datetime, session_id: str) -> PositionsObservation:
+def _unexpected(
+    observed_at: datetime, session_id: str, campaign_id: str, account_id: str
+) -> PositionsObservation:
     return PositionsObservation(
         symbol=None,
         qty=Decimal("0"),
         flat=False,
         unexpected=True,
-        campaign_owned=False,
         observed_at=observed_at,
         session_id=session_id,
+        campaign_id=campaign_id,
+        account_id=account_id,
     )
 
 
@@ -299,14 +372,13 @@ def _order(body: object) -> OrderEvidence:
     filled = _decimal(raw_filled) if raw_filled is not None else Decimal("0")
     if qty is None:
         raise BrokerReadError("ORDER_UNCONFIRMED")
-    owned = _lane2_id(client) and body.get("symbol") == "AAPL"
     return OrderEvidence(
         broker_order_id=broker,
         client_order_id=client,
         status=status,
         qty=qty,
         filled_qty=filled,
-        campaign_owned=owned,
+        client_id_recognized=_lane2_id(client) and body.get("symbol") == "AAPL",
         open_order=status in _OPEN,
     )
 
@@ -332,7 +404,9 @@ def _aware(value: str) -> datetime:
     return parsed
 
 
-def _require_session(observed_at: datetime, session_id: str) -> None:
+def _require_session(
+    observed_at: datetime, session_id: str, campaign_id: str, account_id: str
+) -> None:
     if (
         type(observed_at) is not datetime
         or observed_at.tzinfo is None
@@ -341,3 +415,7 @@ def _require_session(observed_at: datetime, session_id: str) -> None:
         or session_id == ""
     ):
         raise BrokerReadError("SESSION_UNATTESTED")
+    if type(campaign_id) is not str or campaign_id == "":
+        raise BrokerReadError("CAMPAIGN_IDENTITY_MISMATCH")
+    if type(account_id) is not str or account_id == "":
+        raise BrokerReadError("ACCOUNT_MISMATCH")

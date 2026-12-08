@@ -15,7 +15,12 @@ from swingtrade.alpaca_paper_observations import (
     parse_orders,
     parse_positions,
 )
-from swingtrade.alpaca_paper_order_preflight import PreflightDecision, diagnose_order
+from swingtrade.alpaca_paper_order_preflight import (
+    OWNERSHIP_EVIDENCE_UNAVAILABLE,
+    PreflightDecision,
+    campaign_order_confirmed,
+    diagnose_order,
+)
 from swingtrade.alpaca_paper_order_sim import (
     OrderLifecycleResult,
     ScriptedOrderTransport,
@@ -32,6 +37,8 @@ from swingtrade.domain import ExecutionMode, OrderIntent, Side
 
 NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)
 SESSION = "session-0001"
+CAMPAIGN = "campaign-0001"
+ACCOUNT = "account-ref"
 _UNSET = object()
 
 
@@ -41,6 +48,8 @@ def test_naive_clock_is_rejected() -> None:
             {"timestamp": "2026-12-08T15:00:00", "is_open": True},
             observed_at=NOW,
             session_id=SESSION,
+            campaign_id=CAMPAIGN,
+            account_id=ACCOUNT,
         )
     assert caught.value.reason == "CLOCK_UNCONFIRMED"
     assert "2026-12-08" not in repr(caught.value)
@@ -62,6 +71,8 @@ def test_closed_market_and_stale_clock_refuse_preflight() -> None:
         limit_price=Decimal("180"),
         day_count=0,
         campaign_count=0,
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
     )
     assert decision.reason == "STALE_CLOCK"
     assert decision.submit_permitted is False
@@ -71,8 +82,17 @@ def test_closed_market_and_stale_clock_refuse_preflight() -> None:
 def test_empty_orders_are_distinct_from_an_open_order() -> None:
     assert _diagnose(_ready()).reason == "DURABILITY_UNAVAILABLE"
     parts = _ready()
-    parts[2] = parse_orders([_order("new", "0")], observed_at=NOW, session_id=SESSION)
-    assert _diagnose(parts).reason == "OPEN_ORDER_REJECTED"
+    parts[2] = parse_orders(
+        [_order("new", "0")],
+        observed_at=NOW,
+        session_id=SESSION,
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
+    )
+    assert parts[2].historical_fills_included is False
+    assert parts[2].orders[0].client_id_recognized is True
+    assert parts[2].orders[0].campaign_owned is False
+    assert _diagnose(parts).reason == "OWNERSHIP_UNCONFIRMED"
 
 
 def test_unexpected_client_order_and_position_fail_closed() -> None:
@@ -90,6 +110,8 @@ def test_unexpected_client_order_and_position_fail_closed() -> None:
         ],
         observed_at=NOW,
         session_id=SESSION,
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
     )
     assert _diagnose(parts).reason == "OPEN_ORDERS_UNCONFIRMED"
     parts = _ready()
@@ -97,6 +119,8 @@ def test_unexpected_client_order_and_position_fail_closed() -> None:
         [{"symbol": "MSFT", "qty": "1"}],
         observed_at=NOW,
         session_id=SESSION,
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
     )
     decision = _diagnose(parts)
     assert decision.reason == "INVENTORY_UNCONFIRMED"
@@ -118,6 +142,8 @@ def test_a_different_session_cannot_reuse_the_observation() -> None:
         limit_price=Decimal("180"),
         day_count=0,
         campaign_count=0,
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
     )
     assert decision.reason == "SESSION_MISMATCH"
 
@@ -128,28 +154,40 @@ def test_partial_and_complete_fills_change_the_campaign_position() -> None:
         [_order("partially_filled", "0.4")],
         observed_at=NOW,
         session_id=SESSION,
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
     )
     partial[3] = parse_positions(
         [{"symbol": "AAPL", "qty": "0.4"}],
         observed_at=NOW,
         session_id=SESSION,
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
     )
     assert partial[3].qty == Decimal("0.4")
     assert partial[3].flat is False
-    assert _diagnose(partial).reason == "OPEN_ORDER_REJECTED"
+    assert partial[2].orders[0].open_order is True
+    assert partial[2].orders[0].filled_qty == Decimal("0.4")
+    assert partial[2].orders[0].campaign_owned is False
+    assert _diagnose(partial).reason == "OWNERSHIP_UNCONFIRMED"
     complete = _ready()
     complete[2] = parse_orders(
         [_order("filled", "1")],
         observed_at=NOW,
         session_id=SESSION,
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
     )
     complete[3] = parse_positions(
         [{"symbol": "AAPL", "qty": "1"}],
         observed_at=NOW,
         session_id=SESSION,
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
     )
-    assert _diagnose(complete).reason == "POSITION_REJECTED"
-    assert _diagnose(complete, side=Side.SELL).reason == "DURABILITY_UNAVAILABLE"
+    assert complete[2].historical_fills_included is False
+    assert _diagnose(complete).reason == "OWNERSHIP_UNCONFIRMED"
+    assert _diagnose(complete, side=Side.SELL).reason == "OWNERSHIP_UNCONFIRMED"
 
 
 def test_duplicate_client_order_id_is_rejected() -> None:
@@ -158,6 +196,8 @@ def test_duplicate_client_order_id_is_rejected() -> None:
             [_order("new", "0"), _order("accepted", "0")],
             observed_at=NOW,
             session_id=SESSION,
+            campaign_id=CAMPAIGN,
+            account_id=ACCOUNT,
         )
     assert caught.value.reason == "DUPLICATE_CLIENT_ORDER_ID"
 
@@ -247,6 +287,8 @@ def test_envelope_limits_and_a_mock_never_permit_submission() -> None:
         limit_price=Decimal("500.01"),
         day_count=0,
         campaign_count=0,
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
     )
     assert priced.reason == "LIMIT_REJECTED"
     with pytest.raises(GrantError) as replace:
@@ -262,6 +304,98 @@ def test_envelope_limits_and_a_mock_never_permit_submission() -> None:
     assert decision.network_permitted is False
     assert decision.durable_order_permitted is False
     assert "broker_order_id" in MISSING_DURABLE_CONTRACT
+    assert _diagnose(ready, side=Side.SELL).reason == "POSITION_REJECTED"
+    assert "historical filled quantity" in OWNERSHIP_EVIDENCE_UNAVAILABLE
+
+
+def test_prefix_account_and_campaign_identity_do_not_prove_ownership() -> None:
+    spoofed = _ready()
+    spoofed[2] = parse_orders(
+        [_order("new", "0", client_order_id="lane2spoofed0001")],
+        observed_at=NOW,
+        session_id=SESSION,
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
+    )
+    row = spoofed[2].orders[0]
+    assert row.client_id_recognized is True
+    assert row.campaign_owned is False
+    assert _diagnose(spoofed).reason == "OWNERSHIP_UNCONFIRMED"
+    assert campaign_order_confirmed(
+        row,
+        intent=_intent(),
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
+        persistence=PersistenceSnapshot(
+            committed=True,
+            intent_id="intent-order0001",
+            stored_client_order_id="lane2spoofed0001",
+            broker_order_id="broker-1",
+            filled_qty="0",
+        ),
+    ) is False
+    foreign_account = _ready()
+    foreign_account[2] = parse_orders(
+        [],
+        observed_at=NOW,
+        session_id=SESSION,
+        campaign_id=CAMPAIGN,
+        account_id="other-account",
+    )
+    assert _diagnose(foreign_account).reason == "ACCOUNT_MISMATCH"
+    stale = _ready()
+    stale[2] = parse_orders(
+        [],
+        observed_at=NOW,
+        session_id=SESSION,
+        campaign_id="campaign-stale",
+        account_id=ACCOUNT,
+    )
+    assert _diagnose(stale).reason == "CAMPAIGN_IDENTITY_MISMATCH"
+
+
+def test_closing_sell_requires_history_and_refuses_conflicts() -> None:
+    missing = _ready()
+    missing[3] = parse_positions(
+        [{"symbol": "AAPL", "qty": "1"}],
+        observed_at=NOW,
+        session_id=SESSION,
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
+    )
+    decision = _diagnose(missing, side=Side.SELL)
+    assert decision.reason == "HISTORICAL_FILL_UNCONFIRMED"
+    assert decision.submit_permitted is False
+    conflict = _ready()
+    conflict[2] = parse_orders(
+        [_order("filled", "0.4", broker_order_id="broker-2")],
+        observed_at=NOW,
+        session_id=SESSION,
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
+    )
+    conflict[3] = parse_positions(
+        [{"symbol": "AAPL", "qty": "1"}],
+        observed_at=NOW,
+        session_id=SESSION,
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
+    )
+    assert _diagnose(conflict, side=Side.SELL).reason == "INVENTORY_UNCONFIRMED"
+    matched = PersistenceSnapshot(
+        committed=True,
+        intent_id="intent-order0001",
+        stored_client_order_id="lane2order0001",
+        broker_order_id="broker-1",
+        filled_qty="1",
+    )
+    assert campaign_order_confirmed(
+        conflict[2].orders[0],
+        intent=_intent(Side.SELL),
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
+        persistence=matched,
+    ) is False
 
 
 def _diagnose(
@@ -287,6 +421,8 @@ def _diagnose(
         positions=positions,  # type: ignore[arg-type]
         persistence=chosen,
         session_id=SESSION,
+        campaign_id=CAMPAIGN,
+        account_id=ACCOUNT,
         now=NOW,
         notional=limit_price,
         limit_price=limit_price,
@@ -302,14 +438,30 @@ def _ready(open_market: bool = True) -> list[object]:
             {"timestamp": stamp, "is_open": open_market},
             observed_at=NOW,
             session_id=SESSION,
+            campaign_id=CAMPAIGN,
+            account_id=ACCOUNT,
         ),
         parse_asset(
             {"symbol": "AAPL", "status": "active", "tradable": True},
             observed_at=NOW,
             session_id=SESSION,
+            campaign_id=CAMPAIGN,
+            account_id=ACCOUNT,
         ),
-        parse_orders([], observed_at=NOW, session_id=SESSION),
-        parse_positions([], observed_at=NOW, session_id=SESSION),
+        parse_orders(
+            [],
+            observed_at=NOW,
+            session_id=SESSION,
+            campaign_id=CAMPAIGN,
+            account_id=ACCOUNT,
+        ),
+        parse_positions(
+            [],
+            observed_at=NOW,
+            session_id=SESSION,
+            campaign_id=CAMPAIGN,
+            account_id=ACCOUNT,
+        ),
     ]
 
 
@@ -335,10 +487,15 @@ def _intent(side: Side = Side.BUY) -> OrderIntent:
     )
 
 
-def _order(status: str, filled: str) -> dict[str, str]:
+def _order(
+    status: str,
+    filled: str,
+    client_order_id: str = "lane2order0001",
+    broker_order_id: str = "broker-1",
+) -> dict[str, str]:
     return {
-        "id": "broker-1",
-        "client_order_id": "lane2order0001",
+        "id": broker_order_id,
+        "client_order_id": client_order_id,
         "symbol": "AAPL",
         "status": status,
         "qty": "1",
