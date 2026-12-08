@@ -6216,3 +6216,47 @@ M4B.3. Neither waits for Gmail integration. Operator decision
 `OPERATOR_ADR0013_OPTION_A_ACCEPTED` is issued; ADR-0013 is not yet
 canonical. M5 remains `COMPLETE`. Lane 3 is not redirected. This
 entry does not embed its own hash.
+
+## 2026-12-08 — Lane 3 Gmail atomic backlog source candidate
+
+Parent canonical main is
+`7542e99f917498ef2ae38c94ad5835796b89aefe`, tree
+`29d3000cf57e6d6f9ba3ba2ea38ea98fc1150a3d`. Draft PR #132 commit
+`976b57fcd61336eb28b636ad6b2acefe528f4ecd` is preserved and is not
+rewritten. Certified Gmail source `bbc11ad`, prior pilot
+`65210fffcea9bbff1a7eea5a47faf56c6692fbfd`, and public JSON blob
+`16d02c4b31b745dcd9109174970565aea5eedae6` remain ancestors.
+
+This candidate reconciles bounded list continuation onto current main
+and raises the HMAC checkpoint ceiling to 8192 completed IDs with
+lossless legacy migration. Capacity exhaustion is refused before
+message-body retrieval. Leftover five-page windows are
+`GMAIL_READONLY_LIST_WINDOW_EXHAUSTED`. Proposed ADR-0013 remains
+Proposed. `economic_dispatch=False` and `order_intent=NONE` are
+unchanged. No Gmail call, scheduler change, grant rewrite, or
+checkpoint reset was performed. PR #127 is not included. Focused
+Gmail `group4_email` plus `test_gmail_local_connect_setup` tests were
+357 passed, 1 failed, 0 skipped. The inherited Windows working-tree
+digest failure is `test_protected_modules_stay_unchanged`. Ruff
+returned 0 findings. Linux Python 3.12 and the full suite were
+`NOT_RUN`. This entry does not embed its own hash.
+
+## 2026-12-08 — Lane 3 Gmail atomic backlog public-authorization amendment
+
+Direct parent is independently verified Commit S
+`b78b5448b596f9aa8db50d92739512ce706dcce0`, tree
+`f1379772855e02d2b082ddcac18b59af5bba4b50`, Gmail pilot blob
+`d60da48b377331d47d7c63e5396db1950bc9eb92`. Independent source
+verifier `f5830bca-0c51-423b-91d7-a47da6f88dd0` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that source only.
+
+This descendant updates public JSON so `integrated_commit` and
+`integrated_tree` name Commit S and `verifier` is
+`bc-f5830bca-0c51-423b-91d7-a47da6f88dd0`. Mailbox HMAC, scope,
+selector, custody, campaign, standing decision, `not_before=1796681911`,
+`expires_at=1804457911`, `revoked=false`, runtime, and 20/50 budgets
+are unchanged. The Gmail pilot blob is not rewritten. Proposed
+ADR-0013 remains Proposed. Draft PR #132 `976b57f` is preserved.
+PR #127 is not included. No Gmail call, scheduler change, grant
+rewrite, or checkpoint reset was performed. This entry does not
+embed its own hash.
