@@ -16,6 +16,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from swingtrade.domain import ExecutionMode, OrderIntent, Side
 from swingtrade.execution_ledger import LedgerConflict, LedgerRejected, LedgerUnavailable
 from swingtrade.execution_ledger_correlation import (
+    CAMPAIGN_ACCOUNTING,
+    LIMIT_ENFORCEMENT,
     REAL_POSTGRESQL_EXECUTION,
     InventoryState,
     RecoveryState,
@@ -83,8 +85,10 @@ class Connection:
         self.published = published or Published()
         self.idempotency = copy.deepcopy(self.published.idempotency)
         self.events = copy.deepcopy(self.published.events)
+        self.intents = copy.deepcopy(self.published.intents)
         self.fail_event_insert = False
         self.calls = 0
+        self.lock_calls = 0
         self.lock = threading.RLock()
 
     def in_transaction(self) -> bool:
@@ -96,16 +100,23 @@ class Connection:
     def commit(self) -> None:
         self.published.idempotency = copy.deepcopy(self.idempotency)
         self.published.events = copy.deepcopy(self.events)
+        self.published.intents = copy.deepcopy(self.intents)
 
     def rollback(self) -> None:
         self.idempotency = copy.deepcopy(self.published.idempotency)
         self.events = copy.deepcopy(self.published.events)
+        self.intents = copy.deepcopy(self.published.intents)
 
-    def execute(self, statement: object) -> Result:
+    def execute(self, statement: object, parameters: dict[str, object] | None = None) -> Result:
         self.calls += 1
         compiled = statement.compile(dialect=postgresql.dialect())  # type: ignore[attr-defined]
         sql = str(compiled)
         params = dict(compiled.params)
+        if parameters:
+            params.update(parameters)
+        if "pg_advisory_xact_lock" in sql:
+            self.lock_calls += 1
+            return Result([Row({"pg_advisory_xact_lock": ""})])
         if sql.startswith("INSERT INTO idempotency_records"):
             key = str(params["key"])
             if key in self.idempotency:
@@ -117,12 +128,25 @@ class Connection:
                 raise SQLAlchemyError("event insert failed")
             identity = (params["aggregate_id"], params["aggregate_version"])
             if any(
-                event["intent_id"] == identity[0] and event["aggregate_version"] == identity[1]
+                event["aggregate_id"] == identity[0] and event["aggregate_version"] == identity[1]
                 for event in self.events
             ):
                 return Result([])
-            self.events.append(params["canonical_event"])
+            self.events.append(
+                {
+                    "event_id": params["event_id"],
+                    "aggregate_type": params["aggregate_type"],
+                    "aggregate_id": params["aggregate_id"],
+                    "aggregate_version": params["aggregate_version"],
+                    "canonical_event": params["canonical_event"],
+                }
+            )
             return Result([Row({"event_id": params["event_id"]})])
+        if sql.startswith("SELECT order_intents"):
+            stored = self.intents.get(str(params.get("intent_id_1")))
+            if stored is None:
+                return Result([])
+            return Result([Row(stored)])
         if sql.startswith("SELECT idempotency_records"):
             key = str(params["key_1"])
             if key not in self.idempotency:
@@ -130,24 +154,17 @@ class Connection:
             return Result([Row({"canonical_result": self.idempotency[key]})])
         if "aggregate_id_1" in params:
             intent_id = str(params["aggregate_id_1"])
-            rows = [
-                Row({"canonical_event": event})
-                for event in self.events
-                if event["intent_id"] == intent_id
-            ]
-            return Result(rows)
-        rows = [
-            Row({"canonical_event": event})
-            for event in self.events
-            if event["aggregate_version"] == 1
-        ]
-        return Result(rows)
+            return Result(
+                [Row(event) for event in self.events if event["aggregate_id"] == intent_id]
+            )
+        return Result([Row(event) for event in self.events if event["aggregate_version"] == 1])
 
 
 class Published:
     def __init__(self) -> None:
         self.idempotency: dict[str, object] = {}
         self.events: list[dict[str, object]] = []
+        self.intents: dict[str, dict[str, object]] = {}
 
 
 class Boom:
@@ -175,10 +192,25 @@ def intent(mode: ExecutionMode = ExecutionMode.DRY_RUN, intent_id: str = "int_m4
     return replace(candidate, idempotency_key=canonical_dispatch_key(candidate))
 
 
+def seed(connection: Connection, order: OrderIntent) -> None:
+    connection.intents[order.intent_id] = {
+        "idempotency_key": order.idempotency_key,
+        "intent_id": order.intent_id,
+        "canonical_intent": {
+            "decision_id": order.decision_id,
+            "idempotency_key": order.idempotency_key,
+            "intent_id": order.intent_id,
+            "mode": order.mode.value,
+        },
+    }
+
+
 def admit(connection: Connection, order: OrderIntent | None = None, event_id: str = "evt_admit"):
+    chosen = order or intent()
+    seed(connection, chosen)
     return admit_correlation(
         connection,
-        order or intent(),
+        chosen,
         environment="dry_run",
         account_namespace="acct_a",
         campaign="campaign_a",
@@ -381,6 +413,7 @@ def test_unknown_and_stale_inventory_fail_closed() -> None:
     note_inventory(connection, admitted.intent_id, InventoryState.OPEN, event_id="evt_open")
     ready = inventory_readiness(connection, admitted.intent_id)
     assert ready.known is True
+    assert ready.fresh is False
     assert ready.inventory == InventoryState.OPEN.value
     assert ready.dispatch_eligible is False
     note_inventory(
@@ -392,9 +425,73 @@ def test_unknown_and_stale_inventory_fail_closed() -> None:
 def test_conflicting_stored_identity_is_rejected() -> None:
     connection = Connection()
     admitted = admit(connection)
-    connection.events[0]["client_order_identity"] = "coi1:dry_run:acct_a:" + ("ab" * 32)
+    connection.events[0]["canonical_event"]["client_order_identity"] = "coi1:dry_run:acct_a:" + (
+        "ab" * 32
+    )
     with pytest.raises(LedgerConflict):
         reconcile_correlation(connection, admitted.intent_id)
+
+
+def test_admission_requires_the_persisted_order_intent() -> None:
+    connection = Connection()
+    order = intent()
+    with pytest.raises(LedgerConflict):
+        admit_correlation(
+            connection,
+            order,
+            environment="dry_run",
+            account_namespace="acct_a",
+            campaign="campaign_a",
+            event_id="evt_missing_intent",
+        )
+    seed(connection, order)
+    connection.intents[order.intent_id]["idempotency_key"] = "v1:dispatch:wrong:" + ("cd" * 32)
+    with pytest.raises(LedgerConflict):
+        admit_correlation(
+            connection,
+            order,
+            environment="dry_run",
+            account_namespace="acct_a",
+            campaign="campaign_a",
+            event_id="evt_wrong_intent",
+        )
+    assert connection.events == []
+
+
+def test_campaign_count_takes_a_lock_and_does_not_encode_a_limit() -> None:
+    connection = Connection()
+    stored = admit(connection)
+    assert connection.lock_calls == 1
+    assert (
+        campaign_admission_count(
+            connection, environment="dry_run", account_namespace="acct_a", campaign="campaign_a"
+        )
+        == 1
+    )
+    assert connection.lock_calls == 2
+    assert stored.dispatch_eligible is False
+    source = SOURCE.read_text(encoding="utf-8")
+    assert CAMPAIGN_ACCOUNTING == "SERIALIZED_DURABLE_COUNT"
+    assert LIMIT_ENFORCEMENT == "CALLER"
+    assert "pg_advisory_xact_lock" in source
+    assert "eight" not in source
+
+
+def test_row_projection_disagreement_fails_closed() -> None:
+    connection = Connection()
+    admitted = admit(connection)
+    connection.events[0]["canonical_event"]["aggregate_version"] = 2
+    with pytest.raises(LedgerConflict):
+        reconcile_correlation(connection, admitted.intent_id)
+    with pytest.raises(LedgerConflict):
+        campaign_admission_count(
+            connection, environment="dry_run", account_namespace="acct_a", campaign="campaign_a"
+        )
+    connection.events[0]["canonical_event"] = "malformed"
+    with pytest.raises(LedgerConflict):
+        campaign_admission_count(
+            connection, environment="dry_run", account_namespace="acct_a", campaign="campaign_a"
+        )
 
 
 def test_identity_stays_within_the_broker_parser_ceiling() -> None:

@@ -8,7 +8,10 @@ proof. ``authorizes_submission`` and ``may_resubmit`` stay false.
 
 Identity is a pure function of the canonical dispatch key, environment,
 account namespace, and campaign. The account namespace is a label, not an
-account number or credential. LIVE mode is rejected before SQL.
+account number or credential. LIVE mode is rejected before SQL. Admission
+requires the caller's matching ``order_intents`` row. Campaign admission
+counting is serialized for the caller's transaction and does not apply a
+numeric limit. A stored inventory observation has no freshness timestamp.
 
 Rows use ``idempotency_records`` and ``domain_events``
 (``aggregate_type = broker_correlation``). Revision 0004 has no dedicated
@@ -26,7 +29,7 @@ from enum import StrEnum
 from typing import Any
 
 import psycopg
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -37,10 +40,13 @@ from swingtrade.persistence import (
     DomainEventRow,
     IdempotencyRow,
     NonCanonicalIntentKey,
+    OrderIntentRow,
     canonical_dispatch_key,
 )
 
 REAL_POSTGRESQL_EXECUTION = "NOT_RUN"
+CAMPAIGN_ACCOUNTING = "SERIALIZED_DURABLE_COUNT"
+LIMIT_ENFORCEMENT = "CALLER"
 AUTHORIZES_SUBMISSION = False
 AGGREGATE_TYPE = "broker_correlation"
 IDENTITY_PREFIX = "coi1"
@@ -135,12 +141,15 @@ class CorrelationRecord:
 
 @dataclass(frozen=True)
 class InventoryReadiness:
+    """A stored observation. ``known`` is not proof that the broker is fresh."""
+
     inventory: str
     known: bool
+    fresh: bool = False
     dispatch_eligible: bool = False
 
     def __post_init__(self) -> None:
-        if self.dispatch_eligible:
+        if self.fresh or self.dispatch_eligible:
             raise LedgerRejected()
 
 
@@ -182,6 +191,8 @@ def admit_correlation(
     )
     _require_event_id(event_id)
     _require_transaction(connection)
+    _require_persisted_intent(connection, intent)
+    _campaign_lock(connection, environment, account_namespace, campaign)
     document = _document(
         intent,
         identity=identity,
@@ -324,6 +335,7 @@ def campaign_admission_count(
 
     _require_namespace(environment, account_namespace, campaign)
     _require_transaction(connection)
+    _campaign_lock(connection, environment, account_namespace, campaign)
     rows = _load_admissions(connection)
     return sum(
         1
@@ -341,7 +353,7 @@ def inventory_readiness(connection: object, intent_id: str) -> InventoryReadines
     if current is None:
         return InventoryReadiness(InventoryState.ABSENT.value, False)
     known = current.inventory in {InventoryState.OPEN.value, InventoryState.CLOSED.value}
-    return InventoryReadiness(current.inventory, known)
+    return InventoryReadiness(current.inventory, known, False)
 
 
 def _write_admission(connection: object, document: dict[str, Any]) -> bool:
@@ -558,6 +570,45 @@ def _digest(environment: str, account_namespace: str, campaign: str, dispatch_ke
     return digest
 
 
+def _campaign_lock(
+    connection: object, environment: str, account_namespace: str, campaign: str
+) -> None:
+    """Serialize one campaign until the caller commits. This is not a limit."""
+
+    digest = hashlib.sha256(
+        f"campaign\n{environment}\n{account_namespace}\n{campaign}".encode("ascii")
+    ).digest()
+    key1 = int.from_bytes(digest[:4], "big", signed=True)
+    key2 = int.from_bytes(digest[4:8], "big", signed=True)
+    _execute(
+        connection,
+        text("SELECT pg_advisory_xact_lock(:key1, :key2)"),
+        {"key1": key1, "key2": key2},
+    )
+
+
+def _require_persisted_intent(connection: object, intent: OrderIntent) -> None:
+    row = _execute(
+        connection, select(OrderIntentRow).where(OrderIntentRow.intent_id == intent.intent_id)
+    ).one_or_none()
+    if row is None:
+        raise LedgerConflict()
+    mapping = getattr(row, "_mapping", None)
+    if not isinstance(mapping, Mapping):
+        raise LedgerUnavailable()
+    payload = mapping["canonical_intent"]
+    if (
+        mapping["idempotency_key"] != intent.idempotency_key
+        or mapping["intent_id"] != intent.intent_id
+        or not isinstance(payload, dict)
+        or payload.get("intent_id") != intent.intent_id
+        or payload.get("idempotency_key") != intent.idempotency_key
+        or payload.get("decision_id") != intent.decision_id
+        or payload.get("mode") != ExecutionMode.DRY_RUN.value
+    ):
+        raise LedgerConflict()
+
+
 def _require_transaction(connection: object) -> None:
     probe = getattr(connection, "in_transaction", None)
     if not callable(probe):
@@ -590,12 +641,16 @@ def _rollback(savepoint: object) -> None:
         raise LedgerUnavailable() from None
 
 
-def _execute(connection: object, statement: object) -> Any:
+def _execute(
+    connection: object, statement: object, parameters: dict[str, Any] | None = None
+) -> Any:
     execute = getattr(connection, "execute", None)
     if not callable(execute):
         raise LedgerUnavailable()
     try:
-        return execute(statement)
+        if parameters is None:
+            return execute(statement)
+        return execute(statement, parameters)
     except (psycopg.Error, SQLAlchemyError):
         raise
 
@@ -664,16 +719,7 @@ def _load_events(connection: object, intent_id: str) -> list[dict[str, Any]]:
         )
         .order_by(DomainEventRow.aggregate_version),
     ).all()
-    found: list[dict[str, Any]] = []
-    for row in rows:
-        mapping = getattr(row, "_mapping", None)
-        if mapping is None:
-            raise LedgerUnavailable()
-        event = dict(mapping)["canonical_event"]
-        if not isinstance(event, dict):
-            raise LedgerConflict()
-        found.append(event)
-    return found
+    return [_event_from_row(row) for row in rows]
 
 
 def _load_admissions(connection: object) -> list[dict[str, Any]]:
@@ -684,12 +730,21 @@ def _load_admissions(connection: object) -> list[dict[str, Any]]:
             DomainEventRow.aggregate_version == 1,
         ),
     ).all()
-    found: list[dict[str, Any]] = []
-    for row in rows:
-        mapping = getattr(row, "_mapping", None)
-        if mapping is None:
-            raise LedgerUnavailable()
-        event = dict(mapping)["canonical_event"]
-        if isinstance(event, dict):
-            found.append(event)
-    return found
+    return [_event_from_row(row) for row in rows]
+
+
+def _event_from_row(row: object) -> dict[str, Any]:
+    mapping = getattr(row, "_mapping", None)
+    if not isinstance(mapping, Mapping):
+        raise LedgerUnavailable()
+    event = mapping["canonical_event"]
+    if not isinstance(event, dict):
+        raise LedgerConflict()
+    if (
+        mapping.get("aggregate_type") != AGGREGATE_TYPE
+        or mapping.get("aggregate_id") != event.get("intent_id")
+        or mapping.get("aggregate_version") != event.get("aggregate_version")
+        or mapping.get("event_id") != event.get("event_id")
+    ):
+        raise LedgerConflict()
+    return event
