@@ -13,7 +13,6 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import SQLAlchemyError
 
-from swingtrade.broker_client_order import broker_client_order_id
 from swingtrade.domain import ExecutionMode, OrderIntent, Side
 from swingtrade.execution_ledger import LedgerConflict, LedgerRejected, LedgerUnavailable
 from swingtrade.execution_ledger_correlation import (
@@ -30,7 +29,6 @@ from swingtrade.execution_ledger_correlation import (
     inventory_readiness,
     note_inventory,
     reconcile_correlation,
-    record_broker_observation,
     record_unknown_acknowledgement,
 )
 from swingtrade.persistence import canonical_dispatch_key
@@ -216,7 +214,6 @@ def admit(connection: Connection, order: OrderIntent | None = None, event_id: st
         environment="dry_run",
         account_namespace="acct_a",
         campaign="campaign_a",
-        broker_client_order_id=broker_client_order_id(chosen.intent_id),
         event_id=event_id,
     )
 
@@ -265,7 +262,6 @@ def test_live_modes_are_rejected_before_sql() -> None:
                 environment="dry_run",
                 account_namespace="acct_a",
                 campaign="campaign_a",
-                broker_client_order_id=broker_client_order_id("order0001"),
                 event_id="evt_live",
             )
 
@@ -358,9 +354,7 @@ def test_unknown_acknowledgement_requires_reconciliation() -> None:
     assert unknown.recovery_state == RecoveryState.SUBMISSION_UNKNOWN.value
     assert unknown.restart_class == RestartClass.RECONCILE_BEFORE_ANY_SEND.value
     assert unknown.may_resubmit is False
-    assert unknown.acknowledgement_evidence == "AMBIGUOUS"
     assert unknown.client_order_identity == admitted.client_order_identity
-    assert unknown.broker_client_order_id == admitted.broker_client_order_id
     with pytest.raises(LedgerConflict):
         advance_correlation(
             connection,
@@ -448,7 +442,6 @@ def test_admission_requires_the_persisted_order_intent() -> None:
             environment="dry_run",
             account_namespace="acct_a",
             campaign="campaign_a",
-            broker_client_order_id=broker_client_order_id(order.intent_id),
             event_id="evt_missing_intent",
         )
     seed(connection, order)
@@ -460,7 +453,6 @@ def test_admission_requires_the_persisted_order_intent() -> None:
             environment="dry_run",
             account_namespace="acct_a",
             campaign="campaign_a",
-            broker_client_order_id=broker_client_order_id(order.intent_id),
             event_id="evt_wrong_intent",
         )
     assert connection.events == []
@@ -523,142 +515,6 @@ def test_identity_stays_within_the_broker_parser_ceiling() -> None:
 @pytest.mark.skip(reason="REAL_POSTGRESQL_EXECUTION is NOT_RUN; M4B has no database grant")
 def test_real_postgresql_correlation_durability() -> None:
     raise AssertionError("real PostgreSQL was not authorized")
-
-
-def _attempted(connection: Connection, admitted):
-    advance_correlation(
-        connection,
-        admitted.intent_id,
-        RecoveryState.ELIGIBLE_UNCLAIMED,
-        event_id="evt_eligible_obs",
-    )
-    advance_correlation(
-        connection, admitted.intent_id, RecoveryState.CLAIMED, event_id="evt_claimed_obs"
-    )
-    return advance_correlation(
-        connection,
-        admitted.intent_id,
-        RecoveryState.SUBMISSION_ATTEMPTED,
-        event_id="evt_attempt_obs",
-    )
-
-
-def test_internal_identity_is_stored_apart_from_the_broker_id() -> None:
-    connection = Connection()
-    admitted = admit(connection)
-    assert admitted.client_order_identity.startswith("coi1:")
-    assert admitted.broker_client_order_id == "lane2int_m4b"
-    assert admitted.broker_client_order_id != admitted.client_order_identity
-    assert admitted.broker_order_id is None
-    assert admitted.acknowledgement_evidence == "NONE"
-    assert admitted.authorizes_submission is False
-    with pytest.raises(ValueError):
-        broker_client_order_id(admitted.dispatch_key)
-    with pytest.raises(LedgerRejected):
-        admit_correlation(
-            Boom(),
-            intent(),
-            environment="dry_run",
-            account_namespace="acct_a",
-            campaign="campaign_a",
-            broker_client_order_id=admitted.client_order_identity,
-            event_id="evt_coi",
-        )
-    with pytest.raises(LedgerRejected):
-        admit_correlation(
-            Boom(),
-            intent(),
-            environment="dry_run",
-            account_namespace="acct_a",
-            campaign="campaign_a",
-            broker_client_order_id="lane2" + admitted.dispatch_key,
-            event_id="evt_dispatch",
-        )
-    other = intent(intent_id="int_other")
-    seed(connection, other)
-    with pytest.raises(LedgerConflict):
-        admit_correlation(
-            connection,
-            other,
-            environment="dry_run",
-            account_namespace="acct_a",
-            campaign="campaign_a",
-            broker_client_order_id=admitted.broker_client_order_id,
-            event_id="evt_reuse",
-        )
-
-
-def test_broker_observation_and_ambiguous_evidence_survive_restart() -> None:
-    published = Published()
-    connection = Connection(published)
-    admitted = admit(connection)
-    with pytest.raises(LedgerConflict):
-        record_broker_observation(
-            connection,
-            admitted.intent_id,
-            broker_order_id="brokerorder1",
-            broker_status="new",
-            filled_qty="0",
-            event_id="evt_too_soon",
-        )
-    _attempted(connection, admitted)
-    observed = record_broker_observation(
-        connection,
-        admitted.intent_id,
-        broker_order_id="brokerorder1",
-        broker_status="new",
-        filled_qty="0",
-        event_id="evt_obs",
-    )
-    assert observed.broker_order_id == "brokerorder1"
-    assert observed.broker_status == "new"
-    assert observed.filled_qty == "0"
-    assert observed.may_resubmit is False
-    unknown = record_unknown_acknowledgement(
-        connection, admitted.intent_id, event_id="evt_ambiguous_obs"
-    )
-    assert unknown.acknowledgement_evidence == "AMBIGUOUS"
-    assert unknown.broker_order_id == "brokerorder1"
-    assert unknown.restart_class == RestartClass.RECONCILE_BEFORE_ANY_SEND.value
-    filled = record_broker_observation(
-        connection,
-        admitted.intent_id,
-        broker_order_id="brokerorder1",
-        broker_status="partially_filled",
-        filled_qty="1",
-        event_id="evt_fill",
-    )
-    assert filled.filled_qty == "1"
-    assert filled.acknowledgement_evidence == "AMBIGUOUS"
-    assert filled.authorizes_submission is False
-    with pytest.raises(LedgerConflict):
-        record_broker_observation(
-            connection,
-            admitted.intent_id,
-            broker_order_id="brokerorder2",
-            broker_status="filled",
-            filled_qty="1",
-            event_id="evt_other_broker",
-        )
-    with pytest.raises(LedgerConflict):
-        record_broker_observation(
-            connection,
-            admitted.intent_id,
-            broker_order_id="brokerorder1",
-            broker_status="new",
-            filled_qty="0",
-            event_id="evt_decrease",
-        )
-    connection.commit()
-    restored = reconcile_correlation(Connection(published), admitted.intent_id)
-    assert restored is not None
-    assert restored.broker_client_order_id == "lane2int_m4b"
-    assert restored.broker_order_id == "brokerorder1"
-    assert restored.broker_status == "partially_filled"
-    assert restored.filled_qty == "1"
-    assert restored.acknowledgement_evidence == "AMBIGUOUS"
-    assert restored.may_resubmit is False
-    assert restored.dispatch_eligible is False
 
 
 def test_module_does_not_open_a_broker_or_database_path() -> None:

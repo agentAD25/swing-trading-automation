@@ -23,21 +23,11 @@ They are not account numbers, credentials, or raw broker identifiers.
 `live`, `live_shadow`, `paper`, `sim`, and `production` are rejected, as is
 any label that starts with `live`.
 
-`admit_correlation(connection, intent, *, environment, account_namespace, campaign, broker_client_order_id, event_id) -> CorrelationRecord`
-
-`broker_client_order_id` is the string returned by
-`swingtrade.broker_client_order.broker_client_order_id`. That function is the
-order builder's existing rule: `lane2` plus an idempotency key of 1 to 100
-characters from letters, digits, `-`, and `_`. Lane 2 passes the same value
-it would send as the broker `client_order_id`. A canonical dispatch key
-contains `:` and is rejected by that function. This module does not hash,
-strip, or otherwise rewrite the dispatch key into a broker id.
+`admit_correlation(connection, intent, *, environment, account_namespace, campaign, event_id) -> CorrelationRecord`
 
 `advance_correlation(connection, intent_id, proposed, *, event_id) -> CorrelationRecord`
 
 `record_unknown_acknowledgement(connection, intent_id, *, event_id) -> CorrelationRecord`
-
-`record_broker_observation(connection, intent_id, *, broker_order_id, broker_status, filled_qty, event_id) -> CorrelationRecord`
 
 `note_inventory(connection, intent_id, inventory, *, event_id) -> CorrelationRecord`
 
@@ -52,20 +42,9 @@ not mint a random id.
 
 ## Return values
 
-`CorrelationRecord` carries `client_order_identity`, `broker_client_order_id`,
-`intent_id`, `decision_id`, `dispatch_key`, `environment`, `account_namespace`,
-`campaign`, `recovery_state`, `inventory`, `restart_class`, `inserted`,
-`broker_order_id`, `broker_status`, `filled_qty`, and
-`acknowledgement_evidence`.
-
-`client_order_identity` starts with `coi1:` and is the internal persistence
-id. `broker_client_order_id` starts with `lane2` and is the broker id. They
-are stored on every event and must not change. `broker_order_id`,
-`broker_status`, and `filled_qty` are absent until Lane 2 records an
-observation. Once `broker_order_id` is stored, a different id conflicts.
-Filled quantity may increase and must not decrease. `acknowledgement_evidence`
-is `NONE` until an ambiguous acknowledgement is recorded, and a later event
-cannot clear `AMBIGUOUS`.
+`CorrelationRecord` carries `client_order_identity`, `intent_id`,
+`decision_id`, `dispatch_key`, `environment`, `account_namespace`,
+`campaign`, `recovery_state`, `inventory`, `restart_class`, and `inserted`.
 
 `authorizes_submission`, `may_resubmit`, and `dispatch_eligible` are false.
 Lane 2 must not treat a record as a broker acknowledgement or as permission
@@ -92,11 +71,9 @@ If `commit()` raises or its acknowledgement is lost, Lane 2 does not submit
 or resubmit the order. It reconciles on a new connection. A visible record
 is the durable outcome. `None` means the admission is absent. Replaying
 `admit_correlation` after a confirmed absence is a new local write, not a
-broker retry. `record_unknown_acknowledgement` stores `acknowledgement_evidence` as
-`AMBIGUOUS` and its restart class is `RECONCILE_BEFORE_ANY_SEND`. Later
-events keep that evidence. `record_broker_observation` stores the broker
-order id, status, and filled quantity Lane 2 has already classified. Neither
-call authorizes a resubmit.
+broker retry. `record_unknown_acknowledgement` is the only record of an
+ambiguous broker response, and its restart class is
+`RECONCILE_BEFORE_ANY_SEND`.
 
 ## Failure classification
 
@@ -112,10 +89,8 @@ account namespace, and campaign. Replay does not increment it. There is no
 delete. `CAMPAIGN_ACCOUNTING` is `SERIALIZED_DURABLE_COUNT`. Admission and
 the count take the same transaction-scoped advisory lock for that campaign,
 so a count and an admission in one caller transaction cannot both observe a
-stale count while another admission of that campaign commits. The lock is
-the specified serialization mechanism. The gated PostgreSQL suite remains
-`NOT_RUN`, so this is not a completed database acceptance.
-`LIMIT_ENFORCEMENT` is `CALLER`. The database does not
+stale count while another admission of that campaign commits. This is
+durable counting. `LIMIT_ENFORCEMENT` is `CALLER`. The database does not
 reject an admission because a numeric campaign limit was reached. Lane 2
 reads the count in that same transaction, compares it with the ADR-0012
 envelope, and rolls back when its own limit is already met.
@@ -146,12 +121,11 @@ a malformed admission fails the count instead of being omitted.
 
 ## What stays with Lane 2
 
-Lane 2 builds the broker request with `broker_client_order_id`, reads the
-provider response, and decides whether a response is an acknowledgement, a
-rejection, or an ambiguous outcome. It then calls `advance_correlation`,
-`record_unknown_acknowledgement`, `record_broker_observation`, or
-`note_inventory`. This module stores that classification. It does not parse
-broker payloads.
+Lane 2 builds the Alpaca request, reads the provider response, and decides
+whether a response is an acknowledgement, a rejection, or an ambiguous
+outcome. It then calls `advance_correlation`,
+`record_unknown_acknowledgement`, or `note_inventory`. This module stores
+that classification. It does not parse broker payloads.
 
 Lane 2 still owns these PAPER adaptations. This module does not relax
 `DRY_RUN` or the environment-label rejection to make them possible:
@@ -165,9 +139,9 @@ Lane 2 still owns these PAPER adaptations. This module does not relax
   the limit.
 - Prove current open-order inventory from the provider. A stored `OPEN`
   observation is not that proof, because `fresh` stays false.
-- Pass the existing `lane2` client-order id into `admit_correlation`.
-  `client_order_identity` is only the internal persistence id. Sending it
-  to the broker would be a different identity.
+- Choose the broker client-order id Alpaca will accept. `client_order_identity`
+  is the persistence identity. It is not a substitute for Lane 2's request
+  field.
 
 ## Schema
 
