@@ -6104,3 +6104,45 @@ Operator evidence, not a second independent certification of
 `0ea0cdc`. Restricted-role remains `NOT_RUN`. Offline tests were 102
 passed, 12 skipped. This entry does not reconnect to PostgreSQL. Lane
 4 is complete for this approved scope. It does not embed its own hash.
+
+## 2026-12-07 — PR #129 Alpaca account-response compatibility integrated
+
+Operator decision
+`LANE1_ALPACA_PR128_RECONCILED_EXACT_INTEGRATION_AUTHORIZED` authorized
+one non-forced fast-forward of
+`39fcac4b68bb67965575bc279626ca901685233b`, tree
+`e8083c83f506a8c40744ab33ee8d9d1e6095cde9`, onto
+`6af58c9655ef2baa8d8398ed0ca1e3b87369166b`, tree
+`09dbee4504c0b856e8bfd76a899f2dc8b87417e7`. Independent verifier
+`494f0ea0-a756-4221-965a-2d4487dd72fb` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `6af58c9..39fcac4`. GitHub PR
+#129 is `MERGED` at `2026-12-08T00:19:40Z` with `mergeCommit.oid`
+equal to that SHA.
+
+Original PR #128 commit
+`5bce8cdb79bb2c3b4eeb8a8909d1827ead804ec9` remains an unmodified
+ancestor. GitHub's same-SHA `MERGED` mark on PR #128 is incorporated
+ancestry, not a second integration. Historical approval of `5bce8cd`
+is not transferred. PR #126 `0ea0cdc` remains an ancestor. M4A remains
+`COMPLETE` and is not reopened. The three original Alpaca blobs are
+unchanged. Focused tests on the reconciled SHA were 25 passed, 0
+failed, 0 skipped. Ruff returned 0 findings. Linux Python 3.12 was
+`NOT_RUN`. Source integration is not successful account observation.
+
+Lane 2 independently owns one attended authenticated Alpaca PAPER
+account GET using the existing signed campaign, credentials, and
+request ledger. The signing key, campaign expiration, ledger, and
+credentials are not reset. No Cursor Cloud GET. No PAPER order
+mutation. `LIVE` stays unauthorized. `ORDER_DURABILITY_UNAVAILABLE`
+remains. Accepted ADR-0012 Option A is unchanged.
+
+Milestone M4B remains incomplete. Lane 4 owns the durable mechanism
+and persistence-side verification. Lane 2 owns broker-adapter
+consumption and broker-specific reconciliation semantics. Lane 1 owns
+shared-contract reconciliation and canonical integration. ADR-0010
+already permits offline Lane 4 development in the authorized
+execution-ledger and receipt-store package. Lane 4 does not wait for
+successful Alpaca account observation. Lane 3 is not redirected. This
+entry does not embed its own hash.
