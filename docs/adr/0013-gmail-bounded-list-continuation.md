@@ -1,6 +1,6 @@
 # ADR-0013: Bounded Gmail list continuation
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-08
 - Sole Phase 1 decider: Human Operator
 - Scope: Read-only Gmail listing beyond the newest fifty provider IDs
@@ -59,8 +59,15 @@ large checkpointed prefix still starves older IDs.
 
 ## Decision
 
-Proposed Option A. Blank until the Operator accepts this ADR. Acceptance
-does not deploy the Windows runtime or amend public authorization.
+On 2026-12-08 the Operator issued
+`OPERATOR_ADR0013_OPTION_A_ACCEPTED` and selected Option A — Bounded
+Gmail List Continuation. The original Proposed text remains an ancestor
+of this file. Option A becomes the effective policy only when this
+commit is independently verified, the Operator authorizes exact
+canonical integration of that independently verified commit, and that
+commit is an ancestor of canonical `main`. This acceptance does not
+deploy the Windows runtime, amend private authorization, call Gmail,
+or authorize `LIVE`.
 
 ## Consequences
 
