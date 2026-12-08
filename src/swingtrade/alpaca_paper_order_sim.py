@@ -14,6 +14,7 @@ from decimal import Decimal
 
 from swingtrade.alpaca_paper import PaperClassification, evaluate_paper_fixtures
 from swingtrade.alpaca_paper_grant import GrantError
+from swingtrade.broker_client_order import broker_client_order_id
 from swingtrade.domain import ExecutionMode, OrderIntent, Side
 
 CAMPAIGN_NAME = "OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED"
@@ -264,11 +265,10 @@ def broker_request(
 
 
 def _client_order_id(idempotency_key: str) -> str:
-    if idempotency_key == "" or len(idempotency_key) > 100:
-        raise GrantError("CLIENT_ORDER_ID_REJECTED")
-    if any(not (char.isalnum() or char in {"-", "_"}) for char in idempotency_key):
-        raise GrantError("CLIENT_ORDER_ID_REJECTED")
-    return f"lane2{idempotency_key}"
+    try:
+        return broker_client_order_id(idempotency_key)
+    except ValueError:
+        raise GrantError("CLIENT_ORDER_ID_REJECTED") from None
 
 
 def _result(

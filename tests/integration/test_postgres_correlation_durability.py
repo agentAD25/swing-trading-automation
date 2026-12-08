@@ -21,6 +21,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.pool import NullPool
 
+from swingtrade.broker_client_order import broker_client_order_id
 from swingtrade.domain import ExecutionMode, OrderIntent, Side
 from swingtrade.execution_ledger import LedgerConflict, LedgerRejected, record_dry_run_intent
 from swingtrade.execution_ledger_correlation import (
@@ -169,6 +170,7 @@ def _admit(connection: object, order: OrderIntent, suffix: str, campaign: str = 
         environment=ENV,
         account_namespace=ACCOUNT,
         campaign=campaign,
+        broker_client_order_id=broker_client_order_id(order.intent_id),
         event_id="ea" + suffix,
     )
 
@@ -272,6 +274,7 @@ def test_conflicting_document_keeps_the_first_writer(database) -> None:
                 environment=ENV,
                 account_namespace=ACCOUNT,
                 campaign=CAMPAIGN,
+                broker_client_order_id=broker_client_order_id(order.intent_id),
                 event_id="eb" + suffix,
             )
         transaction.rollback()
@@ -555,6 +558,7 @@ def test_reused_event_id_does_not_leave_a_partial_admission(database) -> None:
                 environment=ENV,
                 account_namespace=ACCOUNT,
                 campaign=CAMPAIGN,
+                broker_client_order_id=broker_client_order_id(second.intent_id),
                 event_id="ea" + first_suffix,
             )
         transaction.rollback()
