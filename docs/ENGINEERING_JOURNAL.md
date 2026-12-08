@@ -6146,3 +6146,31 @@ already permits offline Lane 4 development in the authorized
 execution-ledger and receipt-store package. Lane 4 does not wait for
 successful Alpaca account observation. Lane 3 is not redirected. This
 entry does not embed its own hash.
+
+## 2026-12-08 — Lane 3 bounded Gmail list continuation candidate
+
+Parent canonical main is
+`1e88362ca24bbfba6ab6046dc338e71c0d6433e7`, tree
+`c028020c03d0720cf9835736dedbc67f5c3c6e68`. Certified Gmail source
+`bbc11ad4edae8553d4a408ccf1181e3482d18e38`, tree
+`035168a459aa3aacc7e372c7976e0f567512bf45`, and prior pilot blob
+`65210fffcea9bbff1a7eea5a47faf56c6692fbfd` remain ancestors and are not
+this candidate. Public JSON blob
+`16d02c4b31b745dcd9109174970565aea5eedae6` is unchanged in this
+candidate. Changing the pilot blob without a matching public
+authorization amendment would fail-close live
+`_require_live_anchor()`. This candidate must not be installed into the
+Windows runtime until that dual integration exists.
+
+Offline implementation adds HMAC-sealed list resume in the existing
+checkpoint, newest-page priority, a five-page bound, and
+`GMAIL_READONLY_LIST_WINDOW_EXHAUSTED` when a leftover page token
+remains. A missing `nextPageToken` is the only mailbox-complete signal.
+Checkpoint save refuses more than 512 completed IDs instead of dropping
+lexicographic identities. Legacy four-key checkpoints still load.
+`economic_dispatch=False` and `order_intent=NONE` are unchanged. No
+Gmail call, scheduler change, grant rewrite, or checkpoint reset was
+performed.
+
+Proposed ADR-0013 records Option A. PR #127 research-watchlist work is
+not included. This entry does not embed its own hash.
