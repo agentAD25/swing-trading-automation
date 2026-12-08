@@ -8,6 +8,7 @@ replace an order, and they do not reserve the account-read ledger.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -50,13 +51,27 @@ _ORDER_STATUS = frozenset(
         "new",
         "partially_filled",
         "filled",
+        "done_for_day",
         "canceled",
         "expired",
-        "rejected",
-        "pending_new",
+        "replaced",
         "pending_cancel",
+        "pending_replace",
+        "accepted",
+        "pending_new",
+        "accepted_for_bidding",
+        "stopped",
+        "rejected",
+        "suspended",
+        "calculated",
         "submission_unknown",
     }
+)
+OPERATIONAL_READS = ("clock", "asset", "orders", "positions")
+CALENDAR_OPERATIONAL = False
+_TIMESTAMP = re.compile(
+    r"^(?P<date>\d{4}-\d{2}-\d{2})T(?P<time>\d{2}:\d{2}:\d{2})"
+    r"(?:\.\d{1,9})?(?P<zone>Z|[+-]\d{2}:\d{2})$"
 )
 
 
@@ -186,6 +201,8 @@ def broker_read_url(
     elif route == "clock":
         url = f"{origin}/v2/clock"
     elif route == "calendar":
+        # The bare path is allowlisted. Alpaca's full calendar exceeds the body cap,
+        # and start/end query parameters are not allowlisted, so it is not operational.
         url = f"{origin}/v2/calendar"
     elif route == "orders":
         url = f"{origin}/v2/orders"
@@ -235,6 +252,8 @@ def read_paper_broker(
     route: str, *, client_order_id: str | None = None, order_id: str | None = None
 ) -> BrokerReadDecision:
     """Attended broker read. The account GET and the account ledger are not used."""
+    if route == "calendar":
+        raise BrokerReadError("CALENDAR_NOT_OPERATIONAL")
     url = broker_read_url(route, client_order_id=client_order_id, order_id=order_id)
     grant = _campaign()
     _reserve_broker(grant)
@@ -246,6 +265,15 @@ def read_paper_broker(
     return _interpret(
         route, status, body, redirected, client_order_id=client_order_id, order_id=order_id
     )
+
+
+def ensure_broker_read_ledger() -> str:
+    """Create the broker-read ledger when it is absent. An existing ledger is not reset."""
+    directory = _broker_directory()
+    if (directory / "ledger.json").exists():
+        return "BROKER_LEDGER_PRESENT"
+    initialize_broker_read_ledger()
+    return "BROKER_LEDGER_INITIALIZED"
 
 
 def initialize_broker_read_ledger() -> None:
@@ -299,6 +327,7 @@ def _exchange(
     if sys.platform != "win32":
         raise BrokerReadError("RUNTIME_PLATFORM_DENIED")
     try:
+        # One attempt. A 429 or 5xx is returned to the caller and is not retried here.
         response = opener.open(request, timeout=TIMEOUT_SECONDS)
     except TimeoutError:
         raise BrokerReadError("TIMEOUT") from None
@@ -361,7 +390,9 @@ def _parsed(body: object) -> object:
         if len(body) > MAX_BODY:
             raise BrokerReadError("RESPONSE_TOO_LARGE")
         try:
-            body = json.loads(bytes(body).decode("utf-8"))
+            body = json.loads(bytes(body).decode("utf-8"), object_pairs_hook=_pairs)
+        except BrokerReadError:
+            raise
         except (UnicodeError, json.JSONDecodeError):
             raise BrokerReadError("MALFORMED_BODY") from None
     if isinstance(body, str):
@@ -390,10 +421,28 @@ def _route_reason(
 def _clock(body: object) -> str:
     if not isinstance(body, dict) or type(body.get("is_open")) is not bool:
         raise BrokerReadError("MALFORMED_BODY")
-    timestamp = body.get("timestamp")
-    if type(timestamp) is not str or not timestamp.endswith("Z"):
+    if not _explicit_timestamp(body.get("timestamp")):
         raise BrokerReadError("CLOCK_UNCONFIRMED")
     return "CLOCK_OPEN" if body["is_open"] else "CLOCK_CLOSED"
+
+
+def _explicit_timestamp(value: object) -> bool:
+    """Accept RFC 3339 timestamps that carry Z or a numeric offset. Naive values fail."""
+    if type(value) is not str or not value.isascii():
+        return False
+    found = _TIMESTAMP.fullmatch(value)
+    if found is None:
+        return False
+    try:
+        datetime.strptime(f"{found.group('date')}T{found.group('time')}", "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return False
+    zone = found.group("zone")
+    if zone == "Z":
+        return True
+    hours = int(zone[1:3])
+    minutes = int(zone[4:6])
+    return hours <= 23 and minutes <= 59
 
 
 def _asset(body: object) -> str:
@@ -425,8 +474,16 @@ def _orders(body: object) -> str:
     if len(body) > 32:
         raise BrokerReadError("RESPONSE_TOO_LARGE")
     for item in body:
-        _one_order(item, client_order_id=None, order_id=None)
+        _listed_order(item)
     return "ORDERS_OBSERVED"
+
+
+def _listed_order(body: object) -> None:
+    if not isinstance(body, dict) or body.get("symbol") != "AAPL":
+        raise BrokerReadError("ORDERS_UNCONFIRMED")
+    if not _lane2_id(body.get("client_order_id")) or body.get("qty") is None:
+        raise BrokerReadError("ORDERS_UNCONFIRMED")
+    _one_order(body, client_order_id=str(body.get("client_order_id")), order_id=None)
 
 
 def _positions(body: object) -> str:
@@ -455,8 +512,10 @@ def _one_order(body: object, *, client_order_id: str | None, order_id: str | Non
     if symbol is not None and symbol != "AAPL":
         raise BrokerReadError("SYMBOL_REJECTED")
     if "qty" in body:
+        if body.get("qty") is None:
+            raise BrokerReadError("ORDER_UNCONFIRMED")
         _decimal(body.get("qty"))
-    if "filled_qty" in body:
+    if "filled_qty" in body and body.get("filled_qty") is not None:
         _decimal(body.get("filled_qty"))
     found_client = body.get("client_order_id")
     if client_order_id is not None and found_client != client_order_id:
@@ -485,6 +544,15 @@ def _date(value: object) -> bool:
     if type(value) is not str or len(value) != 10 or value[4] != "-" or value[7] != "-":
         return False
     return value.replace("-", "").isdigit()
+
+
+def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    found: dict[str, object] = {}
+    for key, value in pairs:
+        if key in found:
+            raise BrokerReadError("DUPLICATE_FIELD")
+        found[key] = value
+    return found
 
 
 def _lane2_id(value: object) -> bool:
