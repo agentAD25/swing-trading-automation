@@ -6170,3 +6170,27 @@ account GET and no broker call were made here. `ORDER_DURABILITY_UNAVAILABLE`
 remains. The seven Gate C2 flags stay false. No PAPER order mutation
 and no `LIVE` route are authorized. Lane 4 was not modified. This
 entry does not embed its own hash.
+
+## 2026-12-08 — Lane 3 Gmail atomic backlog source candidate
+
+Parent canonical main is
+`7542e99f917498ef2ae38c94ad5835796b89aefe`, tree
+`29d3000cf57e6d6f9ba3ba2ea38ea98fc1150a3d`. Draft PR #132 commit
+`976b57fcd61336eb28b636ad6b2acefe528f4ecd` is preserved and is not
+rewritten. Certified Gmail source `bbc11ad`, prior pilot
+`65210fffcea9bbff1a7eea5a47faf56c6692fbfd`, and public JSON blob
+`16d02c4b31b745dcd9109174970565aea5eedae6` remain ancestors.
+
+This candidate reconciles bounded list continuation onto current main
+and raises the HMAC checkpoint ceiling to 8192 completed IDs with
+lossless legacy migration. Capacity exhaustion is refused before
+message-body retrieval. Leftover five-page windows are
+`GMAIL_READONLY_LIST_WINDOW_EXHAUSTED`. Proposed ADR-0013 remains
+Proposed. `economic_dispatch=False` and `order_intent=NONE` are
+unchanged. No Gmail call, scheduler change, grant rewrite, or
+checkpoint reset was performed. PR #127 is not included. Focused
+Gmail `group4_email` plus `test_gmail_local_connect_setup` tests were
+357 passed, 1 failed, 0 skipped. The inherited Windows working-tree
+digest failure is `test_protected_modules_stay_unchanged`. Ruff
+returned 0 findings. Linux Python 3.12 and the full suite were
+`NOT_RUN`. This entry does not embed its own hash.

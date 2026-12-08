@@ -169,6 +169,9 @@ class PilotEvidence:
     request_count: int
     ignored_attachment_count: int
     skipped_count: int = 0
+    list_truncated: bool = False
+    resume_token: str = field(default="", repr=False)
+    clear_resume: bool = False
 
     def __post_init__(self) -> None:
         if self.durable_state != DURABLE_STATE or self.economic_dispatch is not False:
@@ -181,6 +184,14 @@ class PilotEvidence:
             raise RuntimeError("pilot request count is outside the offline cap")
         if len(self.messages) > MAX_LIST_RESULTS:
             raise RuntimeError("pilot message count is outside the offline cap")
+        if self.list_truncated is not True and self.list_truncated is not False:
+            raise RuntimeError("pilot list truncation flag is invalid")
+        if self.clear_resume is not True and self.clear_resume is not False:
+            raise RuntimeError("pilot resume flag is invalid")
+        if type(self.resume_token) is not str:
+            raise RuntimeError("pilot resume token is invalid")
+        if self.resume_token != "" and _PAGE_TOKEN.fullmatch(self.resume_token) is None:
+            raise RuntimeError("pilot resume token is invalid")
 
 
 _BUDGET_KEYS = frozenset(
@@ -349,6 +360,7 @@ def acquire_readonly_messages(
     ledger: IngestionLedger | None = None,
     on_mailbox_verified: Callable[[], None] | None = None,
     on_completed: Callable[[str], None] | None = None,
+    list_resume_token: str | None = None,
 ) -> PilotEvidence:
     """Read at most ten messages through the injected transport.
 
@@ -379,6 +391,9 @@ def acquire_readonly_messages(
         raise PilotRejected("GMAIL_PILOT_TRANSPORT_REJECTED")
     if on_completed is not None and not callable(on_completed):
         raise PilotRejected("GMAIL_PILOT_TRANSPORT_REJECTED")
+    if list_resume_token is not None:
+        if type(list_resume_token) is not str or _PAGE_TOKEN.fullmatch(list_resume_token) is None:
+            raise PilotRejected("GMAIL_PILOT_LIST_MALFORMED")
     if mailbox_verifier is None and expected_mailbox_hash is None:
         if type(expected_mailbox) is not str or expected_mailbox == "":
             raise PilotRejected("GMAIL_PILOT_MAILBOX_REJECTED")
@@ -408,7 +423,20 @@ def acquire_readonly_messages(
     labels = session.get_object(_LABELS)
     if type(labels.get("labels")) is not list:
         raise PilotRejected("GMAIL_PILOT_LABELS_MALFORMED")
-    rows, skipped_listed = _collect_ids(session, selectors, limit, skip)
+    remaining = _MAX_CHECKPOINT_IDS - len(skip)
+    if remaining <= 0:
+        raise PilotRejected("GMAIL_PILOT_CHECKPOINT_FULL")
+    rows, skipped_listed, resume_out, truncated, clear_resume = _collect_ids(
+        session,
+        selectors,
+        limit,
+        skip,
+        list_resume_token,
+    )
+    if len(rows) > remaining:
+        rows = rows[:remaining]
+        truncated = True
+        clear_resume = False
     messages: list[AcquiredMessage] = []
     ignored = 0
     in_run: set[str] = set()
@@ -529,6 +557,9 @@ def acquire_readonly_messages(
         request_count=session.request_count,
         ignored_attachment_count=ignored,
         skipped_count=skipped_listed,
+        list_truncated=truncated,
+        resume_token="" if resume_out is None else resume_out,
+        clear_resume=clear_resume,
     )
 
 
@@ -886,7 +917,8 @@ class IngestionLedger:
         return ledger
 
 
-_MAX_CHECKPOINT_IDS = 512
+_MAX_CHECKPOINT_IDS = 8192
+_CHECKPOINT_VERSION = 2
 _CHECKPOINT_FILE = "checkpoint.json"
 _HEALTH_FILE = "health.json"
 _RUNTIME_LOCK = "runtime.lock"
@@ -961,8 +993,11 @@ class PersistentCheckpoint:
         self._key = key
 
     def load(self) -> set[str]:
+        return self.load_state()[0]
+
+    def load_state(self) -> tuple[set[str], str | None]:
         if not self._path.is_file():
-            return set()
+            return set(), None
         try:
             parsed = json.loads(self._path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, json.JSONDecodeError):
@@ -972,6 +1007,15 @@ class PersistentCheckpoint:
         document = parsed.get("document")
         mac = parsed.get("mac")
         if type(document) is not dict or type(mac) is not str:
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        allowed = {"ids", "processed", "skipped", "status", "resume_token", "version"}
+        required = {"ids", "processed", "skipped", "status"}
+        if set(document) - allowed or not required <= set(document):
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        version = document.get("version")
+        if version is None:
+            version = 1
+        if type(version) is not int or version not in {1, 2}:
             raise PilotRejected("GMAIL_PILOT_MALFORMED")
         expected = hmac.new(self._key, _checkpoint_bytes(document), "sha256").hexdigest()
         if not hmac.compare_digest(mac, expected):
@@ -984,24 +1028,45 @@ class PersistentCheckpoint:
             if type(item) is not str or _MESSAGE_ID.fullmatch(item) is None:
                 raise PilotRejected("GMAIL_PILOT_MALFORMED")
             seen.add(item)
-        return seen
+        token = document.get("resume_token")
+        if token is None or token == "":
+            resume = None
+        elif type(token) is str and _PAGE_TOKEN.fullmatch(token) is not None:
+            resume = token
+        else:
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        return seen, resume
 
-    def save(self, ids: set[str], *, status: str, skipped: int, processed: int) -> None:
+    def save(
+        self,
+        ids: set[str],
+        *,
+        status: str,
+        skipped: int,
+        processed: int,
+        resume_token: str | None = None,
+    ) -> None:
         if type(status) is not str or status == "" or len(status) > 80:
             raise PilotRejected("GMAIL_PILOT_MALFORMED")
         if type(skipped) is not int or type(processed) is not int:
             raise PilotRejected("GMAIL_PILOT_MALFORMED")
         if skipped < 0 or processed < 0:
             raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        if resume_token is not None:
+            if type(resume_token) is not str or _PAGE_TOKEN.fullmatch(resume_token) is None:
+                raise PilotRejected("GMAIL_PILOT_MALFORMED")
         ordered = sorted(item for item in ids if _MESSAGE_ID.fullmatch(item) is not None)
         if len(ordered) > _MAX_CHECKPOINT_IDS:
-            ordered = ordered[-_MAX_CHECKPOINT_IDS:]
-        document = {
+            raise PilotRejected("GMAIL_PILOT_CHECKPOINT_FULL")
+        document: dict[str, object] = {
             "ids": ordered,
             "processed": processed,
             "skipped": skipped,
             "status": status,
+            "version": _CHECKPOINT_VERSION,
         }
+        if resume_token is not None:
+            document["resume_token"] = resume_token
         digest = hmac.new(self._key, _checkpoint_bytes(document), "sha256").hexdigest()
         payload = json.dumps(
             {"document": document, "mac": digest},
@@ -1259,18 +1324,32 @@ def _remember_completed(
         on_completed(message.provider_message_id)
 
 
+class _ResumeExpired(Exception):
+    """A follow-on page token was rejected. Newest listing is retried."""
+
+
 def _collect_ids(
     session: _Session,
     selectors: tuple[str, ...],
     limit: int,
     skip_ids: set[str],
-) -> tuple[list[str], int]:
+    resume_token: str | None = None,
+) -> tuple[list[str], int, str | None, bool, bool]:
     unseen: list[str] = []
     skipped = 0
-    page_token: str | None = None
-    for _page in range(_LIST_PAGES):
-        listed = session.get_object(_list_url(selectors, limit, page_token))
-        rows = listed.get("messages", [])
+    observed: set[str] = set()
+    pages_used = 0
+
+    def take_page(page_token: str | None, *, resume: bool) -> str | None:
+        nonlocal skipped, pages_used
+        try:
+            payload = session.get_object(_list_url(selectors, limit, page_token))
+        except PilotRejected as rejected:
+            if resume and page_token is not None and rejected.code == "GMAIL_PILOT_PROVIDER_ERROR":
+                raise _ResumeExpired from None
+            raise
+        pages_used += 1
+        rows = payload.get("messages", [])
         if type(rows) is not list:
             raise PilotRejected("GMAIL_PILOT_LIST_MALFORMED")
         page_count = 0
@@ -1281,19 +1360,51 @@ def _collect_ids(
             page_count += 1
             if page_count > limit:
                 raise PilotRejected("GMAIL_PILOT_LIST_MALFORMED")
+            if provider_id in observed:
+                continue
+            observed.add(provider_id)
             if provider_id in skip_ids:
                 skipped += 1
                 continue
             unseen.append(provider_id)
-            if len(unseen) >= limit:
-                return unseen, skipped
-        token = listed.get("nextPageToken")
+        token = payload.get("nextPageToken")
         if token is None:
-            return unseen, skipped
+            return None
         if type(token) is not str or _PAGE_TOKEN.fullmatch(token) is None:
             raise PilotRejected("GMAIL_PILOT_LIST_MALFORMED")
-        page_token = token
-    return unseen, skipped
+        return token
+
+    def walk(start_token: str | None, *, resume: bool) -> str | None:
+        token = start_token
+        while pages_used < _LIST_PAGES and token is not None and len(unseen) < limit:
+            token = take_page(token, resume=resume)
+        return token
+
+    newest_next = take_page(None, resume=False)
+    newest_found = bool(unseen)
+    if newest_found:
+        if len(unseen) < limit:
+            walk(newest_next, resume=False)
+        return unseen, skipped, None, False, False
+    if newest_next is None:
+        return unseen, skipped, None, False, True
+
+    leftover = newest_next
+    if resume_token is not None and pages_used < _LIST_PAGES:
+        try:
+            leftover = take_page(resume_token, resume=True)
+            if len(unseen) < limit:
+                leftover = walk(leftover, resume=True)
+        except _ResumeExpired:
+            leftover = walk(newest_next, resume=False)
+    else:
+        leftover = walk(newest_next, resume=False)
+
+    if leftover is None:
+        return unseen, skipped, None, False, True
+    if unseen:
+        return unseen, skipped, leftover, False, False
+    return unseen, skipped, leftover, True, False
 
 
 def _list_url(selectors: tuple[str, ...], limit: int, page_token: str | None = None) -> str:
@@ -1453,6 +1564,7 @@ def run_readonly_connection(
     ledger: IngestionLedger | None = None,
     desktop_secret: str | None = None,
     on_completed: Callable[[str], None] | None = None,
+    list_resume_token: str | None = None,
 ) -> PilotEvidence:
     """Connect one explicit readonly selection to injected Gmail reads.
 
@@ -1525,6 +1637,7 @@ def run_readonly_connection(
         ledger=ledger,
         on_mailbox_verified=retain,
         on_completed=on_completed,
+        list_resume_token=list_resume_token,
     )
 
 
@@ -2455,7 +2568,7 @@ def execute_trusted_runtime(
         pepper = bytes(key)
         commitment = str(document["mailbox_hash"])
         checkpoint = PersistentCheckpoint(paths.budget_dir, pepper)
-        prior = checkpoint.load()
+        prior, prior_resume = checkpoint.load_state()
         completed = set(prior)
 
         def _bound(address: str) -> bool:
@@ -2468,6 +2581,7 @@ def execute_trusted_runtime(
                 status="CHECKPOINT",
                 skipped=0,
                 processed=len(completed),
+                resume_token=prior_resume,
             )
 
         budget = ProtectedBudget(store, lambda: now, bytes(key))
@@ -2504,6 +2618,7 @@ def execute_trusted_runtime(
                     desktop_secret=desktop_secret,
                     seen_provider_ids=prior,
                     on_completed=_remember,
+                    list_resume_token=prior_resume,
                 )
         finally:
             _wipe(material)
@@ -2514,11 +2629,18 @@ def execute_trusted_runtime(
             if _checkpoint_complete(message):
                 completed.add(message.provider_message_id)
         skipped = inspected.skipped_count
+        if evidence.clear_resume:
+            next_resume = None
+        elif evidence.resume_token:
+            next_resume = evidence.resume_token
+        else:
+            next_resume = prior_resume
         checkpoint.save(
             completed,
             status=inspected.code,
             skipped=skipped,
             processed=inspected.message_count,
+            resume_token=next_resume,
         )
         write_local_health(
             paths.grant_file.parent,
@@ -2655,7 +2777,9 @@ def _inspection(
     if type(tokens) is not int or type(gets) is not int:
         raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
     skipped = evidence.skipped_count + sum(1 for message in evidence.messages if message.duplicate)
-    if mode == "live":
+    if evidence.list_truncated and not evidence.messages:
+        code = "GMAIL_READONLY_LIST_WINDOW_EXHAUSTED"
+    elif mode == "live":
         if evidence.messages:
             code = "GMAIL_READONLY_SIGNAL_DISCOVERY_CONNECTED"
         elif skipped > 0:

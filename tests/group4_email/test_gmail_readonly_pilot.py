@@ -281,12 +281,13 @@ def test_duplicate_provider_id_is_not_fetched_twice_and_replay_is_stable() -> No
         seen_provider_ids=seen,
     )
 
-    assert original.messages[1].duplicate is True
-    assert original.messages[1].reasons == ("DUPLICATE_PROVIDER_MESSAGE",)
+    assert len(original.messages) == 1
+    assert original.messages[0].duplicate is False
     assert [url for _, url in first.calls if "/messages/provider-replay?" in url]
     assert len([url for _, url in first.calls if "provider-replay?format=full" in url]) == 1
     assert replay.messages[0].disposition == "ACCEPT"
     assert replay.messages[0].instruction_ids == original.messages[0].instruction_ids
+    assert "provider-replay" in seen
     assert "provider-other" in seen
 
 
