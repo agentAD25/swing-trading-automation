@@ -92,14 +92,19 @@ class ReadClassification(StrEnum):
 class BrokerReadDecision:
     """One read observation. Mutation flags stay closed."""
 
-    __slots__ = ("classification", "reason", "retry_disposition")
+    __slots__ = ("classification", "observation", "reason", "retry_disposition")
 
     def __init__(
-        self, classification: ReadClassification, reason: str, retry_disposition: str
+        self,
+        classification: ReadClassification,
+        reason: str,
+        retry_disposition: str,
+        observation: object | None = None,
     ) -> None:
         self.classification = classification
         self.reason = reason
         self.retry_disposition = retry_disposition
+        self.observation = observation
 
     @property
     def connect_allowed(self) -> bool:
@@ -131,6 +136,23 @@ class BrokerReadDecision:
 
     def __repr__(self) -> str:
         return "BrokerReadDecision()"
+
+
+class ReadRetention:
+    """Session labels for one already-fetched body. The repr carries no identifiers."""
+
+    __slots__ = ("account_id", "campaign_id", "observed_at", "session_id")
+
+    def __init__(
+        self, *, observed_at: datetime, session_id: str, campaign_id: str, account_id: str
+    ) -> None:
+        self.observed_at = observed_at
+        self.session_id = session_id
+        self.campaign_id = campaign_id
+        self.account_id = account_id
+
+    def __repr__(self) -> str:
+        return "ReadRetention()"
 
 
 class ScriptedBrokerTransport:
@@ -228,6 +250,7 @@ def observe_broker_read(
     spent: int,
     client_order_id: str | None = None,
     order_id: str | None = None,
+    retention: ReadRetention | None = None,
 ) -> BrokerReadDecision:
     """Classify one injected read. A non-200 does not cause a second exchange."""
     url = broker_read_url(route, client_order_id=client_order_id, order_id=order_id)
@@ -244,7 +267,13 @@ def observe_broker_read(
     except OSError:
         raise BrokerReadError("TRANSPORT_EXCEPTION") from None
     return _interpret(
-        route, status, body, redirected, client_order_id=client_order_id, order_id=order_id
+        route,
+        status,
+        body,
+        redirected,
+        client_order_id=client_order_id,
+        order_id=order_id,
+        retention=retention,
     )
 
 
@@ -263,7 +292,13 @@ def read_paper_broker(
         raise BrokerReadError(error.reason) from None
     status, body, redirected = _exchange(url, material, grant)
     return _interpret(
-        route, status, body, redirected, client_order_id=client_order_id, order_id=order_id
+        route,
+        status,
+        body,
+        redirected,
+        client_order_id=client_order_id,
+        order_id=order_id,
+        retention=_retention(grant),
     )
 
 
@@ -350,6 +385,23 @@ def _exchange(
     return status, payload, False
 
 
+def _retention(grant: object) -> ReadRetention | None:
+    """Bind one read to the grant already loaded. This does not fetch again."""
+    grant_id = getattr(grant, "grant_id", None)
+    account_id = getattr(grant, "account_id", None)
+    if type(grant_id) is not str or grant_id == "":
+        return None
+    if type(account_id) is not str or account_id == "":
+        return None
+    observed_at = datetime.now(UTC)
+    return ReadRetention(
+        observed_at=observed_at,
+        session_id=observed_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        campaign_id=grant_id,
+        account_id=account_id,
+    )
+
+
 def _interpret(
     route: str,
     status: int,
@@ -358,6 +410,7 @@ def _interpret(
     *,
     client_order_id: str | None,
     order_id: str | None,
+    retention: ReadRetention | None = None,
 ) -> BrokerReadDecision:
     if redirected or 300 <= status < 400:
         raise BrokerReadError("REDIRECT_DENIED")
@@ -368,7 +421,56 @@ def _interpret(
         raise BrokerReadError(http_reason, disposition)
     parsed = _parsed(body)
     reason = _route_reason(route, parsed, client_order_id=client_order_id, order_id=order_id)
-    return BrokerReadDecision(ReadClassification.ACCEPTED, reason, "NOT_REQUIRED")
+    observation = _retain(route, parsed, retention) if retention is not None else None
+    return BrokerReadDecision(ReadClassification.ACCEPTED, reason, "NOT_REQUIRED", observation)
+
+
+def _retain(route: str, parsed: object, retention: ReadRetention) -> object | None:
+    """Type one body that was already parsed. This does not exchange again."""
+    from swingtrade.alpaca_paper_observations import (
+        parse_asset,
+        parse_clock,
+        parse_orders,
+        parse_positions,
+    )
+
+    observed_at = retention.observed_at
+    session_id = retention.session_id
+    campaign_id = retention.campaign_id
+    account_id = retention.account_id
+    if route == "clock":
+        return parse_clock(
+            parsed,
+            observed_at=observed_at,
+            session_id=session_id,
+            campaign_id=campaign_id,
+            account_id=account_id,
+        )
+    if route == "asset":
+        return parse_asset(
+            parsed,
+            observed_at=observed_at,
+            session_id=session_id,
+            campaign_id=campaign_id,
+            account_id=account_id,
+        )
+    if route == "orders":
+        return parse_orders(
+            parsed,
+            observed_at=observed_at,
+            session_id=session_id,
+            campaign_id=campaign_id,
+            account_id=account_id,
+        )
+    if route == "positions":
+        return parse_positions(
+            parsed,
+            observed_at=observed_at,
+            session_id=session_id,
+            campaign_id=campaign_id,
+            account_id=account_id,
+        )
+    return None
 
 
 def _http_reason(status: int) -> str | None:
