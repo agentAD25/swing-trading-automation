@@ -6260,3 +6260,46 @@ ADR-0013 remains Proposed. Draft PR #132 `976b57f` is preserved.
 PR #127 is not included. No Gmail call, scheduler change, grant
 rewrite, or checkpoint reset was performed. This entry does not
 embed its own hash.
+
+## 2026-12-08 — PR #136 atomic Gmail backlog integrated
+
+Operator decision
+`LANE1_GMAIL_PR133_RECONCILED_ATOMIC_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`b7bf08602e4d09ff6c79bc3b02fd7ad23957ac30`, tree
+`a4d89c210432417a85ea731607ad215998b2eb89`, onto
+`343a016c8a47a82f7c4a92adf67585e3f2722046`, tree
+`e3530bb3e9eced012340b11623fb6617b1a62ca7`. Independent verifier
+`6a9b7722-b606-4e55-bf18-270a06f48d56` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `343a016..b7bf086`. GitHub PR
+#136 is `MERGED` at `2026-12-09T00:15:27Z` with `merge_commit_sha`
+equal to that SHA.
+
+Commit S `b78b5448b596f9aa8db50d92739512ce706dcce0`, Commit A
+`d1fa000871fd05ebd61c42ddb787b5bfe5fcf776`, and parent `80685f2`
+remain unmodified ancestors. GitHub's same-timestamp `MERGED` mark on
+PR #133 with `merge_commit_sha` `d5617ed14561f92371b0fa22872eb4fe21b1622b`
+is incorporated ancestry, not a second integration. Historical approval
+of `d1fa000` onto `7542e99` is not transferred. Prior verifier
+`a8811ec6` `FAIL` of `80685f2` is preserved. Certified pilot
+`d60da48b377331d47d7c63e5396db1950bc9eb92` and public JSON
+`b7991ae2e9e53aabad871f617e73380186d43fd3` remain bound to Commit S
+and `bc-f5830bca-0c51-423b-91d7-a47da6f88dd0`, not to `b7bf086` or
+this descendant. The 90-day window, HMAC, selector, `gmail.readonly`,
+custody, and 20/50 budgets are unchanged.
+
+Accepted ADR-0013 Option A is canonically effective because `b7bf086`
+carries that Accepted file, was independently verified, was
+exact-integration-authorized, and is an ancestor of canonical `main`.
+This does not deploy Windows. Focused tests were 70 passed. Ruff
+returned 0 findings. `git diff --check` was clean. The Windows
+working-tree digest failure is not a pass. Linux Python 3.12 and the
+full suite were `NOT_RUN`. PR #132 is not an ancestor. PR #127 remains
+separate. This record does not fetch the production checkout, run
+`poll-once`, change the scheduler, or call Google. Lane 3 independently
+owns the separate deployment assignment. Lane 2 continues M4B.3. Lane 4
+continues M4B.2. Overall M4B remains incomplete.
+`ORDER_DURABILITY_UNAVAILABLE` remains. `LIVE` stays unauthorized. This
+entry does not embed its own hash.
