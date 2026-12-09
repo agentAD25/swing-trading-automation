@@ -395,6 +395,17 @@ def test_readiness_reports_the_first_blocker_and_never_permits_submission(
     assert ready.network_permitted is False
     stale = evaluate_readiness(_intent(), **_gate(now=NOW + timedelta(minutes=3)))
     assert stale.reason == "STALE_CLOCK"
+    crossed = _gate()
+    crossed["asset"].campaign_id = "othercampaign"
+    assert evaluate_readiness(_intent(), **crossed).reason == "CAMPAIGN_IDENTITY_MISMATCH"
+    other_account = _gate()
+    other_account["positions"].account_id = "otheraccount"
+    assert evaluate_readiness(_intent(), **other_account).reason == "ACCOUNT_MISMATCH"
+    aged = _gate()
+    aged["positions"].observed_at = NOW - timedelta(minutes=3)
+    aged_decision = evaluate_readiness(_intent(), **aged)
+    assert aged_decision.reason == "STALE_OBSERVATION"
+    assert aged_decision.submit_permitted is False
     forged = _gate()
     forged["orders"].historical_fills_included = True
     forged_decision = evaluate_readiness(

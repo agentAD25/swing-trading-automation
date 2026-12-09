@@ -167,12 +167,21 @@ def _market(
     if clock is None or asset is None or orders is None or positions is None:
         found.append("INVENTORY_UNCONFIRMED")
         return found
-    if any(item.session_id != session_id for item in (clock, asset, orders, positions)):
+    readings = (clock, asset, orders, positions)
+    if any(item.session_id != session_id for item in readings):
         found.append("SESSION_MISMATCH")
+    campaign_ids = {item.campaign_id for item in readings}
+    account_ids = {item.account_id for item in readings}
+    if len(campaign_ids) != 1 or "" in campaign_ids:
+        found.append("CAMPAIGN_IDENTITY_MISMATCH")
+    if len(account_ids) != 1 or "" in account_ids:
+        found.append("ACCOUNT_MISMATCH")
     if _stale(now, clock.observed_at) or _stale(now, clock.provider_at):
         found.append("STALE_CLOCK")
     elif clock.is_open is not True:
         found.append("MARKET_CLOSED")
+    if any(_stale(now, item.observed_at) for item in (asset, orders, positions)):
+        found.append("STALE_OBSERVATION")
     if not asset.tradable or not asset.active or asset.symbol != "AAPL":
         found.append("ASSET_NOT_READY")
     if orders.historical_fills_included:
