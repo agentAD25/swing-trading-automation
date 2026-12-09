@@ -1,7 +1,8 @@
 """Execution readiness. Injected evidence cannot open the live order path.
 
 M7 depends on the PR #135 preflight until that pull request is integrated.
-``ORDER_DURABILITY_UNAVAILABLE`` stays in the result.
+``ORDER_DURABILITY_UNAVAILABLE`` stays in the result. Caller assertions of
+ownership, historical fills, and commit confirmation are ignored.
 """
 
 from __future__ import annotations
@@ -99,7 +100,7 @@ def evaluate_readiness(
     historical_claimed: bool = False,
 ) -> ReadinessDecision:
     """Collect every blocker. The first one is the reported reason."""
-    del ownership_claimed, historical_claimed
+    del ownership_claimed, historical_claimed, commit_confirmed
     blockers: list[str] = []
     if type(intent) is not OrderIntent:
         blockers.append("INTENT_REJECTED")
@@ -124,6 +125,7 @@ def evaluate_readiness(
         _envelope(
             intent,
             asset,
+            orders,
             positions,
             notional=notional,
             limit_price=limit_price,
@@ -136,8 +138,7 @@ def evaluate_readiness(
     )
     if restart_class == "RECONCILE_BEFORE_ANY_SEND":
         blockers.append("RECONCILE_BEFORE_RESUBMIT")
-    if not commit_confirmed:
-        blockers.append("COMMIT_UNCONFIRMED")
+    blockers.append("COMMIT_UNCONFIRMED")
     if (
         expected_broker_order_id is not None
         and observed_broker_order_id not in {None, expected_broker_order_id}
@@ -186,6 +187,7 @@ def _market(
 def _envelope(
     intent: OrderIntent,
     asset: AssetObservation | None,
+    orders: OrdersObservation | None,
     positions: PositionsObservation | None,
     *,
     notional: Decimal,
@@ -196,9 +198,30 @@ def _envelope(
     session_attested: bool,
     market_open: bool | None,
 ) -> list[str]:
-    if type(intent) is not OrderIntent or asset is None or positions is None:
+    if (
+        type(intent) is not OrderIntent
+        or asset is None
+        or orders is None
+        or positions is None
+    ):
         return []
+    found: list[str] = []
+    if type(open_count) is not int:
+        found.append("OPEN_ORDER_REJECTED")
+    if type(day_count) is not int:
+        found.append("DAY_COUNT_REJECTED")
+    if type(campaign_count) is not int:
+        found.append("CAMPAIGN_COUNT_REJECTED")
+    if type(notional) is not Decimal or not notional.is_finite():
+        found.append("NOTIONAL_REJECTED")
+    if type(limit_price) is not Decimal or not limit_price.is_finite():
+        found.append("LIMIT_REJECTED")
+    if type(intent.quantity) is not Decimal or not intent.quantity.is_finite():
+        found.append("QUANTITY_REJECTED")
+    if found:
+        return found
     position = Decimal("0") if positions.flat else Decimal("1")
+    open_orders_known = not orders.unrecognized and not orders.historical_fills_included
     try:
         broker_request(
             intent,
@@ -213,7 +236,7 @@ def _envelope(
             session_attested=session_attested,
             market_open=market_open,
             inventory_known=not positions.unexpected,
-            open_orders_known=True,
+            open_orders_known=open_orders_known,
         )
     except GrantError as error:
         return [error.reason]

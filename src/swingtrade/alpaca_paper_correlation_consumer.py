@@ -3,6 +3,11 @@
 Depends on PR #135 until that branch is integrated. This module does not open
 a database connection and does not submit an order. A ``coi1`` identity is not
 an Alpaca client-order id. The canonical dispatch key is not one either.
+
+A commit is visible only when a reader opened after the writer closes can
+retrieve it. That visibility is not execution eligibility, and this in-memory
+fixture cannot report PostgreSQL acceptance. ``REAL_POSTGRESQL_EXECUTION``
+stays ``NOT_RUN``.
 """
 
 from __future__ import annotations
@@ -53,13 +58,20 @@ class IdentityBinding:
 
 
 class AdmissionDecision:
-    """One caller outcome. Durable commit is never inferred from insertion."""
+    """One caller outcome. A visible synthetic row is still not an order."""
 
-    __slots__ = ("missing_fields", "reason")
+    __slots__ = ("missing_fields", "reason", "visible")
 
-    def __init__(self, reason: str, missing_fields: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self,
+        reason: str,
+        missing_fields: tuple[str, ...] = (),
+        *,
+        visible: bool = False,
+    ) -> None:
         self.reason = reason
         self.missing_fields = missing_fields
+        self.visible = visible
 
     @property
     def submit_permitted(self) -> bool:
@@ -76,6 +88,14 @@ class AdmissionDecision:
     @property
     def durable_order_permitted(self) -> bool:
         return False
+
+    @property
+    def postgresql_accepted(self) -> bool:
+        return False
+
+    @property
+    def real_postgresql(self) -> str:
+        return REAL_POSTGRESQL_EXECUTION
 
     def __repr__(self) -> str:
         return f"AdmissionDecision({self.reason})"
@@ -140,14 +160,40 @@ class MemoryLedger:
     def __init__(self) -> None:
         self.committed: dict[str, _Stored] = {}
         self.by_broker: dict[str, str] = {}
+        self.writes = 0
         self.real_postgresql = REAL_POSTGRESQL_EXECUTION
 
     def begin(self, *, commit_result: str = "COMMITTED") -> MemoryTransaction:
         return MemoryTransaction(self, commit_result=commit_result)
 
+    def open_reader(self) -> MemoryReader:
+        """A new connection. It copies only rows already committed."""
+        return MemoryReader(self.committed)
+
+
+class MemoryReader:
+    """Reads one snapshot. It cannot admit, commit, or accept PostgreSQL."""
+
+    def __init__(self, rows: dict[str, _Stored]) -> None:
+        self._rows = dict(rows)
+
+    @property
+    def real_postgresql(self) -> str:
+        return REAL_POSTGRESQL_EXECUTION
+
+    @property
+    def durable_order_permitted(self) -> bool:
+        return False
+
+    def read(self, intent_id: str) -> _Stored | None:
+        return self._rows.get(intent_id)
+
+    def rows(self) -> tuple[_Stored, ...]:
+        return tuple(self._rows.values())
+
 
 class MemoryTransaction:
-    """One caller transaction. ``inserted`` stays local until a confirmed commit."""
+    """One writer. After it closes, only a separate reader can confirm a row."""
 
     def __init__(self, ledger: MemoryLedger, *, commit_result: str) -> None:
         self.ledger = ledger
@@ -156,14 +202,14 @@ class MemoryTransaction:
         self._staged: dict[str, _Stored] = {}
         self._rolled_back = False
 
-    def reopen(self) -> MemoryTransaction:
-        """A second connection. It sees only rows whose commit was confirmed."""
+    def reopen(self) -> MemoryReader:
+        """Open a reader. The writer cannot confirm a row it has not closed."""
         if self.open:
             raise ConsumerError("TRANSACTION_STILL_OPEN")
-        return MemoryTransaction(self.ledger, commit_result="COMMITTED")
+        return self.ledger.open_reader()
 
 
-@dataclass
+@dataclass(frozen=True)
 class _Stored:
     intent_id: str
     broker_client_order_id: str
@@ -185,9 +231,12 @@ def confirm_admission(
     limit: int = MAX_NEW_CAMPAIGN,
     unavailable: bool = False,
 ) -> AdmissionDecision:
-    """Admit, count, commit, and reread. A lost acknowledgement does not resubmit."""
+    """Admit, count, commit, then reread on another connection."""
+    if transaction.ledger.real_postgresql != REAL_POSTGRESQL_EXECUTION:
+        _rollback(transaction)
+        return AdmissionDecision("POSTGRESQL_UNACCEPTED")
     if unavailable or transaction.commit_result == "UNAVAILABLE":
-        transaction.open = False
+        _rollback(transaction)
         return AdmissionDecision("DATABASE_UNAVAILABLE")
     if not transaction.open:
         return AdmissionDecision("TRANSACTION_CLOSED")
@@ -202,11 +251,19 @@ def confirm_admission(
     except GrantError as error:
         _rollback(transaction)
         return AdmissionDecision(error.reason)
-    collision = _collision(transaction, binding, intent.intent_id, campaign, account_namespace)
+    snapshot = transaction.ledger.open_reader()
+    collision = _collision(
+        snapshot,
+        binding,
+        intent.intent_id,
+        campaign,
+        account_namespace,
+        environment,
+    )
     if collision is not None:
         _rollback(transaction)
         return AdmissionDecision(collision)
-    staged = _Stored(
+    expected = _Stored(
         intent.intent_id,
         binding.broker_client_order_id,
         binding.persistence_identity,
@@ -215,88 +272,172 @@ def confirm_admission(
         environment,
         "NOT_SENT",
     )
-    prior = transaction.ledger.committed.get(intent.intent_id)
-    if prior is not None and _same(prior, staged):
-        transaction.open = False
-        return _after_read(transaction, intent.intent_id, replay=True)
+    prior = snapshot.read(intent.intent_id)
+    if prior is not None and _same(prior, expected):
+        _rollback(transaction)
+        return _replay(transaction.ledger.open_reader(), intent.intent_id, expected)
     if prior is not None:
         _rollback(transaction)
-        return AdmissionDecision("DUPLICATE_ADMISSION")
+        return AdmissionDecision("CONFLICTING_REREAD")
     count = sum(
         1
-        for row in transaction.ledger.committed.values()
+        for row in snapshot.rows()
         if row.campaign == campaign and row.account_namespace == account_namespace
     )
     if count >= limit:
         _rollback(transaction)
         return AdmissionDecision("CAMPAIGN_COUNT_REJECTED")
-    transaction._staged[intent.intent_id] = staged
-    return _commit_and_reread(transaction, intent.intent_id)
+    transaction._staged[intent.intent_id] = expected
+    return _commit_and_reread(transaction, intent.intent_id, expected)
 
 
-def _commit_and_reread(transaction: MemoryTransaction, intent_id: str) -> AdmissionDecision:
-    """Commit is durable only when a second connection can read the row."""
+def reconcile_after_lost_ack(
+    ledger: MemoryLedger,
+    intent: OrderIntent,
+    *,
+    broker_key: str,
+    environment: str,
+    account_namespace: str,
+    campaign: str,
+) -> AdmissionDecision:
+    """Reread after a lost acknowledgement. This does not admit or submit."""
+    if ledger.real_postgresql != REAL_POSTGRESQL_EXECUTION:
+        return AdmissionDecision("POSTGRESQL_UNACCEPTED")
+    before = ledger.writes
+    try:
+        binding = bind_identities(
+            intent,
+            broker_key=broker_key,
+            environment=environment,
+            account_namespace=account_namespace,
+            campaign=campaign,
+        )
+    except GrantError as error:
+        return AdmissionDecision(error.reason)
+    expected = _Stored(
+        intent.intent_id,
+        binding.broker_client_order_id,
+        binding.persistence_identity,
+        campaign,
+        account_namespace,
+        environment,
+        "NOT_SENT",
+    )
+    decision = _reconcile_reader(
+        ledger.open_reader(),
+        intent.intent_id,
+        expected,
+        lost=True,
+    )
+    if ledger.writes != before:
+        return AdmissionDecision("DUPLICATE_ADMISSION")
+    return decision
+
+
+def _replay(reader: MemoryReader, intent_id: str, expected: _Stored) -> AdmissionDecision:
+    decision = _reconcile_reader(reader, intent_id, expected, lost=False)
+    if decision.reason == "DURABLE_FIELD_MISSING" and decision.visible:
+        return AdmissionDecision("DUPLICATE_REPLAY", decision.missing_fields, visible=True)
+    return decision
+
+
+def _commit_and_reread(
+    transaction: MemoryTransaction,
+    intent_id: str,
+    expected: _Stored,
+) -> AdmissionDecision:
+    """Commit or roll back, then ask a new reader. The writer is not that reader."""
     outcome = transaction.commit_result
+    staged = dict(transaction._staged)
     if outcome == "ROLLED_BACK":
         _rollback(transaction)
+        if transaction.ledger.open_reader().read(intent_id) is not None:
+            return AdmissionDecision("CONFLICTING_REREAD")
         return AdmissionDecision("ADMISSION_NOT_COMMITTED")
     if outcome == "UNKNOWN":
-        transaction.open = False
-        transaction._staged.clear()
-        return AdmissionDecision("COMMIT_ACK_UNKNOWN")
+        _rollback(transaction)
+        return _reconcile_reader(transaction.ledger.open_reader(), intent_id, expected, lost=True)
     if outcome not in {"COMMITTED", "LOST_AFTER_WRITE"}:
         _rollback(transaction)
         return AdmissionDecision("COMMIT_UNCONFIRMED")
-    transaction.ledger.committed.update(transaction._staged)
-    for row in transaction._staged.values():
+    transaction.ledger.committed.update(staged)
+    for row in staged.values():
         transaction.ledger.by_broker[row.broker_client_order_id] = row.intent_id
+    transaction.ledger.writes += 1
     transaction._staged.clear()
     transaction.open = False
-    if outcome == "LOST_AFTER_WRITE":
-        if transaction.ledger.committed.get(intent_id) is None:
-            return AdmissionDecision("ADMISSION_NOT_COMMITTED")
-        return AdmissionDecision("COMMIT_ACK_UNKNOWN", missing_execution_fields(None))
-    return _after_read(transaction, intent_id, replay=False)
+    return _reconcile_reader(
+        transaction.ledger.open_reader(),
+        intent_id,
+        expected,
+        lost=outcome == "LOST_AFTER_WRITE",
+    )
 
 
-def _after_read(
-    transaction: MemoryTransaction, intent_id: str, *, replay: bool
+def _reconcile_reader(
+    reader: MemoryReader,
+    intent_id: str,
+    expected: _Stored,
+    *,
+    lost: bool,
 ) -> AdmissionDecision:
-    visible = transaction.ledger.committed.get(intent_id)
+    """Compare one snapshot with the expected identities. Never inserts."""
+    if reader.real_postgresql != REAL_POSTGRESQL_EXECUTION or reader.durable_order_permitted:
+        return AdmissionDecision("POSTGRESQL_UNACCEPTED")
+    visible = reader.read(intent_id)
     if visible is None:
+        if lost:
+            return AdmissionDecision("COMMIT_ACK_UNKNOWN")
         return AdmissionDecision("ADMISSION_NOT_COMMITTED")
+    if not _matches(visible, expected):
+        return AdmissionDecision("CONFLICTING_REREAD")
     missing = missing_execution_fields(None)
-    if replay:
-        return AdmissionDecision("DUPLICATE_REPLAY", missing)
-    return AdmissionDecision("DURABLE_FIELD_MISSING", missing)
+    if lost:
+        return AdmissionDecision("COMMIT_ACK_UNKNOWN", missing, visible=True)
+    return AdmissionDecision("DURABLE_FIELD_MISSING", missing, visible=True)
 
 
 def _collision(
-    transaction: MemoryTransaction,
+    reader: MemoryReader,
     binding: IdentityBinding,
     intent_id: str,
     campaign: str,
     account_namespace: str,
+    environment: str,
 ) -> str | None:
-    owner = transaction.ledger.by_broker.get(binding.broker_client_order_id)
-    if owner is not None and owner != intent_id:
-        return "BROKER_IDENTITY_COLLISION"
-    for row in transaction.ledger.committed.values():
+    for row in reader.rows():
+        same_broker = row.broker_client_order_id == binding.broker_client_order_id
+        same_persistence = row.persistence_identity == binding.persistence_identity
+        if same_broker and row.intent_id != intent_id:
+            return "BROKER_IDENTITY_COLLISION"
+        if same_persistence and row.intent_id != intent_id:
+            return "PERSISTENCE_IDENTITY_COLLISION"
+    for row in reader.rows():
         if row.intent_id != intent_id:
             continue
+        if row.environment != environment:
+            return "CROSS_ENVIRONMENT"
         if row.campaign != campaign:
             return "CROSS_CAMPAIGN"
         if row.account_namespace != account_namespace:
             return "CROSS_ACCOUNT"
+        if row.broker_client_order_id != binding.broker_client_order_id:
+            return "BROKER_KEY_CONFLICT"
     return None
+
+
+def _matches(visible: _Stored, expected: _Stored) -> bool:
+    return _same(visible, expected)
 
 
 def _same(prior: _Stored, staged: _Stored) -> bool:
     return (
-        prior.persistence_identity == staged.persistence_identity
+        prior.intent_id == staged.intent_id
+        and prior.persistence_identity == staged.persistence_identity
         and prior.broker_client_order_id == staged.broker_client_order_id
         and prior.campaign == staged.campaign
         and prior.account_namespace == staged.account_namespace
+        and prior.environment == staged.environment
     )
 
 
