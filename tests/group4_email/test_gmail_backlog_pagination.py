@@ -721,4 +721,3 @@ def test_runtime_full_checkpoint_rejects_before_list(
     assert _message_calls(transport) == []
     loaded = PersistentCheckpoint(paths.budget_dir, b"k" * 32).load()
     assert loaded == {"already01"}
-
