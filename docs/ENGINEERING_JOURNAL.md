@@ -6303,3 +6303,38 @@ owns the separate deployment assignment. Lane 2 continues M4B.3. Lane 4
 continues M4B.2. Overall M4B remains incomplete.
 `ORDER_DURABILITY_UNAVAILABLE` remains. `LIVE` stays unauthorized. This
 entry does not embed its own hash.
+
+## 2026-12-10 — PR #135 and PR #137 sequential integration
+
+The Operator directed a non-forced integration of certified PR #135 and
+then certified PR #137. No Alpaca call, PostgreSQL connection, migration,
+credential change, or order transport was added.
+
+PR #135 head `8d957e66631b3861de18bc02641aaac657a48a3f`, tree
+`a287eac2198dbedee949190b4f8e2b797dd12667`, verifier
+`1634d089-70a7-48d5-9fe9-d031dea6675c`, was not a fast-forward of main
+`6654f06ba25f7056e5793e8d836f87229f94e2ad`. Reconciliation
+`8b9e37ed76ae40f9c0b4b430911bcdc89e0bc775`, tree
+`c62c7984fa7990b58195d1f7cb83ef3a62153297`, has those two parents. The
+diff against that main is four Lane 2 files, and those blobs match the
+certified head. Gmail pilot blob `d60da48b377331d47d7c63e5396db1950bc9eb92`
+is unchanged. Verifier `5cfb2ece-dc77-421b-9f89-030865f482bb` returned
+PASS for that reconciliation only. Focused tests were 59 passed. GitHub
+main fast-forwarded `6654f06..8b9e37e`. PR #135 is `MERGED` at
+`2026-12-10T18:53:37Z` with `merge_commit_sha`
+`8b9e37ed76ae40f9c0b4b430911bcdc89e0bc775`.
+
+PR #137 head `701ece79c872fcbeb58f8a613dc32636ec8f6241`, tree
+`5840c4cc9501b85eb524de6fb30fb11bf104cf6f`, verifier
+`4ee72229-b3f9-4872-b511-c94e5973c274`, contains both certified PR #135
+and the reconciliation. The diff against `8b9e37e` is five Lane 2 files.
+Focused tests were 98 passed. Ruff passed and mypy reported no issues in
+15 Lane 2 modules. GitHub main fast-forwarded `8b9e37e..701ece7`. PR #137
+is `MERGED` at `2026-12-10T18:53:54Z` with `merge_commit_sha` equal to
+that certified head.
+
+`submit_campaign_order()` still raises `ORDER_DURABILITY_UNAVAILABLE`.
+The seven Gate C2 flags stay false. `LIVE` stays unauthorized. The
+in-memory correlation ledger is not PostgreSQL acceptance.
+`REAL_POSTGRESQL_EXECUTION` remains `NOT_RUN`. This entry does not embed
+its own hash.
