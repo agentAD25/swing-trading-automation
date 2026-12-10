@@ -9,6 +9,8 @@ from swingtrade.group4_email.signal_candidate import (
     SignalCandidate,
     classify_signal,
     no_order_handoff,
+    operator_research_class,
+    research_watchlist,
 )
 from swingtrade.group4_email.signal_taxonomy import SignalCategory
 from swingtrade.group4_email.source_authentication import assess_source_authentication
@@ -81,6 +83,8 @@ def render_no_order_report(rows: tuple[ReportRow, ...]) -> str:
                 f"completeness={candidate.completeness}",
                 f"missing={','.join(candidate.missing_fields) or 'NONE'}",
                 f"ambiguity={candidate.ambiguity or 'NONE'}",
+                f"research_watchlist={research_watchlist(candidate)}",
+                f"operator_research_class={operator_research_class(candidate)}",
                 f"source_authentication={candidate.source_authentication}",
                 f"auth_trust_limitation={candidate.auth_trust_limitation}",
                 f"supporting_spans={spans}",
