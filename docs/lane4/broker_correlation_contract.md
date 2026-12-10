@@ -37,6 +37,23 @@ any label that starts with `live`.
 
 `inventory_readiness(connection, intent_id) -> InventoryReadiness`
 
+`bind_broker_identity(connection, intent_id, *, broker_client_order_id, provider_namespace, event_id) -> CorrelationRecord`
+
+`claim_exclusive_attempt(connection, intent_id, *, event_id) -> CorrelationRecord`
+
+`record_submission_attempted(connection, intent_id, *, event_id) -> CorrelationRecord`
+
+`record_provider_outcome(connection, intent_id, *, broker_order_id, broker_status, filled_qty, acknowledgement, event_id, rejection_classification=None) -> CorrelationRecord`
+
+`admit_correlation` also accepts optional `broker_client_order_id` and
+`provider_namespace`. Omit both for an M4B.1 admission. Supply both to bind
+the broker identity in the first event. Supplying only one is rejected.
+
+`broker_client_order_id` must be the exact string returned by Lane 2
+`broker_client_order_id()`. The accepted spelling is `lane2` plus 1 to 100
+letters, digits, hyphens, or underscores. It is not `coi1` and it is not
+recomputed from a later implementation.
+
 `event_id` uses the same label pattern. Lane 2 supplies it. The module does
 not mint a random id.
 
@@ -47,8 +64,28 @@ not mint a random id.
 `campaign`, `recovery_state`, `inventory`, `restart_class`, and `inserted`.
 
 `authorizes_submission`, `may_resubmit`, and `dispatch_eligible` are false.
-Lane 2 must not treat a record as a broker acknowledgement or as permission
-to call Alpaca.
+Lane 2 must not treat a record as permission to call Alpaca.
+
+`CorrelationRecord` also carries `broker_client_order_id`,
+`provider_namespace`, `broker_order_id`, `broker_status`, `filled_qty`,
+`acknowledgement_evidence`, `rejection_classification`,
+`authorized_quantity`, `instrument_id`, `side`, `binding_sufficiency`, and
+`exclusive_attempt`.
+
+`binding_sufficiency` is `COMPLETE` only when the stored broker-facing
+identity and economic identity are present. It is `LEGACY_INSUFFICIENT` for
+an older event that has no broker-facing identity. Legacy records load, and
+their missing provider fields stay absent. They are not execution-ready and
+cannot be claimed.
+
+`acknowledgement_evidence` is `NONE`, `AMBIGUOUS`, `ACKNOWLEDGED`, or
+`REJECTED`. `REJECTED` requires a short `rejection_classification` label.
+The module does not store raw provider payloads.
+
+`exclusive_attempt` is `ACQUIRED` only on the call that inserts `CLAIMED`.
+`REPLAY` means the same claim event was repeated. `NOT_FRESH` means a claim
+or later state was read back. A restart, a competing consumer, and a replay
+must not treat `NOT_FRESH` or `REPLAY` as a new exclusive attempt.
 
 `inserted is True` means this call wrote rows in the still-open transaction.
 `inserted is False` means the same correlation was replayed. Neither value
@@ -87,13 +124,22 @@ outcome is unknown. Lane 2 does not infer success.
 `campaign_admission_count` counts first admissions for one environment,
 account namespace, and campaign. Replay does not increment it. There is no
 delete. `CAMPAIGN_ACCOUNTING` is `SERIALIZED_DURABLE_COUNT`. Admission and
-the count take the same transaction-scoped advisory lock for that campaign,
-so a count and an admission in one caller transaction cannot both observe a
-stale count while another admission of that campaign commits. This is
-durable counting. `LIMIT_ENFORCEMENT` is `CALLER`. The database does not
-reject an admission because a numeric campaign limit was reached. Lane 2
-reads the count in that same transaction, compares it with the ADR-0012
-envelope, and rolls back when its own limit is already met.
+the count take the same transaction-scoped advisory lock for that campaign.
+The supported isolation contract is `READ_COMMITTED`
+(`ISOLATION_CONTRACT`). Every public call reads
+`current_setting('transaction_isolation')` and rejects any other level,
+including repeatable read and serializable. Under read committed, the lock
+is taken before the count, and that count sees admissions committed before
+the lock. Lane 2 may read the count and admit in that same transaction.
+This is durable admission counting. `LIMIT_ENFORCEMENT` is `CALLER`. The
+database does not reject an admission because a numeric campaign limit was
+reached. Lane 2 reads the count in that same transaction, compares it with
+the ADR-0012 envelope, and rolls back when its own limit is already met.
+
+That count is not an open-order count, a daily order count, a position
+quantity, a cancellation count, a replacement count, or a session limit.
+Those limits remain Lane 2's. This interface does not yet provide separate
+durable counters for them.
 
 `inventory_readiness.known` is true only when an explicit `OPEN` or `CLOSED`
 observation is stored. `fresh` is false. No observation timestamp or
@@ -150,13 +196,40 @@ Revision `0004_instruction_receipts` is sufficient. Identity bindings use
 use append-only `domain_events` with `aggregate_type = broker_correlation`.
 No new migration is required. The outbox is not broker dispatch authority.
 
+## Attempt ownership
+
+The send sequence, once a later authorization exists, is: admit a complete
+binding, advance to `ELIGIBLE_UNCLAIMED`, `claim_exclusive_attempt`, then
+`record_submission_attempted` in the same transaction. Commit that
+transaction before any provider call. A new connection must then
+`reconcile_correlation`. `SUBMISSION_ATTEMPTED` has restart class
+`RECONCILE_BEFORE_ANY_SEND`. It is a recovery boundary, not permission to
+send. If the process stops after the provider may have received a request
+and before the outcome is stored, the durable state remains
+`SUBMISSION_ATTEMPTED` or a later unknown acknowledgement. Missing local
+acknowledgement does not prove the provider did not receive an order, and
+this module will not create a second exclusive attempt.
+
+`record_provider_outcome` is accepted only after that boundary. Provider
+order identity is immutable after the first non-null binding. Fills use
+canonical decimals, must be finite and nonnegative, must not decrease, and
+must not exceed the authorized order quantity. The same provider order id
+cannot bind a second intent in the same provider, account, and environment.
+Changing the campaign does not make a broker client id reusable in that
+scope. A different account namespace or environment is a different scope.
+
 ## Real-database acceptance plan
 
-The gated suite covers separate connections, one durable winner, conflicting
-documents, serialized campaign counts, rollback, lost-commit reconciliation,
-append-only recovery, unknown acknowledgement, projection integrity,
-fail-closed inventory, and `LIVE` rejection. Until that suite has been
-executed under the named grant, its result is `NOT_RUN`.
+The original gated cases cover separate connections, one durable winner,
+conflicting documents, serialized campaign counts, rollback, lost-commit
+reconciliation, append-only recovery, unknown acknowledgement, projection
+integrity, fail-closed inventory, and `LIVE` rejection. M4B.1 executed
+those 11 cases. The M4B.2 cases add broker-identity restart, cross-campaign
+conflict, cross-account isolation, the attempt boundary, unknown and
+acknowledged outcomes, conflicting provider order ids, repeatable-read
+rejection, and a read-committed count followed by admission. Until those
+new cases have been executed under the named grant, their result is
+`NOT_RUN`. Offline tests do not replace that result.
 
 The attended target remains the already-migrated dedicated cluster only:
 

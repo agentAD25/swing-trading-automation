@@ -24,16 +24,23 @@ from sqlalchemy.pool import NullPool
 from swingtrade.domain import ExecutionMode, OrderIntent, Side
 from swingtrade.execution_ledger import LedgerConflict, LedgerRejected, record_dry_run_intent
 from swingtrade.execution_ledger_correlation import (
+    ACK_ACKNOWLEDGED,
+    ACK_AMBIGUOUS,
+    BINDING_COMPLETE,
+    EXCLUSIVE_NOT_FRESH,
     InventoryState,
     RecoveryState,
     RestartClass,
     admit_correlation,
     advance_correlation,
     campaign_admission_count,
+    claim_exclusive_attempt,
     client_order_identity,
     inventory_readiness,
     note_inventory,
     reconcile_correlation,
+    record_provider_outcome,
+    record_submission_attempted,
     record_unknown_acknowledgement,
 )
 from swingtrade.persistence import canonical_dispatch_key
@@ -580,3 +587,199 @@ def test_live_mode_is_rejected_before_a_correlation_write(database) -> None:
         transaction = later.begin()
         assert reconcile_correlation(later, order.intent_id) is None
         transaction.rollback()
+
+
+def _broker(suffix: str) -> str:
+    return "lane2" + suffix
+
+
+@live
+def test_broker_identity_survives_restart_and_conflicts_across_campaigns(database) -> None:
+    engine, created = database
+    first_suffix = uuid4().hex[:16]
+    second_suffix = uuid4().hex[:16]
+    third_suffix = uuid4().hex[:16]
+    first = _intent("m4b" + first_suffix)
+    second = _intent("m4b" + second_suffix)
+    third = _intent("m4b" + third_suffix)
+    created.extend([first.intent_id, second.intent_id, third.intent_id])
+    broker_id = _broker(first_suffix)
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        _persist(connection, first, first_suffix)
+        stored = admit_correlation(
+            connection,
+            first,
+            environment=ENV,
+            account_namespace=ACCOUNT,
+            campaign=CAMPAIGN,
+            event_id="ea" + first_suffix,
+            broker_client_order_id=broker_id,
+            provider_namespace="broker_a",
+        )
+        transaction.commit()
+    assert stored.binding_sufficiency == BINDING_COMPLETE
+    assert stored.broker_client_order_id == broker_id
+    with engine.connect() as later:
+        transaction = later.begin()
+        restored = reconcile_correlation(later, first.intent_id)
+        transaction.rollback()
+    assert restored is not None
+    assert restored.broker_client_order_id == broker_id
+    assert restored.client_order_identity == stored.client_order_identity
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        _persist(connection, second, second_suffix)
+        with pytest.raises(LedgerConflict):
+            admit_correlation(
+                connection,
+                second,
+                environment=ENV,
+                account_namespace=ACCOUNT,
+                campaign="campaign_b",
+                event_id="ea" + second_suffix,
+                broker_client_order_id=broker_id,
+                provider_namespace="broker_a",
+            )
+        transaction.rollback()
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        _persist(connection, third, third_suffix)
+        isolated = admit_correlation(
+            connection,
+            third,
+            environment=ENV,
+            account_namespace="acct_b",
+            campaign=CAMPAIGN,
+            event_id="ea" + third_suffix,
+            broker_client_order_id=broker_id,
+            provider_namespace="broker_a",
+        )
+        transaction.commit()
+    assert isolated.broker_client_order_id == broker_id
+    assert isolated.account_namespace == "acct_b"
+
+
+@live
+def test_provider_outcome_and_attempt_boundary_survive_a_new_connection(database) -> None:
+    engine, created = database
+    suffix = uuid4().hex[:16]
+    order = _intent("m4b" + suffix)
+    created.append(order.intent_id)
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        _persist(connection, order, suffix)
+        admitted = admit_correlation(
+            connection,
+            order,
+            environment=ENV,
+            account_namespace=ACCOUNT,
+            campaign=CAMPAIGN,
+            event_id="ea" + suffix,
+            broker_client_order_id=_broker(suffix),
+            provider_namespace="broker_a",
+        )
+        advance_correlation(
+            connection,
+            admitted.intent_id,
+            RecoveryState.ELIGIBLE_UNCLAIMED,
+            event_id="el" + suffix,
+        )
+        claimed = claim_exclusive_attempt(connection, admitted.intent_id, event_id="cl" + suffix)
+        attempted = record_submission_attempted(
+            connection, admitted.intent_id, event_id="at" + suffix
+        )
+        transaction.commit()
+    assert claimed.exclusive_attempt == "ACQUIRED"
+    assert attempted.restart_class == RestartClass.RECONCILE_BEFORE_ANY_SEND.value
+    with engine.connect() as later:
+        transaction = later.begin()
+        restored = reconcile_correlation(later, order.intent_id)
+        with pytest.raises(LedgerConflict):
+            claim_exclusive_attempt(later, order.intent_id, event_id="nw" + suffix)
+        unknown = record_provider_outcome(
+            later,
+            order.intent_id,
+            broker_order_id="ord" + suffix,
+            broker_status="submission_unknown",
+            filled_qty="0",
+            acknowledgement=ACK_AMBIGUOUS,
+            event_id="un" + suffix,
+        )
+        transaction.commit()
+    assert restored is not None
+    assert restored.recovery_state == RecoveryState.SUBMISSION_ATTEMPTED.value
+    assert restored.exclusive_attempt == EXCLUSIVE_NOT_FRESH
+    assert unknown.recovery_state == RecoveryState.SUBMISSION_UNKNOWN.value
+    assert unknown.authorizes_submission is False
+    with engine.connect() as fresh:
+        transaction = fresh.begin()
+        durable = reconcile_correlation(fresh, order.intent_id)
+        acknowledged = record_provider_outcome(
+            fresh,
+            order.intent_id,
+            broker_order_id="ord" + suffix,
+            broker_status="filled",
+            filled_qty="1",
+            acknowledgement=ACK_ACKNOWLEDGED,
+            event_id="ok" + suffix,
+        )
+        with pytest.raises(LedgerConflict):
+            record_provider_outcome(
+                fresh,
+                order.intent_id,
+                broker_order_id="other" + suffix,
+                broker_status="filled",
+                filled_qty="1",
+                acknowledgement=ACK_ACKNOWLEDGED,
+                event_id="bad" + suffix,
+            )
+        transaction.commit()
+    assert durable is not None
+    assert durable.broker_order_id == "ord" + suffix
+    assert acknowledged.filled_qty == "1"
+    assert acknowledged.may_resubmit is False
+
+
+@live
+def test_repeatable_read_fails_closed_and_read_committed_can_count_then_admit(database) -> None:
+    engine, created = database
+    suffix = uuid4().hex[:16]
+    order = _intent("m4b" + suffix)
+    created.append(order.intent_id)
+    with engine.connect().execution_options(isolation_level="REPEATABLE READ") as connection:
+        with connection.begin():
+            _persist(connection, order, suffix)
+            with pytest.raises(LedgerRejected):
+                admit_correlation(
+                    connection,
+                    order,
+                    environment=ENV,
+                    account_namespace=ACCOUNT,
+                    campaign=CAMPAIGN,
+                    event_id="ea" + suffix,
+                    broker_client_order_id=_broker(suffix),
+                    provider_namespace="broker_a",
+                )
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        _persist(connection, order, suffix)
+        observed = campaign_admission_count(
+            connection, environment=ENV, account_namespace=ACCOUNT, campaign=CAMPAIGN
+        )
+        stored = admit_correlation(
+            connection,
+            order,
+            environment=ENV,
+            account_namespace=ACCOUNT,
+            campaign=CAMPAIGN,
+            event_id="ea" + suffix,
+            broker_client_order_id=_broker(suffix),
+            provider_namespace="broker_a",
+        )
+        counted = campaign_admission_count(
+            connection, environment=ENV, account_namespace=ACCOUNT, campaign=CAMPAIGN
+        )
+        transaction.commit()
+    assert stored.inserted is True
+    assert counted == observed + 1
