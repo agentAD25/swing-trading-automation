@@ -214,13 +214,16 @@ def classify_route(method: str, url: str) -> str:
     """Return READ or ORDER. Every other route is refused."""
     if type(method) is not str or type(url) is not str:
         raise GrantError("ROUTE_DENIED")
-    host, separator, path = url.removeprefix("https://").partition("/")
+    host, separator, remainder = url.removeprefix("https://").partition("/")
     if separator != "/" or host == LIVE_HOST:
         raise GrantError("LIVE_HOST_DENIED" if host == LIVE_HOST else "ROUTE_DENIED")
     if host != PAPER_HOST:
         raise GrantError("HOST_DENIED")
-    path = f"/{path}"
-    if "?" in path or "#" in path or ".." in path:
+    path_and_query = f"/{remainder}"
+    if "#" in path_and_query or ".." in path_and_query:
+        raise GrantError("ROUTE_DENIED")
+    path, question, query = path_and_query.partition("?")
+    if question == "?" and not _client_order_query(path, query):
         raise GrantError("ROUTE_DENIED")
     if method == "GET" and (path in READ_PATHS or path == _LOOKUP or _order_lookup(path)):
         return "READ"
@@ -478,6 +481,21 @@ def read_budget_allowed(kind: str, spent: int) -> None:
         raise GrantError("READ_BUDGET_EXHAUSTED")
     if type(spent) is not int or isinstance(spent, bool) or spent < 0 or spent >= ceiling:
         raise GrantError("READ_BUDGET_EXHAUSTED")
+
+
+def _client_order_query(path: str, query: str) -> bool:
+    """Allow only the one client-order lookup parameter. Every other query is refused."""
+    if path != _LOOKUP or "&" in query or "%" in query or "#" in query:
+        return False
+    key, separator, value = query.partition("=")
+    if separator != "=" or key != "client_order_id" or value == "" or not value.isascii():
+        return False
+    if not value.startswith("lane2") or len(value) > 105:
+        return False
+    suffix = value[5:]
+    if suffix == "" or len(suffix) > 100:
+        return False
+    return all(character.isalnum() or character in {"-", "_"} for character in suffix)
 
 
 def _order_lookup(path: str) -> bool:

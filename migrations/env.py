@@ -36,6 +36,7 @@ ALLOWED_REVISIONS: Final[tuple[str, str, str]] = (
     "0002_canonical_order_intents",
     "0003_durable_dry_run_observation",
 )
+EXPLICIT_RECEIPT_REVISION: Final = "0004_instruction_receipts"
 IDENTITY_SQL: Final = (
     "SELECT current_user, current_database(), inet_server_addr()::text, inet_server_port()"
 )
@@ -256,7 +257,9 @@ def _target_from_environment() -> Target:
 
 
 def _is_0004(revision: str) -> bool:
-    return revision.startswith("0004")
+    """Reject every 0004 identifier except the one explicit receipt revision."""
+
+    return revision.startswith("0004") and revision != EXPLICIT_RECEIPT_REVISION
 
 
 def parse_target(raw: str) -> Target:
@@ -332,12 +335,14 @@ def _assert_revision_files(revisions: Sequence[tuple[str, str | None]]) -> None:
         if revision in seen:
             _reject("unsupported_revision")
         seen[revision] = down
-    expected = {
+    unrestricted = {
         ALLOWED_REVISIONS[0]: None,
         ALLOWED_REVISIONS[1]: ALLOWED_REVISIONS[0],
         ALLOWED_REVISIONS[2]: ALLOWED_REVISIONS[1],
     }
-    if seen != expected:
+    with_receipt = dict(unrestricted)
+    with_receipt[EXPLICIT_RECEIPT_REVISION] = ALLOWED_REVISIONS[2]
+    if seen != unrestricted and seen != with_receipt:
         _reject("unsupported_revision")
 
 
@@ -350,6 +355,8 @@ def _unwrap_revision(value: object) -> object:
 
 
 def _classify_known_revision(value: str) -> str:
+    if value == EXPLICIT_RECEIPT_REVISION:
+        return value
     if _is_0004(value):
         _reject("revision_0004")
     if value not in ALLOWED_REVISIONS:
@@ -372,6 +379,8 @@ def _normalize_destination(value: object) -> str:
     value = _unwrap_revision(value)
     if type(value) is not str or value == "":
         _reject("unsupported_revision")
+    if value == EXPLICIT_RECEIPT_REVISION:
+        return value
     if _is_0004(value):
         _reject("revision_0004")
     if value in {"head", "heads"}:
@@ -381,22 +390,84 @@ def _normalize_destination(value: object) -> str:
     return _classify_known_revision(value)
 
 
+def _screen_before_connect(
+    destination: object,
+    revisions: Sequence[tuple[str, str | None]],
+) -> None:
+    """Reject unknown destinations before opening a connection.
+
+    The explicit receipt revision is recognized here, but recognition is not
+    permission to migrate. The committed predecessor is checked after identity.
+    """
+
+    _assert_revision_files(revisions)
+    normalized = _normalize_destination(destination)
+    if normalized == EXPLICIT_RECEIPT_REVISION:
+        if EXPLICIT_RECEIPT_REVISION not in {revision for revision, _down in revisions}:
+            _reject("revision_0004")
+        return
+    if normalized not in ALLOWED_REVISIONS:
+        _reject("unsupported_revision")
+
+
 def validate_revision_transition(
     current: object,
     destination: object,
     revisions: Sequence[tuple[str, str | None]],
 ) -> str:
-    """Allow an absent revision or a prefix of the three committed revisions."""
+    """Allow an unrestricted prefix, or the one explicit receipt step from 0003.
+
+    Destination ``head`` remains ``0003_durable_dry_run_observation``. It does
+    not select ``0004_instruction_receipts``.
+    """
 
     _assert_revision_files(revisions)
     normalized_current = _normalize_current(current)
     normalized_destination = _normalize_destination(destination)
+    if normalized_destination == EXPLICIT_RECEIPT_REVISION:
+        if EXPLICIT_RECEIPT_REVISION not in {revision for revision, _down in revisions}:
+            _reject("revision_0004")
+        if normalized_current != ALLOWED_REVISIONS[2]:
+            _reject("revision_0004")
+        return normalized_destination
+    if normalized_current == EXPLICIT_RECEIPT_REVISION:
+        _reject("revision_0004")
     current_index = (
         -1 if normalized_current is None else ALLOWED_REVISIONS.index(normalized_current)
     )
     if ALLOWED_REVISIONS.index(normalized_destination) < current_index:
         _reject("unsupported_revision")
     return normalized_destination
+
+
+def _raw_destination(proxy: object) -> object:
+    options = getattr(proxy, "context_opts", None)
+    if isinstance(options, dict) and "destination_rev" in options:
+        return options["destination_rev"]
+    return _read_destination(proxy)
+
+
+def _pin_migration_target(proxy: object, resolved: str) -> None:
+    """Force Alembic's upgrade closure to the screened revision.
+
+    ``head`` is otherwise resolved by Alembic to the newest script file.
+    That would carry a fresh database through revision 0004.
+    """
+
+    options = getattr(proxy, "context_opts", None)
+    if not isinstance(options, dict):
+        _reject("unsupported_revision")
+    script = getattr(proxy, "script", None)
+    upgrade_revs = getattr(script, "_upgrade_revs", None)
+
+    def upgrade(rev: object, context: object) -> object:
+        if not callable(upgrade_revs):
+            _reject("unsupported_revision")
+        return upgrade_revs(resolved, rev)
+
+    upgrade.__name__ = "upgrade"
+    options["fn"] = upgrade
+    options["destination_rev"] = resolved
 
 
 def _revision_pairs(proxy: object) -> list[tuple[str, str | None]]:
@@ -712,13 +783,17 @@ def run_migrations_offline() -> None:
     filters = _install_secret_filter(target.password)
     try:
         _refuse_libpq_overrides()
+        raw_destination = _raw_destination(proxy)
+        if _normalize_destination(raw_destination) == EXPLICIT_RECEIPT_REVISION:
+            _reject("revision_0004")
         destination = validate_revision_transition(
             _offline_current(proxy),
-            _read_destination(proxy),
+            raw_destination,
             _revision_pairs(proxy),
         )
         if destination not in ALLOWED_REVISIONS:
             _reject("unsupported_revision")
+        _pin_migration_target(proxy, destination)
         proxy.configure(
             url=target.offline_url(),
             target_metadata=target_metadata,
@@ -742,8 +817,8 @@ def run_migrations_online() -> None:
     try:
         _refuse_libpq_overrides()
         pairs = _revision_pairs(proxy)
-        destination = _read_destination(proxy)
-        validate_revision_transition(None, destination, pairs)
+        raw_destination = _raw_destination(proxy)
+        _screen_before_connect(raw_destination, pairs)
         engine = create_engine(
             target.engine_url(),
             poolclass=pool.NullPool,
@@ -755,9 +830,10 @@ def run_migrations_online() -> None:
         owned = _begin_owned_transaction(connection)
         _verify_identity(connection)
         current = _database_revision(connection)
-        resolved = validate_revision_transition(current, destination, pairs)
-        if resolved not in ALLOWED_REVISIONS:
+        resolved = validate_revision_transition(current, raw_destination, pairs)
+        if resolved != EXPLICIT_RECEIPT_REVISION and resolved not in ALLOWED_REVISIONS:
             _reject("unsupported_revision")
+        _pin_migration_target(proxy, resolved)
         _configure_and_run(proxy, connection)
         _commit_owned(owned)
     except BaseException:

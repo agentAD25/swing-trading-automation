@@ -30,6 +30,11 @@ _FIELDS = frozenset({"client_order_id", "id", "status", "qty", "filled_qty", "re
 _LOCK = threading.Lock()
 
 
+class _HttpStatus(Exception):
+    def __init__(self, status: int) -> None:
+        self.status = status
+
+
 class ScriptedOrderTransport:
     """One injected fixture. It has no network method."""
 
@@ -46,6 +51,8 @@ class ScriptedOrderTransport:
         self.calls += 1
         if self._fault == "timeout":
             raise TimeoutError
+        if self._fault is not None and self._fault.startswith("http_"):
+            raise _HttpStatus(int(self._fault[5:]))
         if self._fault == "wait":
             self.entered.set()
             self.release.wait(timeout=2)
@@ -173,6 +180,20 @@ def observe_scripted(
         with _LOCK:
             journal[client_order_id] = unknown
         return unknown
+    except _HttpStatus as error:
+        reason, status_name, ambiguous = _http_outcome(error.status)
+        stored = _result(
+            intent,
+            client_order_id,
+            "RECONCILE_BEFORE_RESUBMIT" if ambiguous else reason,
+            None,
+            status_name,
+            None,
+            Decimal(request["qty"]),
+        )
+        with _LOCK:
+            journal[client_order_id] = stored
+        return stored
     evidence = evaluate_paper_fixtures([fixture])
     item = evidence[0]
     if item.classification is PaperClassification.REJECTED:
@@ -193,6 +214,193 @@ def observe_scripted(
     with _LOCK:
         journal[client_order_id] = result
     return result
+
+
+def reconcile_scripted(
+    intent: OrderIntent,
+    transport: ScriptedOrderTransport,
+    journal: dict[str, OrderLifecycleResult],
+    *,
+    session_attested: bool,
+) -> OrderLifecycleResult:
+    """Resolve a stored client-order id. This does not start another submission."""
+    client_order_id = _client_order_id(intent.idempotency_key)
+    if type(transport) is not ScriptedOrderTransport:
+        raise GrantError("SYNTHETIC_BOUNDARY_REQUIRED")
+    if not session_attested:
+        raise GrantError("SESSION_UNATTESTED")
+    with _LOCK:
+        prior = journal.get(client_order_id)
+    if prior is None:
+        raise GrantError("RECONCILE_REQUIRED")
+    return _follow(intent, client_order_id, prior, transport, journal)
+
+
+def cancel_scripted(
+    intent: OrderIntent,
+    transport: ScriptedOrderTransport,
+    journal: dict[str, OrderLifecycleResult],
+    *,
+    session_attested: bool,
+    withdraw_count: int,
+) -> OrderLifecycleResult:
+    """Simulate one targeted cancellation. No broker mutation is sent."""
+    mutation_allowed("withdraw", withdraw_count)
+    return _mutate(
+        intent,
+        transport,
+        journal,
+        session_attested=session_attested,
+        expected=("canceled",),
+    )
+
+
+def replace_scripted(
+    intent: OrderIntent,
+    transport: ScriptedOrderTransport,
+    journal: dict[str, OrderLifecycleResult],
+    *,
+    session_attested: bool,
+    replace_count: int,
+) -> OrderLifecycleResult:
+    """Simulate one replacement of the same client-order id. No broker mutation is sent."""
+    mutation_allowed("replace", replace_count)
+    return _mutate(
+        intent,
+        transport,
+        journal,
+        session_attested=session_attested,
+        expected=("new", "pending_new"),
+    )
+
+
+def _follow(
+    intent: OrderIntent,
+    client_order_id: str,
+    prior: OrderLifecycleResult,
+    transport: ScriptedOrderTransport,
+    journal: dict[str, OrderLifecycleResult],
+) -> OrderLifecycleResult:
+    try:
+        fixture = transport.exchange({"client_order_id": client_order_id, "qty": "1"})
+    except TimeoutError:
+        return _hold(intent, client_order_id, prior, journal)
+    except _HttpStatus as error:
+        reason, status_name, ambiguous = _http_outcome(error.status)
+        held = _result(
+            intent,
+            client_order_id,
+            "RECONCILE_BEFORE_RESUBMIT" if ambiguous else reason,
+            prior.broker_order_id,
+            status_name,
+            prior.filled_qty,
+            prior.requested_qty,
+        )
+        with _LOCK:
+            journal[client_order_id] = held
+        return held
+    evidence = evaluate_paper_fixtures([fixture])
+    item = evidence[0]
+    if item.classification is PaperClassification.RECONCILE_BEFORE_RESUBMIT:
+        return _hold(intent, client_order_id, prior, journal)
+    if item.classification is PaperClassification.REJECTED:
+        raise GrantError(item.reason)
+    if _regressed(item.filled_qty, prior.filled_qty):
+        raise GrantError("FILL_REGRESSION")
+    if _broker_changed(prior.broker_order_id, item.broker_order_id):
+        raise GrantError("BROKER_ORDER_MISMATCH")
+    observed = _result(
+        intent,
+        client_order_id,
+        item.classification.value,
+        item.broker_order_id or prior.broker_order_id,
+        item.status,
+        item.filled_qty if item.filled_qty is not None else prior.filled_qty,
+        item.qty if item.qty is not None else prior.requested_qty,
+    )
+    with _LOCK:
+        journal[client_order_id] = observed
+    return observed
+
+
+def _mutate(
+    intent: OrderIntent,
+    transport: ScriptedOrderTransport,
+    journal: dict[str, OrderLifecycleResult],
+    *,
+    session_attested: bool,
+    expected: tuple[str, ...],
+) -> OrderLifecycleResult:
+    client_order_id = _client_order_id(intent.idempotency_key)
+    if type(transport) is not ScriptedOrderTransport:
+        raise GrantError("SYNTHETIC_BOUNDARY_REQUIRED")
+    if not session_attested:
+        raise GrantError("SESSION_UNATTESTED")
+    with _LOCK:
+        prior = journal.get(client_order_id)
+    if prior is None or prior.reason == "RECONCILE_BEFORE_RESUBMIT":
+        raise GrantError("RECONCILE_REQUIRED")
+    if prior.status in {"filled", "canceled", "expired", "rejected"}:
+        raise GrantError("ORDER_NOT_OPEN")
+    try:
+        fixture = transport.exchange({"client_order_id": client_order_id, "qty": "1"})
+    except TimeoutError:
+        _hold(intent, client_order_id, prior, journal)
+        raise GrantError("RECONCILE_REQUIRED") from None
+    except _HttpStatus as error:
+        reason, _, ambiguous = _http_outcome(error.status)
+        if ambiguous:
+            _hold(intent, client_order_id, prior, journal)
+            raise GrantError("RECONCILE_REQUIRED") from None
+        raise GrantError(reason) from None
+    evidence = evaluate_paper_fixtures([fixture])
+    item = evidence[0]
+    if item.classification is not PaperClassification.OBSERVED or item.status not in expected:
+        raise GrantError("LIFECYCLE_STATUS_REJECTED")
+    if _regressed(item.filled_qty, prior.filled_qty):
+        raise GrantError("FILL_REGRESSION")
+    if _broker_changed(prior.broker_order_id, item.broker_order_id):
+        raise GrantError("BROKER_ORDER_MISMATCH")
+    observed = _result(
+        intent,
+        client_order_id,
+        item.classification.value,
+        item.broker_order_id or prior.broker_order_id,
+        item.status,
+        item.filled_qty if item.filled_qty is not None else prior.filled_qty,
+        item.qty if item.qty is not None else prior.requested_qty,
+    )
+    with _LOCK:
+        journal[client_order_id] = observed
+    return observed
+
+
+def _regressed(filled: Decimal | None, prior: Decimal | None) -> bool:
+    return filled is not None and prior is not None and filled < prior
+
+
+def _broker_changed(prior: str | None, observed: str | None) -> bool:
+    return prior is not None and observed not in {None, prior}
+
+
+def _hold(
+    intent: OrderIntent,
+    client_order_id: str,
+    prior: OrderLifecycleResult,
+    journal: dict[str, OrderLifecycleResult],
+) -> OrderLifecycleResult:
+    held = _result(
+        intent,
+        client_order_id,
+        "RECONCILE_BEFORE_RESUBMIT",
+        prior.broker_order_id,
+        "submission_unknown",
+        prior.filled_qty,
+        prior.requested_qty,
+    )
+    with _LOCK:
+        journal[client_order_id] = held
+    return held
 
 
 def broker_request(
@@ -261,6 +469,24 @@ def broker_request(
     if limit_price is not None:
         request["limit_price"] = format(limit_price, "f")
     return request
+
+
+def _http_outcome(status: int) -> tuple[str, str, bool]:
+    """Classify one HTTP status. 429 and 5xx stay ambiguous; other 4xx are terminal."""
+    if status == 401:
+        return "HTTP_401", "rejected", False
+    if status == 403:
+        return "HTTP_403", "rejected", False
+    if status == 429:
+        return "HTTP_429", "submission_unknown", True
+    if 500 <= status <= 599:
+        return "HTTP_5XX", "submission_unknown", True
+    return "HTTP_STATUS_DENIED", "rejected", False
+
+
+def broker_client_order_id(idempotency_key: str) -> str:
+    """Alpaca client_order_id. This is lane2 plus the order-builder key, not coi1."""
+    return _client_order_id(idempotency_key)
 
 
 def _client_order_id(idempotency_key: str) -> str:

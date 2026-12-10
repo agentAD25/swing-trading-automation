@@ -824,9 +824,20 @@ def test_existing_guard_refuses_to_execute_revision_0004(monkeypatch: pytest.Mon
     assert "0004_instruction_receipts" not in env.ALLOWED_REVISIONS
     script = ScriptDirectory.from_config(Config(str(ROOT / "alembic.ini")))
     pairs = [(item.revision, item.down_revision) for item in script.walk_revisions()]
-    with pytest.raises(env.AlembicTargetRejected) as walked:
-        env.validate_revision_transition(None, "head", pairs)
-    assert walked.value.code == "revision_0004"
+    assert (
+        env.validate_revision_transition(None, "head", pairs) == "0003_durable_dry_run_observation"
+    )
+    with pytest.raises(env.AlembicTargetRejected) as fresh:
+        env.validate_revision_transition(None, "0004_instruction_receipts", pairs)
+    assert fresh.value.code == "revision_0004"
+    assert (
+        env.validate_revision_transition(
+            "0003_durable_dry_run_observation",
+            "0004_instruction_receipts",
+            pairs,
+        )
+        == "0004_instruction_receipts"
+    )
 
     class _Config:
         def __init__(self) -> None:
@@ -845,7 +856,16 @@ def test_existing_guard_refuses_to_execute_revision_0004(monkeypatch: pytest.Mon
                 SimpleNamespace(
                     revision="0004_instruction_receipts",
                     down_revision="0003_durable_dry_run_observation",
-                )
+                ),
+                SimpleNamespace(
+                    revision="0003_durable_dry_run_observation",
+                    down_revision="0002_canonical_order_intents",
+                ),
+                SimpleNamespace(
+                    revision="0002_canonical_order_intents",
+                    down_revision="0001_offline_foundation",
+                ),
+                SimpleNamespace(revision="0001_offline_foundation", down_revision=None),
             ]
 
     class _Proxy:
@@ -858,7 +878,7 @@ def test_existing_guard_refuses_to_execute_revision_0004(monkeypatch: pytest.Mon
             return False
 
         def get_revision_argument(self) -> str:
-            return "0004_instruction_receipts"
+            return "0004_other"
 
         def configure(self, **_kwargs: object) -> None:
             raise AssertionError("migration configured")

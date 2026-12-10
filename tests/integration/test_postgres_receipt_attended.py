@@ -79,7 +79,9 @@ def test_restricted_role_cannot_insert_a_receipt() -> None:
             connection = engine.connect()
         except Exception:
             pytest.fail("restricted-role connection failed")
+        transaction = None
         try:
+            transaction = connection.begin()
             identity = connection.execute(
                 text(
                     "SELECT current_user, "
@@ -96,15 +98,13 @@ def test_restricted_role_cannot_insert_a_receipt() -> None:
                     "instruction_receipts is absent because revision 0004 has not been applied"
                 )
             stored = receipt("<restricted-role@example.invalid>")
-            transaction = connection.begin()
-            try:
-                with pytest.raises(ReceiptStoreUnavailable) as caught:
-                    PostgresReceiptStore(connection).compare_and_insert(stored.receipt_key, stored)
-                assert str(caught.value) == "RECEIPT_STORE_UNAVAILABLE"
-                assert caught.value.__cause__ is None
-            finally:
-                transaction.rollback()
+            with pytest.raises(ReceiptStoreUnavailable) as caught:
+                PostgresReceiptStore(connection).compare_and_insert(stored.receipt_key, stored)
+            assert str(caught.value) == "RECEIPT_STORE_UNAVAILABLE"
+            assert caught.value.__cause__ is None
         finally:
+            if transaction is not None:
+                transaction.rollback()
             connection.close()
     finally:
         engine.dispose()

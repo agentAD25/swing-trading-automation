@@ -13,9 +13,13 @@ from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_order_sim import (
     OrderLifecycleResult,
     ScriptedOrderTransport,
+    broker_client_order_id,
     broker_request,
+    cancel_scripted,
     mutation_allowed,
     observe_scripted,
+    reconcile_scripted,
+    replace_scripted,
     submit_campaign_order,
 )
 from swingtrade.domain import ExecutionMode, OrderIntent, Side
@@ -100,6 +104,134 @@ def test_unknown_submission_requires_reconciliation() -> None:
         observe_scripted(intent, transport, journal, **_limits())
     assert caught.value.reason == "RECONCILE_REQUIRED"
     assert transport.calls == 1
+
+
+def test_http_status_is_classified_once_and_ambiguous_statuses_block_resubmit() -> None:
+    denied = _intent()
+    denied_transport = ScriptedOrderTransport({}, fault="http_401")
+    denied_journal: dict[str, OrderLifecycleResult] = {}
+    first = observe_scripted(denied, denied_transport, denied_journal, **_limits())
+    replay = observe_scripted(denied, denied_transport, denied_journal, **_limits())
+    assert first.reason == "HTTP_401"
+    assert first.status == "rejected"
+    assert replay is first
+    assert denied_transport.calls == 1
+    assert first.submit_permitted is False
+    ambiguous = _intent(key="order0002")
+    ambiguous_transport = ScriptedOrderTransport({}, fault="http_503")
+    ambiguous_journal: dict[str, OrderLifecycleResult] = {}
+    unknown = observe_scripted(ambiguous, ambiguous_transport, ambiguous_journal, **_limits())
+    assert unknown.reason == "RECONCILE_BEFORE_RESUBMIT"
+    with pytest.raises(GrantError) as caught:
+        observe_scripted(ambiguous, ambiguous_transport, ambiguous_journal, **_limits())
+    assert caught.value.reason == "RECONCILE_REQUIRED"
+    assert ambiguous_transport.calls == 1
+    limited = _intent(key="order0003")
+    limited_transport = ScriptedOrderTransport({}, fault="http_429")
+    limited_journal: dict[str, OrderLifecycleResult] = {}
+    assert observe_scripted(limited, limited_transport, limited_journal, **_limits()).reason == (
+        "RECONCILE_BEFORE_RESUBMIT"
+    )
+    assert limited_transport.calls == 1
+
+
+def test_reconciliation_updates_a_fill_and_a_restart_does_not_submit_again() -> None:
+    intent = _intent()
+    opened = ScriptedOrderTransport(
+        {"id": "broker1", "status": "new", "qty": "1", "filled_qty": "0", "remaining_qty": "1"}
+    )
+    journal: dict[str, OrderLifecycleResult] = {}
+    first = observe_scripted(intent, opened, journal, **_limits())
+    restarted = dict(journal)
+    replay = observe_scripted(intent, opened, restarted, **_limits())
+    assert replay.client_order_id == first.client_order_id == broker_client_order_id("order0001")
+    assert opened.calls == 1
+    lookup = ScriptedOrderTransport(
+        {"id": "broker1", "status": "filled", "qty": "1", "filled_qty": "1", "remaining_qty": "0"}
+    )
+    resolved = reconcile_scripted(intent, lookup, restarted, session_attested=True)
+    assert resolved.status == "filled"
+    assert resolved.filled_qty == Decimal("1")
+    assert resolved.broker_order_id == "broker1"
+    regression = ScriptedOrderTransport(
+        {
+            "id": "broker1",
+            "status": "partially_filled",
+            "qty": "1",
+            "filled_qty": "0.2",
+            "remaining_qty": "0.8",
+        }
+    )
+    with pytest.raises(GrantError) as caught:
+        reconcile_scripted(intent, regression, restarted, session_attested=True)
+    assert caught.value.reason == "FILL_REGRESSION"
+    assert restarted[first.client_order_id].status == "filled"
+
+
+def test_cancel_and_replace_stay_on_the_same_client_order_and_do_not_open_a_route() -> None:
+    intent = _intent()
+    journal: dict[str, OrderLifecycleResult] = {}
+    observe_scripted(
+        intent,
+        ScriptedOrderTransport(
+            {"id": "broker1", "status": "new", "qty": "1", "filled_qty": "0", "remaining_qty": "1"}
+        ),
+        journal,
+        **_limits(),
+    )
+    replaced = replace_scripted(
+        intent,
+        ScriptedOrderTransport(
+            {
+                "id": "broker1",
+                "status": "pending_new",
+                "qty": "1",
+                "filled_qty": "0",
+                "remaining_qty": "1",
+            }
+        ),
+        journal,
+        session_attested=True,
+        replace_count=0,
+    )
+    assert replaced.client_order_id == "lane2order0001"
+    assert replaced.status == "pending_new"
+    canceled = cancel_scripted(
+        intent,
+        ScriptedOrderTransport(
+            {"id": "broker1", "status": "canceled", "qty": "1", "filled_qty": "0"}
+        ),
+        journal,
+        session_attested=True,
+        withdraw_count=0,
+    )
+    assert canceled.status == "canceled"
+    assert canceled.cancel_permitted is False
+    with pytest.raises(GrantError) as closed:
+        cancel_scripted(
+            intent,
+            ScriptedOrderTransport(
+            {"id": "broker1", "status": "canceled", "qty": "1", "filled_qty": "0"}
+        ),
+            journal,
+            session_attested=True,
+            withdraw_count=1,
+        )
+    assert closed.value.reason == "ORDER_NOT_OPEN"
+    stale = _intent(key="order0008")
+    unknown_journal: dict[str, OrderLifecycleResult] = {}
+    observe_scripted(
+        stale, ScriptedOrderTransport({}, fault="timeout"), unknown_journal, **_limits()
+    )
+    with pytest.raises(GrantError) as blocked:
+        cancel_scripted(
+            stale,
+            ScriptedOrderTransport({"status": "canceled", "qty": "1", "filled_qty": "0"}),
+            unknown_journal,
+            session_attested=True,
+            withdraw_count=0,
+        )
+    assert blocked.value.reason == "RECONCILE_REQUIRED"
 
 
 def test_timeout_is_unknown_and_does_not_retry() -> None:

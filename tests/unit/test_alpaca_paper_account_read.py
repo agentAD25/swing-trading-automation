@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from swingtrade.alpaca_paper_account_read import (
+    _DOCUMENTED,
     ACCOUNT_URL,
     AccountReadError,
     ReadClassification,
@@ -93,6 +94,36 @@ def test_valid_account_response_keeps_flags_closed() -> None:
     assert _SECRET.decode() not in rendered
 
 
+def test_documented_optional_fields_do_not_hide_the_account() -> None:
+    documented = {
+        "pattern_day_trader": False,
+        "daytrade_count": 0,
+        "daytrading_buying_power": "1.00",
+        "crypto_status": "ACTIVE",
+        "crypto_tier": 1,
+        "effective_buying_power": "1.00",
+        "position_market_value": "1.00",
+        "options_buying_power": "1.00",
+        "options_approved_level": 2,
+        "options_trading_level": 1,
+        "balance_asof": "2026-12-07",
+        "intraday_adjustments": "0",
+        "pending_reg_taf_fees": "0",
+        "non_marginable_buying_power": "1.00",
+        "accrued_fees": "0",
+    }
+    assert documented.keys() <= _DOCUMENTED
+    body = {**_body(), **documented, "future_provider_field": "ignored"}
+    session, credentials, transport = _ready(exchange=ScriptedExchange(status=200, body=body))
+    decision = read_account(session, credentials, transport)
+    assert decision.classification is ReadClassification.ACCEPTED
+    assert decision.reason == "ACCOUNT_READ"
+    assert "ignored" not in repr(decision)
+    assert "synthetic-account" not in repr(decision)
+    for name in _FLAGS:
+        assert getattr(decision, name) is False
+
+
 def test_http_errors_and_malformed_bodies_are_terminal() -> None:
     cases = (
         (ScriptedExchange(status=401, body=_body()), "HTTP_ERROR"),
@@ -100,7 +131,7 @@ def test_http_errors_and_malformed_bodies_are_terminal() -> None:
         (ScriptedExchange(status=200), "MISSING_BODY"),
         (ScriptedExchange(status=200, body=None), "NULL_BODY"),
         (ScriptedExchange(status=200, body="not-json"), "MALFORMED_BODY"),
-        (ScriptedExchange(status=200, body={**_body(), "extra": "x"}), "UNRECOGNIZED_FIELD"),
+        (ScriptedExchange(status=200, body={**_body(), 1: "x"}), "UNRECOGNIZED_FIELD"),
         (
             ScriptedExchange(status=200, body={**_body(), "status": "PAPER_ONLY"}),
             "UNSUPPORTED_STATUS",

@@ -21,6 +21,8 @@ from zoneinfo import ZoneInfo
 from swingtrade.alpaca_paper_grant import program_data_directory
 
 DAILY_LIMIT = 30
+BROKER_LEDGER_ID = "brokerget0001"
+BROKER_DAILY_LIMIT = 100
 _NEW_YORK = ZoneInfo("America/New_York")
 _FIELDS = frozenset(
     {
@@ -224,12 +226,11 @@ def _next(record: dict[str, object], now: datetime) -> dict[str, object]:
     ceiling = record["ceiling"]
     if type(stored_day) is not str or type(count) is not int or type(serial) is not int:
         raise BudgetError("LEDGER_MALFORMED")
-    if type(ceiling) is not int or ceiling != DAILY_LIMIT:
-        raise BudgetError("LEDGER_MALFORMED")
+    limit = _accepted_ceiling(record["ledger_id"], ceiling)
     if today < stored_day:
         raise BudgetError("CLOCK_ROLLBACK")
     updated_count = count + 1 if today == stored_day else 1
-    if updated_count > DAILY_LIMIT:
+    if updated_count > limit:
         raise BudgetError("BUDGET_EXHAUSTED")
     successor: dict[str, object] = dict(record)
     successor["count"] = updated_count
@@ -287,7 +288,7 @@ def _require_binding(record: dict[str, object], grant: BudgetGrant) -> None:
         type(count) is not int
         or isinstance(count, bool)
         or count < 0
-        or count > DAILY_LIMIT
+        or count > _accepted_ceiling(record["ledger_id"], record["ceiling"])
         or type(serial) is not int
         or isinstance(serial, bool)
         or serial < 0
@@ -389,6 +390,17 @@ def _require_window(grant: BudgetGrant, now: datetime) -> None:
 def _require_clock(now: datetime) -> None:
     if now.tzinfo is None or now.utcoffset() is None:
         raise BudgetError("BUDGET_CLOCK_DENIED")
+
+
+def _accepted_ceiling(ledger_id: object, ceiling: object) -> int:
+    """Account ledgers stay at 30. Only the broker-read ledger may use 100."""
+    if type(ceiling) is bool or type(ceiling) is not int:
+        raise BudgetError("LEDGER_MALFORMED")
+    if ceiling == DAILY_LIMIT:
+        return DAILY_LIMIT
+    if ledger_id == BROKER_LEDGER_ID and ceiling == BROKER_DAILY_LIMIT:
+        return BROKER_DAILY_LIMIT
+    raise BudgetError("LEDGER_MALFORMED")
 
 
 def _require_directory_name(directory: Path, grant: BudgetGrant) -> None:

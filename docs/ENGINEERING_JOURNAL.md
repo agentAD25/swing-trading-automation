@@ -6067,6 +6067,278 @@ validation. Lane 2 remains released for one attended Alpaca PAPER
 account GET retry. Lane 4 is not redirected. This entry does not
 embed its own hash.
 
+## 2026-12-07 — PR #126 PostgreSQL persistence final integrated
+
+Operator decision
+`LANE1_PR126_POSTGRES_FINAL_EXACT_INTEGRATION_AUTHORIZED` authorized
+one non-forced fast-forward of
+`0ea0cdca485585d14a2852d18a062c2971659e01`, tree
+`a7c88950ff4035a7bd7f4755852943a7a934e2ce`, onto
+`ce5880b2c8c842b31d4d91cb5f5af113689aab08`, tree
+`3efa97cf83646b5a5480b36d8f3b62a8d3ddacc6`. Independent verifier
+`8682bcdf-9cee-492d-9173-356dc42fb765` returned
+`INDEPENDENT_POSTGRES_FINAL_CANDIDATE_PASS` for that commit and tree
+only. This attestation descendant is not independently source-certified
+by that verifier. GitHub `main` fast-forwarded `ce5880b..0ea0cdc`.
+GitHub-generated merge SHA `30ed009314287cd4c06bfb903aca738dd1b76483`
+was not used.
+
+Original PR #123 `ce865dfb8e5cb883b383e73b36e5f289af19ccef` and
+original PR #125 `cb5320c7ac8bbe2f9c397a97ba68f61662a75b87` remain
+unmodified ancestors. The six-file net change is the caller-owned
+persistence contract, the revision-0004 guard, and the receipt tests.
+No Gmail, Alpaca, or production-store source changed.
+`LANE4_POSTGRESQL_PERSISTENCE_INTEGRATED_COMPLETE`. Milestone M4A is
+`COMPLETE`. M4B remains incomplete. DRY_RUN persistence is not
+production PAPER order durability. An outbox row is not a broker
+order.
+
+Revision `0004_instruction_receipts` was already executed under
+`LANE1_POSTGRES_REVISION_0004_EXECUTION_AUTHORIZED` from `ce865df` on
+`127.0.0.1:5433` / `swingtrade_receipt_test`. Receipt durability was
+11 passed. Historical PR #126 text recorded attended-restart
+`NOT_RUN` after elevated-window password rejection. Later Lane 4
+conversation `80fad89c-8f72-4f35-8774-5f8026bbdaa4` reported restart
+write 1 passed and restart/read 1 passed. That is specialist plus
+Operator evidence, not a second independent certification of
+`0ea0cdc`. Restricted-role remains `NOT_RUN`. Offline tests were 102
+passed, 12 skipped. This entry does not reconnect to PostgreSQL. Lane
+4 is complete for this approved scope. It does not embed its own hash.
+
+## 2026-12-07 — PR #129 Alpaca account-response compatibility integrated
+
+Operator decision
+`LANE1_ALPACA_PR128_RECONCILED_EXACT_INTEGRATION_AUTHORIZED` authorized
+one non-forced fast-forward of
+`39fcac4b68bb67965575bc279626ca901685233b`, tree
+`e8083c83f506a8c40744ab33ee8d9d1e6095cde9`, onto
+`6af58c9655ef2baa8d8398ed0ca1e3b87369166b`, tree
+`09dbee4504c0b856e8bfd76a899f2dc8b87417e7`. Independent verifier
+`494f0ea0-a756-4221-965a-2d4487dd72fb` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `6af58c9..39fcac4`. GitHub PR
+#129 is `MERGED` at `2026-12-08T00:19:40Z` with `mergeCommit.oid`
+equal to that SHA.
+
+Original PR #128 commit
+`5bce8cdb79bb2c3b4eeb8a8909d1827ead804ec9` remains an unmodified
+ancestor. GitHub's same-SHA `MERGED` mark on PR #128 is incorporated
+ancestry, not a second integration. Historical approval of `5bce8cd`
+is not transferred. PR #126 `0ea0cdc` remains an ancestor. M4A remains
+`COMPLETE` and is not reopened. The three original Alpaca blobs are
+unchanged. Focused tests on the reconciled SHA were 25 passed, 0
+failed, 0 skipped. Ruff returned 0 findings. Linux Python 3.12 was
+`NOT_RUN`. Source integration is not successful account observation.
+
+Lane 2 independently owns one attended authenticated Alpaca PAPER
+account GET using the existing signed campaign, credentials, and
+request ledger. The signing key, campaign expiration, ledger, and
+credentials are not reset. No Cursor Cloud GET. No PAPER order
+mutation. `LIVE` stays unauthorized. `ORDER_DURABILITY_UNAVAILABLE`
+remains. Accepted ADR-0012 Option A is unchanged.
+
+Milestone M4B remains incomplete. Lane 4 owns the durable mechanism
+and persistence-side verification. Lane 2 owns broker-adapter
+consumption and broker-specific reconciliation semantics. Lane 1 owns
+shared-contract reconciliation and canonical integration. ADR-0010
+already permits offline Lane 4 development in the authorized
+execution-ledger and receipt-store package. Lane 4 does not wait for
+successful Alpaca account observation. Lane 3 is not redirected. This
+entry does not embed its own hash.
+
+## 2026-12-08 — PR #131 Alpaca PAPER broker-read integrated
+
+The Operator authorized one non-forced fast-forward of
+`71e471222f9ff4c902907e0cb80f176ca647f6bf`, tree
+`a315e2d2102f9b4d0ab0eb6388fc55c013392828`, onto
+`1e88362ca24bbfba6ab6046dc338e71c0d6433e7`, tree
+`c028020c03d0720cf9835736dedbc67f5c3c6e68`. Independent verifier
+`19cdee45-cc55-4d9d-b880-8c658fc17363` returned PASS for that commit
+and tree only. This attestation descendant is not independently
+source-certified by that verifier. GitHub `main` fast-forwarded
+`1e88362..71e4712`. GitHub PR #131 is `MERGED` at
+`2026-12-08T21:29:25Z` with `merge_commit_sha` equal to that SHA.
+
+The change is eight Lane 2 files. Focused Alpaca tests on the
+certified SHA were 154 passed. Ruff and mypy returned no findings.
+M5 remains complete and is not repeated. Campaign expiration remains
+`2026-12-21T21:33:36Z`. The account ledger and PAPER credentials are
+unchanged. The next attended validation is one GET each for clock,
+AAPL asset, orders, and positions. Calendar is not operational. No
+account GET and no broker call were made here. `ORDER_DURABILITY_UNAVAILABLE`
+remains. The seven Gate C2 flags stay false. No PAPER order mutation
+and no `LIVE` route are authorized. Lane 4 was not modified. This
+entry does not embed its own hash.
+
+## 2026-12-08 — PR #134 M4B durable correlation foundation integrated
+
+Operator decision
+`LANE1_PR130_M4B_RECONCILED_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`0fcfe612cbdca458bdae415787f73af2dcf05cd2`, tree
+`ebd6f4e88ea67fc74f2f7749d241364b80b939e4`, onto
+`7542e99f917498ef2ae38c94ad5835796b89aefe`, tree
+`29d3000cf57e6d6f9ba3ba2ea38ea98fc1150a3d`. Independent verifier
+`27443533-fb47-498f-b8da-fd85c86687a6` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `7542e99..0fcfe61`. GitHub PR
+#134 is `MERGED` at `2026-12-08T21:48:45Z` with `merge_commit_sha`
+equal to that SHA.
+
+Original PR #130 commit
+`c4c8392c97707d42d14b1e0a79bffae9d0e1cafe`, tree
+`2feb29fe8dad33fb950afe2ec4654885e719eb24`, and hardening commit
+`71742021c73767533a4b7f459430f1c026667934` remain unmodified
+ancestors. GitHub's same-SHA `MERGED` mark on PR #130 is incorporated
+ancestry, not a second integration. Historical approval of `c4c8392`
+onto `1e88362` is not transferred. Prior verifier `7e8b3f57` certified
+tree `2feb29fe` only. PR #131 `71e4712`, PR #129 `39fcac4`, and PR
+#126 `0ea0cdc` remain ancestors. The four original blobs are
+unchanged.
+
+Offline tests on the reconciled SHA were 54 passed, 12 skipped, 0
+failed. Ruff returned 0 findings. `git diff --check` was clean.
+Inherited mypy `attr-defined` errors at original lines 388 and 408
+concern savepoint commits on `connection: object` and are not a
+mypy PASS. Inherited real-PostgreSQL 11 passed, 0 failed, 0 skipped
+applies to original tree `2feb29fe` only and was not re-executed
+against `0fcfe61`. Revision remained `0004_instruction_receipts`.
+
+Milestone M4A remains `COMPLETE`. M4B.1 is `COMPLETE`. M4B.2 and
+M4B.3 are `IN_PROGRESS` upon specialist release. Overall M4B remains
+incomplete. Full ADR-0012 durability readiness is not claimed.
+`ORDER_DURABILITY_UNAVAILABLE` remains. The seven Gate C2 flags stay
+false. No PAPER order mutation and no `LIVE` route are authorized.
+Lane 4 is released for offline M4B.2 under ADR-0010. Lane 2 continues
+M4B.3. Neither waits for Gmail integration. Operator decision
+`OPERATOR_ADR0013_OPTION_A_ACCEPTED` is issued; ADR-0013 is not yet
+canonical. M5 remains `COMPLETE`. Lane 3 is not redirected. This
+entry does not embed its own hash.
+
+## 2026-12-08 — Lane 3 Gmail atomic backlog source candidate
+
+Parent canonical main is
+`7542e99f917498ef2ae38c94ad5835796b89aefe`, tree
+`29d3000cf57e6d6f9ba3ba2ea38ea98fc1150a3d`. Draft PR #132 commit
+`976b57fcd61336eb28b636ad6b2acefe528f4ecd` is preserved and is not
+rewritten. Certified Gmail source `bbc11ad`, prior pilot
+`65210fffcea9bbff1a7eea5a47faf56c6692fbfd`, and public JSON blob
+`16d02c4b31b745dcd9109174970565aea5eedae6` remain ancestors.
+
+This candidate reconciles bounded list continuation onto current main
+and raises the HMAC checkpoint ceiling to 8192 completed IDs with
+lossless legacy migration. Capacity exhaustion is refused before
+message-body retrieval. Leftover five-page windows are
+`GMAIL_READONLY_LIST_WINDOW_EXHAUSTED`. Proposed ADR-0013 remains
+Proposed. `economic_dispatch=False` and `order_intent=NONE` are
+unchanged. No Gmail call, scheduler change, grant rewrite, or
+checkpoint reset was performed. PR #127 is not included. Focused
+Gmail `group4_email` plus `test_gmail_local_connect_setup` tests were
+357 passed, 1 failed, 0 skipped. The inherited Windows working-tree
+digest failure is `test_protected_modules_stay_unchanged`. Ruff
+returned 0 findings. Linux Python 3.12 and the full suite were
+`NOT_RUN`. This entry does not embed its own hash.
+
+## 2026-12-08 — Lane 3 Gmail atomic backlog public-authorization amendment
+
+Direct parent is independently verified Commit S
+`b78b5448b596f9aa8db50d92739512ce706dcce0`, tree
+`f1379772855e02d2b082ddcac18b59af5bba4b50`, Gmail pilot blob
+`d60da48b377331d47d7c63e5396db1950bc9eb92`. Independent source
+verifier `f5830bca-0c51-423b-91d7-a47da6f88dd0` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that source only.
+
+This descendant updates public JSON so `integrated_commit` and
+`integrated_tree` name Commit S and `verifier` is
+`bc-f5830bca-0c51-423b-91d7-a47da6f88dd0`. Mailbox HMAC, scope,
+selector, custody, campaign, standing decision, `not_before=1796681911`,
+`expires_at=1804457911`, `revoked=false`, runtime, and 20/50 budgets
+are unchanged. The Gmail pilot blob is not rewritten. Proposed
+ADR-0013 remains Proposed. Draft PR #132 `976b57f` is preserved.
+PR #127 is not included. No Gmail call, scheduler change, grant
+rewrite, or checkpoint reset was performed. This entry does not
+embed its own hash.
+
+## 2026-12-08 — PR #136 atomic Gmail backlog integrated
+
+Operator decision
+`LANE1_GMAIL_PR133_RECONCILED_ATOMIC_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`b7bf08602e4d09ff6c79bc3b02fd7ad23957ac30`, tree
+`a4d89c210432417a85ea731607ad215998b2eb89`, onto
+`343a016c8a47a82f7c4a92adf67585e3f2722046`, tree
+`e3530bb3e9eced012340b11623fb6617b1a62ca7`. Independent verifier
+`6a9b7722-b606-4e55-bf18-270a06f48d56` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier. GitHub `main` fast-forwarded `343a016..b7bf086`. GitHub PR
+#136 is `MERGED` at `2026-12-09T00:15:27Z` with `merge_commit_sha`
+equal to that SHA.
+
+Commit S `b78b5448b596f9aa8db50d92739512ce706dcce0`, Commit A
+`d1fa000871fd05ebd61c42ddb787b5bfe5fcf776`, and parent `80685f2`
+remain unmodified ancestors. GitHub's same-timestamp `MERGED` mark on
+PR #133 with `merge_commit_sha` `d5617ed14561f92371b0fa22872eb4fe21b1622b`
+is incorporated ancestry, not a second integration. Historical approval
+of `d1fa000` onto `7542e99` is not transferred. Prior verifier
+`a8811ec6` `FAIL` of `80685f2` is preserved. Certified pilot
+`d60da48b377331d47d7c63e5396db1950bc9eb92` and public JSON
+`b7991ae2e9e53aabad871f617e73380186d43fd3` remain bound to Commit S
+and `bc-f5830bca-0c51-423b-91d7-a47da6f88dd0`, not to `b7bf086` or
+this descendant. The 90-day window, HMAC, selector, `gmail.readonly`,
+custody, and 20/50 budgets are unchanged.
+
+Accepted ADR-0013 Option A is canonically effective because `b7bf086`
+carries that Accepted file, was independently verified, was
+exact-integration-authorized, and is an ancestor of canonical `main`.
+This does not deploy Windows. Focused tests were 70 passed. Ruff
+returned 0 findings. `git diff --check` was clean. The Windows
+working-tree digest failure is not a pass. Linux Python 3.12 and the
+full suite were `NOT_RUN`. PR #132 is not an ancestor. PR #127 remains
+separate. This record does not fetch the production checkout, run
+`poll-once`, change the scheduler, or call Google. Lane 3 independently
+owns the separate deployment assignment. Lane 2 continues M4B.3. Lane 4
+continues M4B.2. Overall M4B remains incomplete.
+`ORDER_DURABILITY_UNAVAILABLE` remains. `LIVE` stays unauthorized. This
+entry does not embed its own hash.
+
+## 2026-12-10 — PR #135 and PR #137 sequential integration
+
+The Operator directed a non-forced integration of certified PR #135 and
+then certified PR #137. No Alpaca call, PostgreSQL connection, migration,
+credential change, or order transport was added.
+
+PR #135 head `8d957e66631b3861de18bc02641aaac657a48a3f`, tree
+`a287eac2198dbedee949190b4f8e2b797dd12667`, verifier
+`1634d089-70a7-48d5-9fe9-d031dea6675c`, was not a fast-forward of main
+`6654f06ba25f7056e5793e8d836f87229f94e2ad`. Reconciliation
+`8b9e37ed76ae40f9c0b4b430911bcdc89e0bc775`, tree
+`c62c7984fa7990b58195d1f7cb83ef3a62153297`, has those two parents. The
+diff against that main is four Lane 2 files, and those blobs match the
+certified head. Gmail pilot blob `d60da48b377331d47d7c63e5396db1950bc9eb92`
+is unchanged. Verifier `5cfb2ece-dc77-421b-9f89-030865f482bb` returned
+PASS for that reconciliation only. Focused tests were 59 passed. GitHub
+main fast-forwarded `6654f06..8b9e37e`. PR #135 is `MERGED` at
+`2026-12-10T18:53:37Z` with `merge_commit_sha`
+`8b9e37ed76ae40f9c0b4b430911bcdc89e0bc775`.
+
+PR #137 head `701ece79c872fcbeb58f8a613dc32636ec8f6241`, tree
+`5840c4cc9501b85eb524de6fb30fb11bf104cf6f`, verifier
+`4ee72229-b3f9-4872-b511-c94e5973c274`, contains both certified PR #135
+and the reconciliation. The diff against `8b9e37e` is five Lane 2 files.
+Focused tests were 98 passed. Ruff passed and mypy reported no issues in
+15 Lane 2 modules. GitHub main fast-forwarded `8b9e37e..701ece7`. PR #137
+is `MERGED` at `2026-12-10T18:53:54Z` with `merge_commit_sha` equal to
+that certified head.
+
+`submit_campaign_order()` still raises `ORDER_DURABILITY_UNAVAILABLE`.
+The seven Gate C2 flags stay false. `LIVE` stays unauthorized. The
+in-memory correlation ledger is not PostgreSQL acceptance.
+`REAL_POSTGRESQL_EXECUTION` remains `NOT_RUN`. This entry does not embed
+its own hash.
+
 ## 2026-12-07 — Lane 3 research-watchlist for partial Gmail evidence
 
 Gmail read-only connectivity is Operator-confirmed on Windows. Task
@@ -6097,3 +6369,24 @@ partial retry, paging past seen ids, and budget deferral tests passed.
 Ruff returned 0 findings. Linux Python 3.12 and the full suite were
 `NOT_RUN`. This entry does not reset checkpoints, rewrite grants,
 contact Google, or enable `LIVE`. It does not embed its own hash.
+
+## 2026-12-10 — Lane 3 research-watchlist reconciled onto current main
+
+Canonical main `de48ccb29a15b013b059c3aa2a7e7488451f092a`, tree
+`a5014152b4c4437a901ba5ffd2639aae894654c7`, had advanced 34 commits
+past original PR #127 parent `ce5880b`. Original head
+`6b0ff162c68ba9c8fdf346bb1efe24151e8a3b5a` is preserved as an
+unmodified ancestor. This is a normal merge, not a force-push.
+
+Shared `docs/CURRENT_STATE.md` and `docs/ENGINEERING_JOURNAL.md`
+conflicts kept main's governance sentences and appended this Lane 3
+evidence. Certified Gmail pilot `d60da48b377331d47d7c63e5396db1950bc9eb92`
+and public JSON `b7991ae2e9e53aabad871f617e73380186d43fd3` come from
+main and are not rewritten. Pagination, checkpoint, credential, and
+authorization code are unchanged. `economic_dispatch=False` and
+`order_intent=NONE` remain.
+
+This merge does not contact Gmail, change the installed Windows task,
+or deploy the production checkout. Independent verification of this
+exact merge SHA/tree is still required before Lane 1 integration
+review. This entry does not embed its own hash.
