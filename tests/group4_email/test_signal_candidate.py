@@ -8,6 +8,7 @@ from swingtrade.group4_email.contract import MAX_EMAIL_BYTES, Disposition
 from swingtrade.group4_email.no_order_report import (
     REPORT_BANNER,
     commentary_not_new_entry,
+    render_no_order_report,
     report_from_mime,
     subject_only_baseline_report,
 )
@@ -20,6 +21,7 @@ from swingtrade.group4_email.parse import parse_email
 from swingtrade.group4_email.signal_candidate import (
     classify_signal,
     no_order_handoff,
+    operator_research_class,
     research_watchlist,
 )
 from swingtrade.group4_email.signal_taxonomy import (
@@ -655,28 +657,135 @@ def test_research_watchlist_keeps_partial_evidence_without_inventing_fields() ->
     )
 
     assert research_watchlist(incomplete.candidate) == "PARTIAL_SUPPORTED"
+    assert operator_research_class(incomplete.candidate) == "INCOMPLETE_RECOMMENDATION"
     assert incomplete.candidate.entry_text == ""
     assert incomplete.candidate.symbol == "RBRK"
     assert no_order_handoff(incomplete.candidate, incomplete.content_digest) is None
     assert research_watchlist(paywall) == "PAYWALL_PREVIEW"
+    assert operator_research_class(paywall) == "PAYWALL_LIMITED_PREVIEW"
     assert paywall.entry_text == ""
     assert research_watchlist(conflict) == "CONFLICTING_EVIDENCE"
+    assert operator_research_class(conflict) == "CONFLICTING_OR_AMBIGUOUS"
     assert conflict.entry_text == ""
     assert any("12.00" in span for span in conflict.supporting_spans)
     assert any("14.50" in span for span in conflict.supporting_spans)
     assert research_watchlist(mixed) == "CONFLICTING_EVIDENCE"
+    assert operator_research_class(mixed) == "CONFLICTING_OR_AMBIGUOUS"
     assert mixed.entry_text == ""
     assert mixed.mentioned_symbols == ("RBRK",)
     assert research_watchlist(company) == "NONE"
+    assert operator_research_class(company) == "NONE"
     assert company.symbol == ""
     assert research_watchlist(completed) == "NONE"
+    assert operator_research_class(completed) == "HISTORICAL_NON_ACTIONABLE"
     assert completed.entry_text == ""
     assert research_watchlist(oversized) == "UNSAFE_BODY"
+    assert operator_research_class(oversized) == "UNSAFE_OMITTED_BODY"
     assert oversized.entry_text == ""
     assert oversized.omitted is True
     assert oversized.symbol == ""
     assert research_watchlist(complete) == "NONE"
+    assert operator_research_class(complete) == "COMPLETE_FOR_HUMAN_REVIEW"
     assert complete.entry_text != ""
     rendered = subject_only_baseline_report()
     assert "research_watchlist=NONE" in rendered
+    assert "operator_research_class=" in rendered
     assert "order_intent=NONE" in rendered
+    assert "economic_dispatch=False" in rendered
+
+
+def test_operator_research_class_separates_new_research_from_incomplete_buy() -> None:
+    free_pick = classify_signal(
+        subject="Evening Note: free pick RXST",
+        visible=inspect_visible_source(
+            _mime("Evening Note: free pick RXST.", "<rxst-free@mail.example.com>")
+        ),
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-watch-free",
+    )
+    assert research_watchlist(free_pick) == "PARTIAL_SUPPORTED"
+    assert operator_research_class(free_pick) == "POTENTIAL_NEW_RESEARCH"
+    assert free_pick.entry_text == ""
+    assert free_pick.direction in {"", "LONG"}
+    assert no_order_handoff(free_pick, "a" * 64) is None
+
+
+def test_synthetic_watchlist_report_distinguishes_operator_classes() -> None:
+    rows = (
+        report_from_mime(
+            subject="Evening Note: free pick RXST",
+            received_at="SYNTHETIC",
+            mime=_mime("Evening Note: free pick RXST.", "<syn-a@mail.example.com>"),
+            provider_message_id="synthetic-a",
+            disposition="NO_ORDER",
+        ),
+        report_from_mime(
+            subject="Rubrik exact buy",
+            received_at="SYNTHETIC",
+            mime=_mime(
+                "Here's my exact buy in $RBRK. I like the product cycle.",
+                "<syn-b@mail.example.com>",
+            ),
+            provider_message_id="synthetic-b",
+            disposition="NO_ORDER",
+        ),
+        report_from_mime(
+            subject="Evening Note: free pick RXST",
+            received_at="SYNTHETIC",
+            mime=_mime(
+                "Evening Note: free pick RXST. Subscribers only. Continue reading.",
+                "<syn-c@mail.example.com>",
+            ),
+            provider_message_id="synthetic-c",
+            disposition="NO_ORDER",
+        ),
+        report_from_mime(
+            subject="Conflicting prices",
+            received_at="SYNTHETIC",
+            mime=_mime(
+                "Here's my exact buy in $RBRK. Buy $12.00. Buy $14.50. Stop-loss $10.00.",
+                "<syn-d@mail.example.com>",
+            ),
+            provider_message_id="synthetic-d",
+            disposition="NO_ORDER",
+        ),
+        report_from_mime(
+            subject="Completed sell order reporting +36%",
+            received_at="SYNTHETIC",
+            mime=_mime(
+                "I sold $XYZ today and booked +36%. The trade is closed.",
+                "<syn-e@mail.example.com>",
+            ),
+            provider_message_id="synthetic-e",
+            disposition="NO_ORDER",
+        ),
+        report_from_mime(
+            subject="Rubrik exact buy",
+            received_at="SYNTHETIC",
+            mime=_mime(
+                "Here's my exact buy in $RBRK. Buy $12.00. Stop-loss $10.00. Target $16.00.",
+                "<syn-f@mail.example.com>",
+            ),
+            provider_message_id="synthetic-f",
+            disposition="NO_ORDER",
+        ),
+    )
+    rendered = render_no_order_report(rows)
+    assert rendered.startswith(REPORT_BANNER)
+    assert "economic_dispatch=False" in rendered
+    assert "order_intent=NONE" in rendered
+    assert "operator_research_class=POTENTIAL_NEW_RESEARCH" in rendered
+    assert "operator_research_class=INCOMPLETE_RECOMMENDATION" in rendered
+    assert "operator_research_class=PAYWALL_LIMITED_PREVIEW" in rendered
+    assert "operator_research_class=CONFLICTING_OR_AMBIGUOUS" in rendered
+    assert "operator_research_class=HISTORICAL_NON_ACTIONABLE" in rendered
+    assert "operator_research_class=COMPLETE_FOR_HUMAN_REVIEW" in rendered
+    assert "research_watchlist=PARTIAL_SUPPORTED" in rendered
+    assert "research_watchlist=PAYWALL_PREVIEW" in rendered
+    assert "research_watchlist=CONFLICTING_EVIDENCE" in rendered
+    assert "handoff=yes" in rendered
+    assert "handoff=no" in rendered
+    assert rows[5].candidate.entry_text != ""
+    assert rows[1].candidate.entry_text == ""
+    assert rows[3].candidate.entry_text == ""
+    assert any("12.00" in span for span in rows[3].candidate.supporting_spans)

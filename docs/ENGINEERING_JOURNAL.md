@@ -6387,6 +6387,20 @@ authorization code are unchanged. `economic_dispatch=False` and
 `order_intent=NONE` remain.
 
 This merge does not contact Gmail, change the installed Windows task,
-or deploy the production checkout. Independent verification of this
-exact merge SHA/tree is still required before Lane 1 integration
-review. This entry does not embed its own hash.
+or deploy the production checkout.
+
+This descendant adds `operator_research_class` so
+the existing no-order report can distinguish potential new research,
+incomplete recommendations, paywall previews, conflicting evidence,
+historical commentary, omitted oversized bodies, and complete
+human-review candidates. The five `research_watchlist` labels are
+unchanged. No durable research store is added.
+
+Focused offline tests `test_signal_candidate.py`, `test_attacks.py`,
+`test_gmail_readonly_pilot.py`, and `test_gmail_backlog_pagination.py`
+were 130 passed, 0 failed, 0 skipped. Ruff returned 0 findings.
+`git diff --check` on the changed Python files was clean. Inherited
+Windows working-tree digest failures are not classified as passes.
+Linux Python 3.12 and the full suite were `NOT_RUN`. Independent
+verification of the exact later SHA/tree is still required before
+Lane 1 integration review. This entry does not embed its own hash.

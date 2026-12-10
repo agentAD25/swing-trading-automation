@@ -702,6 +702,34 @@ def research_watchlist(candidate: SignalCandidate) -> str:
     return _WATCHLIST_NONE
 
 
+def operator_research_class(candidate: SignalCandidate) -> str:
+    """Operator-facing A-F class. This does not invent trade fields or orders."""
+
+    watch = research_watchlist(candidate)
+    if candidate.completeness == Completeness.COMPLETE_FOR_REVIEW.value:
+        return "COMPLETE_FOR_HUMAN_REVIEW"
+    if watch == _WATCHLIST_PAYWALL:
+        return "PAYWALL_LIMITED_PREVIEW"
+    if watch == _WATCHLIST_CONFLICT:
+        return "CONFLICTING_OR_AMBIGUOUS"
+    if watch == _WATCHLIST_UNSAFE:
+        return "UNSAFE_OMITTED_BODY"
+    if watch == _WATCHLIST_PARTIAL:
+        if candidate.category in {
+            SignalCategory.NEW_ENTRY_CANDIDATE.value,
+            SignalCategory.CONDITIONAL_ENTRY.value,
+        }:
+            return "INCOMPLETE_RECOMMENDATION"
+        return "POTENTIAL_NEW_RESEARCH"
+    if candidate.category in {
+        SignalCategory.COMPLETED_HISTORICAL_TRADE.value,
+        SignalCategory.MARKET_COMMENTARY.value,
+        SignalCategory.EDUCATIONAL_EXAMPLE.value,
+    }:
+        return "HISTORICAL_NON_ACTIONABLE"
+    return "NONE"
+
+
 def no_order_handoff(candidate: SignalCandidate, content_digest: str) -> NoOrderHandoff | None:
     """Return a handoff only for a complete, unambiguous no-order candidate."""
 
