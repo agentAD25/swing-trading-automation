@@ -1,0 +1,542 @@
+"""Attended PAPER read runner and Monday stage commands.
+
+Operational commands call the existing campaign, ledger, account, and broker
+functions. They accept no grant, transport, account id, or environment
+override. A blocked activation performs no broker request. Gate C2 flags stay
+false on every result.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+from swingtrade.alpaca_paper_account_runtime import AccountRuntimeError, read_paper_account
+from swingtrade.alpaca_paper_broker_read import (
+    BrokerReadDecision,
+    BrokerReadError,
+    _BrokerGrant,
+    ensure_broker_read_ledger,
+    read_paper_broker,
+)
+from swingtrade.alpaca_paper_campaign import (
+    ACCOUNT_GET_CEILING,
+    BROKER_GET_CEILING,
+    VerifiedCampaign,
+    authorize_campaign,
+    confirm_campaign,
+    read_budget_allowed,
+)
+from swingtrade.alpaca_paper_grant import GrantError, program_data_directory
+from swingtrade.alpaca_paper_observations import (
+    AssetObservation,
+    ClockObservation,
+    OrdersObservation,
+    PositionsObservation,
+)
+from swingtrade.alpaca_paper_request_budget import (
+    BROKER_LEDGER_ID,
+    BoundLedger,
+    BudgetError,
+    BudgetGrant,
+)
+
+LANE4_REMAINING = (
+    "add_an_intent_mode_other_than_dry_run",
+    "add_a_writer_other_than_record_dry_run_intent",
+    "preserve_dry_run_as_a_separate_mode",
+    "store_signed_campaign_id",
+    "store_verified_alpaca_account_id",
+    "store_persistent_order_and_risk_counters",
+    "confirm_pre_dispatch_persistence_on_a_second_connection",
+    "store_durable_broker_outcome_and_recovery",
+    "use_the_single_accepted_connection_boundary",
+)
+COMMANDS = frozenset(
+    {
+        "account",
+        "app-database",
+        "asset",
+        "budget",
+        "clock",
+        "init-broker-ledger",
+        "order",
+        "orders",
+        "positions",
+        "postgres-rehearsal",
+        "preflight",
+        "reads",
+        "rehearsal",
+        "session",
+    }
+)
+_GATES = {
+    "cancel_permitted": False,
+    "connect_allowed": False,
+    "network_permitted": False,
+    "replace_permitted": False,
+    "resubmit_permitted": False,
+    "safe_to_retry": False,
+    "submit_permitted": False,
+}
+_IDENTITY_REASONS = frozenset(
+    {"IDENTITY_MISMATCH", "IDENTITY_UNAVAILABLE", "RUNTIME_PLATFORM_DENIED"}
+)
+_EXIT = {"PASS": 0, "FAIL": 1, "BLOCKED": 2, "NOT_RUN": 2, "READY_TO_RUN": 3}
+
+
+def repo_root() -> Path:
+    """Checkout that contains this module."""
+
+    return Path(__file__).resolve().parents[2]
+
+
+def checkout_identity() -> dict[str, str]:
+    """Read HEAD, tree, and a clean worktree. This does not authorize a grant."""
+
+    root = repo_root()
+    head = _git(root, ["rev-parse", "HEAD"])
+    tree = _git(root, ["rev-parse", "HEAD^{tree}"])
+    dirty = _git(root, ["status", "--porcelain"])
+    if head is None or tree is None or dirty is None or dirty != "":
+        return {"commit": "", "status": "CHECKOUT_UNVERIFIED", "tree": ""}
+    if len(head) != 40 or len(tree) != 40:
+        return {"commit": "", "status": "CHECKOUT_UNVERIFIED", "tree": ""}
+    return {"commit": head, "status": "VERIFIED", "tree": tree}
+
+
+def requests_remaining(kind: str, spent: int) -> int:
+    """Return the unused persistent-ledger count. A full ceiling remains zero."""
+
+    ceiling = ACCOUNT_GET_CEILING if kind == "account" else BROKER_GET_CEILING
+    if kind not in {"account", "broker"}:
+        raise GrantError("READ_BUDGET_EXHAUSTED")
+    if type(spent) is not int or isinstance(spent, bool) or spent < 0 or spent > ceiling:
+        raise GrantError("READ_BUDGET_EXHAUSTED")
+    if spent == ceiling:
+        return 0
+    read_budget_allowed(kind, spent)
+    return ceiling - spent
+
+
+def activation() -> tuple[str, VerifiedCampaign | None]:
+    """Verify the published campaign. This does not reserve a ledger or open a socket."""
+
+    try:
+        grant = authorize_campaign()
+        confirm_campaign(grant)
+    except GrantError as error:
+        return error.reason, None
+    return "VERIFIED", grant
+
+
+def execute(command: str) -> dict[str, object]:
+    """Run one operator command. Unknown commands and extra authority are refused."""
+
+    if command not in COMMANDS:
+        return _result("FAIL", "COMMAND_DENIED", live_read="NOT_RUN", broker_io="NOT_USED")
+    if command == "rehearsal":
+        return _rehearsal()
+    if command == "postgres-rehearsal":
+        return postgres_rehearsal()
+    if command == "app-database":
+        return _result(
+            "NOT_RUN",
+            "APPLICATION_AUTHENTICATION_ABSENT",
+            live_read="NOT_RUN",
+            broker_io="NOT_USED",
+        )
+    if command == "order":
+        from swingtrade.alpaca_paper_attempt import submit_paper_order
+
+        try:
+            submit_paper_order()
+        except GrantError as error:
+            return _result("BLOCKED", error.reason, live_read="NOT_RUN", broker_io="NOT_USED")
+        return _result("FAIL", "ORDER_STOP_ABSENT", live_read="NOT_RUN", broker_io="NOT_USED")
+    identity = checkout_identity()
+    if identity["status"] != "VERIFIED":
+        return _result(
+            "BLOCKED",
+            "CHECKOUT_UNVERIFIED",
+            live_read="NOT_RUN",
+            broker_io="NOT_USED",
+            commit=identity["commit"],
+            tree=identity["tree"],
+        )
+    if command in {"preflight", "session"}:
+        return _preflight(identity, session_only=command == "session")
+    reason, grant = activation()
+    if grant is None:
+        return _result(
+            "BLOCKED",
+            reason,
+            live_read="NOT_RUN",
+            broker_io="NOT_USED",
+            commit=identity["commit"],
+            tree=identity["tree"],
+        )
+    if command == "budget":
+        return _budget(identity, grant)
+    if command == "init-broker-ledger":
+        return _init_broker(identity)
+    if command == "account":
+        return _account(identity, grant)
+    if command in {"clock", "asset", "orders", "positions"}:
+        return _broker(identity, grant, command)
+    return _reads(identity, grant)
+
+
+def postgres_rehearsal() -> dict[str, object]:
+    """Report the existing M11 grant without opening a connection or echoing a URL."""
+
+    granted = os.environ.get("SWINGTRADE_M11_POSTGRES_GRANT") == "1"
+    configured = bool(os.environ.get("SWINGTRADE_TEST_POSTGRES_URL"))
+    if not granted or not configured:
+        return _result(
+            "NOT_RUN",
+            "SWINGTRADE_M11_POSTGRES_GRANT",
+            live_read="NOT_RUN",
+            broker_io="NOT_USED",
+            postgresql="NOT_CONNECTED",
+        )
+    return _result(
+        "READY_TO_RUN",
+        "M11_POSTGRES_GRANT_PRESENT",
+        live_read="NOT_RUN",
+        broker_io="NOT_USED",
+        postgresql="NOT_CONNECTED",
+    )
+
+
+def publish(payload: dict[str, object]) -> str:
+    """Encode one result. A forbidden field replaces the payload."""
+
+    encoded = json.dumps(payload, sort_keys=True)
+    if _leaks(encoded):
+        return json.dumps(
+            _result("FAIL", "REDACTION_REFUSED", live_read="NOT_RUN", broker_io="NOT_USED"),
+            sort_keys=True,
+        )
+    return encoded
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Print one sanitized JSON object and return the stage exit code."""
+
+    arguments = list(sys.argv if argv is None else argv)
+    if len(arguments) != 2:
+        print(publish(_result("FAIL", "COMMAND_DENIED", live_read="NOT_RUN", broker_io="NOT_USED")))
+        return 1
+    result = execute(arguments[1])
+    print(publish(result))
+    status = result.get("status")
+    if type(status) is not str:
+        return 1
+    return _EXIT.get(status, 1)
+
+
+def _preflight(identity: dict[str, str], *, session_only: bool) -> dict[str, object]:
+    reason, _grant = activation()
+    result = _result(
+        "PASS" if reason == "VERIFIED" else "BLOCKED",
+        reason,
+        live_read="NOT_RUN",
+        broker_io="NOT_USED",
+        commit=identity["commit"],
+        tree=identity["tree"],
+    )
+    result["campaign"] = "VERIFIED" if reason == "VERIFIED" else reason
+    result["session"] = "CURRENT" if reason == "VERIFIED" else reason
+    result["windows_identity"] = "MATCH" if reason == "VERIFIED" else (
+        reason if reason in _IDENTITY_REASONS else "NOT_CONFIRMED"
+    )
+    if session_only:
+        result["command"] = "session"
+    return result
+
+
+def _budget(identity: dict[str, str], grant: VerifiedCampaign) -> dict[str, object]:
+    account_spent, broker_spent = _spent_pair(grant)
+    result = _result(
+        "PASS",
+        "BUDGET_OBSERVED",
+        live_read="NOT_RUN",
+        broker_io="NOT_USED",
+        commit=identity["commit"],
+        tree=identity["tree"],
+    )
+    result["account_budget_remaining"] = _remaining_field("account", account_spent)
+    result["broker_budget_remaining"] = _remaining_field("broker", broker_spent)
+    if isinstance(account_spent, str) or isinstance(broker_spent, str):
+        result["status"] = "BLOCKED"
+        result["reason"] = account_spent if isinstance(account_spent, str) else broker_spent
+    return result
+
+
+def _init_broker(identity: dict[str, str]) -> dict[str, object]:
+    try:
+        ledger = ensure_broker_read_ledger()
+    except BrokerReadError as error:
+        return _result(
+            "BLOCKED",
+            error.reason,
+            live_read="NOT_RUN",
+            broker_io="NOT_USED",
+            commit=identity["commit"],
+            tree=identity["tree"],
+        )
+    return _result(
+        "PASS",
+        ledger,
+        live_read="NOT_RUN",
+        broker_io="NOT_USED",
+        commit=identity["commit"],
+        tree=identity["tree"],
+    )
+
+
+def _account(identity: dict[str, str], grant: VerifiedCampaign) -> dict[str, object]:
+    refusal = _budget_gate(identity, grant, account_needed=1, broker_needed=0)
+    if refusal is not None:
+        return refusal
+    try:
+        decision = read_paper_account()
+    except AccountRuntimeError as error:
+        return _result(
+            "FAIL",
+            error.reason,
+            live_read="FAIL",
+            broker_io="ATTEMPTED",
+            commit=identity["commit"],
+            tree=identity["tree"],
+        )
+    result = _accepted(identity, decision.reason, "account")
+    result["account_match"] = (
+        "MATCH" if decision.reason in {"ACCOUNT_OBSERVED", "ACCOUNT_NOT_READY"} else "REFUSED"
+    )
+    result["account_status"] = decision.reason
+    result["trading_blocked"] = decision.reason != "ACCOUNT_OBSERVED"
+    return result
+
+
+def _broker(identity: dict[str, str], grant: VerifiedCampaign, route: str) -> dict[str, object]:
+    refusal = _budget_gate(identity, grant, account_needed=0, broker_needed=1)
+    if refusal is not None:
+        return refusal
+    try:
+        decision = read_paper_broker(route)
+    except BrokerReadError as error:
+        return _result(
+            "FAIL",
+            error.reason,
+            live_read="FAIL",
+            broker_io="ATTEMPTED",
+            commit=identity["commit"],
+            tree=identity["tree"],
+        )
+    result = _accepted(identity, decision.reason, route)
+    _apply_observation(result, route, decision)
+    return result
+
+
+def _reads(identity: dict[str, str], grant: VerifiedCampaign) -> dict[str, object]:
+    refusal = _budget_gate(identity, grant, account_needed=1, broker_needed=4)
+    if refusal is not None:
+        return refusal
+    steps = {
+        "account": _account(identity, grant),
+        "clock": _broker(identity, grant, "clock"),
+        "asset": _broker(identity, grant, "asset"),
+        "orders": _broker(identity, grant, "orders"),
+        "positions": _broker(identity, grant, "positions"),
+    }
+    failed = [name for name, step in steps.items() if step.get("status") != "PASS"]
+    result = _result(
+        "FAIL" if failed else "PASS",
+        failed[0] if failed else "READS_OBSERVED",
+        live_read="FAIL" if failed else "PASS",
+        broker_io="PERFORMED",
+        commit=identity["commit"],
+        tree=identity["tree"],
+    )
+    result["steps"] = steps
+    return result
+
+
+def _budget_gate(
+    identity: dict[str, str],
+    grant: VerifiedCampaign,
+    *,
+    account_needed: int,
+    broker_needed: int,
+) -> dict[str, object] | None:
+    account_spent, broker_spent = _spent_pair(grant)
+    if isinstance(account_spent, str):
+        return _result(
+            "BLOCKED",
+            account_spent,
+            live_read="NOT_RUN",
+            broker_io="NOT_USED",
+            commit=identity["commit"],
+            tree=identity["tree"],
+        )
+    if isinstance(broker_spent, str):
+        return _result(
+            "BLOCKED",
+            broker_spent,
+            live_read="NOT_RUN",
+            broker_io="NOT_USED",
+            commit=identity["commit"],
+            tree=identity["tree"],
+        )
+    try:
+        account_left = requests_remaining("account", account_spent)
+        broker_left = requests_remaining("broker", broker_spent)
+    except GrantError as error:
+        return _result(
+            "BLOCKED",
+            error.reason,
+            live_read="NOT_RUN",
+            broker_io="NOT_USED",
+            commit=identity["commit"],
+            tree=identity["tree"],
+        )
+    if account_left < account_needed or broker_left < broker_needed:
+        return _result(
+            "BLOCKED",
+            "READ_BUDGET_EXHAUSTED",
+            live_read="NOT_RUN",
+            broker_io="NOT_USED",
+            commit=identity["commit"],
+            tree=identity["tree"],
+        )
+    return None
+
+
+def _spent_pair(grant: VerifiedCampaign) -> tuple[int | str, int | str]:
+    try:
+        root = program_data_directory()
+    except GrantError as error:
+        return error.reason, error.reason
+    account_dir = root / "swing-trading" / "alpaca-paper-account-read" / grant.ledger_id
+    broker_dir = root / "swing-trading" / "alpaca-paper-broker-read" / BROKER_LEDGER_ID
+    return _spent(account_dir, grant), _spent(broker_dir, _BrokerGrant(grant))
+
+
+def _spent(directory: Path, grant: BudgetGrant) -> int | str:
+    try:
+        return BoundLedger(directory).spent(grant, datetime.now(UTC))
+    except BudgetError as error:
+        return error.reason
+
+
+def _remaining_field(kind: str, spent: int | str) -> int | None:
+    if isinstance(spent, str):
+        return None
+    try:
+        return requests_remaining(kind, spent)
+    except GrantError:
+        return None
+
+
+def _accepted(identity: dict[str, str], reason: str, command: str) -> dict[str, object]:
+    result = _result(
+        "PASS",
+        reason,
+        live_read="PASS",
+        broker_io="PERFORMED",
+        commit=identity["commit"],
+        tree=identity["tree"],
+    )
+    result["command"] = command
+    return result
+
+
+def _apply_observation(
+    result: dict[str, object], route: str, decision: BrokerReadDecision
+) -> None:
+    observation = decision.observation
+    if route == "clock" and type(observation) is ClockObservation:
+        result["market_clock"] = "OPEN" if observation.is_open else "CLOSED"
+    elif route == "asset" and type(observation) is AssetObservation:
+        result["asset_symbol"] = observation.symbol
+        result["asset_tradable"] = observation.tradable
+        result["asset_active"] = observation.active
+    elif route == "orders" and type(observation) is OrdersObservation:
+        result["open_order_count"] = sum(1 for item in observation.orders if item.open_order)
+        result["campaign_owned_inventory"] = False
+    elif route == "positions" and type(observation) is PositionsObservation:
+        result["aapl_quantity"] = format(observation.qty, "f")
+        result["campaign_owned_inventory"] = False
+        if observation.unexpected:
+            result["position_state"] = "UNEXPECTED_ACCOUNT_POSITION"
+        elif observation.flat:
+            result["position_state"] = "EMPTY_ACCOUNT_POSITION"
+        else:
+            result["position_state"] = "ACCOUNT_POSITION_PRESENT"
+    result["account_position_is_campaign_inventory"] = False
+
+
+def _rehearsal() -> dict[str, object]:
+    root = str(repo_root())
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from tests.unit.test_alpaca_paper_m13_rehearsal import execute_synthetic_rehearsal
+
+    return execute_synthetic_rehearsal()
+
+
+def _result(
+    status: str,
+    reason: str,
+    *,
+    live_read: str,
+    broker_io: str,
+    commit: str = "",
+    tree: str = "",
+    postgresql: str = "NOT_USED",
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "broker_io": broker_io,
+        "commit": commit,
+        "executed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "live_read": live_read,
+        "postgresql": postgresql,
+        "reason": reason,
+        "status": status,
+        "tree": tree,
+    }
+    payload.update(_GATES)
+    return payload
+
+
+def _git(root: Path, args: list[str]) -> str | None:
+    completed = subprocess.run(
+        ["git", "-C", str(root), *args],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        return None
+    return completed.stdout.strip()
+
+
+def _leaks(encoded: str) -> bool:
+    markers = (
+        "APCA-API",
+        "account_number",
+        "BEGIN PRIVATE",
+        "PAPER_SECRET",
+        "swing-trading/lane2/alpaca/paper/secret",
+    )
+    return any(marker in encoded for marker in markers)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

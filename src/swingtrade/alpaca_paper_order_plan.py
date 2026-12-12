@@ -211,6 +211,47 @@ def build_paper_order_plan(*, broker_key: str, limit_price: Decimal) -> PaperOrd
     )
 
 
+def classify_economic_identity(current: PaperOrderPlan, proposed: PaperOrderPlan) -> str:
+    """Classify two plans that may share one Alpaca client-order id.
+
+    A matching id with different economics fails closed. This does not mint a
+    replacement id and it does not submit either plan.
+    """
+
+    current_key = _bound_dispatch_key(current)
+    proposed_key = _bound_dispatch_key(proposed)
+    if current.broker_client_order_id != proposed.broker_client_order_id:
+        return "DISTINCT_IDENTITY"
+    if current_key == proposed_key and _broker_economics(current) == _broker_economics(proposed):
+        return "IDEMPOTENT"
+    return "ECONOMIC_IDENTITY_CONFLICT"
+
+
+def _bound_dispatch_key(plan: PaperOrderPlan) -> str:
+    if type(plan) is not PaperOrderPlan:
+        raise GrantError("INTENT_REJECTED")
+    expected = canonical_dispatch_key(plan.intent)
+    if expected != plan.dispatch_key or expected != plan.intent.idempotency_key:
+        raise GrantError("DISPATCH_KEY_MISMATCH")
+    return expected
+
+
+def _broker_economics(plan: PaperOrderPlan) -> tuple[tuple[str, str], ...]:
+    body = plan.broker_body
+    if set(body) != BROKER_BODY_FIELDS or INTERNAL_FIELDS & set(body):
+        raise GrantError("BROKER_BODY_REJECTED")
+    encoded: list[tuple[str, str]] = []
+    for key in sorted(BROKER_BODY_FIELDS):
+        value = body[key]
+        if type(value) is bool:
+            encoded.append((key, "true" if value else "false"))
+        elif type(value) is not str or value == "":
+            raise GrantError("BROKER_BODY_REJECTED")
+        else:
+            encoded.append((key, value))
+    return tuple(encoded)
+
+
 def prepare_submission(plan: PaperOrderPlan, transport: object) -> None:
     """Refuse the broker POST before the transport is touched."""
 
