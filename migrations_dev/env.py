@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import subprocess
 from collections.abc import Sequence
 from io import StringIO
 from pathlib import Path
@@ -35,16 +36,18 @@ from migrations_dev.plan import (
     Inventory,
     Target,
     evaluate_manifest,
+    execution_attestation_problem,
     grant_problems,
     inventory_problems,
     invocation_problems,
+    migration_content_problem,
     parse_target,
     process_grant_problem,
     sanitize,
     sql_problems,
 )
 
-CANONICAL_VERSIONS = Path(r"d:\swing-trading-automation\migrations\versions")
+CANONICAL_VERSIONS = Path(__file__).resolve().parents[1] / "migrations" / "versions"
 IDENTITY_SQL = (
     "SELECT current_user, current_database(), inet_server_addr()::text, inet_server_port()"
 )
@@ -75,9 +78,15 @@ def _revision_argument_ok(revision: object) -> bool:
 
 def revision_chain(versions: Path | None = None) -> tuple[tuple[str, str | None], ...]:
     """Read the canonical revision files. This does not execute them."""
-    script = ScriptDirectory.from_config(_config(versions or CANONICAL_VERSIONS))
+    try:
+        script = ScriptDirectory.from_config(_config(versions or CANONICAL_VERSIONS))
+        revisions = list(script.walk_revisions())
+    except DevSchemaRejected:
+        raise
+    except Exception as exc:
+        raise DevSchemaRejected("PREDECESSOR_REJECTED") from exc
     pairs: list[tuple[str, str | None]] = []
-    for revision in script.walk_revisions():
+    for revision in revisions:
         down = revision.down_revision
         if isinstance(down, tuple):
             raise DevSchemaRejected("CHAIN_ORDER_REJECTED")
@@ -270,8 +279,30 @@ def read_only_preflight(connection: object) -> Inventory:
         close_connection(connection)
 
 
+def source_identity() -> tuple[str, str] | None:
+    """Read this checkout. The manifest does not get to name a different commit."""
+    root = Path(__file__).resolve().parents[1]
+    try:
+        commit = subprocess.check_output(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            text=True,
+        ).strip()
+        tree = subprocess.check_output(
+            ["git", "-C", str(root), "rev-parse", "HEAD^{tree}"],
+            text=True,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    if len(commit) != 40 or len(tree) != 40:
+        return None
+    return commit, tree
+
+
 def apply_revision_upgrade(connection: object) -> None:
     """Run the canonical 0001-0004 scripts on an already open transaction."""
+    content = migration_content_problem(Path(__file__).resolve().parents[1])
+    if content is not None or execution_attestation_problem("") is not None:
+        raise DevSchemaRejected(content or "ATTESTATION_ABSENT")
     script = ScriptDirectory.from_config(_config(CANONICAL_VERSIONS))
 
     def upgrade(revision: object, _context: object) -> object:
@@ -325,9 +356,13 @@ def runtime_hashes() -> dict[str, str]:
 
 
 def run_authorized_migration(connection: object, *, bound: bool = False) -> str:
-    """Full attended body. Refuses until an external manifest has bound the source."""
-    if not bound:
-        raise DevSchemaRejected("BINDING_NOT_AUTHORIZED")
+    """Full attended body. A caller-supplied bound flag is not authorization."""
+    attestation = execution_attestation_problem("")
+    if attestation is not None or not bound:
+        raise DevSchemaRejected(attestation or "ATTESTATION_ABSENT")
+    content = migration_content_problem(Path(__file__).resolve().parents[1])
+    if content is not None:
+        raise DevSchemaRejected(content)
     owned = begin_owned(connection)
     try:
         verify_identity(connection)
@@ -362,9 +397,20 @@ def invoke_development_environment(argv: tuple[str, ...] = ()) -> str:
     location = manifest_path_problem(manifest)
     if location is not None:
         return location
-    binding = evaluate_manifest(Path(manifest).read_text(encoding="utf-8"), runtime_hashes())
+    manifest_text = Path(manifest).read_text(encoding="utf-8")
+    content = migration_content_problem(Path(__file__).resolve().parents[1])
+    if content is not None:
+        return content
+    binding = evaluate_manifest(
+        manifest_text,
+        runtime_hashes(),
+        identity=source_identity(),
+    )
     if binding is not None:
         return binding
+    attestation = execution_attestation_problem(manifest_text)
+    if attestation is not None:
+        return attestation
     problem = process_grant_problem(
         source_grant=os.environ.get("SWINGTRADE_DEV_SCHEMA_SOURCE_GRANT"),
         execution_grant=os.environ.get("SWINGTRADE_DEV_SCHEMA_EXECUTION_GRANT"),
@@ -401,3 +447,17 @@ def _open_authorized_engine(target: Target) -> str:
 def target_from_process() -> Target:
     raw = os.environ.get(TARGET_ENV, "")
     return parse_target(raw)
+
+
+def _refuse_direct_alembic_entry() -> None:
+    """Alembic executes this module. That path is not the attended entry."""
+    from alembic import context
+
+    try:
+        context.get_context()
+    except NameError:
+        return
+    raise DevSchemaRejected("UNATTENDED_ENTRY_REJECTED")
+
+
+_refuse_direct_alembic_entry()

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import socket
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from migrations_dev.env import (
-    CANONICAL_VERSIONS,
     invoke_development_environment,
     read_only_preflight,
     revision_chain,
@@ -208,7 +209,7 @@ def test_manifest_blobs_match_current_files_and_source_line_is_older() -> None:
         "0003_durable_dry_run_observation.py",
         "0004_instruction_receipts.py",
     ):
-        blob = _git_blob(CANONICAL_VERSIONS / name)
+        blob = _git_blob(REPO / "migrations" / "versions" / name)
         assert f"BLOB=migrations/versions/{name}|{blob}" in text
     assert "canonical-main-b9b2a8f7b493d30cc0723a8f0a8d56574ad87bd9" in text
     assert "80cd2dab318e1673e45f39fe304d01dd1d2f40ef" not in text
@@ -302,7 +303,11 @@ def test_external_manifest_gates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
             *[f"sha256={path}:{'0' * 64}" for path in actual],
         ]
     )
-    assert evaluate_manifest(mismatched, actual) == "MANIFEST_MISMATCH"
+    assert evaluate_manifest(
+        mismatched,
+        actual,
+        identity=("ab" * 20, "cd" * 20),
+    ) == "MANIFEST_MISMATCH"
     inside = Path(__file__).resolve().parents[2] / "alembic.dev.ini"
     os.environ["SWINGTRADE_DEV_SCHEMA_MANIFEST"] = "\\\\?\\" + str(inside)
     try:
@@ -315,7 +320,10 @@ def test_authorized_body_refuses_before_touching_the_connection() -> None:
     connection = _empty_connection()
     with pytest.raises(DevSchemaRejected) as caught:
         run_authorized_migration(connection)
-    assert caught.value.code == "BINDING_NOT_AUTHORIZED"
+    assert caught.value.code == "ATTESTATION_ABSENT"
+    with pytest.raises(DevSchemaRejected) as forced:
+        run_authorized_migration(connection, bound=True)
+    assert forced.value.code == "ATTESTATION_ABSENT"
     assert connection.began is False
     assert connection.statements == []
 
@@ -353,3 +361,145 @@ def test_libpq_override_is_rejected() -> None:
         assert invoke_development_environment() == "LIBPQ_OVERRIDE_REJECTED"
     finally:
         os.environ.pop("PGPASSWORD", None)
+
+
+def _git_identity() -> tuple[str, str]:
+    root = Path(__file__).resolve().parents[2]
+    commit = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD"],
+        text=True,
+    ).strip()
+    tree = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD^{tree}"],
+        text=True,
+    ).strip()
+    return commit, tree
+
+
+def _bound_manifest(commit: str, tree: str, hashes: dict[str, str]) -> str:
+    lines = [
+        "status=BOUND",
+        "execution=AUTHORIZED",
+        f"git_commit={commit}",
+        f"git_tree={tree}",
+        f"source_grant={SOURCE_GRANT}",
+        f"execution_grant={EXECUTION_GRANT}",
+    ]
+    lines.extend(f"sha256={path}:{digest}" for path, digest in hashes.items())
+    return "\n".join(lines) + "\n"
+
+
+def test_fabricated_bound_manifest_does_not_authorize(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from migrations_dev.env import runtime_hashes
+
+    def fail_engine(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("engine created")
+
+    def fail_connect(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("real socket connect")
+
+    monkeypatch.setattr("sqlalchemy.create_engine", fail_engine)
+    monkeypatch.setattr(socket.socket, "connect", fail_connect)
+    commit, tree = _git_identity()
+    manifest = tmp_path / "forged.txt"
+    manifest.write_text(
+        _bound_manifest(commit, tree, runtime_hashes()),
+        encoding="utf-8",
+    )
+    os.environ["SWINGTRADE_DEV_SCHEMA_MANIFEST"] = str(manifest)
+    os.environ["SWINGTRADE_DEV_SCHEMA_SOURCE_GRANT"] = SOURCE_GRANT
+    os.environ["SWINGTRADE_DEV_SCHEMA_EXECUTION_GRANT"] = EXECUTION_GRANT
+    os.environ[TARGET_ENV] = ACCEPTED_URL
+    try:
+        assert invoke_development_environment() == "ATTESTATION_ABSENT"
+    finally:
+        for name in (
+            "SWINGTRADE_DEV_SCHEMA_MANIFEST",
+            "SWINGTRADE_DEV_SCHEMA_SOURCE_GRANT",
+            "SWINGTRADE_DEV_SCHEMA_EXECUTION_GRANT",
+            TARGET_ENV,
+        ):
+            os.environ.pop(name, None)
+
+
+def test_arbitrary_or_foreign_commit_is_rejected(tmp_path: Path) -> None:
+    from migrations_dev.env import runtime_hashes
+
+    hashes = runtime_hashes()
+    manifest = tmp_path / "other.txt"
+    manifest.write_text(
+        _bound_manifest("ab" * 20, "cd" * 20, hashes),
+        encoding="utf-8",
+    )
+    os.environ["SWINGTRADE_DEV_SCHEMA_MANIFEST"] = str(manifest)
+    try:
+        assert invoke_development_environment() == "SOURCE_MISMATCH"
+    finally:
+        os.environ.pop("SWINGTRADE_DEV_SCHEMA_MANIFEST", None)
+    commit, _tree = _git_identity()
+    manifest.write_text(
+        _bound_manifest(commit, "cd" * 20, hashes),
+        encoding="utf-8",
+    )
+    os.environ["SWINGTRADE_DEV_SCHEMA_MANIFEST"] = str(manifest)
+    try:
+        assert invoke_development_environment() == "SOURCE_MISMATCH"
+    finally:
+        os.environ.pop("SWINGTRADE_DEV_SCHEMA_MANIFEST", None)
+
+
+def test_migration_bytes_are_pinned(tmp_path: Path) -> None:
+    from migrations_dev.plan import migration_content_problem
+
+    root = Path(__file__).resolve().parents[2]
+    assert migration_content_problem(root) is None
+    assert revision_chain() == CHAIN
+    source = root / "migrations" / "versions"
+    copied = tmp_path / "migrations" / "versions"
+    copied.mkdir(parents=True)
+    for path in source.glob("*.py"):
+        shutil.copyfile(path, copied / path.name)
+    altered = copied / "0004_instruction_receipts.py"
+    text = altered.read_text(encoding="utf-8")
+    assert "0004_instruction_receipts" in text
+    altered.write_text(text + "\n# tamper\n", encoding="utf-8")
+    assert migration_content_problem(tmp_path) == "MIGRATION_CONTENT_MISMATCH"
+    altered.write_text(text, encoding="utf-8")
+    parent = copied / "0002_canonical_order_intents.py"
+    parent.write_text(
+        parent.read_text(encoding="utf-8").replace(
+            'down_revision = "0001_offline_foundation"',
+            'down_revision = "0000_missing"',
+            1,
+        ),
+        encoding="utf-8",
+    )
+    assert migration_content_problem(tmp_path) == "MIGRATION_CONTENT_MISMATCH"
+    with pytest.raises(DevSchemaRejected) as caught:
+        revision_chain(copied)
+    assert caught.value.code == "PREDECESSOR_REJECTED"
+    (copied / "0004_instruction_receipts.py").unlink()
+    assert migration_content_problem(tmp_path) == "MIGRATION_CONTENT_MISMATCH"
+
+
+def test_direct_alembic_entry_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    from alembic import context
+
+    from migrations_dev.env import _refuse_direct_alembic_entry
+
+    monkeypatch.setattr(context, "get_context", lambda: object())
+    with pytest.raises(DevSchemaRejected) as caught:
+        _refuse_direct_alembic_entry()
+    assert caught.value.code == "UNATTENDED_ENTRY_REJECTED"
+
+
+def test_test_target_guard_blob_is_unchanged() -> None:
+    root = Path(__file__).resolve().parents[2]
+    blob = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD:migrations/env.py"],
+        text=True,
+    ).strip()
+    assert blob == "d342f2750b072297c216512c27cef90418c33399"
