@@ -1,8 +1,9 @@
 # M13.1 attended PAPER read procedure. Windows PowerShell 5.1.
-# Invoke with -File from an interactive console. Dot-sourcing is refused.
-# Stage B starts a session only after the operator types the confirmation.
-# Stages F and G are one sequential read. A blocked earlier stage does not
-# GET. This script does not open PostgreSQL and does not submit an order.
+# Invoke with -File from an interactive console on the integrated checkout.
+# Dot-sourcing is refused. Stage B starts a session only after the operator
+# types the confirmation. Stage E initializes a missing broker-read ledger
+# before Stage D checks budgets. Stage F is the only five-GET sequence.
+# This script does not open PostgreSQL and does not submit an order.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\m13_1_attended_read_acceptance.ps1 -Stage A
 
@@ -37,13 +38,13 @@ if ($Stage -eq "B") {
 if ($Stage -eq "C") {
     Invoke-Runner "preflight"
 }
-if ($Stage -eq "D") {
-    Invoke-Runner "budget"
-}
 if ($Stage -eq "E") {
     Invoke-Runner "init-broker-ledger"
 }
-if ($Stage -eq "F" -or $Stage -eq "G") {
+if ($Stage -eq "D") {
+    Invoke-Runner "budget"
+}
+if ($Stage -eq "F") {
     Invoke-Runner "reads"
 }
 if ($Stage -eq "R") {

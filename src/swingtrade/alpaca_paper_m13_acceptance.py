@@ -8,8 +8,10 @@ false on every result.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import ssl
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -91,6 +93,10 @@ _IDENTITY_REASONS = frozenset(
     {"IDENTITY_MISMATCH", "IDENTITY_UNAVAILABLE", "RUNTIME_PLATFORM_DENIED"}
 )
 _EXIT = {"PASS": 0, "FAIL": 1, "BLOCKED": 2, "NOT_RUN": 2, "READY_TO_RUN": 3}
+_CANONICAL_HOST = "api.github.com"
+_COMMIT_PREFIX = "/repos/agentAD25/swing-trading-automation/commits/"
+_COMPARE_PREFIX = "/repos/agentAD25/swing-trading-automation/compare/main..."
+_CANONICAL_NAMES = frozenset({"api.github.com", "*.github.com"})
 
 
 def repo_root() -> Path:
@@ -114,28 +120,109 @@ def checkout_identity() -> dict[str, str]:
 
 
 def artifact_authorization() -> str:
-    """Authorize provider I/O only when this checkout is integrated on origin/main.
+    """Authorize provider I/O only when GitHub main contains this exact tree.
 
-    A clean local commit, a branch name, an environment value, and a caller SHA
-    are not authorization.
+    A local tracking ref, a branch name, an environment value, a caller SHA,
+    and a Git command result are not authorization. Offline tests may replace
+    this function. They do not create a production route.
     """
 
     identity = checkout_identity()
     if identity["status"] != "VERIFIED":
         return "CHECKOUT_UNVERIFIED"
-    root = repo_root()
-    canonical = _git(root, ["rev-parse", "--verify", "refs/remotes/origin/main"])
-    if canonical is None or len(canonical) != 40:
+    commit = identity["commit"]
+    tree = identity["tree"]
+    if not _sha(commit) or not _sha(tree):
+        return "CHECKOUT_UNVERIFIED"
+    commit_document = _canonical_json(_COMMIT_PREFIX + commit)
+    compare_document = _canonical_json(_COMPARE_PREFIX + commit)
+    if commit_document is None or compare_document is None:
         return "ARTIFACT_AUTHORITY_UNAVAILABLE"
-    completed = subprocess.run(
-        ["git", "-C", str(root), "merge-base", "--is-ancestor", "HEAD", canonical],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if completed.returncode != 0:
+    return _contained(commit, tree, commit_document, compare_document)
+
+
+def _sha(value: str) -> bool:
+    return len(value) == 40 and all(character in "0123456789abcdef" for character in value)
+
+
+def _contained(
+    commit: str,
+    tree: str,
+    commit_document: dict[str, object],
+    compare_document: dict[str, object],
+) -> str:
+    """Classify a GitHub commit document and a main comparison. No Git result."""
+
+    if commit_document.get("sha") != commit:
+        return "ARTIFACT_AUTHORITY_UNAVAILABLE"
+    commit_body = commit_document.get("commit")
+    if type(commit_body) is not dict:
+        return "ARTIFACT_AUTHORITY_UNAVAILABLE"
+    tree_body = commit_body.get("tree")
+    if type(tree_body) is not dict or tree_body.get("sha") != tree:
+        return "ARTIFACT_AUTHORITY_UNAVAILABLE"
+    status = compare_document.get("status")
+    ahead = compare_document.get("ahead_by")
+    if type(status) is not str or type(ahead) is not int:
+        return "ARTIFACT_AUTHORITY_UNAVAILABLE"
+    if status in {"identical", "behind"} and ahead == 0:
+        return "AUTHORIZED"
+    if status in {"ahead", "behind", "diverged", "identical"}:
         return "ARTIFACT_NOT_INTEGRATED"
-    return "AUTHORIZED"
+    return "ARTIFACT_AUTHORITY_UNAVAILABLE"
+
+
+def _canonical_json(path: str) -> dict[str, object] | None:
+    """Read one public GitHub JSON document. Another host or body is unavailable."""
+
+    prefix = "/repos/agentAD25/swing-trading-automation/"
+    if not path.startswith(prefix):
+        return None
+    context = ssl.create_default_context()
+    connection = http.client.HTTPSConnection(_CANONICAL_HOST, timeout=20, context=context)
+    try:
+        connection.request(
+            "GET",
+            path,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "swing-trading-automation-m13",
+            },
+        )
+        response = connection.getresponse()
+        peer = connection.sock.getpeercert() if connection.sock is not None else None
+        if not _github_certificate(peer) or response.status != 200:
+            response.read(1024)
+            return None
+        payload = response.read(2_000_000)
+        if response.read(1) != b"":
+            return None
+    except (OSError, http.client.HTTPException, TimeoutError, ValueError):
+        return None
+    finally:
+        connection.close()
+    try:
+        document = json.loads(payload.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError):
+        return None
+    if type(document) is not dict:
+        return None
+    return document
+
+
+def _github_certificate(peer: object) -> bool:
+    if type(peer) is not dict:
+        return False
+    names = peer.get("subjectAltName")
+    if type(names) is not tuple:
+        return False
+    for item in names:
+        if type(item) is not tuple or len(item) != 2:
+            continue
+        kind, value = item
+        if kind == "DNS" and type(value) is str and value in _CANONICAL_NAMES:
+            return True
+    return False
 
 
 def requests_remaining(kind: str, spent: int) -> int:

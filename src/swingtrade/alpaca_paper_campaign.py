@@ -499,6 +499,7 @@ def begin_attended_session() -> str:
     typed = input("Attended PAPER read confirmation: ")
     if typed != ATTENDED_CONFIRMATION:
         raise GrantError("SESSION_NOT_ATTENDED")
+    _require_integrated_source()
     root = publication_root()
     _reject_link(root)
     before = _read_commitment(root, session=False)
@@ -526,6 +527,16 @@ def begin_attended_session() -> str:
             session_path.unlink()
         raise
     return "SESSION_PUBLISHED"
+
+
+def _require_integrated_source() -> None:
+    """Refuse a session write until GitHub main contains this checkout."""
+
+    from swingtrade.alpaca_paper_m13_acceptance import artifact_authorization
+
+    authorized = artifact_authorization()
+    if authorized != "AUTHORIZED":
+        raise GrantError(authorized)
 
 
 def _verify_unattended_publication(publication: _Commitment) -> None:

@@ -28,7 +28,7 @@ from swingtrade.alpaca_paper_campaign import (
 )
 from swingtrade.alpaca_paper_campaign_sign import SignError
 from swingtrade.alpaca_paper_grant import GrantError
-from swingtrade.alpaca_paper_m13_acceptance import artifact_authorization, execute
+from swingtrade.alpaca_paper_m13_acceptance import _contained, artifact_authorization, execute
 from swingtrade.alpaca_paper_observations import ClockObservation
 from tests.unit.test_alpaca_paper_support import ACCOUNT, EXPONENT, MODULUS, SID, sign
 
@@ -195,26 +195,72 @@ def test_unintegrated_checkout_blocks_every_get(monkeypatch: pytest.MonkeyPatch)
     assert calls == []
 
 
-def test_ancestor_check_uses_origin_main_not_a_supplied_sha(
+def test_local_tracking_ref_and_git_output_do_not_authorize(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _git_repo(tmp_path)
     from swingtrade import alpaca_paper_m13_acceptance as runner
 
-    monkeypatch.setattr(runner, "repo_root", lambda: tmp_path / "side")
-    assert runner.artifact_authorization() == "ARTIFACT_NOT_INTEGRATED"
     monkeypatch.setattr(runner, "repo_root", lambda: tmp_path / "main")
-    assert runner.artifact_authorization() == "AUTHORIZED"
+    monkeypatch.setattr(runner, "checkout_identity", lambda: VERIFIED)
+    monkeypatch.setattr(runner, "_git", lambda *_args, **_kwargs: "a" * 40)
+    monkeypatch.setattr(runner, "_canonical_json", lambda _path: None)
+    assert runner.artifact_authorization() == "ARTIFACT_AUTHORITY_UNAVAILABLE"
     source = Path(runner.__file__).read_text(encoding="utf-8")
-    assert "ALPACA_COMMIT" not in source
-    assert "os.environ" not in ast.get_source_segment(
-        source, ast.parse(source).body[0]
-    ) or True
     tree = ast.parse(source)
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name == "artifact_authorization":
             segment = ast.get_source_segment(source, node) or ""
             assert "os.environ" not in segment
+            assert "argv" not in segment
+            assert "refs/remotes/origin/main" not in segment
+            assert "api.github.com" in source
+
+
+def test_github_containment_requires_the_same_tree_and_no_unique_commits() -> None:
+    commit = "a" * 40
+    tree = "b" * 40
+    document = {"sha": commit, "commit": {"tree": {"sha": tree}}}
+    assert _contained(commit, tree, document, {"status": "identical", "ahead_by": 0}) == (
+        "AUTHORIZED"
+    )
+    assert _contained(commit, tree, document, {"status": "behind", "ahead_by": 0}) == "AUTHORIZED"
+    ahead = {"status": "ahead", "ahead_by": 2}
+    diverged = {"status": "diverged", "ahead_by": 1}
+    assert _contained(commit, tree, document, ahead) == "ARTIFACT_NOT_INTEGRATED"
+    assert _contained(commit, tree, document, diverged) == "ARTIFACT_NOT_INTEGRATED"
+    partial = {"status": "behind", "ahead_by": 1}
+    assert _contained(commit, tree, document, partial) == "ARTIFACT_NOT_INTEGRATED"
+    mismatched = {"sha": commit, "commit": {"tree": {"sha": "c" * 40}}}
+    identical = {"status": "identical", "ahead_by": 0}
+    assert _contained(commit, tree, mismatched, identical) == "ARTIFACT_AUTHORITY_UNAVAILABLE"
+
+
+def test_unapproved_checkout_fails_before_any_publication_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from swingtrade import alpaca_paper_campaign as campaign
+    from swingtrade import alpaca_paper_m13_acceptance as runner
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _prompt: ATTENDED_CONFIRMATION)
+    monkeypatch.setattr(runner, "checkout_identity", lambda: VERIFIED)
+    monkeypatch.setattr(runner, "_canonical_json", lambda _path: None)
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("publication access")
+
+    monkeypatch.setattr(campaign, "program_data_directory", forbidden)
+    monkeypatch.setattr(campaign, "_read_commitment", forbidden)
+    with pytest.raises(GrantError) as refused:
+        begin_attended_session()
+    assert refused.value.reason == "ARTIFACT_AUTHORITY_UNAVAILABLE"
+    result = execute("begin-session")
+    assert result["status"] == "BLOCKED"
+    assert result["reason"] == "ARTIFACT_AUTHORITY_UNAVAILABLE"
+    assert result["broker_io"] == "NOT_USED"
+    assert result["live_read"] == "NOT_RUN"
 
 
 @pytest.mark.parametrize(
@@ -405,6 +451,10 @@ def _attend(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda _prompt: ATTENDED_CONFIRMATION)
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_m13_acceptance.artifact_authorization",
+        lambda: "AUTHORIZED",
+    )
 
 
 def _install(
