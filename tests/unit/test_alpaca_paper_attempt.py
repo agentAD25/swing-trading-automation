@@ -17,6 +17,7 @@ from swingtrade.alpaca_paper_attempt import (
     PRE_DISPATCH_AUTHORIZATION_REQUIRED,
     UNPERSISTED_OWNERSHIP,
     AttemptDecision,
+    ExpectedCommitIdentity,
     build_unsent_request,
     classify_synthetic_response,
     finish_unsent_attempt,
@@ -35,6 +36,7 @@ from swingtrade.execution_ledger_correlation import (
     admit_correlation,
     advance_correlation,
     claim_exclusive_attempt,
+    client_order_identity,
     inventory_readiness,
     reconcile_correlation,
 )
@@ -145,6 +147,29 @@ def _observation(**overrides: object) -> object:
     )
 
 
+def _expected(**overrides: object) -> ExpectedCommitIdentity:
+    intent = _intent()
+    values: dict[str, object] = {
+        "intent_id": intent.intent_id,
+        "dispatch_key": intent.idempotency_key,
+        "client_order_identity": client_order_identity(
+            intent,
+            environment="dry_run",
+            account_namespace="acct_a",
+            campaign="campaign_a",
+        ),
+        "broker_client_order_id": "lane2order0001",
+        "provider_namespace": "alpaca_paper",
+        "environment": "dry_run",
+        "account_namespace": "acct_a",
+        "campaign": "campaign_a",
+        "recovery_state": "SUBMISSION_ATTEMPTED",
+        "restart_class": "RECONCILE_BEFORE_ANY_SEND",
+    }
+    values.update(overrides)
+    return ExpectedCommitIdentity(**values)  # type: ignore[arg-type]
+
+
 def _closed(decision: AttemptDecision) -> None:
     assert decision.connect_allowed is False
     assert decision.submit_permitted is False
@@ -158,7 +183,10 @@ def _closed(decision: AttemptDecision) -> None:
     assert decision.campaign_owned is False
     assert decision.historical_fill_confirmed is False
     assert decision.position_flat is False
+    assert decision.labels_prove_broker_ownership is False
     assert decision.missing_ownership == UNPERSISTED_OWNERSHIP
+    assert "signed_campaign_id" in decision.missing_ownership
+    assert "verified_alpaca_account_uuid" in decision.missing_ownership
 
 
 def test_staged_attempt_is_unsent_and_a_committed_reread_still_refuses_dispatch() -> None:
@@ -171,7 +199,7 @@ def test_staged_attempt_is_unsent_and_a_committed_reread_still_refuses_dispatch(
     assert staged.exclusive_attempt == "NOT_FRESH"
     _closed(staged)
     assert reconcile_correlation(Connection(published), "intent0001") is None
-    finished = finish_unsent_attempt(connection, lambda: Connection(published), "intent0001")
+    finished = finish_unsent_attempt(connection, lambda: Connection(published), _expected())
     assert finished.reason == PRE_DISPATCH_AUTHORIZATION_REQUIRED
     assert finished.recovery_state == "SUBMISSION_ATTEMPTED"
     _closed(finished)
@@ -268,7 +296,7 @@ def test_rollback_unavailable_and_lost_commit_ack_refuse_dispatch() -> None:
     lost_published = Published()
     lost = Lost(lost_published)
     assert _stage(lost).reason == "STAGED_UNSENT"
-    unknown = finish_unsent_attempt(lost, lambda: Connection(lost_published), "intent0001")
+    unknown = finish_unsent_attempt(lost, lambda: Connection(lost_published), _expected())
     assert unknown.reason == "COMMIT_ACK_UNKNOWN"
     assert unknown.dispatch_permitted is False
     assert reconcile_correlation(Connection(lost_published), "intent0001") is None
@@ -280,7 +308,7 @@ def test_restart_before_and_after_the_attempt_commit_does_not_send() -> None:
     before = _stage(writer)
     assert before.reason == "STAGED_UNSENT"
     assert reconcile_correlation(Connection(published), "intent0001") is None
-    finish_unsent_attempt(writer, lambda: Connection(published), "intent0001")
+    finish_unsent_attempt(writer, lambda: Connection(published), _expected())
     after = reconcile_correlation(Connection(published), "intent0001")
     assert after is not None
     assert after.recovery_state == "SUBMISSION_ATTEMPTED"
@@ -676,3 +704,148 @@ def test_malformed_quantities_are_not_treated_as_zero() -> None:
     )
     assert held.reason == "TIMEOUT"
     assert held.submit_permitted is False
+
+
+class _ClosingReader(Connection):
+    def __init__(
+        self,
+        published: Published,
+        *,
+        fail_read: bool = False,
+        fail_close: bool = False,
+    ) -> None:
+        super().__init__(published)
+        self.closed = False
+        self.fail_read = fail_read
+        self.fail_close = fail_close
+
+    def execute(self, statement: object, parameters: dict[str, object] | None = None) -> object:
+        if self.fail_read:
+            raise SQLAlchemyError("reread")
+        return super().execute(statement, parameters)
+
+    def close(self) -> None:
+        self.closed = True
+        if self.fail_close:
+            raise RuntimeError("close")
+
+
+def test_finish_rejects_a_swapped_committed_identity() -> None:
+    published = Published()
+    writer = Connection(published)
+    assert _stage(writer).reason == "STAGED_UNSENT"
+    real = _expected()
+    swapped = _expected(
+        client_order_identity=real.client_order_identity[:-1] + "a",
+        broker_client_order_id="lane2order9999",
+        dispatch_key=real.dispatch_key[:-1] + "b",
+    )
+    opened: list[_ClosingReader] = []
+
+    def reopen() -> _ClosingReader:
+        reader = _ClosingReader(published)
+        opened.append(reader)
+        return reader
+
+    decision = finish_unsent_attempt(writer, reopen, swapped)
+    assert decision.reason == "COMMIT_IDENTITY_MISMATCH"
+    assert opened[0].closed is True
+    _closed(decision)
+    stored = reconcile_correlation(Connection(published), "intent0001")
+    assert stored is not None
+    assert stored.intent_id == real.intent_id
+    assert stored.dispatch_key == real.dispatch_key
+    assert stored.client_order_identity == real.client_order_identity
+    assert stored.broker_client_order_id == "lane2order0001"
+    assert stored.provider_namespace == "alpaca_paper"
+    assert decision.reason != PRE_DISPATCH_AUTHORIZATION_REQUIRED
+
+
+def test_finish_rejects_a_different_campaign_or_account_label() -> None:
+    published = Published()
+    writer = Connection(published)
+    assert _stage(writer).reason == "STAGED_UNSENT"
+    opened: list[_ClosingReader] = []
+
+    def reopen() -> _ClosingReader:
+        reader = _ClosingReader(published)
+        opened.append(reader)
+        return reader
+
+    decision = finish_unsent_attempt(
+        writer,
+        reopen,
+        _expected(campaign="campaign_b", account_namespace="acct_b"),
+    )
+    assert decision.reason == "COMMIT_IDENTITY_MISMATCH"
+    assert opened[0].closed is True
+    assert decision.labels_prove_broker_ownership is False
+    assert decision.campaign_owned is False
+    stored = reconcile_correlation(Connection(published), "intent0001")
+    assert stored is not None
+    assert stored.campaign == "campaign_a"
+    assert stored.account_namespace == "acct_a"
+
+
+def test_failed_reread_closes_the_reader_and_does_not_confirm() -> None:
+    published = Published()
+    writer = Connection(published)
+    assert _stage(writer).reason == "STAGED_UNSENT"
+    opened: list[_ClosingReader] = []
+
+    def reopen() -> _ClosingReader:
+        reader = _ClosingReader(published, fail_read=True)
+        opened.append(reader)
+        return reader
+
+    decision = finish_unsent_attempt(writer, reopen, _expected())
+    assert decision.reason == "DATABASE_UNAVAILABLE"
+    assert opened[0].closed is True
+    assert decision.dispatch_permitted is False
+    opened = _ClosingReader(published)
+
+    def explode() -> object:
+        raise RuntimeError("reopen")
+
+    lost = finish_unsent_attempt(Connection(published), explode, _expected())
+    assert lost.reason == "COMMIT_ACK_UNKNOWN"
+    assert opened.closed is False
+    _closed(lost)
+
+
+def test_reader_close_failure_refuses_confirmation() -> None:
+    published = Published()
+    writer = Connection(published)
+    assert _stage(writer).reason == "STAGED_UNSENT"
+    opened: list[_ClosingReader] = []
+
+    def reopen() -> _ClosingReader:
+        reader = _ClosingReader(published, fail_close=True)
+        opened.append(reader)
+        return reader
+
+    decision = finish_unsent_attempt(writer, reopen, _expected())
+    assert decision.reason == "READER_CLOSE_FAILED"
+    assert opened[0].closed is True
+    assert decision.reason != PRE_DISPATCH_AUTHORIZATION_REQUIRED
+    _closed(decision)
+    stored = reconcile_correlation(Connection(published), "intent0001")
+    assert stored is not None
+    assert stored.recovery_state == "SUBMISSION_ATTEMPTED"
+
+
+def test_lost_commit_rolls_the_writer_back_without_confirming() -> None:
+    class Stuck(Connection):
+        def commit(self) -> None:
+            raise RuntimeError("lost")
+
+        def rollback(self) -> None:
+            raise RuntimeError("stuck")
+
+    published = Published()
+    writer = Stuck(published)
+    assert _stage(writer).reason == "STAGED_UNSENT"
+    decision = finish_unsent_attempt(writer, lambda: Connection(published), _expected())
+    assert decision.reason == "WRITER_ROLLBACK_FAILED"
+    assert decision.dispatch_permitted is False
+    assert reconcile_correlation(Connection(published), "intent0001") is None

@@ -68,12 +68,14 @@ PROVIDER_NAMESPACE = "alpaca_paper"
 UNPERSISTED_OWNERSHIP = (
     "signed_campaign_id",
     "verified_alpaca_account_id",
+    "verified_alpaca_account_uuid",
     "attended_session_id",
     "observation_timestamp",
     "fresh_position",
     "fresh_open_orders",
     "historical_campaign_fill",
 )
+LOCAL_LEDGER_LABELS = ("environment", "account_namespace", "campaign")
 _DB_ERRORS = (LedgerUnavailable, SQLAlchemyError, psycopg.Error)
 _LABEL = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _STEM = re.compile(r"^[a-z][a-z0-9_]{0,20}$")
@@ -180,8 +182,55 @@ class AttemptDecision:
     def dispatch_permitted(self) -> bool:
         return False
 
+    @property
+    def labels_prove_broker_ownership(self) -> bool:
+        """Local ledger labels are not a signed campaign or an Alpaca account UUID."""
+        return False
+
     def __repr__(self) -> str:
         return "AttemptDecision()"
+
+
+class ExpectedCommitIdentity:
+    """The exact row a separate connection must reread. Labels are not ownership."""
+
+    __slots__ = (
+        "account_namespace",
+        "broker_client_order_id",
+        "campaign",
+        "client_order_identity",
+        "dispatch_key",
+        "environment",
+        "intent_id",
+        "provider_namespace",
+        "recovery_state",
+        "restart_class",
+    )
+
+    def __init__(
+        self,
+        *,
+        intent_id: str,
+        dispatch_key: str,
+        client_order_identity: str,
+        broker_client_order_id: str,
+        provider_namespace: str,
+        environment: str,
+        account_namespace: str,
+        campaign: str,
+        recovery_state: str,
+        restart_class: str,
+    ) -> None:
+        self.intent_id = intent_id
+        self.dispatch_key = dispatch_key
+        self.client_order_identity = client_order_identity
+        self.broker_client_order_id = broker_client_order_id
+        self.provider_namespace = provider_namespace
+        self.environment = environment
+        self.account_namespace = account_namespace
+        self.campaign = campaign
+        self.recovery_state = recovery_state
+        self.restart_class = restart_class
 
 
 def submit_paper_order() -> None:
@@ -408,35 +457,57 @@ def stage_unsent_attempt(
 def finish_unsent_attempt(
     connection: object,
     reopen: Callable[[], object],
-    intent_id: str,
+    expected: ExpectedCommitIdentity,
 ) -> AttemptDecision:
-    """Commit the caller transaction and reread it on a separate connection.
+    """Commit the caller-owned writer, then reread that exact identity.
 
-    A refused stage has already rolled its savepoint back. This commit cannot
-    turn that refused write into an eligible order. Uncertainty refuses dispatch.
+    The caller owns the writer connection and closes it. This function owns the
+    reader returned by ``reopen`` and closes it on success, failure, and
+    exception. A refused stage has already rolled its own savepoint back, so
+    this commit cannot publish that refused write. A committed row for a
+    different identity is not confirmation. Local campaign and account labels
+    are not a signed campaign id or an Alpaca account UUID.
     """
+    if type(expected) is not ExpectedCommitIdentity or not _expected_shape(expected):
+        problem = _rollback_writer(connection)
+        return problem or _decision("COMMIT_IDENTITY_REJECTED")
     commit = getattr(connection, "commit", None)
     if not callable(commit):
-        return _decision("COMMIT_UNCONFIRMED")
+        problem = _rollback_writer(connection)
+        return problem or _decision("COMMIT_UNCONFIRMED")
     try:
         commit()
     except Exception:
-        return _decision("COMMIT_ACK_UNKNOWN")
+        problem = _rollback_writer(connection)
+        return problem or _decision("COMMIT_ACK_UNKNOWN")
+    reader: object | None = None
+    stored: CorrelationRecord | None = None
+    read_error: AttemptDecision | None = None
     try:
-        stored = reconcile_correlation(reopen(), intent_id)
-    except _DB_ERRORS:
-        return _decision("DATABASE_UNAVAILABLE")
+        reader = reopen()
+        try:
+            stored = reconcile_correlation(reader, expected.intent_id)
+        except _DB_ERRORS:
+            read_error = _decision("DATABASE_UNAVAILABLE")
+        except Exception:
+            read_error = _decision("COMMIT_ACK_UNKNOWN")
     except Exception:
-        return _decision("COMMIT_ACK_UNKNOWN")
+        read_error = _decision("COMMIT_ACK_UNKNOWN")
+    finally:
+        close_error = _close_reader(reader)
+    if close_error is not None:
+        return close_error
+    if read_error is not None:
+        return read_error
     if stored is None:
         return _decision("COMMIT_NOT_DURABLE")
-    if (
-        stored.recovery_state != RecoveryState.SUBMISSION_ATTEMPTED.value
-        or stored.restart_class != "RECONCILE_BEFORE_ANY_SEND"
-        or stored.authorizes_submission
-        or stored.dispatch_eligible
-    ):
-        return _staged(stored.recovery_state, stored.restart_class, stored.exclusive_attempt)
+    if not _same_identity(stored, expected):
+        return _decision(
+            "COMMIT_IDENTITY_MISMATCH",
+            recovery_state=stored.recovery_state,
+            restart_class=stored.restart_class,
+            exclusive_attempt=stored.exclusive_attempt,
+        )
     return _decision(
         PRE_DISPATCH_AUTHORIZATION_REQUIRED,
         recovery_state=stored.recovery_state,
@@ -860,6 +931,72 @@ def _authorized(body: dict[str, object]) -> Decimal | None:
     if not number.is_finite() or number <= 0 or number > MAX_QTY:
         return None
     return number
+
+
+def _expected_shape(expected: ExpectedCommitIdentity) -> bool:
+    values = (
+        expected.intent_id,
+        expected.dispatch_key,
+        expected.client_order_identity,
+        expected.broker_client_order_id,
+        expected.provider_namespace,
+        expected.environment,
+        expected.account_namespace,
+        expected.campaign,
+        expected.recovery_state,
+        expected.restart_class,
+    )
+    if any(type(value) is not str or value == "" for value in values):
+        return False
+    return (
+        expected.client_order_identity.startswith("coi1:")
+        and expected.broker_client_order_id.startswith("lane2")
+        and expected.provider_namespace == PROVIDER_NAMESPACE
+        and expected.recovery_state == RecoveryState.SUBMISSION_ATTEMPTED.value
+        and expected.restart_class == "RECONCILE_BEFORE_ANY_SEND"
+    )
+
+
+def _same_identity(stored: CorrelationRecord, expected: ExpectedCommitIdentity) -> bool:
+    return (
+        stored.intent_id == expected.intent_id
+        and stored.dispatch_key == expected.dispatch_key
+        and stored.client_order_identity == expected.client_order_identity
+        and stored.broker_client_order_id == expected.broker_client_order_id
+        and stored.provider_namespace == expected.provider_namespace
+        and stored.environment == expected.environment
+        and stored.account_namespace == expected.account_namespace
+        and stored.campaign == expected.campaign
+        and stored.recovery_state == expected.recovery_state
+        and stored.restart_class == expected.restart_class
+        and stored.authorizes_submission is False
+        and stored.dispatch_eligible is False
+    )
+
+
+def _rollback_writer(connection: object) -> AttemptDecision | None:
+    """Roll back the caller-owned writer after a refused commit. Do not close it."""
+    rollback = getattr(connection, "rollback", None)
+    if not callable(rollback):
+        return _decision("WRITER_ROLLBACK_UNAVAILABLE")
+    try:
+        rollback()
+    except Exception:
+        return _decision("WRITER_ROLLBACK_FAILED")
+    return None
+
+
+def _close_reader(reader: object | None) -> AttemptDecision | None:
+    if reader is None:
+        return None
+    close = getattr(reader, "close", None)
+    if not callable(close):
+        return None
+    try:
+        close()
+    except Exception:
+        return _decision("READER_CLOSE_FAILED")
+    return None
 
 
 class _CallerBoundary:
