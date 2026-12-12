@@ -6537,3 +6537,24 @@ Focused offline tests `test_signal_candidate.py`,
 returned 0 findings. Linux Python 3.12 and the full suite were `NOT_RUN`.
 This entry does not contact a provider, reset checkpoints, or enable
 `LIVE`. It does not embed its own hash.
+## 2026-12-12 — Lane 3 offline fixture PostgreSQL receipt consumer
+
+Parent canonical main is `b9b2a8f7b493d30cc0723a8f0a8d56574ad87bd9`, tree
+`ae0bff1680d376f366f6a04cee98c69688514702`. Certified Gmail source and public
+authorization blobs are unchanged. `handoff_mime` still requires
+`InMemoryReceiptStore`. `project_receipt` and `PostgresReceiptStore` still
+require fixture provenance. This descendant does not relabel mailbox mail as
+fixtures and does not open a database socket.
+
+`admit_fixture_receipt` projects one `ParseOutcome` through
+`admit_instruction_receipt` onto a caller-owned connection. Commit evidence
+uses `evaluate_receipt_commit`. Lost acknowledgment prohibits resubmission
+until a later authoritative read. `PostgresReceiptStore` has no public
+read method; that read is a future Lane 1 contract. Fresh-connection
+durability remains `NOT_RUN — AUTHORIZATION_REQUIRED`.
+
+Focused offline tests `test_fixture_postgres_receipt_consumer.py`,
+`test_instruction_receipt.py`, `test_receipt_commit.py`, and
+`test_postgres_receipt_store.py` passed. Ruff returned 0 findings. This
+entry does not contact a provider, migrate a database, or enable `LIVE`.
+It does not embed its own hash.
