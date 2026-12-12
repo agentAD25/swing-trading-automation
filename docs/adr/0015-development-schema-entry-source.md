@@ -9,7 +9,7 @@
 
 ## Context
 
-Canonical main at preparation is `80cd2dab318e1673e45f39fe304d01dd1d2f40ef`, tree `028dd01cdf0dd533f845ca4099227ef626103c9e`. ADR-0010 Option A is the effective development rule for commit `92ea9527236647773312d0713c76da418bd2fcfc`. Its Lane 4 package does not include a separate development-database entry point. ADR-0011 remains Proposed and is not this grant. The test-target guard `migrations/env.py` blob `b06473edf6ac64bbe464ee73fc604005532c6240` stays unchanged. Pull request #142, head `08591f434b5c9c145bbae62ff4ffe4c41179f469`, is a separate draft and is not part of this candidate.
+Canonical main at preparation is `80cd2dab318e1673e45f39fe304d01dd1d2f40ef`, tree `028dd01cdf0dd533f845ca4099227ef626103c9e`. ADR-0010 Option A is the effective development rule for commit `92ea9527236647773312d0713c76da418bd2fcfc`. Its Lane 4 package does not include a separate development-database entry point. ADR-0011 remains Proposed and is not this grant. The test-target guard `migrations/env.py` git blob `d342f2750b072297c216512c27cef90418c33399` stays unchanged. The working-tree SHA-256 `b06473edf6ac64bbe464ee73fc604005532c6240` is the CRLF checkout of that same blob and is not a second guard. Pull request #142, head `08591f434b5c9c145bbae62ff4ffe4c41179f469`, is a separate draft and is not part of this candidate.
 
 The Operator decision `LANE1_DEV_SCHEMA_MIGRATION_ENTRY_SOURCE_AUTHORIZED` directs preparation of this source-scope candidate for these paths only:
 
@@ -88,6 +88,6 @@ The implementation commit does not exist yet. The external manifest has no Git c
 ## Evidence
 
 - Repository reference: canonical `main` `80cd2dab318e1673e45f39fe304d01dd1d2f40ef`, tree `028dd01cdf0dd533f845ca4099227ef626103c9e`, inspected 2026-12-12. Supported claim: this is the preparation baseline. Limitation: this candidate is not yet that descendant's integration.
-- Repository reference: `migrations/env.py` blob `b06473edf6ac64bbe464ee73fc604005532c6240` on that main. Supported claim: the test-target guard is unchanged by this candidate. Limitation: this candidate does not re-execute the guard.
+- Repository reference: `migrations/env.py` git blob `d342f2750b072297c216512c27cef90418c33399` on that main. Supported claim: the test-target guard is unchanged by this candidate. Limitation: this candidate does not re-execute the guard. The working-tree SHA-256 `b06473edf6ac64bbe464ee73fc604005532c6240` is the CRLF checkout of that blob.
 - Repository reference: staged files under `D:\SwingTrade\stage-f-session\dev-schema-bootstrap\candidate\` with the SHA-256 values above, inspected 2026-12-12. Supported claim: those bytes exist outside Git. Limitation: this commit does not contain them.
 - Repository reference: pull request #142 head `08591f434b5c9c145bbae62ff4ffe4c41179f469`. Supported claim: that head is not this candidate. Limitation: this record does not merge or rebase it.
