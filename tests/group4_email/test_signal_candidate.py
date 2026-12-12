@@ -789,3 +789,108 @@ def test_synthetic_watchlist_report_distinguishes_operator_classes() -> None:
     assert rows[1].candidate.entry_text == ""
     assert rows[3].candidate.entry_text == ""
     assert any("12.00" in span for span in rows[3].candidate.supporting_spans)
+
+
+_MRNA_EVENING_NOTE = (
+    "Evening Note\n"
+    "Michael Nauss CMT\n"
+    "Friday, December 11, 2026.\n\n"
+    "Last night's free trade: PYPL did not fill. Friday's low was $54.51, "
+    "above our $53.97 limit, so there was no trade.\n\n"
+    "Tonight's free trade is Moderna (MRNA). A buy limit at $230.17, "
+    "good for Monday only.\n\n"
+    "Friday closing price: $235.11.\n"
+    "Friday low: $233.06.\n"
+    "Proposed Monday buy limit: $230.17.\n"
+    "Chart caption includes $188.98 as a stop annotation.\n\n"
+    "The complete stop, bounce exit, time exit and additional members-only "
+    "details are below the subscription boundary.\n\n"
+    "Monday-only validity refers to December 14, 2026.\n\n"
+    "Two additional swing setups and 21 day-trade setups are mentioned; "
+    "their actual instructions are not visible.\n\n"
+    "Historical win rates and backtest statistics are not executable "
+    "recommendations.\n"
+)
+
+
+def _classify_fixture(subject: str, body: str, provider_id: str) -> object:
+    raw = _mime(body, f"<{provider_id}@mail.example.com>")
+    return classify_signal(
+        subject=subject,
+        visible=inspect_visible_source(raw),
+        authentication=assess_source_authentication(raw),
+        provider_message_id=provider_id,
+    )
+
+
+def test_mrna_evening_note_is_prospective_monday_limit_not_an_order() -> None:
+    candidate = _classify_fixture(
+        "Evening Note: MRNA buy limit for Monday",
+        _MRNA_EVENING_NOTE,
+        "provider-mrna-20261211",
+    )
+    assert candidate.symbol == "MRNA"
+    assert "MRNA" in candidate.mentioned_symbols
+    assert "PYPL" in candidate.mentioned_symbols
+    assert candidate.instrument_confidence == "EXPLICIT_TICKER"
+    assert candidate.category == SignalCategory.CONDITIONAL_ENTRY.value
+    assert candidate.trade_horizon == "FUTURE"
+    assert "230.17" in candidate.entry_text
+    assert "53.97" not in candidate.entry_text
+    assert candidate.stop_text == ""
+    assert candidate.timing_resolution == "WEEKDAY_UNRESOLVED"
+    assert "Monday" in candidate.timing_text
+    assert candidate.article_access == "PAYWALL_OR_PREVIEW"
+    assert candidate.completeness == Completeness.INCOMPLETE.value
+    assert candidate.ambiguity == ""
+    assert research_watchlist(candidate) == "PAYWALL_PREVIEW"
+    assert operator_research_class(candidate) == "PAYWALL_LIMITED_PREVIEW"
+    assert no_order_handoff(candidate, "a" * 64) is None
+    assert candidate.direction == "LONG"
+    assert "RXST" not in candidate.mentioned_symbols
+    assert "188.98" not in candidate.stop_text
+    assert candidate.relevant is True
+
+
+def test_moderna_company_name_without_ticker_is_rejected() -> None:
+    candidate = _classify_fixture(
+        "Evening Note: buy limit for Monday",
+        "Tonight's free trade is Moderna. A buy limit at $230.17, good for Monday only.",
+        "provider-moderna-name",
+    )
+    assert candidate.symbol == ""
+    assert candidate.mentioned_symbols == ()
+    assert candidate.instrument_confidence == "NONE"
+    assert research_watchlist(candidate) == "NONE"
+    assert no_order_handoff(candidate, "a" * 64) is None
+
+
+def test_historical_unfilled_ticker_does_not_override_prospective_ticker() -> None:
+    candidate = _classify_fixture(
+        "Evening Note: MRNA buy limit for Monday",
+        "Last night's free trade: PYPL did not fill. "
+        "Tonight's free trade is Moderna (MRNA). A buy limit at $230.17, "
+        "good for Monday only.",
+        "provider-pypl-unfilled",
+    )
+    assert candidate.symbol == "MRNA"
+    assert candidate.mentioned_symbols[0] == "MRNA"
+    assert "PYPL" in candidate.mentioned_symbols
+    assert candidate.ambiguity == ""
+    assert candidate.category != SignalCategory.COMPLETED_HISTORICAL_TRADE.value
+
+
+def test_backtest_win_rate_does_not_convert_prospective_limit_into_history() -> None:
+    candidate = _classify_fixture(
+        "Evening Note: MRNA buy limit for Monday",
+        "Historical win rate +62% on the backtest. "
+        "Tonight's free trade is Moderna (MRNA). A buy limit at $230.17, "
+        "good for Monday only. Members-only exits are below the "
+        "subscription boundary.",
+        "provider-winrate",
+    )
+    assert candidate.symbol == "MRNA"
+    assert candidate.category == SignalCategory.CONDITIONAL_ENTRY.value
+    assert candidate.category != SignalCategory.COMPLETED_HISTORICAL_TRADE.value
+    assert "230.17" in candidate.entry_text
+    assert research_watchlist(candidate) == "PAYWALL_PREVIEW"

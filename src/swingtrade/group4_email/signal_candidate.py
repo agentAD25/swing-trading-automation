@@ -27,7 +27,9 @@ _EXACT_BUY = re.compile(r"(?i)\b(?:here['\u2019]?s\s+my\s+exact\s+buy|exact\s+bu
 _FREE_PICK = re.compile(r"(?i)\bfree\s+pick\b")
 _CONDITIONAL = re.compile(
     r"(?i)\b(?:only\s+if|if\s+it\s+|watch(?:ing)?\s+for|plan\s+for\s+"
-    r"(?:monday|tuesday|wednesday|thursday|friday)|conditional|wait\s+for)\b"
+    r"(?:monday|tuesday|wednesday|thursday|friday)|conditional|wait\s+for|"
+    r"good\s+for\s+(?:monday|tuesday|wednesday|thursday|friday)(?:\s+only)?|"
+    r"(?:monday|tuesday|wednesday|thursday|friday)(?:-|\s+)only)\b"
 )
 _COMMENTARY = re.compile(
     r"(?i)\b(?:market\s+plan|rally|commentary|evening\s+note|hedge\s*fund|"
@@ -54,7 +56,14 @@ _TICKER_NEAR_VERB = re.compile(
 _TICKER_CONTEXT = re.compile(
     r"(?i)\b(?:free\s+pick|exact\s+buy(?:\s+in)?|ticker|symbol)\s+\$?([A-Z]{2,5})\b"
 )
-_TICKER_LEADING = re.compile(r"\b([A-Z]{2,5})\s+(?:free\s+pick|exact\s+buy)\b")
+_TICKER_LEADING = re.compile(
+    r"\b([A-Z]{2,5})\s+(?:free\s+pick|exact\s+buy|buy\s+limit)\b"
+)
+_TICKER_PAREN = re.compile(r"\(([A-Z]{2,5})\)")
+_TICKER_UNFILLED = re.compile(r"\b([A-Z]{2,5})\s+did\s+not\s+fill\b")
+_PERFORMANCE_STAT = re.compile(
+    r"(?i)\b(?:win\s+rate|backtest(?:ed|ing)?|historical\s+(?:win|performance))\b"
+)
 _TICKER_STOPWORDS = frozenset(
     {
         "THE",
@@ -99,8 +108,9 @@ _BOILERPLATE = re.compile(
     r"forward[- ]looking\s+statements)"
 )
 _PAYWALL = re.compile(
-    r"(?i)\b(?:subscribers?\s+only|upgrade\s+to|paywall|full\s+article|"
-    r"continue\s+reading|view\s+the\s+full)\b"
+    r"(?i)\b(?:subscribers?\s+only|members?[- ]only|upgrade\s+to|paywall|"
+    r"full\s+article|continue\s+reading|view\s+the\s+full|"
+    r"subscription\s+boundary)\b"
 )
 _ENTRY_PRICE = re.compile(
     r"(?i)\b(?:buy|entry|limit\s+buy|stop\s+buy)\b.{0,40}?\$(\d+(?:\.\d+)?)\b"
@@ -232,9 +242,8 @@ def classify_signal(
     haystack = f"{subject_text}\n{text}"
     main_text = _main_article(haystack)
     mentions, confidence, evidence = _instrument_mentions(main_text)
-    symbol = mentions[0] if len(mentions) == 1 else ""
-    entries = tuple(_clip(match.group(0)) for match in _ENTRY_PRICE.finditer(main_text))
-    unique_entries = tuple(dict.fromkeys(entries))
+    symbol = "" if confidence == "AMBIGUOUS" or not mentions else mentions[0]
+    unique_entries = _unique_entry_spans(main_text)
     entry = unique_entries[0] if len(unique_entries) == 1 else ""
     quoted = _span(_QUOTED_PRICE, main_text)
     if quoted and not entry:
@@ -243,7 +252,7 @@ def classify_signal(
         entry = ""
     stop = _span(_STOP, main_text)
     target = _span(_TARGET, main_text)
-    ambiguity = _ambiguity(mentions, unique_entries)
+    ambiguity = _ambiguity(confidence, unique_entries)
     category, horizon, role, direction = _from_body(main_text, symbol, entry)
     if category == SignalCategory.UNSUPPORTED_OR_AMBIGUOUS and not ambiguity:
         ambiguity = "MIXED_OR_CONFLICTING_STATEMENTS"
@@ -387,7 +396,12 @@ def _from_body(
     entry: str,
 ) -> tuple[SignalCategory, str, str, str]:
     completed = bool(
-        _COMPLETED.search(text) or (_GAIN.search(text) and not _EXACT_BUY.search(text))
+        _COMPLETED.search(text)
+        or (
+            _GAIN.search(text)
+            and not _EXACT_BUY.search(text)
+            and not _PERFORMANCE_STAT.search(text)
+        )
     )
     prospective = bool(_EXACT_BUY.search(text) or _CONDITIONAL.search(text) or (symbol and entry))
     if completed and prospective:
@@ -475,6 +489,7 @@ def _instrument_mentions(text: str) -> tuple[tuple[str, ...], str, str]:
     confidence = "NONE"
     for pattern, label in (
         (_TICKER_LABEL, "EXPLICIT_TICKER"),
+        (_TICKER_PAREN, "EXPLICIT_TICKER"),
         (_TICKER_DOLLAR, "EXPLICIT_TICKER"),
         (_TICKER_LEADING, "CONTEXT_TICKER"),
         (_TICKER_CONTEXT, "CONTEXT_TICKER"),
@@ -492,9 +507,31 @@ def _instrument_mentions(text: str) -> tuple[tuple[str, ...], str, str]:
                 evidence.append(_clip(match.group(0)))
             if confidence == "NONE" or label == "EXPLICIT_TICKER":
                 confidence = label
+    historical: list[str] = []
+    for match in _TICKER_UNFILLED.finditer(text):
+        token = match.group(1).upper()
+        if token in _TICKER_STOPWORDS or not token.isalpha() or not match.group(1).isupper():
+            continue
+        symbol = _ascii_symbol(token)
+        if not symbol or symbol in found or symbol in historical:
+            continue
+        historical.append(symbol)
+        evidence.append(_clip(match.group(0)))
     if len(found) > 1:
         confidence = "AMBIGUOUS"
-    return tuple(found), confidence, "; ".join(evidence)
+    return tuple(dict.fromkeys((*found, *historical))), confidence, "; ".join(evidence)
+
+
+def _unique_entry_spans(text: str) -> tuple[str, ...]:
+    spans: list[str] = []
+    seen: list[str] = []
+    for match in _ENTRY_PRICE.finditer(text):
+        price = match.group(1)
+        if price in seen:
+            continue
+        seen.append(price)
+        spans.append(_clip(match.group(0)))
+    return tuple(spans)
 
 
 def _main_article(text: str) -> str:
@@ -506,9 +543,9 @@ def _main_article(text: str) -> str:
     return "\n".join(kept) if kept else text
 
 
-def _ambiguity(symbols: tuple[str, ...], entries: tuple[str, ...]) -> str:
+def _ambiguity(confidence: str, entries: tuple[str, ...]) -> str:
     parts: list[str] = []
-    if len(symbols) > 1:
+    if confidence == "AMBIGUOUS":
         parts.append("MULTIPLE_SYMBOLS")
     if len(entries) > 1:
         parts.append("CONFLICTING_ENTRY_PRICES")

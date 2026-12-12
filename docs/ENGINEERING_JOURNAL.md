@@ -6501,3 +6501,39 @@ and revocation flag are unchanged. The Gmail source file is not
 edited. Prior S `a98f89b` and A `9ee0b61` remain ancestors. This
 entry does not deploy Windows, contact a provider, or enable `LIVE`.
 It does not embed its own hash.
+## 2026-12-12 — Lane 3 Monday existing-mail parser and bounded recovery
+
+Parent canonical main is `95709ebc7c6a8a3c7583856f11216a341e7dbed2`, tree
+`071e9334d7e959b4fd2f3ebe2eb6034f50e53954`. Certified Gmail pilot blob
+`71ba1a3aad36f54d4585ec85341c64e1fc7a3ec1` and public JSON blob
+`6f74ea3f45066c0958a0415e078b6514e7937301` are unchanged. Live
+`_require_live_anchor()` continues to match the already-integrated A2
+authorization. Operator decision
+`OPERATOR_LANE3_EXISTING_MAIL_RESEARCH_BACKFILL_20261214_AUTHORIZED`
+authorizes one bounded read-only recovery.
+
+Parser defects against the Operator-supplied 2026-12-11 Evening Note
+fixture: parenthetical `(MRNA)` was ignored, subject `MRNA buy limit` was
+ignored, restated `$230.17` spans were treated as conflicting entries,
+unfilled `PYPL` could not be mentioned without a dollar ticker,
+members-only paywall text was not recognized, and a backtest `+62%`
+win-rate could mark the whole note historical. The fixture now classifies
+as `CONDITIONAL_ENTRY` with primary `MRNA`, mentioned `PYPL`, entry
+`$230.17`, empty stop, `PAYWALL_OR_PREVIEW`,
+`operator_research_class=PAYWALL_LIMITED_PREVIEW`, and `no_order_handoff`
+is None. Company-name-only `Moderna` stays rejected. Chart-caption
+`$188.98` is not promoted to a verified stop.
+
+`gmail_local_connect recover-research` rereads at most 10 newest labeled
+messages through the existing lock, grant, selector, budget, and
+`run_readonly_connection` GET path, unions completed IDs, preserves the
+stored resume token, and writes an HMAC spent marker. A second pass
+fail-closes `GMAIL_RESEARCH_RECOVERY_SPENT`. The certified Gmail source
+file is not edited. The scheduler is not changed.
+
+Focused offline tests `test_signal_candidate.py`,
+`test_gmail_local_connect.py`, `test_research_delivery.py`,
+`test_gmail_readonly_pilot.py`, and `test_attacks.py` passed. Ruff
+returned 0 findings. Linux Python 3.12 and the full suite were `NOT_RUN`.
+This entry does not contact a provider, reset checkpoints, or enable
+`LIVE`. It does not embed its own hash.

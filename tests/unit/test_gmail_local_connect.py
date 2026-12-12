@@ -1088,7 +1088,12 @@ def _assert_module_prints_codes_only() -> None:
             assert arg.keywords == []
         else:
             assert isinstance(arg, ast.Name)
-            assert arg.id in {"_REAL_PASS", "_REAL_BLOCKED", "_POLL_PASS"}
+            assert arg.id in {
+                "_REAL_PASS",
+                "_REAL_BLOCKED",
+                "_POLL_PASS",
+                "_RECOVERY_PASS",
+            }
 
 
 def test_token_diagnostic_pre_exchange_refusal(
@@ -1712,3 +1717,96 @@ def test_poll_once_entry_does_not_open_a_browser() -> None:
     assert "PYTHONUTF8=1" in command
     assert "webbrowser" not in command
     assert "attended_login" not in command
+    assert 'sys.argv[1] == "recover-research"' in source
+    assert "run_local_windows_research_recovery" in source
+    assert "attended_login" not in source.split("def run_local_windows_research_recovery")[1][:800]
+
+
+def test_targeted_research_recovery_rereads_checkpointed_mail_without_cursor_reset(
+    tmp_path: Path,
+) -> None:
+    from email.message import EmailMessage
+
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        READONLY_SCOPE,
+        PersistentCheckpoint,
+        PilotRejected,
+    )
+    from swingtrade.group4_email.research_delivery import ResearchCandidateStore
+    from tests.group4_email.test_gmail_readonly_pilot import (
+        FIXED,
+        Scripted,
+        _json,
+        _labels,
+        _listed,
+        _Port,
+        _prepare,
+        _profile,
+        _rfc822,
+        _seal,
+    )
+
+    body = (
+        "Last night's free trade: PYPL did not fill. "
+        "Tonight's free trade is Moderna (MRNA). A buy limit at $230.17, "
+        "good for Monday only. Members-only details are below the "
+        "subscription boundary."
+    )
+    message = EmailMessage()
+    message["Message-ID"] = "<mrna-recovery@mail.example.com>"
+    message["From"] = "Desk <signals@example.invalid>"
+    message["Subject"] = "Evening Note: MRNA buy limit for Monday"
+    message.set_content(body)
+    raw = message.as_bytes()
+    paths = _prepare(tmp_path / "recover")
+    _seal(paths)
+    prior = {f"oldid{index}" for index in range(10)}
+    prior.add("mrna11")
+    PersistentCheckpoint(paths.budget_dir, b"k" * 32).save(
+        prior,
+        status="CHECKPOINT",
+        skipped=50,
+        processed=11,
+        resume_token="page-two",
+    )
+    transport = Scripted(
+        [
+            _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+            _profile(),
+            _labels(),
+            _listed("mrna11"),
+            _rfc822("mrna11", raw),
+        ]
+    )
+    inspected = connect.execute_targeted_research_recovery(
+        paths,
+        now=FIXED,
+        transport=transport,
+        custody_factory=lambda: _Port(),
+    )
+    checkpoint = PersistentCheckpoint(paths.budget_dir, b"k" * 32)
+    ids, resume = checkpoint.load_state()
+    store = ResearchCandidateStore(paths.budget_dir, b"k" * 32, now=lambda: FIXED)
+    rendered = store.inspect()
+    message_gets = [url for _, url in transport.calls if "format=full" in url]
+    with pytest.raises(PilotRejected) as spent:
+        connect.execute_targeted_research_recovery(
+            paths,
+            now=FIXED,
+            transport=Scripted([]),
+            custody_factory=lambda: _Port(),
+        )
+
+    assert inspected.economic_dispatch is False
+    assert inspected.message_count == 1
+    assert ids == prior
+    assert resume == "page-two"
+    assert len(message_gets) == 1
+    assert "mentioned_symbols=MRNA,PYPL" in rendered
+    assert "research_watchlist=PAYWALL_PREVIEW" in rendered
+    assert "operator_research_class=PAYWALL_LIMITED_PREVIEW" in rendered
+    assert "economic_dispatch=False" in rendered
+    assert "order_intent=NONE" in rendered
+    assert "mrna11" not in rendered
+    assert spent.value.code == "GMAIL_RESEARCH_RECOVERY_SPENT"
+    assert (paths.budget_dir / "research-recovery.spent").is_file()
