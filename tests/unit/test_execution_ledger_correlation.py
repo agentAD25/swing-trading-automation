@@ -16,7 +16,15 @@ from sqlalchemy.exc import SQLAlchemyError
 from swingtrade.domain import ExecutionMode, OrderIntent, Side
 from swingtrade.execution_ledger import LedgerConflict, LedgerRejected, LedgerUnavailable
 from swingtrade.execution_ledger_correlation import (
+    ACK_ACKNOWLEDGED,
+    ACK_AMBIGUOUS,
+    ACK_REJECTED,
+    BINDING_COMPLETE,
+    BINDING_LEGACY,
     CAMPAIGN_ACCOUNTING,
+    EXCLUSIVE_ACQUIRED,
+    EXCLUSIVE_NOT_FRESH,
+    EXCLUSIVE_REPLAY,
     LIMIT_ENFORCEMENT,
     REAL_POSTGRESQL_EXECUTION,
     InventoryState,
@@ -24,14 +32,18 @@ from swingtrade.execution_ledger_correlation import (
     RestartClass,
     admit_correlation,
     advance_correlation,
+    bind_broker_identity,
     campaign_admission_count,
+    claim_exclusive_attempt,
     client_order_identity,
     inventory_readiness,
     note_inventory,
     reconcile_correlation,
+    record_provider_outcome,
+    record_submission_attempted,
     record_unknown_acknowledgement,
 )
-from swingtrade.persistence import canonical_dispatch_key
+from swingtrade.persistence import canonical_decimal, canonical_dispatch_key
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src" / "swingtrade" / "execution_ledger_correlation.py"
@@ -56,6 +68,12 @@ class Result:
 
     def all(self) -> list[Row]:
         return list(self._rows)
+
+    def scalar(self) -> object:
+        row = self.one_or_none()
+        if row is None:
+            return None
+        return next(iter(row._mapping.values()))
 
 
 class Savepoint:
@@ -89,6 +107,7 @@ class Connection:
         self.fail_event_insert = False
         self.calls = 0
         self.lock_calls = 0
+        self.isolation = "read committed"
         self.lock = threading.RLock()
 
     def in_transaction(self) -> bool:
@@ -114,6 +133,8 @@ class Connection:
         params = dict(compiled.params)
         if parameters:
             params.update(parameters)
+        if "transaction_isolation" in sql:
+            return Result([Row({"current_setting": self.isolation})])
         if "pg_advisory_xact_lock" in sql:
             self.lock_calls += 1
             return Result([Row({"pg_advisory_xact_lock": ""})])
@@ -534,3 +555,395 @@ def test_module_does_not_open_a_broker_or_database_path() -> None:
     for prohibited in ("psycopg.connect", "alpaca", "submit_order", "PAPER_VALIDATION"):
         assert prohibited not in source
     assert REAL_POSTGRESQL_EXECUTION == "NOT_RUN"
+
+
+def economy(connection: Connection, order: OrderIntent) -> None:
+    payload = connection.intents[order.intent_id]["canonical_intent"]
+    assert isinstance(payload, dict)
+    payload["quantity"] = canonical_decimal(order.quantity)
+    payload["side"] = order.side.value
+    payload["instrument_id"] = order.instrument_id
+    payload["run_id"] = order.run_id
+
+
+def admit_bound(
+    connection: Connection,
+    order: OrderIntent | None = None,
+    *,
+    event_id: str = "evt_admit",
+    broker_client_order_id: str = "lane2orderA",
+    provider_namespace: str = "broker_a",
+    campaign: str = "campaign_a",
+    account_namespace: str = "acct_a",
+    environment: str = "dry_run",
+):
+    chosen = order or intent()
+    seed(connection, chosen)
+    economy(connection, chosen)
+    return admit_correlation(
+        connection,
+        chosen,
+        environment=environment,
+        account_namespace=account_namespace,
+        campaign=campaign,
+        event_id=event_id,
+        broker_client_order_id=broker_client_order_id,
+        provider_namespace=provider_namespace,
+    )
+
+
+def prepare_attempt(connection: Connection, order: OrderIntent | None = None):
+    admitted = admit_bound(connection, order)
+    advance_correlation(
+        connection,
+        admitted.intent_id,
+        RecoveryState.ELIGIBLE_UNCLAIMED,
+        event_id="evt_eligible",
+    )
+    claimed = claim_exclusive_attempt(connection, admitted.intent_id, event_id="evt_claim")
+    attempted = record_submission_attempted(connection, admitted.intent_id, event_id="evt_attempt")
+    return admitted, claimed, attempted
+
+
+def test_legacy_admission_loads_without_fabricated_provider_fields() -> None:
+    connection = Connection()
+    admitted = admit(connection)
+    assert admitted.binding_sufficiency == BINDING_LEGACY
+    assert admitted.broker_client_order_id is None
+    assert admitted.broker_order_id is None
+    assert admitted.filled_qty is None
+    assert admitted.acknowledgement_evidence == "NONE"
+    restored = reconcile_correlation(connection, admitted.intent_id)
+    assert restored is not None
+    assert restored.binding_sufficiency == BINDING_LEGACY
+    assert "broker_client_order_id" not in connection.events[0]["canonical_event"]
+    with pytest.raises(LedgerConflict):
+        claim_exclusive_attempt(connection, admitted.intent_id, event_id="evt_claim")
+
+
+def test_broker_identity_is_stored_and_replays_without_recompute() -> None:
+    connection = Connection()
+    admitted = admit_bound(connection)
+    assert admitted.binding_sufficiency == BINDING_COMPLETE
+    assert admitted.broker_client_order_id == "lane2orderA"
+    assert admitted.client_order_identity.startswith("coi1:")
+    replay = admit_bound(connection)
+    assert replay.inserted is False
+    assert replay.broker_client_order_id == "lane2orderA"
+    published = Published()
+    writer = Connection(published)
+    stored = admit_bound(writer, intent(intent_id="int_keep"), event_id="evt_keep")
+    writer.commit()
+    restored = reconcile_correlation(Connection(published), stored.intent_id)
+    assert restored is not None
+    assert restored.broker_client_order_id == "lane2orderA"
+    assert restored.inserted is False
+
+
+def test_conflicting_broker_identity_is_rejected_across_intents_and_campaigns() -> None:
+    connection = Connection()
+    admit_bound(connection, intent(intent_id="int_one"), event_id="evt_one")
+    with pytest.raises(LedgerConflict):
+        admit_bound(
+            connection,
+            intent(intent_id="int_two"),
+            event_id="evt_two",
+            campaign="campaign_b",
+        )
+    assert len(connection.events) == 1
+    isolated = admit_bound(
+        connection,
+        intent(intent_id="int_three"),
+        event_id="evt_three",
+        broker_client_order_id="lane2orderB",
+        account_namespace="acct_b",
+        campaign="campaign_b",
+    )
+    assert isolated.broker_client_order_id == "lane2orderB"
+    other_environment = admit_bound(
+        connection,
+        intent(intent_id="int_four"),
+        event_id="evt_four",
+        environment="dry_alt",
+        campaign="campaign_c",
+    )
+    assert other_environment.environment == "dry_alt"
+
+
+def test_explicit_bind_does_not_upgrade_a_legacy_event() -> None:
+    connection = Connection()
+    admitted = admit(connection)
+    economy(connection, intent())
+    bound = bind_broker_identity(
+        connection,
+        admitted.intent_id,
+        broker_client_order_id="lane2orderA",
+        provider_namespace="broker_a",
+        event_id="evt_bind",
+    )
+    assert bound.binding_sufficiency == BINDING_COMPLETE
+    assert connection.events[0]["canonical_event"].get("broker_client_order_id") is None
+    assert connection.events[1]["canonical_event"]["broker_client_order_id"] == "lane2orderA"
+    with pytest.raises(LedgerConflict):
+        bind_broker_identity(
+            connection,
+            admitted.intent_id,
+            broker_client_order_id="lane2orderB",
+            provider_namespace="broker_a",
+            event_id="evt_other",
+        )
+
+
+def test_provider_order_identity_is_first_writer_and_fill_rules_fail_closed() -> None:
+    connection = Connection()
+    admitted, _claimed, attempted = prepare_attempt(connection)
+    assert attempted.restart_class == RestartClass.RECONCILE_BEFORE_ANY_SEND.value
+    assert attempted.exclusive_attempt == EXCLUSIVE_NOT_FRESH
+    observed = record_provider_outcome(
+        connection,
+        admitted.intent_id,
+        broker_order_id="brokerorder1",
+        broker_status="new",
+        filled_qty="0",
+        acknowledgement=ACK_ACKNOWLEDGED,
+        event_id="evt_observed",
+    )
+    assert observed.broker_order_id == "brokerorder1"
+    assert observed.recovery_state == RecoveryState.BROKER_ACKNOWLEDGED.value
+    replay = record_provider_outcome(
+        connection,
+        admitted.intent_id,
+        broker_order_id="brokerorder1",
+        broker_status="new",
+        filled_qty="0",
+        acknowledgement=ACK_ACKNOWLEDGED,
+        event_id="evt_replay",
+    )
+    assert replay.inserted is False
+    record_provider_outcome(
+        connection,
+        admitted.intent_id,
+        broker_order_id="brokerorder1",
+        broker_status="partially_filled",
+        filled_qty="0.5",
+        acknowledgement=ACK_ACKNOWLEDGED,
+        event_id="evt_partial_fill",
+    )
+    with pytest.raises(LedgerConflict):
+        record_provider_outcome(
+            connection,
+            admitted.intent_id,
+            broker_order_id="brokerorder1",
+            broker_status="partially_filled",
+            filled_qty="0.25",
+            acknowledgement=ACK_ACKNOWLEDGED,
+            event_id="evt_regressed",
+        )
+    with pytest.raises(LedgerConflict):
+        record_provider_outcome(
+            connection,
+            admitted.intent_id,
+            broker_order_id="brokerorder2",
+            broker_status="new",
+            filled_qty="0",
+            acknowledgement=ACK_ACKNOWLEDGED,
+            event_id="evt_other_order",
+        )
+    with pytest.raises(LedgerRejected):
+        record_provider_outcome(
+            connection,
+            admitted.intent_id,
+            broker_order_id="brokerorder1",
+            broker_status="not_a_status",
+            filled_qty="0",
+            acknowledgement=ACK_ACKNOWLEDGED,
+            event_id="evt_bad_status",
+        )
+    for rejected in ("-1", "NaN", "Infinity"):
+        with pytest.raises(LedgerRejected):
+            record_provider_outcome(
+                connection,
+                admitted.intent_id,
+                broker_order_id="brokerorder1",
+                broker_status="filled",
+                filled_qty=rejected,
+                acknowledgement=ACK_ACKNOWLEDGED,
+                event_id="evt_bad_fill",
+            )
+    with pytest.raises(LedgerConflict):
+        record_provider_outcome(
+            connection,
+            admitted.intent_id,
+            broker_order_id="brokerorder1",
+            broker_status="filled",
+            filled_qty="2",
+            acknowledgement=ACK_ACKNOWLEDGED,
+            event_id="evt_excess",
+        )
+
+
+def test_unknown_and_rejection_outcomes_do_not_authorize_resubmission() -> None:
+    connection = Connection()
+    admitted, _claimed, _attempted = prepare_attempt(connection)
+    unknown = record_provider_outcome(
+        connection,
+        admitted.intent_id,
+        broker_order_id="brokerorder1",
+        broker_status="submission_unknown",
+        filled_qty="0",
+        acknowledgement=ACK_AMBIGUOUS,
+        event_id="evt_unknown_outcome",
+    )
+    assert unknown.recovery_state == RecoveryState.SUBMISSION_UNKNOWN.value
+    assert unknown.restart_class == RestartClass.RECONCILE_BEFORE_ANY_SEND.value
+    assert unknown.authorizes_submission is False
+    rejected = record_provider_outcome(
+        connection,
+        admitted.intent_id,
+        broker_order_id="brokerorder1",
+        broker_status="rejected",
+        filled_qty="0",
+        acknowledgement=ACK_REJECTED,
+        rejection_classification="provider_rejected",
+        event_id="evt_rejected",
+    )
+    assert rejected.recovery_state == RecoveryState.REJECTED.value
+    assert rejected.rejection_classification == "provider_rejected"
+    assert rejected.may_resubmit is False
+    with pytest.raises(LedgerConflict):
+        claim_exclusive_attempt(connection, admitted.intent_id, event_id="evt_reclaim")
+
+
+def test_exclusive_attempt_is_not_fresh_for_a_competing_or_restarted_consumer() -> None:
+    connection = Connection()
+    admitted = admit_bound(connection)
+    advance_correlation(
+        connection,
+        admitted.intent_id,
+        RecoveryState.ELIGIBLE_UNCLAIMED,
+        event_id="evt_eligible",
+    )
+    barrier = threading.Barrier(2)
+    acquired: list[str] = []
+    errors: list[BaseException] = []
+
+    def claim(event_id: str) -> None:
+        try:
+            barrier.wait(timeout=5)
+            stored = claim_exclusive_attempt(connection, admitted.intent_id, event_id=event_id)
+            acquired.append(stored.exclusive_attempt)
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=claim, args=("evt_claim_a",)),
+        threading.Thread(target=claim, args=("evt_claim_b",)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+    assert acquired == [EXCLUSIVE_ACQUIRED]
+    assert len(errors) == 1
+    assert isinstance(errors[0], LedgerConflict)
+    claims = [
+        event
+        for event in connection.events
+        if event["canonical_event"]["recovery_state"] == RecoveryState.CLAIMED.value
+    ]
+    assert len(claims) == 1
+    replay = claim_exclusive_attempt(
+        connection, admitted.intent_id, event_id=str(claims[0]["event_id"])
+    )
+    assert replay.exclusive_attempt == EXCLUSIVE_REPLAY
+    assert replay.inserted is False
+    attempted = record_submission_attempted(connection, admitted.intent_id, event_id="evt_attempt")
+    assert attempted.exclusive_attempt == EXCLUSIVE_NOT_FRESH
+    published = connection.published
+    connection.commit()
+    restarted = reconcile_correlation(Connection(published), admitted.intent_id)
+    assert restarted is not None
+    assert restarted.recovery_state == RecoveryState.SUBMISSION_ATTEMPTED.value
+    assert restarted.restart_class == RestartClass.RECONCILE_BEFORE_ANY_SEND.value
+    assert restarted.exclusive_attempt == EXCLUSIVE_NOT_FRESH
+    with pytest.raises(LedgerConflict):
+        claim_exclusive_attempt(Connection(published), admitted.intent_id, event_id="evt_fresh")
+    with pytest.raises(LedgerConflict):
+        record_submission_attempted(
+            Connection(published), admitted.intent_id, event_id="evt_second_attempt"
+        )
+
+
+def test_uncommitted_attempt_is_absent_and_partial_outcome_rolls_back() -> None:
+    published = Published()
+    writer = Connection(published)
+    admitted, _claimed, attempted = prepare_attempt(writer)
+    assert attempted.recovery_state == RecoveryState.SUBMISSION_ATTEMPTED.value
+    assert reconcile_correlation(Connection(published), admitted.intent_id) is None
+    writer.commit()
+    durable = reconcile_correlation(Connection(published), admitted.intent_id)
+    assert durable is not None
+    assert durable.recovery_state == RecoveryState.SUBMISSION_ATTEMPTED.value
+    writer.fail_event_insert = True
+    with pytest.raises(LedgerUnavailable):
+        record_provider_outcome(
+            writer,
+            admitted.intent_id,
+            broker_order_id="brokerorder1",
+            broker_status="new",
+            filled_qty="0",
+            acknowledgement=ACK_ACKNOWLEDGED,
+            event_id="evt_partial",
+        )
+    restored = reconcile_correlation(writer, admitted.intent_id)
+    assert restored is not None
+    assert restored.broker_order_id is None
+    assert restored.recovery_state == RecoveryState.SUBMISSION_ATTEMPTED.value
+
+
+def test_repeatable_read_is_rejected_before_campaign_accounting() -> None:
+    connection = Connection()
+    connection.isolation = "repeatable read"
+    with pytest.raises(LedgerRejected):
+        campaign_admission_count(
+            connection,
+            environment="dry_run",
+            account_namespace="acct_a",
+            campaign="campaign_a",
+        )
+    assert connection.lock_calls == 0
+
+
+def test_campaign_count_and_admission_share_one_read_committed_transaction() -> None:
+    connection = Connection()
+    assert (
+        campaign_admission_count(
+            connection, environment="dry_run", account_namespace="acct_a", campaign="campaign_a"
+        )
+        == 0
+    )
+    admit_bound(connection, intent(intent_id="int_count"), event_id="evt_count")
+    assert (
+        campaign_admission_count(
+            connection, environment="dry_run", account_namespace="acct_a", campaign="campaign_a"
+        )
+        == 1
+    )
+
+
+def test_inventory_remains_unfresh_after_provider_observation() -> None:
+    connection = Connection()
+    admitted, _claimed, _attempted = prepare_attempt(connection)
+    record_provider_outcome(
+        connection,
+        admitted.intent_id,
+        broker_order_id="brokerorder1",
+        broker_status="filled",
+        filled_qty="1",
+        acknowledgement=ACK_ACKNOWLEDGED,
+        event_id="evt_filled",
+    )
+    readiness = inventory_readiness(connection, admitted.intent_id)
+    assert readiness.fresh is False
+    assert readiness.dispatch_eligible is False
+    assert readiness.known is False
