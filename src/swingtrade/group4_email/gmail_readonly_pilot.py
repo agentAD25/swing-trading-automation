@@ -360,6 +360,7 @@ def acquire_readonly_messages(
     ledger: IngestionLedger | None = None,
     on_mailbox_verified: Callable[[], None] | None = None,
     on_completed: Callable[[str], None] | None = None,
+    on_research: Callable[[AcquiredMessage], None] | None = None,
     list_resume_token: str | None = None,
 ) -> PilotEvidence:
     """Read at most ten messages through the injected transport.
@@ -390,6 +391,8 @@ def acquire_readonly_messages(
     if on_mailbox_verified is not None and not callable(on_mailbox_verified):
         raise PilotRejected("GMAIL_PILOT_TRANSPORT_REJECTED")
     if on_completed is not None and not callable(on_completed):
+        raise PilotRejected("GMAIL_PILOT_TRANSPORT_REJECTED")
+    if on_research is not None and not callable(on_research):
         raise PilotRejected("GMAIL_PILOT_TRANSPORT_REJECTED")
     if list_resume_token is not None:
         if type(list_resume_token) is not str or _PAGE_TOKEN.fullmatch(list_resume_token) is None:
@@ -463,7 +466,7 @@ def acquire_readonly_messages(
             acquired = _pre_cutover(provider_id)
             if ledger is not None:
                 ledger.complete(provider_id)
-            _remember_completed(acquired, on_completed, skip)
+            _remember_completed(acquired, on_completed, skip, on_research=on_research)
             messages.append(acquired)
             continue
         sender, subject, received_at = _payload_inventory(
@@ -545,7 +548,7 @@ def acquire_readonly_messages(
             raise PilotRejected("GMAIL_PILOT_IDENTITY_REJECTED")
         if ledger is not None:
             ledger.complete(provider_id)
-        _remember_completed(acquired, on_completed, skip)
+        _remember_completed(acquired, on_completed, skip, on_research=on_research)
         messages.append(acquired)
     return PilotEvidence(
         durable_state=DURABLE_STATE,
@@ -1316,9 +1319,12 @@ def _remember_completed(
     message: AcquiredMessage,
     on_completed: Callable[[str], None] | None,
     skip: set[str],
+    on_research: Callable[[AcquiredMessage], None] | None = None,
 ) -> None:
     if not _checkpoint_complete(message):
         return
+    if on_research is not None:
+        on_research(message)
     skip.add(message.provider_message_id)
     if on_completed is not None:
         on_completed(message.provider_message_id)
@@ -1564,6 +1570,7 @@ def run_readonly_connection(
     ledger: IngestionLedger | None = None,
     desktop_secret: str | None = None,
     on_completed: Callable[[str], None] | None = None,
+    on_research: Callable[[AcquiredMessage], None] | None = None,
     list_resume_token: str | None = None,
 ) -> PilotEvidence:
     """Connect one explicit readonly selection to injected Gmail reads.
@@ -1637,6 +1644,7 @@ def run_readonly_connection(
         ledger=ledger,
         on_mailbox_verified=retain,
         on_completed=on_completed,
+        on_research=on_research,
         list_resume_token=list_resume_token,
     )
 
@@ -2570,9 +2578,27 @@ def execute_trusted_runtime(
         checkpoint = PersistentCheckpoint(paths.budget_dir, pepper)
         prior, prior_resume = checkpoint.load_state()
         completed = set(prior)
+        from swingtrade.group4_email.research_delivery import (
+            ResearchCandidateStore,
+            ResearchDeliveryRejected,
+            protect_user_file,
+        )
+
+        research_store = ResearchCandidateStore(
+            paths.budget_dir,
+            bytes(key),
+            now=lambda: now,
+            protect=protect_user_file,
+        )
 
         def _bound(address: str) -> bool:
             return verify_mailbox_commitment(address, commitment, pepper)
+
+        def _research(message: AcquiredMessage) -> None:
+            try:
+                research_store.deliver(message)
+            except ResearchDeliveryRejected as rejected:
+                raise PilotRejected(rejected.code) from None
 
         def _remember(provider_id: str) -> None:
             completed.add(provider_id)
@@ -2618,6 +2644,7 @@ def execute_trusted_runtime(
                     desktop_secret=desktop_secret,
                     seen_provider_ids=prior,
                     on_completed=_remember,
+                    on_research=_research,
                     list_resume_token=prior_resume,
                 )
         finally:
