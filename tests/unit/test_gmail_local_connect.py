@@ -1081,6 +1081,11 @@ def _assert_module_prints_codes_only() -> None:
         arg = node.args[0]
         if isinstance(arg, ast.Attribute):
             assert arg.attr == "code"
+        elif isinstance(arg, ast.Call):
+            assert isinstance(arg.func, ast.Name)
+            assert arg.func.id == "inspect_local_research_records"
+            assert arg.args == []
+            assert arg.keywords == []
         else:
             assert isinstance(arg, ast.Name)
             assert arg.id in {"_REAL_PASS", "_REAL_BLOCKED", "_POLL_PASS"}
