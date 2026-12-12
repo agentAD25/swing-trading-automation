@@ -1,0 +1,403 @@
+"""Fail-closed development migration entry point.
+
+This file is staged outside the repository. Importing it does not migrate.
+Git identity is read from an external manifest and is not stored in this tree.
+It does not load or modify migrations/env.py.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from collections.abc import Sequence
+from io import StringIO
+from pathlib import Path
+
+from alembic.config import Config
+from alembic.runtime.environment import EnvironmentContext
+from alembic.script import ScriptDirectory
+from sqlalchemy import text
+from sqlalchemy.engine import URL
+
+from migrations_dev.plan import (
+    GRANT_SQL,
+    HEAD,
+    LIBPQ_OVERRIDES,
+    REFUSED_URL,
+    REQUIRED_DATABASE,
+    REQUIRED_HOST,
+    REQUIRED_PORT,
+    REQUIRED_ROLE,
+    REQUIRED_SYSTEM_IDENTIFIER,
+    RUNTIME_FILES,
+    TARGET_ENV,
+    DevSchemaRejected,
+    Inventory,
+    Target,
+    evaluate_manifest,
+    grant_problems,
+    inventory_problems,
+    invocation_problems,
+    parse_target,
+    process_grant_problem,
+    sanitize,
+    sql_problems,
+)
+
+CANONICAL_VERSIONS = Path(r"d:\swing-trading-automation\migrations\versions")
+IDENTITY_SQL = (
+    "SELECT current_user, current_database(), inet_server_addr()::text, inet_server_port()"
+)
+IDENTIFIER_SQL = "SELECT system_identifier FROM pg_control_system()"
+REVISION_SQL = "SELECT to_regclass('alembic_version')"
+VERSION_SQL = "SELECT version_num FROM alembic_version"
+RELATIONS_SQL = (
+    "SELECT c.relname FROM pg_class c "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = 'public' AND c.relkind = 'r'"
+)
+
+
+def _config(versions: Path) -> Config:
+    config = Config()
+    config.set_main_option("script_location", str(Path(__file__).resolve().parent))
+    config.set_main_option("version_locations", str(versions))
+    config.set_main_option("sqlalchemy.url", REFUSED_URL)
+    config.set_main_option("path_separator", "os")
+    return config
+
+
+def _revision_argument_ok(revision: object) -> bool:
+    if revision is None or type(revision) is str:
+        return True
+    return type(revision) is tuple and all(type(item) is str for item in revision)
+
+
+def revision_chain(versions: Path | None = None) -> tuple[tuple[str, str | None], ...]:
+    """Read the canonical revision files. This does not execute them."""
+    script = ScriptDirectory.from_config(_config(versions or CANONICAL_VERSIONS))
+    pairs: list[tuple[str, str | None]] = []
+    for revision in script.walk_revisions():
+        down = revision.down_revision
+        if isinstance(down, tuple):
+            raise DevSchemaRejected("CHAIN_ORDER_REJECTED")
+        if down is not None and type(down) is not str:
+            raise DevSchemaRejected("CHAIN_ORDER_REJECTED")
+        revision_id = revision.revision
+        if type(revision_id) is not str:
+            raise DevSchemaRejected("CHAIN_ORDER_REJECTED")
+        pairs.append((revision_id, down))
+    return tuple(reversed(pairs))
+
+
+def synthetic_offline_render(versions: Path | None = None) -> str:
+    """Render upgrade SQL in memory. No engine and no password are used."""
+    script = ScriptDirectory.from_config(_config(versions or CANONICAL_VERSIONS))
+    buffer = StringIO()
+
+    def upgrade(revision: object, _context: object) -> object:
+        if not _revision_argument_ok(revision):
+            raise DevSchemaRejected("REVISION_MISMATCH")
+        return script._upgrade_revs(HEAD, revision)  # type: ignore[arg-type]
+
+    config = _config(versions or CANONICAL_VERSIONS)
+    offline_url = URL.create(
+        "postgresql+psycopg",
+        username=REQUIRED_ROLE,
+        host=REQUIRED_HOST,
+        port=REQUIRED_PORT,
+        database=REQUIRED_DATABASE,
+    ).render_as_string(hide_password=True)
+    with EnvironmentContext(
+        config,
+        script,
+        fn=upgrade,
+        as_sql=True,
+        destination_rev=HEAD,
+    ):
+        from alembic import context
+
+        context.configure(
+            url=offline_url,
+            literal_binds=True,
+            transactional_ddl=True,
+            output_buffer=buffer,
+        )
+        with context.begin_transaction():
+            context.run_migrations()
+    rendered = buffer.getvalue()
+    problems = sql_problems(rendered)
+    if problems:
+        raise DevSchemaRejected(problems[0])
+    return rendered
+
+
+def preflight_statements() -> tuple[str, ...]:
+    return (IDENTITY_SQL, IDENTIFIER_SQL, REVISION_SQL, RELATIONS_SQL)
+
+
+def _one(connection: object, sql: str) -> tuple[object, ...]:
+    execute = getattr(connection, "execute", None)
+    if not callable(execute):
+        raise DevSchemaRejected("identity_check_failed")
+    result = execute(text(sql))
+    one = getattr(result, "one", None)
+    if not callable(one):
+        raise DevSchemaRejected("identity_check_failed")
+    row = one()
+    if isinstance(row, tuple):
+        return row
+    return tuple(row)
+
+
+def verify_identity(connection: object) -> None:
+    user, database, address, server_port = _one(connection, IDENTITY_SQL)
+    address_text = "" if address is None else str(address)
+    if (
+        user != REQUIRED_ROLE
+        or database != REQUIRED_DATABASE
+        or address_text not in {REQUIRED_HOST, f"{REQUIRED_HOST}/32"}
+        or type(server_port) is not int
+        or server_port != REQUIRED_PORT
+    ):
+        raise DevSchemaRejected("identity_check_failed")
+    identifier = _one(connection, IDENTIFIER_SQL)
+    if len(identifier) != 1 or type(identifier[0]) is not int:
+        raise DevSchemaRejected("SYSTEM_IDENTIFIER_REJECTED")
+    if identifier[0] != REQUIRED_SYSTEM_IDENTIFIER:
+        raise DevSchemaRejected("SYSTEM_IDENTIFIER_REJECTED")
+
+
+def read_inventory(connection: object) -> Inventory:
+    present = _one(connection, REVISION_SQL)
+    revision: str | None = None
+    if present[0] is not None:
+        version = _one(connection, VERSION_SQL)
+        revision = None if version[0] is None else str(version[0])
+    execute = getattr(connection, "execute", None)
+    if not callable(execute):
+        raise DevSchemaRejected("identity_check_failed")
+    result = execute(text(RELATIONS_SQL))
+    rows = result.fetchall()
+    tables = frozenset(str(row[0]) for row in rows)
+    return Inventory(revision, tables)
+
+
+class _Owned:
+    __slots__ = ("_transaction", "committed", "rolled_back")
+
+    def __init__(self, transaction: object) -> None:
+        self._transaction = transaction
+        self.committed = False
+        self.rolled_back = False
+
+
+def begin_owned(connection: object) -> _Owned:
+    begin = getattr(connection, "begin", None)
+    if not callable(begin):
+        raise DevSchemaRejected("connection_failed")
+    transaction = begin()
+    if not callable(getattr(transaction, "commit", None)) or not callable(
+        getattr(transaction, "rollback", None)
+    ):
+        raise DevSchemaRejected("connection_failed")
+    return _Owned(transaction)
+
+
+def rollback_owned(owned: _Owned) -> None:
+    if owned.committed or owned.rolled_back:
+        return
+    owned.rolled_back = True
+    rollback = getattr(owned._transaction, "rollback", None)
+    if callable(rollback):
+        rollback()
+
+
+def commit_owned(owned: _Owned) -> None:
+    if owned.committed or owned.rolled_back:
+        raise DevSchemaRejected("connection_failed")
+    commit = getattr(owned._transaction, "commit", None)
+    if not callable(commit):
+        raise DevSchemaRejected("connection_failed")
+    commit()
+    owned.committed = True
+
+
+def apply_grants(connection: object, statements: Sequence[str] = GRANT_SQL) -> None:
+    problems = grant_problems(tuple(statements))
+    if problems:
+        raise DevSchemaRejected(problems[0])
+    execute = getattr(connection, "execute", None)
+    if not callable(execute):
+        raise DevSchemaRejected("connection_failed")
+    for statement in statements:
+        if sql_problems(statement):
+            raise DevSchemaRejected("UNSAFE_SQL")
+        execute(text(statement))
+
+
+def close_connection(connection: object) -> None:
+    close = getattr(connection, "close", None)
+    if callable(close):
+        close()
+
+
+def planned_steps() -> tuple[str, ...]:
+    return (
+        "begin",
+        "verify_identity",
+        "read_inventory",
+        "refuse_existing_objects",
+        "alembic_upgrade_0001_through_0004",
+        "apply_runtime_grants",
+        "commit",
+        "close",
+    )
+
+
+def read_only_preflight(connection: object) -> Inventory:
+    """Identity and inventory only. The transaction is rolled back."""
+    owned = begin_owned(connection)
+    try:
+        verify_identity(connection)
+        inventory = read_inventory(connection)
+        rollback_owned(owned)
+        return inventory
+    except Exception:
+        rollback_owned(owned)
+        raise
+    finally:
+        close_connection(connection)
+
+
+def apply_revision_upgrade(connection: object) -> None:
+    """Run the canonical 0001-0004 scripts on an already open transaction."""
+    script = ScriptDirectory.from_config(_config(CANONICAL_VERSIONS))
+
+    def upgrade(revision: object, _context: object) -> object:
+        if not _revision_argument_ok(revision):
+            raise DevSchemaRejected("REVISION_MISMATCH")
+        return script._upgrade_revs(HEAD, revision)  # type: ignore[arg-type]
+
+    with EnvironmentContext(
+        _config(CANONICAL_VERSIONS),
+        script,
+        fn=upgrade,
+        destination_rev=HEAD,
+        as_sql=False,
+    ):
+        from alembic import context
+
+        context.configure(connection=connection, transactional_ddl=True)  # type: ignore[arg-type]
+        with context.begin_transaction():
+            context.run_migrations()
+
+
+def manifest_path_problem(path: str) -> str | None:
+    """Reject a missing manifest and any manifest stored inside this source tree.
+
+    Path strings are not trusted. UNC and ``\\\\?\\`` aliases are compared by
+    file identity, and any identity error fails closed.
+    """
+    file_path = Path(path)
+    if not file_path.is_file():
+        return "MANIFEST_MISSING"
+    root = Path(__file__).resolve().parents[1]
+    current = file_path
+    try:
+        while True:
+            if os.path.samefile(current, root):
+                return "MANIFEST_INSIDE_SOURCE"
+            parent = current.parent
+            if parent == current:
+                return None
+            current = parent
+    except OSError:
+        return "MANIFEST_INSIDE_SOURCE"
+
+
+def runtime_hashes() -> dict[str, str]:
+    root = Path(__file__).resolve().parents[1]
+    return {
+        relative: hashlib.sha256((root / relative).read_bytes()).hexdigest()
+        for relative in RUNTIME_FILES
+    }
+
+
+def run_authorized_migration(connection: object, *, bound: bool = False) -> str:
+    """Full attended body. Refuses until an external manifest has bound the source."""
+    if not bound:
+        raise DevSchemaRejected("BINDING_NOT_AUTHORIZED")
+    owned = begin_owned(connection)
+    try:
+        verify_identity(connection)
+        inventory = read_inventory(connection)
+        problems = inventory_problems(inventory)
+        if problems:
+            raise DevSchemaRejected(problems[0])
+        apply_revision_upgrade(connection)
+        apply_grants(connection)
+        commit_owned(owned)
+    except Exception:
+        rollback_owned(owned)
+        raise
+    finally:
+        close_connection(connection)
+    return "TRANSACTION_CLOSED"
+
+
+def invoke_development_environment(argv: tuple[str, ...] = ()) -> str:
+    """Attended entry. Returns before any engine while the tree is unbound."""
+    invocation = invocation_problems(argv)
+    if invocation:
+        return invocation[0]
+    if os.environ.get("SWINGTRADE_DEV_SCHEMA_ATTEMPT") not in {None, "1"}:
+        return "RETRY_REJECTED"
+    for name in LIBPQ_OVERRIDES:
+        if name in os.environ:
+            return "LIBPQ_OVERRIDE_REJECTED"
+    manifest = os.environ.get("SWINGTRADE_DEV_SCHEMA_MANIFEST")
+    if manifest is None or manifest == "":
+        return "MANIFEST_MISSING"
+    location = manifest_path_problem(manifest)
+    if location is not None:
+        return location
+    binding = evaluate_manifest(Path(manifest).read_text(encoding="utf-8"), runtime_hashes())
+    if binding is not None:
+        return binding
+    problem = process_grant_problem(
+        source_grant=os.environ.get("SWINGTRADE_DEV_SCHEMA_SOURCE_GRANT"),
+        execution_grant=os.environ.get("SWINGTRADE_DEV_SCHEMA_EXECUTION_GRANT"),
+        attempt=1,
+    )
+    if problem is not None:
+        return problem
+    raw = os.environ.get(TARGET_ENV)
+    if raw is None:
+        return "missing_target"
+    try:
+        target = parse_target(raw)
+    except DevSchemaRejected as exc:
+        return sanitize(exc.code, "")
+    return _open_authorized_engine(target)
+
+
+def _open_authorized_engine(target: Target) -> str:
+    """Reached only after the external manifest and both process grants match."""
+    if target.database != REQUIRED_DATABASE:
+        return "DATABASE_REJECTED"
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
+
+    raw = os.environ[TARGET_ENV]
+    engine = create_engine(raw, poolclass=NullPool, echo=False, hide_parameters=True)
+    connection = engine.connect()
+    try:
+        return run_authorized_migration(connection, bound=True)
+    finally:
+        engine.dispose()
+
+
+def target_from_process() -> Target:
+    raw = os.environ.get(TARGET_ENV, "")
+    return parse_target(raw)
