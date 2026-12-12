@@ -574,7 +574,51 @@ def test_refused_stage_and_rollback_are_invisible_after_commit(database) -> None
     _refuse_send()
 
 
-def test_lost_commit_acknowledgement_does_not_become_durable(database) -> None:
+class _CommitRefused:
+    """The database commit is never invoked."""
+
+    def __init__(self, inner: object) -> None:
+        self.inner = inner
+
+    def commit(self) -> None:
+        raise RuntimeError("before persistence")
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self.inner, name)
+
+
+class _CommitThenRaise:
+    """The database commit returns, then the acknowledgement is lost."""
+
+    def __init__(self, inner: object) -> None:
+        self.inner = inner
+
+    def commit(self) -> None:
+        self.inner.commit()
+        raise RuntimeError("ack lost")
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self.inner, name)
+
+
+def _no_resubmit(engine: Engine, intent: OrderIntent, names: _Names, stored: object) -> None:
+    _refuse_send()
+    if stored is None:
+        return
+    connection = engine.connect()
+    try:
+        begin_read_committed(connection)
+        restarted = _stage(connection, intent, names)
+        assert restarted.reason != "STAGED_UNSENT"
+        assert restarted.reason != PRE_DISPATCH_AUTHORIZATION_REQUIRED
+        _closed(restarted)
+    finally:
+        if connection.in_transaction():
+            connection.rollback()
+        connection.close()
+
+
+def test_commit_failure_before_persistence_reconciles_absent(database) -> None:
     engine, created = database
     names = _names()
     intent = _intent(names)
@@ -585,23 +629,56 @@ def test_lost_commit_acknowledgement_does_not_become_durable(database) -> None:
     def reopen() -> object:
         nonlocal opened
         opened = True
-        raise AssertionError("reader opened after a lost commit")
+        raise AssertionError("reader")
 
     try:
         begin_read_committed(connection)
-        staged = _stage(connection, intent, names)
-        assert isinstance(staged, AttemptDecision)
-        assert staged.reason == "STAGED_UNSENT"
-        decision = finish_unsent_attempt(connection, reopen, _expected(intent, names))
+        assert _stage(connection, intent, names).reason == "STAGED_UNSENT"
+        decision = finish_unsent_attempt(
+            _CommitRefused(connection), reopen, _expected(intent, names)
+        )
         assert decision.reason == "COMMIT_ACK_UNKNOWN"
+        assert decision.reason != PRE_DISPATCH_AUTHORIZATION_REQUIRED
         _closed(decision)
         assert opened is False
     finally:
         if connection.in_transaction():
             connection.rollback()
         connection.close()
-    assert _read(engine, intent.intent_id) is None
-    _refuse_send()
+    stored = _read(engine, intent.intent_id)
+    assert stored is None
+    _no_resubmit(engine, intent, names, stored)
+
+
+def test_unknown_commit_acknowledgement_is_reconciled_before_any_resubmit(database) -> None:
+    engine, created = database
+    names = _names()
+    intent = _intent(names)
+    created.append(intent.intent_id)
+    connection = engine.connect()
+
+    def reopen() -> object:
+        raise AssertionError("reader")
+
+    try:
+        begin_read_committed(connection)
+        assert _stage(connection, intent, names).reason == "STAGED_UNSENT"
+        decision = finish_unsent_attempt(
+            _CommitThenRaise(connection), reopen, _expected(intent, names)
+        )
+        assert decision.reason in {"COMMIT_ACK_UNKNOWN", "WRITER_ROLLBACK_FAILED"}
+        assert decision.reason != PRE_DISPATCH_AUTHORIZATION_REQUIRED
+        _closed(decision)
+    finally:
+        if connection.in_transaction():
+            connection.rollback()
+        connection.close()
+    stored = _read(engine, intent.intent_id)
+    assert stored is not None
+    assert stored.recovery_state == "SUBMISSION_ATTEMPTED"
+    assert stored.authorizes_submission is False
+    assert stored.broker_client_order_id == "lane2" + names.broker_key
+    _no_resubmit(engine, intent, names, stored)
 
 
 def test_commit_then_failed_reread_and_close_failure_do_not_authorize(database) -> None:
