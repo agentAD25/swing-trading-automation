@@ -1,0 +1,668 @@
+"""Lane 2 caller for the M4B.2 correlation contract. This module does not send.
+
+The sequence persists a DRY_RUN intent, admits one broker identity, claims one
+exclusive attempt, and records ``SUBMISSION_ATTEMPTED`` before any broker send.
+That record is not permission to send. A committed reconciliation still returns
+``PRE_DISPATCH_AUTHORIZATION_REQUIRED``. No method in this module opens a
+socket or submits, cancels, or replaces an order.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+
+import psycopg
+from sqlalchemy.exc import SQLAlchemyError
+
+from swingtrade.alpaca_paper_campaign import (
+    ACCOUNT_GET_CEILING,
+    BROKER_GET_CEILING,
+    classify_route,
+    require_attended_session,
+)
+from swingtrade.alpaca_paper_grant import GrantError
+from swingtrade.alpaca_paper_observations import IndividualOrderObservation
+from swingtrade.alpaca_paper_order_sim import (
+    MAX_CANCEL_PER_DAY,
+    MAX_NEW_CAMPAIGN,
+    MAX_NEW_PER_DAY,
+    MAX_NOTIONAL,
+    MAX_OPEN,
+    MAX_QTY,
+    MAX_REPLACE_PER_DAY,
+    SYMBOL,
+    broker_client_order_id,
+    broker_request,
+)
+from swingtrade.domain import ExecutionMode, OrderIntent, Side
+from swingtrade.execution_ledger import (
+    LedgerConflict,
+    LedgerRejected,
+    LedgerUnavailable,
+    record_dry_run_intent,
+)
+from swingtrade.execution_ledger_correlation import (
+    ACK_ACKNOWLEDGED,
+    ACK_AMBIGUOUS,
+    ACK_REJECTED,
+    BINDING_COMPLETE,
+    EXCLUSIVE_ACQUIRED,
+    EXCLUSIVE_NOT_FRESH,
+    EXCLUSIVE_REPLAY,
+    ISOLATION_CONTRACT,
+    RecoveryState,
+    admit_correlation,
+    advance_correlation,
+    campaign_admission_count,
+    claim_exclusive_attempt,
+    reconcile_correlation,
+    record_provider_outcome,
+    record_submission_attempted,
+)
+from swingtrade.persistence import canonical_decimal
+
+PRE_DISPATCH_AUTHORIZATION_REQUIRED = "PRE_DISPATCH_AUTHORIZATION_REQUIRED"
+PROVIDER_NAMESPACE = "alpaca_paper"
+UNPERSISTED_OWNERSHIP = (
+    "signed_campaign_id",
+    "verified_alpaca_account_id",
+    "attended_session_id",
+    "observation_timestamp",
+    "fresh_position",
+    "fresh_open_orders",
+    "historical_campaign_fill",
+)
+_DB_ERRORS = (LedgerUnavailable, SQLAlchemyError, psycopg.Error)
+_LABEL = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+_STEM = re.compile(r"^[a-z][a-z0-9_]{0,20}$")
+_AMBIGUOUS = frozenset({"sim", "live", "live_shadow", "paper", "production"})
+_TRANSPORT_HOLD = frozenset({"TIMEOUT", "HTTP_429", "HTTP_5XX"})
+_PROVIDER_STATUS = {
+    "new": ("MATCHING_OPEN_ORDER", ACK_ACKNOWLEDGED),
+    "pending_new": ("MATCHING_PENDING_ORDER", ACK_ACKNOWLEDGED),
+    "partially_filled": ("PARTIAL_FILL", ACK_ACKNOWLEDGED),
+    "filled": ("COMPLETE_FILL", ACK_ACKNOWLEDGED),
+    "canceled": ("CANCELED_ORDER", ACK_ACKNOWLEDGED),
+    "expired": ("EXPIRED_ORDER", ACK_ACKNOWLEDGED),
+    "pending_cancel": ("CANCEL_PENDING", ACK_ACKNOWLEDGED),
+    "rejected": ("REJECTED_ORDER", ACK_REJECTED),
+    "submission_unknown": ("UNKNOWN_SUBMISSION", ACK_AMBIGUOUS),
+}
+IntentWriter = Callable[..., object]
+
+
+class AttemptDecision:
+    """One offline attempt or outcome. Permission flags stay closed."""
+
+    __slots__ = (
+        "exclusive_attempt",
+        "missing_ownership",
+        "reason",
+        "reconcile_required",
+        "recovery_state",
+        "restart_class",
+    )
+
+    def __init__(
+        self,
+        reason: str,
+        *,
+        recovery_state: str | None = None,
+        restart_class: str | None = None,
+        exclusive_attempt: str | None = None,
+        reconcile_required: bool = True,
+    ) -> None:
+        self.reason = reason
+        self.recovery_state = recovery_state
+        self.restart_class = restart_class
+        self.exclusive_attempt = exclusive_attempt
+        self.reconcile_required = reconcile_required
+        self.missing_ownership = UNPERSISTED_OWNERSHIP
+
+    @property
+    def position_flat(self) -> bool:
+        return False
+
+    @property
+    def campaign_owned(self) -> bool:
+        return False
+
+    @property
+    def historical_fill_confirmed(self) -> bool:
+        return False
+
+    @property
+    def connect_allowed(self) -> bool:
+        return False
+
+    @property
+    def network_permitted(self) -> bool:
+        return False
+
+    @property
+    def submit_permitted(self) -> bool:
+        return False
+
+    @property
+    def cancel_permitted(self) -> bool:
+        return False
+
+    @property
+    def replace_permitted(self) -> bool:
+        return False
+
+    @property
+    def resubmit_permitted(self) -> bool:
+        return False
+
+    @property
+    def safe_to_retry(self) -> bool:
+        return False
+
+    @property
+    def durable_order_permitted(self) -> bool:
+        return False
+
+    @property
+    def dispatch_permitted(self) -> bool:
+        return False
+
+    def __repr__(self) -> str:
+        return "AttemptDecision()"
+
+
+def submit_paper_order() -> None:
+    """Order entry stays closed. Arguments cannot select a host or a transport."""
+    raise GrantError("ORDER_DURABILITY_UNAVAILABLE")
+
+
+def mutation_refusal(method: str, url: str) -> str:
+    """Classify one mutation URL. The result is never permission to send."""
+    try:
+        classify_route(method, url)
+    except GrantError as error:
+        return error.reason
+    return "ROUTE_DENIED"
+
+
+def build_unsent_request(
+    intent: OrderIntent,
+    *,
+    notional: Decimal,
+    limit_price: Decimal,
+    open_count: int,
+    day_count: int,
+    campaign_count: int,
+    position: Decimal,
+    session_attested: bool,
+    market_open: bool,
+) -> dict[str, str]:
+    """Build one request body. The return value is not transmitted."""
+    return broker_request(
+        intent,
+        symbol=SYMBOL,
+        order_type="limit",
+        notional=notional,
+        limit_price=limit_price,
+        open_count=open_count,
+        day_count=day_count,
+        campaign_count=campaign_count,
+        position=position,
+        session_attested=session_attested,
+        market_open=market_open,
+        inventory_known=True,
+        open_orders_known=True,
+    )
+
+
+def classify_synthetic_response(
+    body: object,
+    *,
+    transport_reason: str | None = None,
+) -> AttemptDecision:
+    """Classify one injected broker result. Timeout is not a rejection."""
+    if transport_reason in _TRANSPORT_HOLD:
+        return _decision(transport_reason)
+    if transport_reason is not None:
+        return _decision("TRANSPORT_EXCEPTION")
+    if not isinstance(body, dict):
+        return _decision("MALFORMED_BODY")
+    status = body.get("status")
+    if type(status) is not str or status not in _PROVIDER_STATUS:
+        return _decision("PROVIDER_STATUS_UNSUPPORTED")
+    reason, _acknowledgement = _PROVIDER_STATUS[status]
+    if status == "canceled" and _filled(body) > 0:
+        reason = "CANCELED_PARTIAL_FILL"
+    return _decision(reason)
+
+
+def stage_unsent_attempt(
+    connection: object,
+    intent: OrderIntent,
+    *,
+    environment: str,
+    account_namespace: str,
+    campaign: str,
+    broker_key: str,
+    event_stem: str,
+    now: datetime | None,
+    session_started: datetime | None,
+    notional: Decimal | None,
+    limit_price: Decimal | None,
+    day_count: int | None,
+    open_order_count: int | None,
+    position_qty: Decimal | None,
+    cancel_count: int | None,
+    replace_count: int | None,
+    broker_gets_spent: int | None,
+    account_gets_spent: int | None,
+    persist_intent: IntentWriter | None = None,
+) -> AttemptDecision:
+    """Validate, persist, admit, claim, and record one unsent attempt.
+
+    The caller transaction stays open. A missing counter is a blocker and is
+    not treated as zero. ``SUBMISSION_ATTEMPTED`` does not authorize a send.
+    """
+    blocked = _preflight(
+        intent,
+        environment=environment,
+        account_namespace=account_namespace,
+        campaign=campaign,
+        event_stem=event_stem,
+        now=now,
+        session_started=session_started,
+        notional=notional,
+        limit_price=limit_price,
+        day_count=day_count,
+        open_order_count=open_order_count,
+        position_qty=position_qty,
+        cancel_count=cancel_count,
+        replace_count=replace_count,
+        broker_gets_spent=broker_gets_spent,
+        account_gets_spent=account_gets_spent,
+    )
+    if blocked is not None:
+        return blocked
+    try:
+        alpaca_id = broker_client_order_id(broker_key)
+    except GrantError as error:
+        return _decision(error.reason)
+    if alpaca_id == intent.idempotency_key or alpaca_id.startswith("coi1"):
+        return _decision("BROKER_IDENTITY_REJECTED")
+    assert now is not None
+    try:
+        count = campaign_admission_count(
+            connection,
+            environment=environment,
+            account_namespace=account_namespace,
+            campaign=campaign,
+        )
+    except _DB_ERRORS:
+        return _decision("DATABASE_UNAVAILABLE")
+    except (LedgerRejected, LedgerConflict):
+        return _decision("LEDGER_REJECTED")
+    if count >= MAX_NEW_CAMPAIGN:
+        return _decision("CAMPAIGN_COUNT_REJECTED")
+    writer = record_dry_run_intent if persist_intent is None else persist_intent
+    try:
+        writer(
+            connection,
+            intent,
+            now,
+            event_id=_event(event_stem, "intent"),
+            correlation_id=_event(event_stem, "corr"),
+        )
+        admitted = admit_correlation(
+            connection,
+            intent,
+            environment=environment,
+            account_namespace=account_namespace,
+            campaign=campaign,
+            event_id=_event(event_stem, "admit"),
+            broker_client_order_id=alpaca_id,
+            provider_namespace=PROVIDER_NAMESPACE,
+        )
+        if admitted.binding_sufficiency != BINDING_COMPLETE:
+            return _decision("BINDING_INCOMPLETE")
+        advance_correlation(
+            connection,
+            intent.intent_id,
+            RecoveryState.ELIGIBLE_UNCLAIMED,
+            event_id=_event(event_stem, "elig"),
+        )
+        claimed = claim_exclusive_attempt(
+            connection, intent.intent_id, event_id=_event(event_stem, "claim")
+        )
+        if claimed.exclusive_attempt not in {EXCLUSIVE_ACQUIRED, EXCLUSIVE_REPLAY}:
+            return _decision("EXCLUSIVE_ATTEMPT_REJECTED")
+        attempted = record_submission_attempted(
+            connection, intent.intent_id, event_id=_event(event_stem, "send")
+        )
+    except _DB_ERRORS:
+        return _decision("DATABASE_UNAVAILABLE")
+    except LedgerConflict:
+        return _decision("CORRELATION_CONFLICT")
+    except (LedgerRejected, GrantError):
+        return _decision("LEDGER_REJECTED")
+    if attempted.authorizes_submission or attempted.recovery_state != (
+        RecoveryState.SUBMISSION_ATTEMPTED.value
+    ):
+        return _decision("DISPATCH_REFUSED")
+    return _staged(attempted.recovery_state, attempted.restart_class, EXCLUSIVE_NOT_FRESH)
+
+
+def finish_unsent_attempt(
+    connection: object,
+    reopen: Callable[[], object],
+    intent_id: str,
+) -> AttemptDecision:
+    """Commit and reread on a separate connection. Uncertainty refuses dispatch."""
+    commit = getattr(connection, "commit", None)
+    if not callable(commit):
+        return _decision("COMMIT_UNCONFIRMED")
+    try:
+        commit()
+    except Exception:
+        return _decision("COMMIT_ACK_UNKNOWN")
+    try:
+        stored = reconcile_correlation(reopen(), intent_id)
+    except _DB_ERRORS:
+        return _decision("DATABASE_UNAVAILABLE")
+    except Exception:
+        return _decision("COMMIT_ACK_UNKNOWN")
+    if stored is None:
+        return _decision("COMMIT_NOT_DURABLE")
+    if (
+        stored.recovery_state != RecoveryState.SUBMISSION_ATTEMPTED.value
+        or stored.restart_class != "RECONCILE_BEFORE_ANY_SEND"
+        or stored.authorizes_submission
+        or stored.dispatch_eligible
+    ):
+        return _staged(stored.recovery_state, stored.restart_class, stored.exclusive_attempt)
+    return _decision(
+        PRE_DISPATCH_AUTHORIZATION_REQUIRED,
+        recovery_state=stored.recovery_state,
+        restart_class=stored.restart_class,
+        exclusive_attempt=stored.exclusive_attempt,
+    )
+
+
+def record_observed_outcome(
+    connection: object,
+    intent_id: str,
+    observation: IndividualOrderObservation | None,
+    *,
+    event_id: str,
+    transport_reason: str | None = None,
+    bound_session_id: str | None = None,
+    bound_campaign_id: str | None = None,
+    bound_account_id: str | None = None,
+) -> AttemptDecision:
+    """Store one typed observation through the M4B.2 outcome function.
+
+    A timeout, HTTP 429, or HTTP 5xx is not recorded as a rejection. A copied
+    session match does not make the fill campaign-owned.
+    """
+    if transport_reason in _TRANSPORT_HOLD:
+        return _decision(transport_reason)
+    if observation is None:
+        return _decision("ORDER_NOT_FOUND")
+    if bound_session_id is None or observation.session_id != bound_session_id:
+        return _decision("SESSION_MISMATCH")
+    if bound_campaign_id is None or observation.campaign_id != bound_campaign_id:
+        return _decision("CAMPAIGN_IDENTITY_MISMATCH")
+    if bound_account_id is None or observation.account_id != bound_account_id:
+        return _decision("ACCOUNT_MISMATCH")
+    mapped = _PROVIDER_STATUS.get(observation.status)
+    if mapped is None:
+        return _decision("PROVIDER_STATUS_UNSUPPORTED")
+    reason, acknowledgement = mapped
+    if observation.status == "canceled" and observation.filled_qty > 0:
+        reason = "CANCELED_PARTIAL_FILL"
+    try:
+        current = reconcile_correlation(connection, intent_id)
+    except _DB_ERRORS:
+        return _decision("DATABASE_UNAVAILABLE")
+    except (LedgerRejected, LedgerConflict):
+        return _decision("LEDGER_REJECTED")
+    if current is None or current.binding_sufficiency != BINDING_COMPLETE:
+        return _decision("BINDING_INCOMPLETE")
+    if current.side is not None and observation.side is not None:
+        if observation.side.lower() != current.side.lower():
+            return _decision("UNEXPECTED_SIDE")
+    if observation.symbol is not None and observation.symbol != current.instrument_id:
+        return _decision("UNEXPECTED_SYMBOL")
+    if (
+        current.broker_order_id is not None
+        and current.broker_order_id != observation.broker_order_id
+    ):
+        return _decision("BROKER_ORDER_MISMATCH")
+    if current.filled_qty is not None and observation.filled_qty < Decimal(current.filled_qty):
+        return _decision("CONFLICTING_QUANTITY")
+    try:
+        quantity = canonical_decimal(observation.filled_qty)
+    except (ValueError, ArithmeticError):
+        return _decision("MALFORMED_BODY")
+    rejection = "broker_rejected" if acknowledgement == ACK_REJECTED else None
+    try:
+        stored = record_provider_outcome(
+            connection,
+            intent_id,
+            broker_order_id=observation.broker_order_id,
+            broker_status=observation.status,
+            filled_qty=quantity,
+            acknowledgement=acknowledgement,
+            event_id=event_id,
+            rejection_classification=rejection,
+        )
+    except _DB_ERRORS:
+        return _decision("DATABASE_UNAVAILABLE")
+    except LedgerConflict:
+        return _decision("CORRELATION_CONFLICT")
+    except LedgerRejected:
+        return _decision("LEDGER_REJECTED")
+    if stored.authorizes_submission or stored.may_resubmit:
+        return _decision("DISPATCH_REFUSED")
+    return _staged(stored.recovery_state, stored.restart_class, stored.exclusive_attempt, reason)
+
+
+def _preflight(
+    intent: OrderIntent,
+    *,
+    environment: str,
+    account_namespace: str,
+    campaign: str,
+    event_stem: str,
+    now: datetime | None,
+    session_started: datetime | None,
+    notional: Decimal | None,
+    limit_price: Decimal | None,
+    day_count: int | None,
+    open_order_count: int | None,
+    position_qty: Decimal | None,
+    cancel_count: int | None,
+    replace_count: int | None,
+    broker_gets_spent: int | None,
+    account_gets_spent: int | None,
+) -> AttemptDecision | None:
+    if type(intent) is not OrderIntent:
+        return _decision("INTENT_REJECTED")
+    if intent.mode is not ExecutionMode.DRY_RUN:
+        return _decision("MODE_REJECTED")
+    if intent.instrument_id != SYMBOL:
+        return _decision("SYMBOL_REJECTED")
+    if intent.quantity != MAX_QTY:
+        return _decision("QUANTITY_REJECTED")
+    if intent.side is Side.SELL:
+        return _decision("HISTORICAL_FILL_UNCONFIRMED")
+    if intent.side is not Side.BUY:
+        return _decision("SIDE_REJECTED")
+    for label in (environment, account_namespace, campaign):
+        if not _label(label):
+            return _decision("ENVIRONMENT_REJECTED")
+    if _STEM.fullmatch(event_stem) is None:
+        return _decision("LEDGER_REJECTED")
+    if now is None or session_started is None:
+        return _decision("SESSION_UNVERIFIED")
+    try:
+        require_attended_session(session_started, now)
+    except GrantError as error:
+        return _decision(error.reason)
+    unavailable = _unavailable(
+        notional=notional,
+        limit_price=limit_price,
+        day_count=day_count,
+        open_order_count=open_order_count,
+        position_qty=position_qty,
+        cancel_count=cancel_count,
+        replace_count=replace_count,
+        broker_gets_spent=broker_gets_spent,
+        account_gets_spent=account_gets_spent,
+    )
+    if unavailable is not None:
+        return unavailable
+    assert notional is not None and limit_price is not None
+    assert day_count is not None and open_order_count is not None
+    assert position_qty is not None and cancel_count is not None
+    assert replace_count is not None
+    assert broker_gets_spent is not None and account_gets_spent is not None
+    if (
+        type(notional) is not Decimal
+        or not notional.is_finite()
+        or not 0 < notional <= MAX_NOTIONAL
+    ):
+        return _decision("NOTIONAL_REJECTED")
+    if (
+        type(limit_price) is not Decimal
+        or not limit_price.is_finite()
+        or not 0 < limit_price <= MAX_NOTIONAL
+    ):
+        return _decision("LIMIT_REJECTED")
+    if day_count >= MAX_NEW_PER_DAY:
+        return _decision("DAY_COUNT_REJECTED")
+    if open_order_count >= MAX_OPEN:
+        return _decision("OPEN_ORDER_REJECTED")
+    if position_qty != 0:
+        return _decision("POSITION_REJECTED")
+    if cancel_count >= MAX_CANCEL_PER_DAY:
+        return _decision("CANCEL_COUNT_REJECTED")
+    if replace_count >= MAX_REPLACE_PER_DAY:
+        return _decision("REPLACE_COUNT_REJECTED")
+    if broker_gets_spent >= BROKER_GET_CEILING:
+        return _decision("BROKER_BUDGET_EXHAUSTED")
+    if account_gets_spent >= ACCOUNT_GET_CEILING:
+        return _decision("ACCOUNT_BUDGET_EXHAUSTED")
+    return None
+
+
+def _unavailable(
+    *,
+    notional: Decimal | None,
+    limit_price: Decimal | None,
+    day_count: int | None,
+    open_order_count: int | None,
+    position_qty: Decimal | None,
+    cancel_count: int | None,
+    replace_count: int | None,
+    broker_gets_spent: int | None,
+    account_gets_spent: int | None,
+) -> AttemptDecision | None:
+    if notional is None:
+        return _decision("NOTIONAL_UNAVAILABLE")
+    if limit_price is None:
+        return _decision("LIMIT_UNAVAILABLE")
+    if not _count(day_count):
+        return _decision("DAY_COUNT_UNAVAILABLE" if day_count is None else "DAY_COUNT_REJECTED")
+    if not _count(open_order_count):
+        return _decision(
+            "OPEN_ORDERS_UNAVAILABLE" if open_order_count is None else "OPEN_ORDER_REJECTED"
+        )
+    if type(position_qty) is not Decimal or not position_qty.is_finite() or position_qty < 0:
+        return _decision(
+            "POSITION_UNAVAILABLE" if position_qty is None else "POSITION_REJECTED"
+        )
+    if not _count(cancel_count):
+        return _decision(
+            "CANCEL_COUNT_UNAVAILABLE" if cancel_count is None else "CANCEL_COUNT_REJECTED"
+        )
+    if not _count(replace_count):
+        return _decision(
+            "REPLACE_COUNT_UNAVAILABLE" if replace_count is None else "REPLACE_COUNT_REJECTED"
+        )
+    if not _count(broker_gets_spent):
+        return _decision(
+            "BROKER_BUDGET_UNAVAILABLE"
+            if broker_gets_spent is None
+            else "BROKER_BUDGET_EXHAUSTED"
+        )
+    if not _count(account_gets_spent):
+        return _decision(
+            "ACCOUNT_BUDGET_UNAVAILABLE"
+            if account_gets_spent is None
+            else "ACCOUNT_BUDGET_EXHAUSTED"
+        )
+    return None
+
+
+def _count(value: int | None) -> bool:
+    return type(value) is int and not isinstance(value, bool) and value >= 0
+
+
+def _label(value: object) -> bool:
+    return (
+        type(value) is str
+        and value not in _AMBIGUOUS
+        and not value.startswith("live")
+        and _LABEL.fullmatch(value) is not None
+    )
+
+
+def _event(stem: str, suffix: str) -> str:
+    return f"{stem}_{suffix}"
+
+
+def _filled(body: dict[str, object]) -> Decimal:
+    raw = body.get("filled_qty")
+    if type(raw) is not str:
+        return Decimal("0")
+    try:
+        return Decimal(raw)
+    except (InvalidOperation, ValueError):
+        return Decimal("0")
+
+
+def _decision(
+    reason: str,
+    *,
+    recovery_state: str | None = None,
+    restart_class: str | None = None,
+    exclusive_attempt: str | None = None,
+) -> AttemptDecision:
+    return AttemptDecision(
+        reason,
+        recovery_state=recovery_state,
+        restart_class=restart_class,
+        exclusive_attempt=exclusive_attempt,
+    )
+
+
+def _staged(
+    recovery_state: str | None,
+    restart_class: str | None,
+    exclusive_attempt: str | None,
+    reason: str = "STAGED_UNSENT",
+) -> AttemptDecision:
+    return _decision(
+        reason,
+        recovery_state=recovery_state,
+        restart_class=restart_class,
+        exclusive_attempt=exclusive_attempt,
+    )
+
+
+def isolation_contract() -> str:
+    """The caller must open the transaction at this isolation. This does not connect."""
+    return ISOLATION_CONTRACT
