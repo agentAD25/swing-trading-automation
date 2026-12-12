@@ -44,7 +44,6 @@ from migrations_dev.plan import (
     lower_level_execution_problem,
     migration_content_problem,
     parse_target,
-    process_grant_problem,
     sanitize,
     sql_problems,
 )
@@ -330,15 +329,47 @@ def campaign_state_text() -> tuple[str | None, str | None]:
     except OSError:
         return None, "CAMPAIGN_STATE_INSIDE_SOURCE"
     if not file_path.is_file():
+        journal = _journal_text(file_path)
+        if journal.strip():
+            return None, "CAMPAIGN_STATE_REJECTED"
         return None, None
     try:
-        return file_path.read_text(encoding="utf-8"), None
+        status_text = file_path.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         return None, "CAMPAIGN_STATE_REJECTED"
+    status = _status_token(status_text)
+    reset = dev_plan.journal_reset_problem(_journal_text(file_path), status)
+    if reset is not None:
+        return None, reset
+    return status_text, None
 
 
-def signed_manifest_problem(text: str) -> str:
-    """Signature gate. A passing signature still stops before any engine."""
+def _status_token(text: str | None) -> str:
+    if text is None:
+        return ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("status="):
+            return line.split("=", 1)[1]
+    return ""
+
+
+def _journal_text(path: Path) -> str:
+    journal = path.with_name(path.name + ".journal")
+    if not journal.is_file():
+        return ""
+    try:
+        return journal.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return "INVALID"
+
+
+def signed_manifest_problem(text: str) -> str | None:
+    """Return None only when the signature and the execution policy both pass.
+
+    None does not open a database. The caller must still claim the campaign
+    and hold an execution permit created in this module.
+    """
     state_text, state_error = campaign_state_text()
     if state_error is not None:
         return state_error
@@ -354,14 +385,145 @@ def signed_manifest_problem(text: str) -> str:
     )
     if problem is not None:
         return problem
-    return dev_plan.execution_block() or "EXECUTION_NOT_AUTHORIZED"
+    return dev_plan.execution_block()
 
 
-def apply_revision_upgrade(connection: object) -> None:
+class _ExecutionPermit:
+    """In-process permit. A caller-built copy is not this object."""
+
+    __slots__ = ("digest",)
+
+    def __init__(self, digest: str) -> None:
+        self.digest = digest
+
+
+_LIVE_PERMITS: set[int] = set()
+_LOCK_OWNED = False
+
+
+def _issue_permit(digest: str) -> _ExecutionPermit:
+    permit = _ExecutionPermit(digest)
+    _LIVE_PERMITS.add(id(permit))
+    return permit
+
+
+def _permit_ok(permit: object) -> bool:
+    if type(permit) is not _ExecutionPermit:
+        return False
+    return id(permit) in _LIVE_PERMITS and len(permit.digest) == 64
+
+
+def _campaign_path() -> Path | None:
+    raw = dev_plan.CAMPAIGN_STATE_PATH
+    if raw == "":
+        return None
+    return Path(raw)
+
+
+def _lock_path(path: Path) -> Path:
+    return path.with_name(path.name + ".lock")
+
+
+def _atomic_status(path: Path, campaign_id: str, status: str) -> None:
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(
+        f"campaign_id={campaign_id}\nstatus={status}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    os.replace(temporary, path)
+
+
+def _append_journal(path: Path, status: str) -> None:
+    journal = path.with_name(path.name + ".journal")
+    with journal.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(status + "\n")
+
+
+def _release_campaign_lock() -> None:
+    global _LOCK_OWNED
+    if not _LOCK_OWNED:
+        return
+    path = _campaign_path()
+    _LOCK_OWNED = False
+    if path is None:
+        return
+    lock = _lock_path(path)
+    try:
+        lock.unlink(missing_ok=True)
+    except OSError:
+        return
+
+
+def claim_campaign_attempt(campaign_id: str) -> str | None:
+    """Persist STARTED before any database-changing call. Never writes NOT_STARTED."""
+    global _LOCK_OWNED
+    path = _campaign_path()
+    if path is None:
+        return "CAMPAIGN_STATE_ABSENT"
+    lock = _lock_path(path)
+    if lock.exists():
+        try:
+            current = path.read_text(encoding="utf-8") if path.is_file() else None
+        except (OSError, UnicodeError):
+            return "CAMPAIGN_STATE_REJECTED"
+        status = _status_token(current)
+        if status in {"", "NOT_STARTED"}:
+            return "CONCURRENT_CAMPAIGN_REJECTED"
+        return "CAMPAIGN_REPLAY_REJECTED"
+    try:
+        descriptor = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return "CONCURRENT_CAMPAIGN_REJECTED"
+    os.close(descriptor)
+    try:
+        status_text = path.read_text(encoding="utf-8") if path.is_file() else None
+        reset = dev_plan.journal_reset_problem(_journal_text(path), _status_token(status_text))
+        if reset is not None:
+            lock.unlink(missing_ok=True)
+            return reset
+        problem = dev_plan.campaign_status_problem(status_text, campaign_id)
+        if problem is not None:
+            lock.unlink(missing_ok=True)
+            return problem
+        _atomic_status(path, campaign_id, "STARTED")
+        _append_journal(path, "STARTED")
+    except OSError:
+        return "CAMPAIGN_INTERRUPTED"
+    _LOCK_OWNED = True
+    return None
+
+
+def finish_campaign_attempt(campaign_id: str, event: str) -> str | None:
+    """Move STARTED forward. There is no transition back to NOT_STARTED."""
+    path = _campaign_path()
+    if path is None or not path.is_file():
+        return "CAMPAIGN_STATE_ABSENT"
+    try:
+        current = _status_token(path.read_text(encoding="utf-8"))
+        status = dev_plan.next_campaign_status(current, event)
+        _atomic_status(path, campaign_id, status)
+        _append_journal(path, status)
+    except DevSchemaRejected as exc:
+        return exc.code
+    except (OSError, UnicodeError):
+        return "CAMPAIGN_INTERRUPTED"
+    _release_campaign_lock()
+    return None
+
+
+def apply_revision_upgrade(connection: object, permit: object = None) -> None:
     """Run the canonical 0001-0004 scripts on an already open transaction."""
     problem = lower_level_execution_problem(Path(__file__).resolve().parents[1])
     if problem is not None:
         raise DevSchemaRejected(problem)
+    if not _permit_ok(permit):
+        raise DevSchemaRejected("FORGED_EXECUTION_CONTEXT")
+    _run_alembic_upgrade(connection)
+
+
+def _run_alembic_upgrade(connection: object) -> None:
+    """Alembic body. Callers must already hold a permit."""
     script = ScriptDirectory.from_config(_config(CANONICAL_VERSIONS))
 
     def upgrade(revision: object, _context: object) -> object:
@@ -414,11 +576,19 @@ def runtime_hashes() -> dict[str, str]:
     }
 
 
-def run_authorized_migration(connection: object, *, bound: bool = False) -> str:
+def run_authorized_migration(
+    connection: object,
+    *,
+    bound: bool = False,
+    permit: object = None,
+) -> str:
     """Full attended body. A caller-supplied bound flag is not authorization."""
+    _ = bound
     problem = lower_level_execution_problem(Path(__file__).resolve().parents[1])
-    if problem is not None or not bound:
-        raise DevSchemaRejected(problem or "EXECUTION_NOT_AUTHORIZED")
+    if problem is not None:
+        raise DevSchemaRejected(problem)
+    if not _permit_ok(permit):
+        raise DevSchemaRejected("FORGED_EXECUTION_CONTEXT")
     content = migration_content_problem(Path(__file__).resolve().parents[1])
     if content is not None:
         raise DevSchemaRejected(content)
@@ -429,7 +599,7 @@ def run_authorized_migration(connection: object, *, bound: bool = False) -> str:
         problems = inventory_problems(inventory)
         if problems:
             raise DevSchemaRejected(problems[0])
-        apply_revision_upgrade(connection)
+        apply_revision_upgrade(connection, permit)
         apply_grants(connection)
         commit_owned(owned)
     except Exception:
@@ -447,6 +617,13 @@ def invoke_development_environment(argv: tuple[str, ...] = ()) -> str:
         return invocation[0]
     if os.environ.get("SWINGTRADE_DEV_SCHEMA_ATTEMPT") not in {None, "1"}:
         return "RETRY_REJECTED"
+    for name in (
+        "SWINGTRADE_DATABASE_EXECUTION_EFFECTIVE",
+        "SWINGTRADE_STAGE_E_CERTIFIED",
+        "SWINGTRADE_TRUST_ANCHOR_MODULUS",
+    ):
+        if name in os.environ:
+            return "POLICY_OVERRIDE_REJECTED"
     for name in LIBPQ_OVERRIDES:
         if name in os.environ:
             return "LIBPQ_OVERRIDE_REJECTED"
@@ -463,37 +640,64 @@ def invoke_development_environment(argv: tuple[str, ...] = ()) -> str:
     content = migration_content_problem(Path(__file__).resolve().parents[1])
     if content is not None:
         return content
-    if manifest_text.lstrip().startswith("{"):
-        return signed_manifest_problem(manifest_text)
-    binding = evaluate_manifest(
-        manifest_text,
-        runtime_hashes(),
-        identity=source_identity(),
-    )
-    if binding is not None:
-        return binding
-    attestation = execution_attestation_problem(manifest_text)
-    if attestation is not None:
-        return attestation
-    problem = process_grant_problem(
-        source_grant=os.environ.get("SWINGTRADE_DEV_SCHEMA_SOURCE_GRANT"),
-        execution_grant=os.environ.get("SWINGTRADE_DEV_SCHEMA_EXECUTION_GRANT"),
-        attempt=1,
-    )
-    if problem is not None:
-        return problem
+    if not manifest_text.lstrip().startswith("{"):
+        binding = evaluate_manifest(
+            manifest_text,
+            runtime_hashes(),
+            identity=source_identity(),
+        )
+        if binding is not None:
+            return binding
+        return execution_attestation_problem(manifest_text) or "EXECUTION_NOT_AUTHORIZED"
+    refusal = signed_manifest_problem(manifest_text)
+    if refusal is not None:
+        return refusal
+    campaign_id = dev_plan.authorization_campaign_id(manifest_text)
+    if campaign_id is None:
+        return "AUTHORIZATION_MALFORMED"
+    claimed = claim_campaign_attempt(campaign_id)
+    if claimed is not None:
+        return claimed
+    try:
+        return _migrate_claimed_campaign(manifest_text, campaign_id)
+    finally:
+        _release_campaign_lock()
+
+
+def _migrate_claimed_campaign(manifest_text: str, campaign_id: str) -> str:
+    """The campaign is already STARTED. Failure cannot return it to NOT_STARTED."""
     raw = os.environ.get(TARGET_ENV)
     if raw is None:
+        finish_campaign_attempt(campaign_id, "ambiguous")
         return "missing_target"
     try:
         target = parse_target(raw)
     except DevSchemaRejected as exc:
+        finish_campaign_attempt(campaign_id, "ambiguous")
         return sanitize(exc.code, "")
-    return _open_authorized_engine(target)
+    digest = dev_plan.authorization_digest(manifest_text) or ""
+    permit = _issue_permit(digest)
+    try:
+        result = _open_authorized_engine(target, permit)
+    except DevSchemaRejected as exc:
+        finish_campaign_attempt(campaign_id, "ambiguous")
+        return exc.code
+    except Exception:
+        finish_campaign_attempt(campaign_id, "ambiguous")
+        return "FAILED_RECONCILIATION_REQUIRED"
+    if result != "TRANSACTION_CLOSED":
+        finish_campaign_attempt(campaign_id, "ambiguous")
+        return result
+    finished = finish_campaign_attempt(campaign_id, "verified")
+    if finished is not None:
+        return finished
+    return result
 
 
-def _open_authorized_engine(target: Target) -> str:
-    """Reached only after the external manifest and both process grants match."""
+def _open_authorized_engine(target: Target, permit: object) -> str:
+    """Open an engine only for a permit issued by this module."""
+    if not _permit_ok(permit):
+        return "FORGED_EXECUTION_CONTEXT"
     if target.database != REQUIRED_DATABASE:
         return "DATABASE_REJECTED"
     from sqlalchemy import create_engine
@@ -503,7 +707,7 @@ def _open_authorized_engine(target: Target) -> str:
     engine = create_engine(raw, poolclass=NullPool, echo=False, hide_parameters=True)
     connection = engine.connect()
     try:
-        return run_authorized_migration(connection, bound=True)
+        return run_authorized_migration(connection, permit=permit)
     finally:
         engine.dispose()
 

@@ -1201,3 +1201,253 @@ def test_postgres_verifier_does_not_import_alpaca() -> None:
     assert "alpaca_paper_grant" not in source
     assert "PRODUCTION_PUBLIC_MODULUS" not in source
     assert "swingtrade.alpaca_paper_grant" not in sys.modules
+
+
+class _OpenConnection(FakeConnection):
+    def execute(self, statement: object) -> _Result:
+        sql = str(statement)
+        self.statements.append(sql)
+        for key, result in self.answers.items():
+            if key in sql:
+                return result
+        return _Result(rows=[])
+
+
+def _arm_operational(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+    document: str,
+) -> dict[str, int]:
+    calls = {"engine": 0, "socket": 0}
+    connection = _OpenConnection(_empty_connection().answers)
+
+    class _Engine:
+        def connect(self) -> _OpenConnection:
+            return connection
+
+        def dispose(self) -> None:
+            return None
+
+    def factory(*_args: object, **_kwargs: object) -> _Engine:
+        calls["engine"] += 1
+        return _Engine()
+
+    def fail_connect(*_args: object, **_kwargs: object) -> None:
+        calls["socket"] += 1
+        raise AssertionError("real socket connect")
+
+    monkeypatch.setattr("migrations_dev.plan.TRUST_ANCHOR_MODULUS", _modulus(signing_key))
+    monkeypatch.setattr("migrations_dev.plan.STAGE_E_CERTIFIED", True)
+    monkeypatch.setattr("migrations_dev.plan.DATABASE_EXECUTION_EFFECTIVE", True)
+    monkeypatch.setattr(
+        "migrations_dev.env.current_windows_identity",
+        lambda: "operator-test",
+    )
+    monkeypatch.setattr("migrations_dev.plan.current_time", lambda: _FIXED)
+    monkeypatch.setattr("sqlalchemy.create_engine", factory)
+    monkeypatch.setattr(socket.socket, "connect", fail_connect)
+    state = tmp_path / "campaign-state.txt"
+    state.write_text(
+        "campaign_id=monday-dev-schema-01\nstatus=NOT_STARTED\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("migrations_dev.plan.CAMPAIGN_STATE_PATH", str(state))
+    manifest = tmp_path / "authorization.json"
+    manifest.write_text(document, encoding="utf-8")
+    os.environ["SWINGTRADE_DEV_SCHEMA_MANIFEST"] = str(manifest)
+    os.environ[TARGET_ENV] = ACCEPTED_URL
+    return calls
+
+
+def _clear_operational_env() -> None:
+    os.environ.pop("SWINGTRADE_DEV_SCHEMA_MANIFEST", None)
+    os.environ.pop(TARGET_ENV, None)
+
+
+def test_source_gates_stay_closed() -> None:
+    from migrations_dev.plan import (
+        CAMPAIGN_STATE_PATH,
+        DATABASE_EXECUTION_EFFECTIVE,
+        STAGE_E_CERTIFIED,
+        TRUST_ANCHOR_MODULUS,
+    )
+
+    assert TRUST_ANCHOR_MODULUS is None
+    assert STAGE_E_CERTIFIED is False
+    assert DATABASE_EXECUTION_EFFECTIVE is False
+    assert CAMPAIGN_STATE_PATH == ""
+
+
+def test_synthetic_authorization_can_reach_a_fake_migration(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    document = _envelope(signing_key, _base_payload(_modulus(signing_key), identity))
+    calls = _arm_operational(monkeypatch, tmp_path, signing_key, document)
+    monkeypatch.setattr("migrations_dev.env._run_alembic_upgrade", lambda _connection: None)
+    try:
+        assert invoke_development_environment() == "TRANSACTION_CLOSED"
+        assert calls == {"engine": 1, "socket": 0}
+        status = (tmp_path / "campaign-state.txt").read_text(encoding="utf-8")
+        assert "status=COMMITTED_VERIFIED" in status
+        assert invoke_development_environment() == "CAMPAIGN_REPLAY_REJECTED"
+        assert calls["engine"] == 1
+    finally:
+        _clear_operational_env()
+
+
+def test_ambiguous_migration_is_not_retried(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    document = _envelope(signing_key, _base_payload(_modulus(signing_key), identity))
+    calls = _arm_operational(monkeypatch, tmp_path, signing_key, document)
+
+    def fail(_connection: object) -> None:
+        raise RuntimeError("synthetic ambiguous migration")
+
+    monkeypatch.setattr("migrations_dev.env._run_alembic_upgrade", fail)
+    try:
+        assert invoke_development_environment() == "FAILED_RECONCILIATION_REQUIRED"
+        status = (tmp_path / "campaign-state.txt").read_text(encoding="utf-8")
+        assert "status=FAILED_RECONCILIATION_REQUIRED" in status
+        assert invoke_development_environment() == "CAMPAIGN_REPLAY_REJECTED"
+        assert calls == {"engine": 1, "socket": 0}
+    finally:
+        _clear_operational_env()
+
+
+def test_concurrent_and_interrupted_campaigns_do_not_open_an_engine(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    document = _envelope(signing_key, _base_payload(_modulus(signing_key), identity))
+    calls = _arm_operational(monkeypatch, tmp_path, signing_key, document)
+    lock = tmp_path / "campaign-state.txt.lock"
+    lock.write_text("held\n", encoding="utf-8")
+    try:
+        assert invoke_development_environment() == "CONCURRENT_CAMPAIGN_REJECTED"
+        assert calls["engine"] == 0
+        lock.unlink()
+        state = tmp_path / "campaign-state.txt"
+        state.write_text(
+            "campaign_id=monday-dev-schema-01\nstatus=STARTED\n",
+            encoding="utf-8",
+        )
+        assert invoke_development_environment() == "CAMPAIGN_REPLAY_REJECTED"
+        assert calls["engine"] == 0
+        assert calls["socket"] == 0
+    finally:
+        _clear_operational_env()
+
+
+def test_rewritten_campaign_file_cannot_reset_the_journal(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    document = _envelope(signing_key, _base_payload(_modulus(signing_key), identity))
+    calls = _arm_operational(monkeypatch, tmp_path, signing_key, document)
+    journal = tmp_path / "campaign-state.txt.journal"
+    journal.write_text("STARTED\n", encoding="utf-8")
+    try:
+        assert invoke_development_environment() == "CAMPAIGN_STATE_REJECTED"
+        assert calls["engine"] == 0
+    finally:
+        _clear_operational_env()
+
+
+def test_bound_flag_and_forged_permit_do_not_migrate(
+    monkeypatch: pytest.MonkeyPatch,
+    signing_key: RSAPrivateKey,
+) -> None:
+    from migrations_dev.env import _ExecutionPermit, apply_revision_upgrade
+
+    connection = _empty_connection()
+    monkeypatch.setattr("migrations_dev.plan.TRUST_ANCHOR_MODULUS", _modulus(signing_key))
+    monkeypatch.setattr("migrations_dev.plan.STAGE_E_CERTIFIED", True)
+    monkeypatch.setattr("migrations_dev.plan.DATABASE_EXECUTION_EFFECTIVE", True)
+    forged = _ExecutionPermit("ab" * 32)
+    with pytest.raises(DevSchemaRejected) as upgrade:
+        apply_revision_upgrade(connection, forged)
+    with pytest.raises(DevSchemaRejected) as forced:
+        run_authorized_migration(connection, bound=True)
+    assert upgrade.value.code == "FORGED_EXECUTION_CONTEXT"
+    assert forced.value.code == "FORGED_EXECUTION_CONTEXT"
+    assert connection.began is False
+    assert connection.statements == []
+
+
+def test_policy_environment_cannot_open_the_execution_gates(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    document = _envelope(signing_key, _base_payload(_modulus(signing_key), identity))
+    os.environ["SWINGTRADE_STAGE_E_CERTIFIED"] = "true"
+    os.environ["SWINGTRADE_DATABASE_EXECUTION_EFFECTIVE"] = "true"
+    try:
+        _expect_invoke(
+            monkeypatch,
+            tmp_path,
+            signing_key,
+            document,
+            "POLICY_OVERRIDE_REJECTED",
+        )
+    finally:
+        os.environ.pop("SWINGTRADE_STAGE_E_CERTIFIED", None)
+        os.environ.pop("SWINGTRADE_DATABASE_EXECUTION_EFFECTIVE", None)
+
+
+def test_private_key_material_is_not_returned(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _block_engine(monkeypatch)
+    secret = "BEGIN RSA PRIVATE KEY\nnot-a-real-key\n"
+    manifest = tmp_path / "pem.txt"
+    manifest.write_text(secret, encoding="utf-8")
+    os.environ["SWINGTRADE_DEV_SCHEMA_MANIFEST"] = str(manifest)
+    try:
+        result = invoke_development_environment()
+    finally:
+        os.environ.pop("SWINGTRADE_DEV_SCHEMA_MANIFEST", None)
+    assert result == "MANIFEST_REJECTED"
+    assert "PRIVATE" not in result
+    assert "not-a-real-key" not in result
+
+
+def test_missing_campaign_state_and_protected_database_are_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    modulus = _modulus(signing_key)
+    document = _envelope(signing_key, _base_payload(modulus, identity))
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        document,
+        "CAMPAIGN_STATE_ABSENT",
+        status=None,
+    )
+    protected = _base_payload(modulus, identity)
+    protected["database"] = "postgres"
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, protected),
+        "DATABASE_REJECTED",
+    )

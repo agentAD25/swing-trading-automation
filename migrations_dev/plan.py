@@ -427,6 +427,29 @@ def next_campaign_status(status: str, event: str) -> str:
     return nxt
 
 
+def journal_reset_problem(journal_text: str, status: str) -> str | None:
+    """A later journal entry makes a rewritten NOT_STARTED file invalid."""
+    known = {
+        "COMMITTED_VERIFIED",
+        "FAILED_RECONCILIATION_REQUIRED",
+        "NOT_STARTED",
+        "REFUSED",
+        "STARTED",
+    }
+    progressed = False
+    for raw in journal_text.splitlines():
+        line = raw.strip()
+        if line == "":
+            continue
+        if line not in known:
+            return "CAMPAIGN_STATE_REJECTED"
+        if line != "NOT_STARTED":
+            progressed = True
+    if progressed and status == "NOT_STARTED":
+        return "CAMPAIGN_STATE_REJECTED"
+    return None
+
+
 def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result: dict[str, object] = {}
     for key, value in pairs:
@@ -573,6 +596,38 @@ def authorization_problem(
         return "MIGRATION_CONTENT_MISMATCH"
     campaign_id = str(payload["campaign_id"])
     return campaign_status_problem(campaign_text, campaign_id)
+
+
+def _payload_object(text: str) -> dict[str, object] | None:
+    try:
+        loaded = json.loads(text, object_pairs_hook=_pairs)
+    except (ValueError, UnicodeError, json.JSONDecodeError):
+        return None
+    if type(loaded) is not dict:
+        return None
+    payload = loaded.get("payload")
+    if type(payload) is not dict:
+        return None
+    return payload
+
+
+def authorization_campaign_id(text: str) -> str | None:
+    """Campaign named by a document that has already passed verification."""
+    payload = _payload_object(text)
+    if payload is None:
+        return None
+    campaign_id = payload.get("campaign_id")
+    if type(campaign_id) is not str:
+        return None
+    return campaign_id
+
+
+def authorization_digest(text: str) -> str | None:
+    """Digest of the canonical payload. This is not a second trust anchor."""
+    payload = _payload_object(text)
+    if payload is None:
+        return None
+    return hashlib.sha256(canonical_payload(payload)).hexdigest()
 
 
 def migration_content_problem(root: Path) -> str | None:
