@@ -3,13 +3,13 @@
   "custody_target": "swing-trading/lane3/gmail/dev/refresh-token",
   "decision": "LANE1_GMAIL_STANDING_READONLY_CONNECTION_AUTHORIZED",
   "expires_at": 1804457911,
-  "integrated_commit": "b78b5448b596f9aa8db50d92739512ce706dcce0",
-  "integrated_tree": "f1379772855e02d2b082ddcac18b59af5bba4b50",
+  "integrated_commit": "a98f89bcdbe7864cd508f462b892a6b54bc611fb",
+  "integrated_tree": "5183317ec26d68a2942def65cfebcbb2325dbfd2",
   "mailbox_hash": "6567776506f356a5221f45d1cd8e34ddb4a1e7b9b2ffafd45413ecb7ef49827f",
   "not_before": 1796681911,
   "revoked": false,
   "runtime": "win32",
   "scope": "https://www.googleapis.com/auth/gmail.readonly",
   "selector": "label:StatsEdgeSignals",
-  "verifier": "bc-f5830bca-0c51-423b-91d7-a47da6f88dd0"
+  "verifier": "bc-f66ab793-b9f1-4f08-9851-28eb7c0094f1"
 }

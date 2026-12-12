@@ -6442,3 +6442,21 @@ The certified Gmail source blob changes. Public JSON remains bound to Commit S
 amendment. Live `_require_live_anchor()` fail-closes until both are integrated
 together. This entry does not contact a provider, reset checkpoints, change the
 Windows task, or enable `LIVE`. It does not embed its own hash.
+## 2026-12-12 — Lane 3 ADR-0014 public-authorization amendment
+
+Parent is independently verified source Commit S
+`a98f89bcdbe7864cd508f462b892a6b54bc611fb`, tree
+`5183317ec26d68a2942def65cfebcbb2325dbfd2`, pilot blob
+`e22e036dff7a16b846b4e7cbd990ded825e940b7`. Verifier
+`f66ab793-b9f1-4f08-9851-28eb7c0094f1` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that source only.
+
+This descendant rebinds public JSON `integrated_commit` and
+`integrated_tree` to Commit S and sets `verifier` to
+`bc-f66ab793-b9f1-4f08-9851-28eb7c0094f1`. The 90-day window,
+mailbox commitment, selector, scope, custody target, campaign,
+decision, runtime, and revocation flag are unchanged. The Gmail
+source file is not edited. Live `_require_live_anchor()` still
+fail-closes until both commits are an ancestor of canonical main
+together. This entry does not deploy Windows, contact a provider,
+or enable `LIVE`. It does not embed its own hash.
