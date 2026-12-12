@@ -6485,3 +6485,19 @@ Focused offline tests were 333 passed, 0 failed, 0 skipped. Ruff
 returned 0 findings. Linux Python 3.12 and the full suite were
 `NOT_RUN`. This entry does not contact a provider, reset checkpoints,
 or enable `LIVE`. It does not embed its own hash.
+## 2026-12-12 — Lane 3 ADR-0014 public-authorization amendment A2
+
+Parent is independently verified S2
+`93fa0b1835611ea1450699cd1afd3044c1dd8de3`, tree
+`ea4ac7ad791b8d69bc9cacebad5c95b49a3083d7`, pilot blob
+`71ba1a3aad36f54d4585ec85341c64e1fc7a3ec1`. Verifier
+`86e17def-aeaf-482b-beaf-ef76296480fb` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that source only.
+
+This descendant rebinds public JSON to S2 and sets `verifier` to
+`bc-86e17def-aeaf-482b-beaf-ef76296480fb`. The 90-day window, mailbox
+commitment, selector, scope, custody, campaign, decision, runtime,
+and revocation flag are unchanged. The Gmail source file is not
+edited. Prior S `a98f89b` and A `9ee0b61` remain ancestors. This
+entry does not deploy Windows, contact a provider, or enable `LIVE`.
+It does not embed its own hash.
