@@ -289,17 +289,36 @@ def test_rollback_unavailable_and_lost_commit_ack_refuse_dispatch() -> None:
     assert unavailable.reason == "DATABASE_UNAVAILABLE"
     _closed(unavailable)
 
-    class Lost(Connection):
+    class FailedBeforePersistence(Connection):
         def commit(self) -> None:
-            raise RuntimeError("lost")
+            raise RuntimeError("before")
+
+    failed_published = Published()
+    failed = FailedBeforePersistence(failed_published)
+    assert _stage(failed).reason == "STAGED_UNSENT"
+    hidden = finish_unsent_attempt(failed, lambda: Connection(failed_published), _expected())
+    assert hidden.reason == "COMMIT_ACK_UNKNOWN"
+    assert hidden.dispatch_permitted is False
+    assert reconcile_correlation(Connection(failed_published), "intent0001") is None
+
+    class LostAck(Connection):
+        def commit(self) -> None:
+            super().commit()
+            raise RuntimeError("ack")
+
+    def reopen() -> Connection:
+        raise AssertionError("reader")
 
     lost_published = Published()
-    lost = Lost(lost_published)
+    lost = LostAck(lost_published)
     assert _stage(lost).reason == "STAGED_UNSENT"
-    unknown = finish_unsent_attempt(lost, lambda: Connection(lost_published), _expected())
+    unknown = finish_unsent_attempt(lost, reopen, _expected())
     assert unknown.reason == "COMMIT_ACK_UNKNOWN"
-    assert unknown.dispatch_permitted is False
-    assert reconcile_correlation(Connection(lost_published), "intent0001") is None
+    assert unknown.reason != PRE_DISPATCH_AUTHORIZATION_REQUIRED
+    stored = reconcile_correlation(Connection(lost_published), "intent0001")
+    assert stored is not None
+    assert stored.recovery_state == "SUBMISSION_ATTEMPTED"
+    assert stored.authorizes_submission is False
 
 
 def test_restart_before_and_after_the_attempt_commit_does_not_send() -> None:
