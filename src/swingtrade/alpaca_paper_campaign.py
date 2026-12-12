@@ -68,6 +68,8 @@ class VerifiedCampaign:
         "grant_id",
         "ledger_genesis",
         "ledger_id",
+        "session_id",
+        "session_started",
         "windows_sid",
     )
 
@@ -104,6 +106,8 @@ class VerifiedCampaign:
         ).hexdigest()
         self.activated_at = _moment(str(fields.get("activated_at")))
         self.expires_at = _moment(str(fields.get("expires_at")))
+        self.session_started: datetime | None = None
+        self.session_id: str | None = None
 
     def ensure(self) -> None:
         if self._issue is not _ISSUE:
@@ -114,6 +118,22 @@ class VerifiedCampaign:
         self.ensure()
         self._campaign_sha256 = hashlib.sha256(campaign).hexdigest()
         self._revocation_sha256 = hashlib.sha256(revocation).hexdigest()
+
+    def bind_attended_session(self, started: datetime, now: datetime) -> None:
+        """Keep the session start already checked for this grant.
+
+        The id is the start timestamp, not the time of a later GET. A second
+        call with a different start is refused. This does not read a file.
+        """
+        self.ensure()
+        require_attended_session(started, now)
+        session_id = started.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if self.session_started is not None and (
+            self.session_started != started or self.session_id != session_id
+        ):
+            raise GrantError("SESSION_MISMATCH")
+        self.session_started = started
+        self.session_id = session_id
 
     def __repr__(self) -> str:
         return "VerifiedCampaign()"
@@ -325,7 +345,8 @@ def _authorize_published(
     )
     if verified.grant_id != grant_id or verified.generation != generation:
         raise GrantError("AUTHORIZATION_NOT_COMMITTED")
-    require_attended_session(_session_moment(first.session), now)
+    started = _session_moment(first.session)
+    require_attended_session(started, now)
     second = _read_commitment(root, session=True)
     if not first.matches(second):
         raise GrantError("AUTHORIZATION_NOT_COMMITTED")
@@ -334,6 +355,7 @@ def _authorize_published(
     if not first.matches(third):
         raise GrantError("AUTHORIZATION_NOT_COMMITTED")
     verified.bind_publication(first.campaign, first.revocation)
+    verified.bind_attended_session(started, now)
     return verified
 
 
