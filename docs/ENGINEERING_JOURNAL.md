@@ -6404,3 +6404,41 @@ Windows working-tree digest failures are not classified as passes.
 Linux Python 3.12 and the full suite were `NOT_RUN`. Independent
 verification of the exact later SHA/tree is still required before
 Lane 1 integration review. This entry does not embed its own hash.
+## 2026-12-12 — Lane 3 ADR-0014 Option A research-candidate delivery
+
+Operator decision `OPERATOR_ADR0014_GMAIL_RESEARCH_DELIVERY_OPTION_A_ACCEPTED`
+authorizes a separate local research-output capability. Accepted ADR-0003
+remains unchanged. This is development only.
+
+Parent is PR #127 head `a19a7d610ec91fd7704f0bef135816dcea00e7fe`. Canonical
+main `de48ccb29a15b013b059c3aa2a7e7488451f092a` is an ancestor. PR #127 is not
+rewritten. Delivery consumes `research_watchlist` and `operator_research_class`.
+
+`ResearchCandidateStore` writes HMAC-sealed JSON `research-candidates.json` in
+the existing campaign directory. Retention is 30 days and 2048 unexpired
+records. Identity is HMAC over classification fields plus the content digest
+as input only. The store is not a second Gmail checkpoint or an order queue.
+
+`_remember_completed` calls `on_research` before `skip.add` and `on_completed`.
+A delivery failure prevents checkpoint completion. A crash after a verified
+write and before checkpoint is recovered by idempotent identity match on the
+next authorized poll. Historical and `NONE` rows skip persistence.
+
+Operator inspection is `research-status`. It prints allowlisted fields only.
+Age is derived at inspect time. Same-user icacls ACLs are required on Windows.
+
+Focused offline tests `test_research_delivery.py` (18), `test_signal_candidate.py`
+(30), `test_attacks.py` (30), `test_gmail_readonly_pilot.py` (45),
+`test_gmail_backlog_pagination.py` (25), `test_gmail_local_connect.py` (104), and
+`test_local_oauth_probe.py` (70) were collected. The previously executed subset
+passed, including failure-injection before write, during atomic replace, after
+write, before checkpoint, and after checkpoint. Ruff returned 0 findings on the
+changed Python files. `git diff --check` on those Python files was clean.
+Linux Python 3.12 and the full suite were `NOT_RUN`. Inherited Windows
+working-tree digest failures are not classified as passes.
+
+The certified Gmail source blob changes. Public JSON remains bound to Commit S
+`b78b5448b596f9aa8db50d92739512ce706dcce0` until a matching authorization
+amendment. Live `_require_live_anchor()` fail-closes until both are integrated
+together. This entry does not contact a provider, reset checkpoints, change the
+Windows task, or enable `LIVE`. It does not embed its own hash.

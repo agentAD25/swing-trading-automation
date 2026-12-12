@@ -240,6 +240,44 @@ def run_local_windows_readonly_poll() -> str:
     return _run_local_windows_readonly(attended=False)
 
 
+def inspect_local_research_records() -> str:
+    """Read HMAC-sealed local research records. This does not call a provider."""
+
+    import time
+
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        PilotRejected,
+        _authenticated_key,
+        production_runtime_paths,
+    )
+    from swingtrade.group4_email.research_delivery import (
+        ResearchCandidateStore,
+        ResearchDeliveryRejected,
+        protect_user_file,
+    )
+
+    if sys.platform != "win32":
+        raise LocalOAuthProbeRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
+    paths = production_runtime_paths()
+    try:
+        _document, key = _authenticated_key(paths, int(time.time()))
+    except PilotRejected as rejected:
+        raise ReadonlyRuntimeRejected(str(rejected)) from None
+    try:
+        store = ResearchCandidateStore(
+            paths.budget_dir,
+            bytes(key),
+            now=lambda: int(time.time()),
+            protect=protect_user_file,
+        )
+        return store.inspect()
+    except (PilotRejected, ResearchDeliveryRejected) as rejected:
+        raise ReadonlyRuntimeRejected(str(rejected)) from None
+    finally:
+        for index in range(len(key)):
+            key[index] = 0
+
+
 def windows_poll_scheduler_command(repo_root: object) -> str:
     """Return the four-hour Task Scheduler command. It does not create the task."""
 
@@ -989,10 +1027,13 @@ def _pairs_from_request(raw: bytes) -> tuple[tuple[str, str], ...]:
 
 if __name__ == "__main__":
     poll = len(sys.argv) > 1 and sys.argv[1] == "poll-once"
+    status = len(sys.argv) > 1 and sys.argv[1] == "research-status"
     try:
         if poll:
             run_local_windows_readonly_poll()
             print(_POLL_PASS)
+        elif status:
+            print(inspect_local_research_records())
         else:
             run_local_windows_profile_proof(_path_argument(sys.argv))
     except KeyboardInterrupt:
@@ -1000,5 +1041,5 @@ if __name__ == "__main__":
         raise
     except (LocalOAuthProbeRejected, ReadonlyRuntimeRejected) as rejected:
         print(rejected.code)
-        if poll:
+        if poll or status:
             raise SystemExit(1) from None
