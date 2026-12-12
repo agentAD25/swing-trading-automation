@@ -9,6 +9,7 @@ import json
 import socket
 from collections.abc import Mapping
 from pathlib import Path
+from types import SimpleNamespace
 from urllib import error as urllib_error
 from urllib import request as urllib_request
 from urllib.parse import parse_qsl
@@ -1093,6 +1094,7 @@ def _assert_module_prints_codes_only() -> None:
                 "_REAL_BLOCKED",
                 "_POLL_PASS",
                 "_RECOVERY_PASS",
+                "_CORRECTION_PASS",
             }
 
 
@@ -1720,6 +1722,9 @@ def test_poll_once_entry_does_not_open_a_browser() -> None:
     assert 'sys.argv[1] == "recover-research"' in source
     assert "run_local_windows_research_recovery" in source
     assert "attended_login" not in source.split("def run_local_windows_research_recovery")[1][:800]
+    assert 'sys.argv[1] == "correct-mrna-research"' in source
+    assert "run_local_windows_mrna_correction" in source
+    assert "attended_login" not in source.split("def run_local_windows_mrna_correction")[1][:800]
 
 
 def test_targeted_research_recovery_rereads_checkpointed_mail_without_cursor_reset(
@@ -1810,3 +1815,216 @@ def test_targeted_research_recovery_rereads_checkpointed_mail_without_cursor_res
     assert "mrna11" not in rendered
     assert spent.value.code == "GMAIL_RESEARCH_RECOVERY_SPENT"
     assert (paths.budget_dir / "research-recovery.spent").is_file()
+
+
+def _correction_mime(body: str, subject: str, message_id: str) -> bytes:
+    from email.message import EmailMessage
+
+    message = EmailMessage()
+    message["Message-ID"] = message_id
+    message["From"] = "Desk <signals@example.invalid>"
+    message["Subject"] = subject
+    message["Date"] = "Fri, 11 Dec 2026 21:00:00 -0500"
+    message.set_content(body)
+    return message.as_bytes()
+
+
+def test_mrna_correction_supersedes_one_keyed_record_without_adding_others(
+    tmp_path: Path,
+) -> None:
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        READONLY_SCOPE,
+        PersistentCheckpoint,
+        PilotRejected,
+    )
+    from swingtrade.group4_email.parse import parse_email
+    from swingtrade.group4_email.research_delivery import ResearchCandidateStore
+    from tests.group4_email.test_gmail_readonly_pilot import (
+        FIXED,
+        Scripted,
+        _json,
+        _labels,
+        _listed,
+        _Port,
+        _prepare,
+        _profile,
+        _rfc822,
+        _seal,
+    )
+
+    mrna_body = (
+        "Last night's free trade: PYPL did not fill. Friday's low was $54.51, "
+        "above our $53.97 limit, so there was no trade. "
+        "Tonight's free trade is Moderna (MRNA). A buy limit at $230.17, "
+        "good for Monday only. Chart caption includes $188.98 as a stop "
+        "annotation. Members-only details are below the subscription "
+        "boundary. See the attached trade sheet (PDF) and workbook."
+    )
+    ntra_body = (
+        "NTRA buy limit at $10.00 and another buy limit at $12.00. "
+        "Members-only details are below the subscription boundary."
+    )
+    mrna_raw = _correction_mime(
+        mrna_body, "Evening Note: MRNA buy limit for Monday", "<mrna-fix@mail.example.com>"
+    )
+    ntra_raw = _correction_mime(
+        ntra_body, "Evening Note: NTRA", "<ntra-fix@mail.example.com>"
+    )
+    mrna_digest = parse_email(mrna_raw).content_digest
+    ntra_digest = parse_email(ntra_raw).content_digest
+    paths = _prepare(tmp_path / "correct")
+    _seal(paths)
+    store = ResearchCandidateStore(paths.budget_dir, b"k" * 32, now=lambda: FIXED)
+    store.deliver(
+        SimpleNamespace(
+            duplicate=False,
+            content_digest=mrna_digest,
+            received_at="2026-12-11 21:00:00 EST",
+            signal_category="UNSUPPORTED_OR_AMBIGUOUS",
+            signal_relevant=False,
+            completeness="INCOMPLETE",
+            evidence_basis="FULL_VISIBLE_TEXT",
+            rfc_recognized=True,
+            source_authentication="AUTH_UNKNOWN",
+            extracted_symbol="",
+            missing_fields=("MULTIPLE_SYMBOLS", "ambiguous_selection"),
+            trade_horizon="UNKNOWN",
+            content_role="UNKNOWN",
+            omit_reason="",
+            timing_resolution="ABSENT",
+            ambiguity="MULTIPLE_SYMBOLS",
+            mentioned_symbols=("MRNA", "PDF", "PYPL"),
+            validated_instrument="",
+            instrument_confidence="AMBIGUOUS",
+            article_access="PAYWALL_OR_PREVIEW",
+            auth_trust_limitation="TRUSTED_RECEIVER_UNAVAILABLE",
+            provider_message_id="mrna11",
+        )
+    )
+    store.deliver(
+        SimpleNamespace(
+            duplicate=False,
+            content_digest=ntra_digest,
+            received_at="2026-12-09 21:00:00 EST",
+            signal_category="UNSUPPORTED_OR_AMBIGUOUS",
+            signal_relevant=False,
+            completeness="INCOMPLETE",
+            evidence_basis="FULL_VISIBLE_TEXT",
+            rfc_recognized=True,
+            source_authentication="AUTH_UNKNOWN",
+            extracted_symbol="",
+            missing_fields=("CONFLICTING_ENTRY_PRICES", "ambiguous_selection"),
+            trade_horizon="UNKNOWN",
+            content_role="UNKNOWN",
+            omit_reason="",
+            timing_resolution="WEEKDAY_UNRESOLVED",
+            ambiguity="CONFLICTING_ENTRY_PRICES",
+            mentioned_symbols=("NTRA",),
+            validated_instrument="",
+            instrument_confidence="EXPLICIT_TICKER",
+            article_access="PAYWALL_OR_PREVIEW",
+            auth_trust_limitation="TRUSTED_RECEIVER_UNAVAILABLE",
+            provider_message_id="ntra09",
+        )
+    )
+    (paths.budget_dir / "research-recovery.spent").write_text("old-recovery", encoding="utf-8")
+    prior = {f"oldid{index}" for index in range(10)}
+    prior.update({"mrna11", "ntra09"})
+    PersistentCheckpoint(paths.budget_dir, b"k" * 32).save(
+        prior,
+        status="CHECKPOINT",
+        skipped=50,
+        processed=12,
+        resume_token="page-two",
+    )
+    transport = Scripted(
+        [
+            _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+            _profile(),
+            _labels(),
+            _listed("mrna11", "ntra09"),
+            _rfc822("mrna11", mrna_raw),
+            _rfc822("ntra09", ntra_raw),
+        ]
+    )
+    inspected = connect.execute_mrna_research_correction(
+        paths,
+        now=FIXED,
+        transport=transport,
+        custody_factory=lambda: _Port(),
+    )
+    checkpoint = PersistentCheckpoint(paths.budget_dir, b"k" * 32)
+    ids, resume = checkpoint.load_state()
+    rendered = store.inspect()
+    recovery_marker = (paths.budget_dir / "research-recovery.spent").read_text(encoding="utf-8")
+    with pytest.raises(PilotRejected) as spent:
+        connect.execute_mrna_research_correction(
+            paths,
+            now=FIXED,
+            transport=Scripted([]),
+            custody_factory=lambda: _Port(),
+        )
+
+    assert inspected.economic_dispatch is False
+    assert inspected.message_count == 2
+    assert ids == prior
+    assert resume == "page-two"
+    assert rendered.count("item=") == 2
+    assert "mentioned_symbols=MRNA,PYPL" in rendered
+    assert "mentioned_symbols=MRNA,PDF,PYPL" not in rendered
+    assert "mentioned_symbols=NTRA" in rendered
+    assert "research_watchlist=PAYWALL_PREVIEW" in rendered
+    assert "operator_research_class=PAYWALL_LIMITED_PREVIEW" in rendered
+    assert "order_intent=NONE" in rendered
+    assert "mrna11" not in rendered
+    assert "ntra09" not in rendered
+    assert recovery_marker == "old-recovery"
+    assert (paths.budget_dir / "mrna-correction-20261214.spent").is_file()
+    assert spent.value.code == "GMAIL_MRNA_CORRECTION_SPENT"
+
+
+def test_mrna_correction_refuses_busy_lock_and_thin_budget(tmp_path: Path) -> None:
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        PilotRejected,
+        ProtectedBudget,
+        RuntimeLock,
+        SealedFileStore,
+    )
+    from tests.group4_email.test_gmail_readonly_pilot import (
+        FIXED,
+        Scripted,
+        _Port,
+        _prepare,
+        _seal,
+    )
+
+    busy = _prepare(tmp_path / "busy")
+    _seal(busy)
+    held = RuntimeLock(busy.grant_file.parent / "runtime.lock")
+    held.acquire()
+    try:
+        with pytest.raises(PilotRejected) as locked:
+            connect.execute_mrna_research_correction(
+                busy,
+                now=FIXED,
+                transport=Scripted([]),
+                custody_factory=lambda: _Port(),
+            )
+    finally:
+        held.release()
+    thin = _prepare(tmp_path / "thin")
+    _seal(thin)
+    budget = ProtectedBudget(SealedFileStore(thin.budget_dir), lambda: FIXED, b"k" * 32)
+    for _count in range(48):
+        budget.consume_get()
+    with pytest.raises(PilotRejected) as deferred:
+        connect.execute_mrna_research_correction(
+            thin,
+            now=FIXED,
+            transport=Scripted([]),
+            custody_factory=lambda: _Port(),
+        )
+    assert locked.value.code == "GMAIL_PILOT_RUNTIME_BUSY"
+    assert deferred.value.code == "GMAIL_PILOT_BUDGET_INSUFFICIENT"
+    assert not (busy.budget_dir / "mrna-correction-20261214.spent").is_file()
+    assert not (thin.budget_dir / "mrna-correction-20261214.spent").is_file()

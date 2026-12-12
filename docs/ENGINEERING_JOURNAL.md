@@ -6537,3 +6537,35 @@ Focused offline tests `test_signal_candidate.py`,
 returned 0 findings. Linux Python 3.12 and the full suite were `NOT_RUN`.
 This entry does not contact a provider, reset checkpoints, or enable
 `LIVE`. It does not embed its own hash.
+## 2026-12-12 — Lane 3 MRNA PDF false-ticker correction
+
+Parent canonical main is `b9b2a8f7b493d30cc0723a8f0a8d56574ad87bd9`, tree
+`ae0bff1680d376f366f6a04cee98c69688514702`. Certified Gmail source and public
+authorization blobs are unchanged. Live `_require_live_anchor()` continues to
+match the already-integrated A2 authorization. Operator decision
+`OPERATOR_LANE3_MRNA_CORRECTION_20261214_ONE_SHOT_AUTHORIZED` is a new one-shot
+corrective grant and does not revive the spent recover-research marker.
+
+Parser defect: `_TICKER_PAREN` accepted `PDF` in `trade sheet (PDF)` as an
+instrument, so the live December 11 record stored `MRNA,PDF,PYPL` as
+`CONFLICTING_OR_AMBIGUOUS`. File-format labels are now rejected. The realistic
+Evening Note fixture classifies as unique `MRNA` `CONDITIONAL_ENTRY` with
+historical `PYPL`, observed limit `$230.17`, empty stop, `PAYWALL_PREVIEW`,
+and `no_order_handoff` is None.
+
+`ResearchCandidateStore.supersede_matched` replaces exactly one HMAC-correlated
+row using the in-memory content digest and stored classification fields. The
+digest is not persisted. Unrelated rows stay unchanged. Retention start is
+preserved. Crash before atomic replace keeps the original row.
+
+`gmail_local_connect correct-mrna-research` rereads at most 10 newest labeled
+messages through the existing lock, grant, selector, and budget, leaves the
+checkpoint and resume token untouched, and writes a distinct HMAC spent marker.
+The certified Gmail source file is not edited. The scheduler is not changed.
+Draft PR #144 remains separate and is not this descendant.
+
+Focused offline tests `test_signal_candidate.py`, `test_gmail_local_connect.py`,
+`test_research_delivery.py`, `test_gmail_readonly_pilot.py`, and `test_attacks.py`
+passed. Ruff returned 0 findings. Linux Python 3.12 and the full suite were
+`NOT_RUN`. This entry does not contact a provider, reset checkpoints, or enable
+`LIVE`. It does not embed its own hash.

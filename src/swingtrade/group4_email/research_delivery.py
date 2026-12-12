@@ -158,6 +158,78 @@ class ResearchCandidateStore:
         self._upsert(record)
         return "DELIVERED"
 
+    def records_matching_digest(self, digest: str) -> tuple[dict[str, object], ...]:
+        """Return stored rows whose HMAC identity includes this in-memory digest.
+
+        The digest is not persisted. Ticker and received-date guesses are not used.
+        """
+
+        if type(digest) is not str or len(digest) != 64 or set(digest) - _HEX:
+            raise ResearchDeliveryRejected("RESEARCH_DELIVERY_FAILED")
+        self._recover_tmp()
+        records, _purged = self._load()
+        matched = [item for item in records if _identity_matches(self._key, item, digest)]
+        return tuple(matched)
+
+    def supersede_matched(self, message: object) -> str:
+        """Replace exactly one HMAC-correlated row. Retention start is preserved."""
+
+        if bool(getattr(message, "duplicate", False)):
+            raise ResearchDeliveryRejected("RESEARCH_CORRECTION_REFUSED")
+        candidate = candidate_from_acquired(message)
+        if not research_should_persist(candidate):
+            raise ResearchDeliveryRejected("RESEARCH_CORRECTION_REFUSED")
+        digest = getattr(message, "content_digest", "")
+        if type(digest) is not str or len(digest) != 64 or set(digest) - _HEX:
+            raise ResearchDeliveryRejected("RESEARCH_DELIVERY_FAILED")
+        replacement = self._record(
+            candidate, digest, str(getattr(message, "received_at", ""))
+        )
+        self._recover_tmp()
+        records, purged = self._load()
+        indexes = [
+            index
+            for index, item in enumerate(records)
+            if _identity_matches(self._key, item, digest)
+        ]
+        if len(indexes) != 1:
+            raise ResearchDeliveryRejected("RESEARCH_CORRECTION_REFUSED")
+        index = indexes[0]
+        prior = records[index]
+        processed = prior.get("processed_at_unix")
+        received = prior.get("received_date")
+        if type(processed) is not int:
+            raise ResearchDeliveryRejected("RESEARCH_STORE_TAMPERED")
+        if type(received) is not str:
+            raise ResearchDeliveryRejected("RESEARCH_STORE_TAMPERED")
+        replacement["processed_at_unix"] = processed
+        replacement["received_date"] = received
+        self._reject_private(replacement)
+        if replacement["record_id"] == prior["record_id"]:
+            return "UNCHANGED"
+        unrelated_before = [
+            json.dumps(item, separators=(",", ":"))
+            for i, item in enumerate(records)
+            if i != index
+        ]
+        updated = list(records)
+        updated[index] = replacement
+        self._save(updated, purged)
+        loaded, _unused = self._load()
+        identities = [item.get("record_id") for item in loaded]
+        if identities.count(replacement["record_id"]) != 1:
+            raise ResearchDeliveryRejected("RESEARCH_DELIVERY_FAILED")
+        if prior["record_id"] in identities:
+            raise ResearchDeliveryRejected("RESEARCH_DELIVERY_FAILED")
+        unrelated_after = [
+            json.dumps(item, separators=(",", ":"))
+            for item in loaded
+            if item.get("record_id") != replacement["record_id"]
+        ]
+        if unrelated_after != unrelated_before:
+            raise ResearchDeliveryRejected("RESEARCH_DELIVERY_FAILED")
+        return "SUPERSEDED"
+
     def inspect(self) -> str:
         """Render allowlisted records. Private email content is refused."""
 
@@ -577,6 +649,24 @@ def _acl_text(path: Path) -> str:
 
 def _canonical(document: Mapping[str, object]) -> bytes:
     return json.dumps(document, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def _identity_matches(key: bytes, record: Mapping[str, object], digest: str) -> bool:
+    stored = record.get("record_id")
+    if type(stored) is not str:
+        return False
+    payload = {
+        "article_access": record.get("article_access"),
+        "ambiguity": record.get("ambiguity"),
+        "completeness": record.get("completeness"),
+        "content_digest": digest,
+        "mentioned_symbols": record.get("mentioned_symbols"),
+        "operator_research_class": record.get("operator_research_class"),
+        "research_watchlist": record.get("research_watchlist"),
+        "signal_category": record.get("signal_category"),
+    }
+    computed = hmac.new(key, _canonical(payload), "sha256").hexdigest()
+    return hmac.compare_digest(computed, stored)
 
 
 def _coarsen_date(value: str) -> str:

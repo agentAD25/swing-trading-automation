@@ -805,6 +805,7 @@ _MRNA_EVENING_NOTE = (
     "Chart caption includes $188.98 as a stop annotation.\n\n"
     "The complete stop, bounce exit, time exit and additional members-only "
     "details are below the subscription boundary.\n\n"
+    "See the attached trade sheet (PDF) and workbook for members.\n\n"
     "Monday-only validity refers to December 14, 2026.\n\n"
     "Two additional swing setups and 21 day-trade setups are mentioned; "
     "their actual instructions are not visible.\n\n"
@@ -894,3 +895,64 @@ def test_backtest_win_rate_does_not_convert_prospective_limit_into_history() -> 
     assert candidate.category != SignalCategory.COMPLETED_HISTORICAL_TRADE.value
     assert "230.17" in candidate.entry_text
     assert research_watchlist(candidate) == "PAYWALL_PREVIEW"
+
+
+def test_trade_sheet_pdf_is_not_a_ticker() -> None:
+    candidate = _classify_fixture(
+        "Evening Note: MRNA buy limit for Monday",
+        _MRNA_EVENING_NOTE,
+        "provider-pdf-label",
+    )
+    assert candidate.symbol == "MRNA"
+    assert candidate.mentioned_symbols == ("MRNA", "PYPL")
+    assert "PDF" not in candidate.mentioned_symbols
+    assert candidate.instrument_confidence == "EXPLICIT_TICKER"
+    assert candidate.category == SignalCategory.CONDITIONAL_ENTRY.value
+    assert candidate.trade_horizon == "FUTURE"
+    assert "230.17" in candidate.entry_text
+    assert "53.97" not in candidate.entry_text
+    assert candidate.stop_text == ""
+    assert "Monday" in candidate.timing_text
+    assert candidate.timing_resolution == "WEEKDAY_UNRESOLVED"
+    assert candidate.article_access == "PAYWALL_OR_PREVIEW"
+    assert research_watchlist(candidate) == "PAYWALL_PREVIEW"
+    assert operator_research_class(candidate) == "PAYWALL_LIMITED_PREVIEW"
+    assert no_order_handoff(candidate, "a" * 64) is None
+    assert candidate.ambiguity == ""
+
+
+def test_parenthetical_mrna_is_not_suppressed_by_nearby_document_words() -> None:
+    candidate = _classify_fixture(
+        "Evening Note",
+        "See the file. Tonight's free trade is Moderna (MRNA). "
+        "A buy limit at $230.17, good for Monday only.",
+        "provider-file-mrna",
+    )
+    assert candidate.symbol == "MRNA"
+    assert candidate.mentioned_symbols == ("MRNA",)
+
+
+def test_two_genuine_parenthetical_tickers_stay_ambiguous() -> None:
+    candidate = _classify_fixture(
+        "Desk note",
+        "Watch (AAPL) and (MSFT) for separate buy limits at $10.00 and $20.00.",
+        "provider-two-tickers",
+    )
+    assert candidate.symbol == ""
+    assert "AAPL" in candidate.mentioned_symbols
+    assert "MSFT" in candidate.mentioned_symbols
+    assert candidate.instrument_confidence == "AMBIGUOUS"
+    assert "MULTIPLE_SYMBOLS" in candidate.ambiguity
+    assert no_order_handoff(candidate, "a" * 64) is None
+
+
+def test_csv_attachment_label_is_not_a_ticker() -> None:
+    candidate = _classify_fixture(
+        "Evening Note: MRNA buy limit for Monday",
+        "Tonight's free trade is Moderna (MRNA). A buy limit at $230.17, "
+        "good for Monday only. Download the workbook (CSV) if needed.",
+        "provider-csv-label",
+    )
+    assert candidate.symbol == "MRNA"
+    assert "CSV" not in candidate.mentioned_symbols
+    assert "MRNA" in candidate.mentioned_symbols

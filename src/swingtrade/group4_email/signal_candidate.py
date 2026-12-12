@@ -61,6 +61,29 @@ _TICKER_LEADING = re.compile(
 )
 _TICKER_PAREN = re.compile(r"\(([A-Z]{2,5})\)")
 _TICKER_UNFILLED = re.compile(r"\b([A-Z]{2,5})\s+did\s+not\s+fill\b")
+_FILE_EXTENSIONS = frozenset(
+    {
+        "PDF",
+        "CSV",
+        "XLS",
+        "XLSX",
+        "XLSM",
+        "DOCX",
+        "PPTX",
+        "HTML",
+        "XML",
+        "TXT",
+        "JPEG",
+        "JPG",
+        "PNG",
+        "GIF",
+    }
+)
+_PAREN_DOCUMENT_LABELS = _FILE_EXTENSIONS | frozenset({"DOC", "PPT"})
+_DOCUMENT_PREFIX = re.compile(
+    r"(?i)\b(?:trade\s+sheet|sheet|workbook|attachment|file|document|"
+    r"report|brochure|presentation|export)\s*$"
+)
 _PERFORMANCE_STAT = re.compile(
     r"(?i)\b(?:win\s+rate|backtest(?:ed|ing)?|historical\s+(?:win|performance))\b"
 )
@@ -499,6 +522,8 @@ def _instrument_mentions(text: str) -> tuple[tuple[str, ...], str, str]:
             token = match.group(1).upper()
             if token in _TICKER_STOPWORDS or not token.isalpha() or not match.group(1).isupper():
                 continue
+            if _document_label(text, match, token, parenthetical=pattern is _TICKER_PAREN):
+                continue
             symbol = _ascii_symbol(token)
             if not symbol:
                 continue
@@ -511,6 +536,8 @@ def _instrument_mentions(text: str) -> tuple[tuple[str, ...], str, str]:
     for match in _TICKER_UNFILLED.finditer(text):
         token = match.group(1).upper()
         if token in _TICKER_STOPWORDS or not token.isalpha() or not match.group(1).isupper():
+            continue
+        if token in _FILE_EXTENSIONS:
             continue
         symbol = _ascii_symbol(token)
         if not symbol or symbol in found or symbol in historical:
@@ -556,6 +583,20 @@ def _ascii_symbol(token: str) -> str:
     if any(ord(character) > 127 for character in token):
         return ""
     return token
+
+
+def _document_label(
+    text: str, match: re.Match[str], token: str, *, parenthetical: bool
+) -> bool:
+    """Reject file-format labels. Genuine parenthetical tickers stay eligible."""
+
+    if token in _FILE_EXTENSIONS:
+        return True
+    if parenthetical and token in _PAREN_DOCUMENT_LABELS:
+        return True
+    if parenthetical and _DOCUMENT_PREFIX.search(text[: match.start()]):
+        return token in _PAREN_DOCUMENT_LABELS
+    return False
 
 
 def _span(pattern: re.Pattern[str], text: str) -> str:
