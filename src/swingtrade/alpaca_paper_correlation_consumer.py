@@ -149,9 +149,22 @@ def missing_execution_fields(record: CorrelationRecord | None) -> tuple[str, ...
         raise GrantError("PERSISTENCE_REJECTED")
     absent: list[str] = []
     for field in MISSING_EXECUTION_FIELDS:
-        if record is None or not hasattr(record, field):
+        if record is None or not _broker_fact_present(record, field):
             absent.append(field)
     return tuple(absent)
+
+
+def _broker_fact_present(record: CorrelationRecord, field: str) -> bool:
+    """A stored M4B.2 value counts. An empty default does not."""
+    if field == "alpaca_client_order_id":
+        value = getattr(record, "broker_client_order_id", None)
+        return type(value) is str and value != ""
+    if not hasattr(record, field):
+        return False
+    value = getattr(record, field)
+    if field == "acknowledgement_evidence":
+        return value not in {None, "", "NONE"}
+    return type(value) is str and value != ""
 
 
 class MemoryLedger:
