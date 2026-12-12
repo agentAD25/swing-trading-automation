@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import os
 import shutil
 import socket
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
 from migrations_dev.env import (
     invoke_development_environment,
@@ -320,10 +324,10 @@ def test_authorized_body_refuses_before_touching_the_connection() -> None:
     connection = _empty_connection()
     with pytest.raises(DevSchemaRejected) as caught:
         run_authorized_migration(connection)
-    assert caught.value.code == "ATTESTATION_ABSENT"
+    assert caught.value.code == "TRUST_ANCHOR_ABSENT"
     with pytest.raises(DevSchemaRejected) as forced:
         run_authorized_migration(connection, bound=True)
-    assert forced.value.code == "ATTESTATION_ABSENT"
+    assert forced.value.code == "TRUST_ANCHOR_ABSENT"
     assert connection.began is False
     assert connection.statements == []
 
@@ -414,7 +418,7 @@ def test_fabricated_bound_manifest_does_not_authorize(
     os.environ["SWINGTRADE_DEV_SCHEMA_EXECUTION_GRANT"] = EXECUTION_GRANT
     os.environ[TARGET_ENV] = ACCEPTED_URL
     try:
-        assert invoke_development_environment() == "ATTESTATION_ABSENT"
+        assert invoke_development_environment() == "TRUST_ANCHOR_ABSENT"
     finally:
         for name in (
             "SWINGTRADE_DEV_SCHEMA_MANIFEST",
@@ -438,11 +442,9 @@ def test_matching_digest_is_not_issuer_proof(
     monkeypatch.setattr("sqlalchemy.create_engine", fail_engine)
     commit, tree = _git_identity()
     body = _bound_manifest(commit, tree, runtime_hashes())
-    monkeypatch.setattr(
-        "migrations_dev.plan.EXECUTION_ATTESTATION_SHA256",
-        hashlib.sha256(body.encode("utf-8")).hexdigest(),
-    )
+    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
     assert execution_attestation_problem(body) == "TRUST_ANCHOR_ABSENT"
+    assert execution_attestation_problem(digest) == "TRUST_ANCHOR_ABSENT"
     manifest = tmp_path / "matching.txt"
     manifest.write_text(body, encoding="utf-8")
     os.environ["SWINGTRADE_DEV_SCHEMA_MANIFEST"] = str(manifest)
@@ -539,3 +541,663 @@ def test_test_target_guard_blob_is_unchanged() -> None:
         text=True,
     ).strip()
     assert blob == "d342f2750b072297c216512c27cef90418c33399"
+
+
+_FIXED = datetime(2026, 12, 12, 18, 0, tzinfo=UTC)
+
+
+def _block_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail_engine(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("engine created")
+
+    def fail_connect(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("real socket connect")
+
+    monkeypatch.setattr("sqlalchemy.create_engine", fail_engine)
+    monkeypatch.setattr(socket.socket, "connect", fail_connect)
+
+
+def _modulus(key: RSAPrivateKey) -> int:
+    modulus = key.public_key().public_numbers().n
+    if type(modulus) is not int or modulus.bit_length() < 3072:
+        raise AssertionError("modulus")
+    return modulus
+
+
+def _envelope(key: RSAPrivateKey, payload: dict[str, object]) -> str:
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    from migrations_dev.plan import canonical_payload
+
+    signature = key.sign(
+        canonical_payload(payload),
+        padding.PKCS1v15(),
+        hashes.SHA256(),
+    )
+    if type(signature) is not bytes:
+        raise AssertionError("signature")
+    encoded = base64.b64encode(signature).decode("ascii")
+    return json.dumps({"payload": payload, "signature": encoded})
+
+
+def _base_payload(modulus: int, identity: tuple[str, str]) -> dict[str, object]:
+    from migrations_dev.plan import (
+        ADMINISTRATIVE_ACTOR,
+        CHAIN,
+        DOMAIN,
+        GRANT_SQL,
+        HEAD,
+        REPLAY_POLICY,
+        REQUIRED_DATABASE,
+        REQUIRED_HOST,
+        REQUIRED_PORT,
+        REQUIRED_ROLE,
+        REQUIRED_SYSTEM_IDENTIFIER,
+        trust_anchor_fingerprint,
+    )
+
+    return {
+        "administrative_actor": ADMINISTRATIVE_ACTOR,
+        "campaign_id": "monday-dev-schema-01",
+        "database": REQUIRED_DATABASE,
+        "decision": EXECUTION_GRANT,
+        "domain": DOMAIN,
+        "executor": REQUIRED_ROLE,
+        "expires_at": "2026-12-13T18:00:00Z",
+        "git_commit": identity[0],
+        "git_tree": identity[1],
+        "grants": list(GRANT_SQL),
+        "host": REQUIRED_HOST,
+        "issued_at": "2026-12-12T17:00:00Z",
+        "maximum_attempts": 1,
+        "not_before": "2026-12-12T16:00:00Z",
+        "port": REQUIRED_PORT,
+        "public_key_fingerprint": trust_anchor_fingerprint(modulus, 65537),
+        "replay_policy": REPLAY_POLICY,
+        "revision_ceiling": HEAD,
+        "revisions": [revision for revision, _parent in CHAIN],
+        "system_identifier": REQUIRED_SYSTEM_IDENTIFIER,
+        "windows_identity": "operator-test",
+    }
+
+
+def _expect_invoke(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    key: RSAPrivateKey,
+    document: str,
+    code: str,
+    *,
+    status: str | None = "NOT_STARTED",
+    pin: bool = True,
+) -> None:
+    _block_engine(monkeypatch)
+    if pin:
+        monkeypatch.setattr("migrations_dev.plan.TRUST_ANCHOR_MODULUS", _modulus(key))
+    monkeypatch.setattr(
+        "migrations_dev.env.current_windows_identity",
+        lambda: "operator-test",
+    )
+    monkeypatch.setattr("migrations_dev.plan.current_time", lambda: _FIXED)
+    if status is None:
+        monkeypatch.setattr("migrations_dev.plan.CAMPAIGN_STATE_PATH", "")
+    else:
+        state = tmp_path / "campaign-state.txt"
+        state.write_text(
+            f"campaign_id=monday-dev-schema-01\nstatus={status}\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr("migrations_dev.plan.CAMPAIGN_STATE_PATH", str(state))
+    manifest = tmp_path / "authorization.json"
+    manifest.write_text(document, encoding="utf-8")
+    os.environ["SWINGTRADE_DEV_SCHEMA_MANIFEST"] = str(manifest)
+    os.environ[TARGET_ENV] = ACCEPTED_URL
+    try:
+        assert invoke_development_environment() == code
+    finally:
+        os.environ.pop("SWINGTRADE_DEV_SCHEMA_MANIFEST", None)
+        os.environ.pop(TARGET_ENV, None)
+
+
+@pytest.fixture(scope="module")
+def signing_key() -> RSAPrivateKey:
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    return rsa.generate_private_key(public_exponent=65537, key_size=3072)
+
+
+@pytest.fixture(scope="module")
+def other_key() -> RSAPrivateKey:
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    return rsa.generate_private_key(public_exponent=65537, key_size=3072)
+
+
+def test_valid_synthetic_signature_stops_before_the_engine(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    from migrations_dev.plan import authorization_problem, execution_block
+
+    identity = _git_identity()
+    modulus = _modulus(signing_key)
+    payload = _base_payload(modulus, identity)
+    document = _envelope(signing_key, payload)
+    assert authorization_problem(
+        document,
+        modulus=modulus,
+        exponent=65537,
+        identity=identity,
+        windows_identity="operator-test",
+        now=_FIXED,
+        campaign_text="campaign_id=monday-dev-schema-01\nstatus=NOT_STARTED\n",
+        migration_ok=True,
+    ) is None
+    assert execution_block() == "SECURITY_PREREQUISITE_BLOCKED"
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        document,
+        "SECURITY_PREREQUISITE_BLOCKED",
+    )
+
+
+def test_unpinned_key_rejects_a_valid_signature(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    document = _envelope(signing_key, _base_payload(_modulus(signing_key), identity))
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        document,
+        "TRUST_ANCHOR_ABSENT",
+        pin=False,
+    )
+
+
+def test_wrong_signing_key_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+    other_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    payload = _base_payload(_modulus(signing_key), identity)
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(other_key, payload),
+        "SIGNATURE_REJECTED",
+    )
+
+
+def test_wrong_pinned_fingerprint_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+    other_key: RSAPrivateKey,
+) -> None:
+    from migrations_dev.plan import trust_anchor_fingerprint
+
+    identity = _git_identity()
+    payload = _base_payload(_modulus(signing_key), identity)
+    payload["public_key_fingerprint"] = trust_anchor_fingerprint(_modulus(other_key), 65537)
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, payload),
+        "FINGERPRINT_MISMATCH",
+    )
+
+
+def test_modified_database_name_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    modulus = _modulus(signing_key)
+    payload = _base_payload(modulus, identity)
+    signed = _envelope(signing_key, payload)
+    tampered = signed.replace("swingtrade_receipt_dev", "swingtrade_receipt_test", 1)
+    _expect_invoke(monkeypatch, tmp_path, signing_key, tampered, "SIGNATURE_REJECTED")
+    payload["database"] = "swingtrade_receipt_test"
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, payload),
+        "DATABASE_REJECTED",
+    )
+
+
+def test_modified_role_revision_grant_and_campaign_are_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    modulus = _modulus(signing_key)
+    role = _base_payload(modulus, identity)
+    role["executor"] = "swingtrade_app"
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, role),
+        "ROLE_REJECTED",
+    )
+    admin = _base_payload(modulus, identity)
+    admin["administrative_actor"] = "postgres"
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, admin),
+        "ROLE_REJECTED",
+    )
+    commit = _base_payload(modulus, identity)
+    commit["git_commit"] = "ab" * 20
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, commit),
+        "SOURCE_MISMATCH",
+    )
+    tree = _base_payload(modulus, identity)
+    tree["git_tree"] = "cd" * 20
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, tree),
+        "SOURCE_MISMATCH",
+    )
+    revision = _base_payload(modulus, identity)
+    names = revision["revisions"]
+    assert isinstance(names, list)
+    revision["revisions"] = [*names[:-1], "0005_unapproved"]
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, revision),
+        "REVISION_REJECTED",
+    )
+    grant = _base_payload(modulus, identity)
+    statements = grant["grants"]
+    assert isinstance(statements, list)
+    changed = list(statements)
+    changed[3] = str(changed[3]).replace("UPDATE", "UPDATE, DELETE")
+    grant["grants"] = changed
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, grant),
+        "GRANT_REJECTED",
+    )
+    campaign = _base_payload(modulus, identity)
+    campaign["campaign_id"] = "other-campaign-01"
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, campaign),
+        "CAMPAIGN_MISMATCH",
+    )
+
+
+def test_expired_and_future_authorizations_are_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    modulus = _modulus(signing_key)
+    expired = _base_payload(modulus, identity)
+    expired["expires_at"] = "2026-12-12T17:30:00Z"
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, expired),
+        "AUTHORIZATION_EXPIRED",
+    )
+    future = _base_payload(modulus, identity)
+    future["not_before"] = "2026-12-12T19:00:00Z"
+    future["issued_at"] = "2026-12-12T19:00:00Z"
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, future),
+        "NOT_YET_VALID",
+    )
+    ambiguous = _base_payload(modulus, identity)
+    ambiguous["issued_at"] = "2026-12-12T17:00:00+00:00"
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, ambiguous),
+        "TIMESTAMP_REJECTED",
+    )
+
+
+def test_duplicate_and_malformed_authorization_json_are_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    duplicate = '{"payload":{"domain":"x","domain":"y"},"signature":"AA=="}'
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        duplicate,
+        "AUTHORIZATION_MALFORMED",
+    )
+    _expect_invoke(monkeypatch, tmp_path, signing_key, "{", "AUTHORIZATION_MALFORMED")
+    identity = _git_identity()
+    extra = _base_payload(_modulus(signing_key), identity)
+    extra["sha256"] = "ab" * 32
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, extra),
+        "UNKNOWN_FIELD",
+    )
+
+
+def test_other_purpose_and_copied_signature_are_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    modulus = _modulus(signing_key)
+    domain = _base_payload(modulus, identity)
+    domain["domain"] = "SWINGTRADE_ALPACA_PAPER_GRANT_V1"
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, domain),
+        "DOMAIN_REJECTED",
+    )
+    decision = _base_payload(modulus, identity)
+    decision["decision"] = "OPERATOR_ALPACA_PAPER_CAMPAIGN_AUTHORIZED"
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, decision),
+        "DECISION_REJECTED",
+    )
+    foreign = json.loads(_envelope(signing_key, domain))
+    valid = json.loads(_envelope(signing_key, _base_payload(modulus, identity)))
+    valid["signature"] = foreign["signature"]
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        json.dumps(valid),
+        "SIGNATURE_REJECTED",
+    )
+
+
+def test_revoked_replayed_and_ambiguous_campaigns_are_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    from migrations_dev.plan import next_campaign_status
+
+    identity = _git_identity()
+    document = _envelope(signing_key, _base_payload(_modulus(signing_key), identity))
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        document,
+        "CAMPAIGN_REVOKED",
+        status="REFUSED",
+    )
+    for status in ("STARTED", "COMMITTED_VERIFIED", "FAILED_RECONCILIATION_REQUIRED"):
+        _expect_invoke(
+            monkeypatch,
+            tmp_path,
+            signing_key,
+            document,
+            "CAMPAIGN_REPLAY_REJECTED",
+            status=status,
+        )
+    assert next_campaign_status("NOT_STARTED", "start") == "STARTED"
+    assert next_campaign_status("STARTED", "ambiguous") == "FAILED_RECONCILIATION_REQUIRED"
+    with pytest.raises(DevSchemaRejected) as caught:
+        next_campaign_status("FAILED_RECONCILIATION_REQUIRED", "start")
+    assert caught.value.code == "CAMPAIGN_REPLAY_REJECTED"
+    with pytest.raises(DevSchemaRejected) as replayed:
+        next_campaign_status("STARTED", "start")
+    assert replayed.value.code == "CAMPAIGN_REPLAY_REJECTED"
+
+
+def test_windows_identity_ignores_the_process_environment(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    payload = _base_payload(_modulus(signing_key), identity)
+    payload["windows_identity"] = "imposter"
+    os.environ["USERNAME"] = "imposter"
+    try:
+        _expect_invoke(
+            monkeypatch,
+            tmp_path,
+            signing_key,
+            _envelope(signing_key, payload),
+            "WINDOWS_IDENTITY_REJECTED",
+        )
+    finally:
+        os.environ.pop("USERNAME", None)
+
+
+def test_security_prerequisite_blocks_a_valid_signature(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    document = _envelope(signing_key, _base_payload(_modulus(signing_key), identity))
+    os.environ["SWINGTRADE_DEV_SCHEMA_SOURCE_GRANT"] = SOURCE_GRANT
+    os.environ["SWINGTRADE_DEV_SCHEMA_EXECUTION_GRANT"] = EXECUTION_GRANT
+    try:
+        _expect_invoke(
+            monkeypatch,
+            tmp_path,
+            signing_key,
+            document,
+            "SECURITY_PREREQUISITE_BLOCKED",
+        )
+    finally:
+        os.environ.pop("SWINGTRADE_DEV_SCHEMA_SOURCE_GRANT", None)
+        os.environ.pop("SWINGTRADE_DEV_SCHEMA_EXECUTION_GRANT", None)
+
+
+def test_direct_migration_functions_cannot_bypass_the_gate(
+    monkeypatch: pytest.MonkeyPatch,
+    signing_key: RSAPrivateKey,
+) -> None:
+    from migrations_dev.env import apply_revision_upgrade
+
+    connection = _empty_connection()
+    with pytest.raises(DevSchemaRejected) as absent:
+        apply_revision_upgrade(connection)
+    assert absent.value.code == "TRUST_ANCHOR_ABSENT"
+    monkeypatch.setattr("migrations_dev.plan.TRUST_ANCHOR_MODULUS", _modulus(signing_key))
+    with pytest.raises(DevSchemaRejected) as blocked:
+        apply_revision_upgrade(connection)
+    with pytest.raises(DevSchemaRejected) as forced:
+        run_authorized_migration(connection, bound=True)
+    assert blocked.value.code == "SECURITY_PREREQUISITE_BLOCKED"
+    assert forced.value.code == "SECURITY_PREREQUISITE_BLOCKED"
+    assert connection.began is False
+    assert connection.statements == []
+
+
+def test_tampered_migration_and_unexpected_target_stop_before_the_engine(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    from migrations_dev.plan import migration_content_problem as real_content
+
+    identity = _git_identity()
+    modulus = _modulus(signing_key)
+    document = _envelope(signing_key, _base_payload(modulus, identity))
+
+    def tampered(_root: Path) -> str:
+        return "MIGRATION_CONTENT_MISMATCH"
+
+    monkeypatch.setattr("migrations_dev.env.migration_content_problem", tampered)
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        document,
+        "MIGRATION_CONTENT_MISMATCH",
+    )
+    monkeypatch.setattr("migrations_dev.env.migration_content_problem", real_content)
+    port = _base_payload(modulus, identity)
+    port["port"] = 5432
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, port),
+        "PORT_REJECTED",
+    )
+    host = _base_payload(modulus, identity)
+    host["host"] = "10.0.0.8"
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, host),
+        "HOST_REJECTED",
+    )
+    identifier = _base_payload(modulus, identity)
+    identifier["system_identifier"] = 1
+    _expect_invoke(
+        monkeypatch,
+        tmp_path,
+        signing_key,
+        _envelope(signing_key, identifier),
+        "SYSTEM_IDENTIFIER_REJECTED",
+    )
+
+
+def test_libpq_override_rejects_a_signed_authorization(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    document = _envelope(signing_key, _base_payload(_modulus(signing_key), identity))
+    os.environ["PGPASSWORD"] = "not-a-real-secret"
+    try:
+        _expect_invoke(
+            monkeypatch,
+            tmp_path,
+            signing_key,
+            document,
+            "LIBPQ_OVERRIDE_REJECTED",
+        )
+    finally:
+        os.environ.pop("PGPASSWORD", None)
+
+
+def test_campaign_state_inside_the_source_tree_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    signing_key: RSAPrivateKey,
+) -> None:
+    identity = _git_identity()
+    document = _envelope(signing_key, _base_payload(_modulus(signing_key), identity))
+    _block_engine(monkeypatch)
+    monkeypatch.setattr("migrations_dev.plan.TRUST_ANCHOR_MODULUS", _modulus(signing_key))
+    monkeypatch.setattr(
+        "migrations_dev.env.current_windows_identity",
+        lambda: "operator-test",
+    )
+    monkeypatch.setattr("migrations_dev.plan.current_time", lambda: _FIXED)
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.setattr(
+        "migrations_dev.plan.CAMPAIGN_STATE_PATH",
+        str(root / "alembic.dev.ini"),
+    )
+    manifest = tmp_path / "authorization.json"
+    manifest.write_text(document, encoding="utf-8")
+    os.environ["SWINGTRADE_DEV_SCHEMA_MANIFEST"] = str(manifest)
+    os.environ[TARGET_ENV] = ACCEPTED_URL
+    try:
+        assert invoke_development_environment() == "CAMPAIGN_STATE_INSIDE_SOURCE"
+    finally:
+        os.environ.pop("SWINGTRADE_DEV_SCHEMA_MANIFEST", None)
+        os.environ.pop(TARGET_ENV, None)
+
+
+def test_undersized_modulus_is_not_a_trust_anchor(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from migrations_dev.plan import trust_anchor_problem
+
+    small = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    modulus = small.public_key().public_numbers().n
+    assert isinstance(modulus, int)
+    assert trust_anchor_problem(modulus, 65537) == "TRUST_ANCHOR_ABSENT"
+    identity = _git_identity()
+    payload = _base_payload(modulus, identity)
+    payload["public_key_fingerprint"] = "ab" * 32
+    document = _envelope(small, payload)
+    _block_engine(monkeypatch)
+    monkeypatch.setattr("migrations_dev.plan.TRUST_ANCHOR_MODULUS", modulus)
+    monkeypatch.setattr(
+        "migrations_dev.env.current_windows_identity",
+        lambda: "operator-test",
+    )
+    monkeypatch.setattr("migrations_dev.plan.current_time", lambda: _FIXED)
+    monkeypatch.setattr("migrations_dev.plan.CAMPAIGN_STATE_PATH", "")
+    manifest = tmp_path / "small.json"
+    manifest.write_text(document, encoding="utf-8")
+    os.environ["SWINGTRADE_DEV_SCHEMA_MANIFEST"] = str(manifest)
+    try:
+        assert invoke_development_environment() == "TRUST_ANCHOR_ABSENT"
+    finally:
+        os.environ.pop("SWINGTRADE_DEV_SCHEMA_MANIFEST", None)
+
+
+def test_postgres_verifier_does_not_import_alpaca() -> None:
+    import sys
+
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "migrations_dev" / "plan.py").read_text(encoding="utf-8")
+    assert "alpaca_paper_grant" not in source
+    assert "PRODUCTION_PUBLIC_MODULUS" not in source
+    assert "swingtrade.alpaca_paper_grant" not in sys.modules

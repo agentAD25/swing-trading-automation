@@ -20,6 +20,7 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.engine import URL
 
+from migrations_dev import plan as dev_plan
 from migrations_dev.plan import (
     GRANT_SQL,
     HEAD,
@@ -40,6 +41,7 @@ from migrations_dev.plan import (
     grant_problems,
     inventory_problems,
     invocation_problems,
+    lower_level_execution_problem,
     migration_content_problem,
     parse_target,
     process_grant_problem,
@@ -298,11 +300,68 @@ def source_identity() -> tuple[str, str] | None:
     return commit, tree
 
 
+def current_windows_identity() -> str:
+    """OS account. A process environment variable is not this identity."""
+    import ctypes
+
+    size = ctypes.c_ulong(256)
+    buffer = ctypes.create_unicode_buffer(256)
+    if not ctypes.windll.advapi32.GetUserNameW(buffer, ctypes.byref(size)):
+        return ""
+    return str(buffer.value)
+
+
+def campaign_state_text() -> tuple[str | None, str | None]:
+    """Read one-shot state from outside the source tree. Empty path is absent."""
+    path = dev_plan.CAMPAIGN_STATE_PATH
+    if path == "":
+        return None, None
+    file_path = Path(path)
+    root = Path(__file__).resolve().parents[1]
+    current = file_path
+    try:
+        while True:
+            if current.exists() and os.path.samefile(current, root):
+                return None, "CAMPAIGN_STATE_INSIDE_SOURCE"
+            parent = current.parent
+            if parent == current:
+                break
+            current = parent
+    except OSError:
+        return None, "CAMPAIGN_STATE_INSIDE_SOURCE"
+    if not file_path.is_file():
+        return None, None
+    try:
+        return file_path.read_text(encoding="utf-8"), None
+    except (OSError, UnicodeError):
+        return None, "CAMPAIGN_STATE_REJECTED"
+
+
+def signed_manifest_problem(text: str) -> str:
+    """Signature gate. A passing signature still stops before any engine."""
+    state_text, state_error = campaign_state_text()
+    if state_error is not None:
+        return state_error
+    problem = dev_plan.authorization_problem(
+        text,
+        modulus=dev_plan.TRUST_ANCHOR_MODULUS,
+        exponent=dev_plan.TRUST_ANCHOR_EXPONENT,
+        identity=source_identity(),
+        windows_identity=current_windows_identity(),
+        now=dev_plan.current_time(),
+        campaign_text=state_text,
+        migration_ok=True,
+    )
+    if problem is not None:
+        return problem
+    return dev_plan.execution_block() or "EXECUTION_NOT_AUTHORIZED"
+
+
 def apply_revision_upgrade(connection: object) -> None:
     """Run the canonical 0001-0004 scripts on an already open transaction."""
-    content = migration_content_problem(Path(__file__).resolve().parents[1])
-    if content is not None or execution_attestation_problem("") is not None:
-        raise DevSchemaRejected(content or "ATTESTATION_ABSENT")
+    problem = lower_level_execution_problem(Path(__file__).resolve().parents[1])
+    if problem is not None:
+        raise DevSchemaRejected(problem)
     script = ScriptDirectory.from_config(_config(CANONICAL_VERSIONS))
 
     def upgrade(revision: object, _context: object) -> object:
@@ -357,9 +416,9 @@ def runtime_hashes() -> dict[str, str]:
 
 def run_authorized_migration(connection: object, *, bound: bool = False) -> str:
     """Full attended body. A caller-supplied bound flag is not authorization."""
-    attestation = execution_attestation_problem("")
-    if attestation is not None or not bound:
-        raise DevSchemaRejected(attestation or "ATTESTATION_ABSENT")
+    problem = lower_level_execution_problem(Path(__file__).resolve().parents[1])
+    if problem is not None or not bound:
+        raise DevSchemaRejected(problem or "EXECUTION_NOT_AUTHORIZED")
     content = migration_content_problem(Path(__file__).resolve().parents[1])
     if content is not None:
         raise DevSchemaRejected(content)
@@ -397,10 +456,15 @@ def invoke_development_environment(argv: tuple[str, ...] = ()) -> str:
     location = manifest_path_problem(manifest)
     if location is not None:
         return location
-    manifest_text = Path(manifest).read_text(encoding="utf-8")
+    try:
+        manifest_text = Path(manifest).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return "AUTHORIZATION_MALFORMED"
     content = migration_content_problem(Path(__file__).resolve().parents[1])
     if content is not None:
         return content
+    if manifest_text.lstrip().startswith("{"):
+        return signed_manifest_problem(manifest_text)
     binding = evaluate_manifest(
         manifest_text,
         runtime_hashes(),
