@@ -5,7 +5,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
-from swingtrade.alpaca_paper_broker_read import BrokerReadError, _explicit_timestamp, _lane2_id
+from swingtrade.alpaca_paper_broker_read import (
+    BrokerReadError,
+    _explicit_timestamp,
+    _lane2_id,
+    _order_token,
+)
 
 FRESHNESS = timedelta(minutes=2)
 _OPEN = frozenset(
@@ -419,3 +424,202 @@ def _require_session(
         raise BrokerReadError("CAMPAIGN_IDENTITY_MISMATCH")
     if type(account_id) is not str or account_id == "":
         raise BrokerReadError("ACCOUNT_MISMATCH")
+
+
+class IndividualOrderObservation:
+    """One individual-order lookup. Provider facts stay distinct from local context.
+
+    ``campaign_owned`` and ``historical_fills_included`` stay false. A matching
+    lookup is not campaign ownership and is not a historical fill record.
+    """
+
+    __slots__ = (
+        "account_id",
+        "broker_order_id",
+        "campaign_id",
+        "campaign_owned",
+        "client_order_id",
+        "filled_at",
+        "filled_qty",
+        "historical_fills_included",
+        "lookup_identity",
+        "observed_at",
+        "order_type",
+        "provider_created_at",
+        "provider_updated_at",
+        "qty",
+        "route",
+        "session_id",
+        "side",
+        "status",
+        "symbol",
+        "time_in_force",
+    )
+
+    def __init__(
+        self,
+        *,
+        route: str,
+        lookup_identity: str,
+        client_order_id: str,
+        broker_order_id: str,
+        symbol: str | None,
+        side: str | None,
+        order_type: str | None,
+        time_in_force: str | None,
+        qty: Decimal,
+        filled_qty: Decimal,
+        status: str,
+        provider_created_at: datetime | None,
+        provider_updated_at: datetime | None,
+        filled_at: datetime | None,
+        observed_at: datetime,
+        session_id: str,
+        campaign_id: str,
+        account_id: str,
+    ) -> None:
+        self.route = route
+        self.lookup_identity = lookup_identity
+        self.client_order_id = client_order_id
+        self.broker_order_id = broker_order_id
+        self.symbol = symbol
+        self.side = side
+        self.order_type = order_type
+        self.time_in_force = time_in_force
+        self.qty = qty
+        self.filled_qty = filled_qty
+        self.status = status
+        self.provider_created_at = provider_created_at
+        self.provider_updated_at = provider_updated_at
+        self.filled_at = filled_at
+        self.observed_at = observed_at
+        self.session_id = session_id
+        self.campaign_id = campaign_id
+        self.account_id = account_id
+        self.campaign_owned = False
+        self.historical_fills_included = False
+
+    def __repr__(self) -> str:
+        return "IndividualOrderObservation()"
+
+
+def parse_individual_order(
+    body: object,
+    *,
+    route: str,
+    lookup_identity: str | None,
+    observed_at: datetime,
+    session_id: str,
+    campaign_id: str,
+    account_id: str,
+) -> IndividualOrderObservation:
+    """Type one already-fetched order document. Missing provider values stay absent."""
+    _require_session(observed_at, session_id, campaign_id, account_id)
+    if route not in {"order_client", "order_id"}:
+        raise BrokerReadError("ROUTE_DENIED")
+    if type(lookup_identity) is not str or lookup_identity == "":
+        raise BrokerReadError("ORDER_UNCONFIRMED")
+    if not isinstance(body, dict):
+        raise BrokerReadError("MALFORMED_BODY")
+    status = body.get("status")
+    if type(status) is not str or status not in _KNOWN:
+        raise BrokerReadError("MALFORMED_BODY")
+    client = body.get("client_order_id")
+    broker = body.get("id")
+    if not _lane2_id(client):
+        raise BrokerReadError("CLIENT_ORDER_ID_REJECTED")
+    if not _order_token(broker):
+        raise BrokerReadError("ORDER_ID_REJECTED")
+    if route == "order_client" and client != lookup_identity:
+        raise BrokerReadError("CLIENT_ORDER_MISMATCH")
+    if route == "order_id" and broker != lookup_identity:
+        raise BrokerReadError("ORDER_ID_MISMATCH")
+    symbol = _supplied_symbol(body)
+    side = _supplied_choice(body, "side", frozenset({"buy", "sell"}))
+    order_type = _supplied_choice(
+        body, "type", frozenset({"market", "limit", "stop", "stop_limit"})
+    )
+    time_in_force = _supplied_choice(
+        body, "time_in_force", frozenset({"day", "gtc", "opg", "cls", "ioc", "fok"})
+    )
+    if "qty" not in body or body.get("qty") is None:
+        raise BrokerReadError("ORDER_UNCONFIRMED")
+    qty = _decimal(body.get("qty"))
+    if qty <= 0:
+        raise BrokerReadError("MALFORMED_BODY")
+    if "filled_qty" not in body or body.get("filled_qty") is None:
+        raise BrokerReadError("ORDER_UNCONFIRMED")
+    filled = _decimal(body.get("filled_qty"))
+    if filled > qty:
+        raise BrokerReadError("FILLED_EXCEEDS_QTY")
+    _status_quantity(status, qty, filled)
+    created = _supplied_time(body, "created_at", observed_at)
+    updated = _supplied_time(body, "updated_at", observed_at)
+    filled_at = _supplied_time(body, "filled_at", observed_at)
+    if created is not None and updated is not None and updated < created:
+        raise BrokerReadError("TIMESTAMP_REJECTED")
+    if created is not None and filled_at is not None and filled_at < created:
+        raise BrokerReadError("TIMESTAMP_REJECTED")
+    if filled == 0 and filled_at is not None:
+        raise BrokerReadError("TIMESTAMP_REJECTED")
+    return IndividualOrderObservation(
+        route=route,
+        lookup_identity=lookup_identity,
+        client_order_id=str(client),
+        broker_order_id=str(broker),
+        symbol=symbol,
+        side=side,
+        order_type=order_type,
+        time_in_force=time_in_force,
+        qty=qty,
+        filled_qty=filled,
+        status=status,
+        provider_created_at=created,
+        provider_updated_at=updated,
+        filled_at=filled_at,
+        observed_at=observed_at,
+        session_id=session_id,
+        campaign_id=campaign_id,
+        account_id=account_id,
+    )
+
+
+def _supplied_symbol(body: dict[str, object]) -> str | None:
+    if "symbol" not in body or body.get("symbol") is None:
+        return None
+    symbol = body.get("symbol")
+    if type(symbol) is not str or symbol == "":
+        raise BrokerReadError("MALFORMED_BODY")
+    if symbol != "AAPL":
+        raise BrokerReadError("SYMBOL_REJECTED")
+    return symbol
+
+
+def _supplied_choice(body: dict[str, object], key: str, allowed: frozenset[str]) -> str | None:
+    if key not in body or body.get(key) is None:
+        return None
+    value = body.get(key)
+    if type(value) is not str or value not in allowed:
+        raise BrokerReadError("MALFORMED_BODY")
+    return value
+
+
+def _supplied_time(body: dict[str, object], key: str, observed_at: datetime) -> datetime | None:
+    if key not in body or body.get(key) is None:
+        return None
+    raw = body.get(key)
+    if not _explicit_timestamp(raw):
+        raise BrokerReadError("TIMESTAMP_REJECTED")
+    parsed = _aware(str(raw))
+    if parsed > observed_at + FRESHNESS:
+        raise BrokerReadError("TIMESTAMP_REJECTED")
+    return parsed
+
+
+def _status_quantity(status: str, qty: Decimal, filled: Decimal) -> None:
+    if status == "partially_filled" and not (Decimal("0") < filled < qty):
+        raise BrokerReadError("MALFORMED_BODY")
+    if status == "filled" and filled != qty:
+        raise BrokerReadError("MALFORMED_BODY")
+    if status in {"new", "pending_new", "accepted", "accepted_for_bidding"} and filled != 0:
+        raise BrokerReadError("MALFORMED_BODY")
