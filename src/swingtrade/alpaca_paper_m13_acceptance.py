@@ -8,8 +8,10 @@ false on every result.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import ssl
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -28,7 +30,9 @@ from swingtrade.alpaca_paper_campaign import (
     BROKER_GET_CEILING,
     VerifiedCampaign,
     authorize_campaign,
+    begin_attended_session,
     confirm_campaign,
+    inspect_installed_publication,
     read_budget_allowed,
 )
 from swingtrade.alpaca_paper_grant import GrantError, program_data_directory
@@ -63,7 +67,9 @@ COMMANDS = frozenset(
         "asset",
         "budget",
         "clock",
+        "begin-session",
         "init-broker-ledger",
+        "inspect",
         "order",
         "orders",
         "positions",
@@ -87,6 +93,10 @@ _IDENTITY_REASONS = frozenset(
     {"IDENTITY_MISMATCH", "IDENTITY_UNAVAILABLE", "RUNTIME_PLATFORM_DENIED"}
 )
 _EXIT = {"PASS": 0, "FAIL": 1, "BLOCKED": 2, "NOT_RUN": 2, "READY_TO_RUN": 3}
+_CANONICAL_HOST = "api.github.com"
+_COMMIT_PREFIX = "/repos/agentAD25/swing-trading-automation/commits/"
+_COMPARE_PREFIX = "/repos/agentAD25/swing-trading-automation/compare/main..."
+_CANONICAL_NAMES = frozenset({"api.github.com", "*.github.com"})
 
 
 def repo_root() -> Path:
@@ -107,6 +117,112 @@ def checkout_identity() -> dict[str, str]:
     if len(head) != 40 or len(tree) != 40:
         return {"commit": "", "status": "CHECKOUT_UNVERIFIED", "tree": ""}
     return {"commit": head, "status": "VERIFIED", "tree": tree}
+
+
+def artifact_authorization() -> str:
+    """Authorize provider I/O only when GitHub main contains this exact tree.
+
+    A local tracking ref, a branch name, an environment value, a caller SHA,
+    and a Git command result are not authorization. Offline tests may replace
+    this function. They do not create a production route.
+    """
+
+    identity = checkout_identity()
+    if identity["status"] != "VERIFIED":
+        return "CHECKOUT_UNVERIFIED"
+    commit = identity["commit"]
+    tree = identity["tree"]
+    if not _sha(commit) or not _sha(tree):
+        return "CHECKOUT_UNVERIFIED"
+    commit_document = _canonical_json(_COMMIT_PREFIX + commit)
+    compare_document = _canonical_json(_COMPARE_PREFIX + commit)
+    if commit_document is None or compare_document is None:
+        return "ARTIFACT_AUTHORITY_UNAVAILABLE"
+    return _contained(commit, tree, commit_document, compare_document)
+
+
+def _sha(value: str) -> bool:
+    return len(value) == 40 and all(character in "0123456789abcdef" for character in value)
+
+
+def _contained(
+    commit: str,
+    tree: str,
+    commit_document: dict[str, object],
+    compare_document: dict[str, object],
+) -> str:
+    """Classify a GitHub commit document and a main comparison. No Git result."""
+
+    if commit_document.get("sha") != commit:
+        return "ARTIFACT_AUTHORITY_UNAVAILABLE"
+    commit_body = commit_document.get("commit")
+    if type(commit_body) is not dict:
+        return "ARTIFACT_AUTHORITY_UNAVAILABLE"
+    tree_body = commit_body.get("tree")
+    if type(tree_body) is not dict or tree_body.get("sha") != tree:
+        return "ARTIFACT_AUTHORITY_UNAVAILABLE"
+    status = compare_document.get("status")
+    ahead = compare_document.get("ahead_by")
+    if type(status) is not str or type(ahead) is not int:
+        return "ARTIFACT_AUTHORITY_UNAVAILABLE"
+    if status in {"identical", "behind"} and ahead == 0:
+        return "AUTHORIZED"
+    if status in {"ahead", "behind", "diverged", "identical"}:
+        return "ARTIFACT_NOT_INTEGRATED"
+    return "ARTIFACT_AUTHORITY_UNAVAILABLE"
+
+
+def _canonical_json(path: str) -> dict[str, object] | None:
+    """Read one public GitHub JSON document. Another host or body is unavailable."""
+
+    prefix = "/repos/agentAD25/swing-trading-automation/"
+    if not path.startswith(prefix):
+        return None
+    context = ssl.create_default_context()
+    connection = http.client.HTTPSConnection(_CANONICAL_HOST, timeout=20, context=context)
+    try:
+        connection.request(
+            "GET",
+            path,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "swing-trading-automation-m13",
+            },
+        )
+        response = connection.getresponse()
+        peer = connection.sock.getpeercert() if connection.sock is not None else None
+        if not _github_certificate(peer) or response.status != 200:
+            response.read(1024)
+            return None
+        payload = response.read(2_000_000)
+        if response.read(1) != b"":
+            return None
+    except (OSError, http.client.HTTPException, TimeoutError, ValueError):
+        return None
+    finally:
+        connection.close()
+    try:
+        document = json.loads(payload.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError):
+        return None
+    if type(document) is not dict:
+        return None
+    return document
+
+
+def _github_certificate(peer: object) -> bool:
+    if type(peer) is not dict:
+        return False
+    names = peer.get("subjectAltName")
+    if type(names) is not tuple:
+        return False
+    for item in names:
+        if type(item) is not tuple or len(item) != 2:
+            continue
+        kind, value = item
+        if kind == "DNS" and type(value) is str and value in _CANONICAL_NAMES:
+            return True
+    return False
 
 
 def requests_remaining(kind: str, spent: int) -> int:
@@ -150,6 +266,10 @@ def execute(command: str) -> dict[str, object]:
             live_read="NOT_RUN",
             broker_io="NOT_USED",
         )
+    if command == "inspect":
+        return _inspect()
+    if command == "begin-session":
+        return _begin_session()
     if command == "order":
         from swingtrade.alpaca_paper_attempt import submit_paper_order
 
@@ -169,7 +289,31 @@ def execute(command: str) -> dict[str, object]:
             tree=identity["tree"],
         )
     if command in {"preflight", "session"}:
-        return _preflight(identity, session_only=command == "session")
+        result = _preflight(identity, session_only=command == "session")
+        result["artifact"] = artifact_authorization()
+        return result
+    if command == "budget":
+        reason, grant = activation()
+        if grant is None:
+            return _result(
+                "BLOCKED",
+                reason,
+                live_read="NOT_RUN",
+                broker_io="NOT_USED",
+                commit=identity["commit"],
+                tree=identity["tree"],
+            )
+        return _budget(identity, grant)
+    artifact = artifact_authorization()
+    if artifact != "AUTHORIZED":
+        return _result(
+            "BLOCKED",
+            artifact,
+            live_read="NOT_RUN",
+            broker_io="NOT_USED",
+            commit=identity["commit"],
+            tree=identity["tree"],
+        )
     reason, grant = activation()
     if grant is None:
         return _result(
@@ -348,24 +492,94 @@ def _reads(identity: dict[str, str], grant: VerifiedCampaign) -> dict[str, objec
     refusal = _budget_gate(identity, grant, account_needed=1, broker_needed=4)
     if refusal is not None:
         return refusal
-    steps = {
-        "account": _account(identity, grant),
-        "clock": _broker(identity, grant, "clock"),
-        "asset": _broker(identity, grant, "asset"),
-        "orders": _broker(identity, grant, "orders"),
-        "positions": _broker(identity, grant, "positions"),
-    }
-    failed = [name for name, step in steps.items() if step.get("status") != "PASS"]
+    steps: dict[str, dict[str, object]] = {}
+    account = _account(identity, grant)
+    steps["account"] = account
+    sequence = ("clock", "asset", "orders", "positions")
+    if _continues("account", account):
+        for route in sequence:
+            step = _broker(identity, grant, route)
+            steps[route] = step
+            if not _continues(route, step):
+                break
+    return _sequence_result(identity, steps)
+
+
+def _continues(route: str, step: dict[str, object]) -> bool:
+    if step.get("status") != "PASS":
+        return False
+    reason = step.get("reason")
+    if route == "account":
+        return reason == "ACCOUNT_OBSERVED"
+    if route == "clock":
+        return reason in {"CLOCK_OPEN", "CLOCK_CLOSED"}
+    if route == "asset":
+        return reason == "ASSET_OBSERVED"
+    if route == "orders":
+        return reason == "ORDERS_OBSERVED" and step.get("position_state") is None
+    if route == "positions":
+        return (
+            reason in {"POSITIONS_FLAT", "POSITIONS_OBSERVED"}
+            and step.get("position_state") != "UNEXPECTED_ACCOUNT_POSITION"
+        )
+    return False
+
+
+def _sequence_result(
+    identity: dict[str, str], steps: dict[str, dict[str, object]]
+) -> dict[str, object]:
+    failed = ""
+    for name in ("account", "clock", "asset", "orders", "positions"):
+        step = steps.get(name)
+        if step is None or not _continues(name, step):
+            failed = name
+            break
+    clock = steps.get("clock", {})
+    market = clock.get("market_clock", "")
+    if market == "" and clock.get("reason") == "CLOCK_CLOSED":
+        market = "CLOSED"
+    if market == "" and clock.get("reason") == "CLOCK_OPEN":
+        market = "OPEN"
+    observed = failed == ""
+    attempted = any(
+        step.get("broker_io") in {"ATTEMPTED", "PERFORMED"} for step in steps.values()
+    )
+    if observed:
+        status, live_read, broker_io = "PASS", "PASS", "PERFORMED"
+    elif attempted:
+        status, live_read, broker_io = "FAIL", "FAIL", "ATTEMPTED"
+    else:
+        status, live_read, broker_io = "BLOCKED", "NOT_RUN", "NOT_USED"
     result = _result(
-        "FAIL" if failed else "PASS",
-        failed[0] if failed else "READS_OBSERVED",
-        live_read="FAIL" if failed else "PASS",
-        broker_io="PERFORMED",
+        status,
+        "READS_OBSERVED" if observed else failed,
+        live_read=live_read,
+        broker_io=broker_io,
         commit=identity["commit"],
         tree=identity["tree"],
     )
     result["steps"] = steps
+    result["market_clock"] = market
+    result["trading_ready"] = False
     return result
+
+
+def _inspect() -> dict[str, object]:
+    publication, session = inspect_installed_publication()
+    status = "PASS" if publication == "PUBLICATION_VERIFIED" else "BLOCKED"
+    result = _result(status, publication, live_read="NOT_RUN", broker_io="NOT_USED")
+    result["campaign"] = publication
+    result["session"] = session
+    result["artifact"] = artifact_authorization()
+    return result
+
+
+def _begin_session() -> dict[str, object]:
+    try:
+        reason = begin_attended_session()
+    except GrantError as error:
+        return _result("BLOCKED", error.reason, live_read="NOT_RUN", broker_io="NOT_USED")
+    return _result("PASS", reason, live_read="NOT_RUN", broker_io="NOT_USED")
 
 
 def _budget_gate(
