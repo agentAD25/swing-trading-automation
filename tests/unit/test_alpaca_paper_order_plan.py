@@ -24,6 +24,7 @@ from swingtrade.alpaca_paper_order_plan import (
     READ_BLOCKERS,
     broker_order_lookup_url,
     build_paper_order_plan,
+    classify_economic_identity,
     classify_injected_outcome,
     client_order_lookup_url,
     monday_stage,
@@ -74,6 +75,26 @@ def test_plan_uses_the_operator_limit_and_only_broker_fields() -> None:
     other = build_paper_order_plan(broker_key="order0001", limit_price=Decimal("181"))
     assert other.broker_body["limit_price"] == "181"
     assert "180" not in SOURCE.read_text(encoding="utf-8")
+
+
+def test_same_client_id_with_different_economics_conflicts() -> None:
+    first = build_paper_order_plan(broker_key="order0001", limit_price=Decimal("180"))
+    same = build_paper_order_plan(broker_key="order0001", limit_price=Decimal("180"))
+    changed = build_paper_order_plan(broker_key="order0001", limit_price=Decimal("181"))
+    other = build_paper_order_plan(broker_key="order0002", limit_price=Decimal("180"))
+    original = first.broker_client_order_id
+    assert classify_economic_identity(first, same) == "IDEMPOTENT"
+    assert first.dispatch_key == first.intent.idempotency_key
+    assert classify_economic_identity(first, changed) == "ECONOMIC_IDENTITY_CONFLICT"
+    assert changed.broker_client_order_id == original
+    assert classify_economic_identity(first, other) == "DISTINCT_IDENTITY"
+    assert first.broker_client_order_id == original
+    transport = _Transport()
+    with pytest.raises(GrantError) as refused:
+        prepare_submission(changed, transport)
+    assert refused.value.reason == "ORDER_DURABILITY_UNAVAILABLE"
+    assert transport.calls == 0
+    assert changed.broker_client_order_id == original
 
 
 def test_invalid_limits_and_keys_are_rejected() -> None:
