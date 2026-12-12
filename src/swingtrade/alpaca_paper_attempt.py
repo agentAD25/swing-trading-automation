@@ -24,7 +24,7 @@ from swingtrade.alpaca_paper_campaign import (
     require_attended_session,
 )
 from swingtrade.alpaca_paper_grant import GrantError
-from swingtrade.alpaca_paper_observations import IndividualOrderObservation
+from swingtrade.alpaca_paper_observations import FRESHNESS, IndividualOrderObservation
 from swingtrade.alpaca_paper_order_sim import (
     MAX_CANCEL_PER_DAY,
     MAX_NEW_CAMPAIGN,
@@ -35,7 +35,6 @@ from swingtrade.alpaca_paper_order_sim import (
     MAX_REPLACE_PER_DAY,
     SYMBOL,
     broker_client_order_id,
-    broker_request,
 )
 from swingtrade.domain import ExecutionMode, OrderIntent, Side
 from swingtrade.execution_ledger import (
@@ -51,8 +50,8 @@ from swingtrade.execution_ledger_correlation import (
     BINDING_COMPLETE,
     EXCLUSIVE_ACQUIRED,
     EXCLUSIVE_NOT_FRESH,
-    EXCLUSIVE_REPLAY,
     ISOLATION_CONTRACT,
+    CorrelationRecord,
     RecoveryState,
     admit_correlation,
     advance_correlation,
@@ -80,6 +79,17 @@ _LABEL = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _STEM = re.compile(r"^[a-z][a-z0-9_]{0,20}$")
 _AMBIGUOUS = frozenset({"sim", "live", "live_shadow", "paper", "production"})
 _TRANSPORT_HOLD = frozenset({"TIMEOUT", "HTTP_429", "HTTP_5XX"})
+_STATUS_RANK = {
+    "submission_unknown": 0,
+    "pending_new": 1,
+    "new": 2,
+    "partially_filled": 3,
+    "pending_cancel": 3,
+    "filled": 4,
+    "canceled": 4,
+    "expired": 4,
+    "rejected": 4,
+}
 _PROVIDER_STATUS = {
     "new": ("MATCHING_OPEN_ORDER", ACK_ACKNOWLEDGED),
     "pending_new": ("MATCHING_PENDING_ORDER", ACK_ACKNOWLEDGED),
@@ -200,22 +210,69 @@ def build_unsent_request(
     session_attested: bool,
     market_open: bool,
 ) -> dict[str, str]:
-    """Build one request body. The return value is not transmitted."""
-    return broker_request(
-        intent,
-        symbol=SYMBOL,
-        order_type="limit",
-        notional=notional,
-        limit_price=limit_price,
-        open_count=open_count,
-        day_count=day_count,
-        campaign_count=campaign_count,
-        position=position,
-        session_attested=session_attested,
-        market_open=market_open,
-        inventory_known=True,
-        open_orders_known=True,
-    )
+    """Build one synthetic body. Caller counts are not fresh broker inventory.
+
+    The body is unsendable. Integer counts do not prove account ownership.
+    """
+    if type(intent) is not OrderIntent:
+        raise GrantError("INTENT_REJECTED")
+    if intent.mode is not ExecutionMode.DRY_RUN:
+        raise GrantError("MODE_REJECTED")
+    if not session_attested:
+        raise GrantError("SESSION_UNATTESTED")
+    if market_open is not True:
+        raise GrantError("MARKET_CLOSED" if market_open is False else "CLOCK_UNCONFIRMED")
+    if intent.instrument_id != SYMBOL:
+        raise GrantError("SYMBOL_REJECTED")
+    if intent.quantity != MAX_QTY:
+        raise GrantError("QUANTITY_REJECTED")
+    if (
+        type(notional) is not Decimal
+        or not notional.is_finite()
+        or not 0 < notional <= MAX_NOTIONAL
+    ):
+        raise GrantError("NOTIONAL_REJECTED")
+    if (
+        type(limit_price) is not Decimal
+        or not limit_price.is_finite()
+        or not 0 < limit_price <= MAX_NOTIONAL
+    ):
+        raise GrantError("LIMIT_REJECTED")
+    if (
+        type(open_count) is not int
+        or isinstance(open_count, bool)
+        or not 0 <= open_count < MAX_OPEN
+    ):
+        raise GrantError("OPEN_ORDER_REJECTED")
+    if (
+        type(day_count) is not int
+        or isinstance(day_count, bool)
+        or not 0 <= day_count < MAX_NEW_PER_DAY
+    ):
+        raise GrantError("DAY_COUNT_REJECTED")
+    if (
+        type(campaign_count) is not int
+        or isinstance(campaign_count, bool)
+        or not 0 <= campaign_count < MAX_NEW_CAMPAIGN
+    ):
+        raise GrantError("CAMPAIGN_COUNT_REJECTED")
+    if type(position) is not Decimal or not position.is_finite() or position != 0:
+        raise GrantError("POSITION_REJECTED")
+    if intent.side is not Side.BUY:
+        raise GrantError("HISTORICAL_FILL_UNCONFIRMED")
+    return {
+        "client_order_id": broker_client_order_id(intent.idempotency_key),
+        "extended_hours": "false",
+        "inventory_verified": "false",
+        "limit_price": format(limit_price, "f"),
+        "open_orders_verified": "false",
+        "qty": "1",
+        "sendable": "false",
+        "side": "buy",
+        "symbol": SYMBOL,
+        "time_in_force": "day",
+        "type": "limit",
+    }
 
 
 def classify_synthetic_response(
@@ -223,7 +280,7 @@ def classify_synthetic_response(
     *,
     transport_reason: str | None = None,
 ) -> AttemptDecision:
-    """Classify one injected broker result. Timeout is not a rejection."""
+    """Classify one injected broker result. Malformed quantities are not zero."""
     if transport_reason in _TRANSPORT_HOLD:
         return _decision(transport_reason)
     if transport_reason is not None:
@@ -233,8 +290,20 @@ def classify_synthetic_response(
     status = body.get("status")
     if type(status) is not str or status not in _PROVIDER_STATUS:
         return _decision("PROVIDER_STATUS_UNSUPPORTED")
+    filled = _filled(body)
+    if filled is None:
+        return _decision("MALFORMED_BODY")
+    authorized = _authorized(body)
+    if authorized is None or filled > authorized:
+        return _decision("MALFORMED_BODY")
+    if status == "partially_filled" and not 0 < filled < authorized:
+        return _decision("MALFORMED_BODY")
+    if status == "filled" and filled != authorized:
+        return _decision("MALFORMED_BODY")
+    if status in {"new", "pending_new", "pending_cancel"} and filled != 0:
+        return _decision("MALFORMED_BODY")
     reason, _acknowledgement = _PROVIDER_STATUS[status]
-    if status == "canceled" and _filled(body) > 0:
+    if status == "canceled" and filled > 0:
         reason = "CANCELED_PARTIAL_FILL"
     return _decision(reason)
 
@@ -307,51 +376,33 @@ def stage_unsent_attempt(
     if count >= MAX_NEW_CAMPAIGN:
         return _decision("CAMPAIGN_COUNT_REJECTED")
     writer = record_dry_run_intent if persist_intent is None else persist_intent
+    boundary = _CallerBoundary(connection)
+    if not boundary.open():
+        return _decision(boundary.reason or "TRANSACTION_BOUNDARY_UNAVAILABLE")
     try:
-        writer(
+        decision = _write_unsent_attempt(
             connection,
             intent,
-            now,
-            event_id=_event(event_stem, "intent"),
-            correlation_id=_event(event_stem, "corr"),
-        )
-        admitted = admit_correlation(
-            connection,
-            intent,
+            writer=writer,
+            now=now,
             environment=environment,
             account_namespace=account_namespace,
             campaign=campaign,
-            event_id=_event(event_stem, "admit"),
-            broker_client_order_id=alpaca_id,
-            provider_namespace=PROVIDER_NAMESPACE,
-        )
-        if admitted.binding_sufficiency != BINDING_COMPLETE:
-            return _decision("BINDING_INCOMPLETE")
-        advance_correlation(
-            connection,
-            intent.intent_id,
-            RecoveryState.ELIGIBLE_UNCLAIMED,
-            event_id=_event(event_stem, "elig"),
-        )
-        claimed = claim_exclusive_attempt(
-            connection, intent.intent_id, event_id=_event(event_stem, "claim")
-        )
-        if claimed.exclusive_attempt not in {EXCLUSIVE_ACQUIRED, EXCLUSIVE_REPLAY}:
-            return _decision("EXCLUSIVE_ATTEMPT_REJECTED")
-        attempted = record_submission_attempted(
-            connection, intent.intent_id, event_id=_event(event_stem, "send")
+            event_stem=event_stem,
+            alpaca_id=alpaca_id,
         )
     except _DB_ERRORS:
-        return _decision("DATABASE_UNAVAILABLE")
+        return boundary.fail(_decision("DATABASE_UNAVAILABLE"))
     except LedgerConflict:
-        return _decision("CORRELATION_CONFLICT")
+        return boundary.fail(_decision("CORRELATION_CONFLICT"))
     except (LedgerRejected, GrantError):
-        return _decision("LEDGER_REJECTED")
-    if attempted.authorizes_submission or attempted.recovery_state != (
-        RecoveryState.SUBMISSION_ATTEMPTED.value
-    ):
-        return _decision("DISPATCH_REFUSED")
-    return _staged(attempted.recovery_state, attempted.restart_class, EXCLUSIVE_NOT_FRESH)
+        return boundary.fail(_decision("LEDGER_REJECTED"))
+    if decision.reason != "STAGED_UNSENT":
+        return boundary.fail(decision)
+    failed = boundary.commit()
+    if failed is not None:
+        return failed
+    return decision
 
 
 def finish_unsent_attempt(
@@ -359,7 +410,11 @@ def finish_unsent_attempt(
     reopen: Callable[[], object],
     intent_id: str,
 ) -> AttemptDecision:
-    """Commit and reread on a separate connection. Uncertainty refuses dispatch."""
+    """Commit the caller transaction and reread it on a separate connection.
+
+    A refused stage has already rolled its savepoint back. This commit cannot
+    turn that refused write into an eligible order. Uncertainty refuses dispatch.
+    """
     commit = getattr(connection, "commit", None)
     if not callable(commit):
         return _decision("COMMIT_UNCONFIRMED")
@@ -410,43 +465,37 @@ def record_observed_outcome(
         return _decision(transport_reason)
     if observation is None:
         return _decision("ORDER_NOT_FOUND")
-    if bound_session_id is None or observation.session_id != bound_session_id:
-        return _decision("SESSION_MISMATCH")
-    if bound_campaign_id is None or observation.campaign_id != bound_campaign_id:
-        return _decision("CAMPAIGN_IDENTITY_MISMATCH")
-    if bound_account_id is None or observation.account_id != bound_account_id:
-        return _decision("ACCOUNT_MISMATCH")
-    mapped = _PROVIDER_STATUS.get(observation.status)
-    if mapped is None:
-        return _decision("PROVIDER_STATUS_UNSUPPORTED")
-    reason, acknowledgement = mapped
-    if observation.status == "canceled" and observation.filled_qty > 0:
-        reason = "CANCELED_PARTIAL_FILL"
+    if type(observation) is not IndividualOrderObservation:
+        return _decision("MALFORMED_BODY")
     try:
         current = reconcile_correlation(connection, intent_id)
     except _DB_ERRORS:
         return _decision("DATABASE_UNAVAILABLE")
     except (LedgerRejected, LedgerConflict):
         return _decision("LEDGER_REJECTED")
-    if current is None or current.binding_sufficiency != BINDING_COMPLETE:
-        return _decision("BINDING_INCOMPLETE")
-    if current.side is not None and observation.side is not None:
-        if observation.side.lower() != current.side.lower():
-            return _decision("UNEXPECTED_SIDE")
-    if observation.symbol is not None and observation.symbol != current.instrument_id:
-        return _decision("UNEXPECTED_SYMBOL")
-    if (
-        current.broker_order_id is not None
-        and current.broker_order_id != observation.broker_order_id
-    ):
-        return _decision("BROKER_ORDER_MISMATCH")
-    if current.filled_qty is not None and observation.filled_qty < Decimal(current.filled_qty):
-        return _decision("CONFLICTING_QUANTITY")
+    refused = _observation_refusal(
+        current,
+        observation,
+        intent_id=intent_id,
+        bound_session_id=bound_session_id,
+        bound_campaign_id=bound_campaign_id,
+        bound_account_id=bound_account_id,
+    )
+    if refused is not None:
+        return refused
+    assert current is not None
+    mapped = _PROVIDER_STATUS[observation.status]
+    reason, acknowledgement = mapped
+    if observation.status == "canceled" and observation.filled_qty > 0:
+        reason = "CANCELED_PARTIAL_FILL"
     try:
         quantity = canonical_decimal(observation.filled_qty)
     except (ValueError, ArithmeticError):
         return _decision("MALFORMED_BODY")
     rejection = "broker_rejected" if acknowledgement == ACK_REJECTED else None
+    boundary = _CallerBoundary(connection)
+    if not boundary.open():
+        return _decision(boundary.reason or "TRANSACTION_BOUNDARY_UNAVAILABLE")
     try:
         stored = record_provider_outcome(
             connection,
@@ -459,14 +508,172 @@ def record_observed_outcome(
             rejection_classification=rejection,
         )
     except _DB_ERRORS:
-        return _decision("DATABASE_UNAVAILABLE")
+        return boundary.fail(_decision("DATABASE_UNAVAILABLE"))
     except LedgerConflict:
-        return _decision("CORRELATION_CONFLICT")
+        return boundary.fail(_decision("CORRELATION_CONFLICT"))
     except LedgerRejected:
-        return _decision("LEDGER_REJECTED")
+        return boundary.fail(_decision("LEDGER_REJECTED"))
     if stored.authorizes_submission or stored.may_resubmit:
-        return _decision("DISPATCH_REFUSED")
+        return boundary.fail(_decision("DISPATCH_REFUSED"))
+    failed = boundary.commit()
+    if failed is not None:
+        return failed
     return _staged(stored.recovery_state, stored.restart_class, stored.exclusive_attempt, reason)
+
+
+def _write_unsent_attempt(
+    connection: object,
+    intent: OrderIntent,
+    *,
+    writer: IntentWriter,
+    now: datetime,
+    environment: str,
+    account_namespace: str,
+    campaign: str,
+    event_stem: str,
+    alpaca_id: str,
+) -> AttemptDecision:
+    """Write one attempt inside the caller savepoint. Replay does not advance."""
+    writer(
+        connection,
+        intent,
+        now,
+        event_id=_event(event_stem, "intent"),
+        correlation_id=_event(event_stem, "corr"),
+    )
+    admit_correlation(
+        connection,
+        intent,
+        environment=environment,
+        account_namespace=account_namespace,
+        campaign=campaign,
+        event_id=_event(event_stem, "admit"),
+        broker_client_order_id=alpaca_id,
+        provider_namespace=PROVIDER_NAMESPACE,
+    )
+    current = reconcile_correlation(connection, intent.intent_id)
+    if current is None or current.binding_sufficiency != BINDING_COMPLETE:
+        return _decision("BINDING_INCOMPLETE")
+    if (
+        current.broker_client_order_id != alpaca_id
+        or current.provider_namespace != PROVIDER_NAMESPACE
+        or current.intent_id != intent.intent_id
+    ):
+        return _decision("CORRELATION_CONFLICT")
+    if current.recovery_state == RecoveryState.CLAIMED.value:
+        claimed = claim_exclusive_attempt(
+            connection, intent.intent_id, event_id=_event(event_stem, "claim")
+        )
+        return _staged(
+            claimed.recovery_state,
+            claimed.restart_class,
+            claimed.exclusive_attempt,
+            "EXCLUSIVE_ATTEMPT_REJECTED",
+        )
+    if current.recovery_state not in {
+        RecoveryState.DRY_RUN_ADMITTED.value,
+        RecoveryState.ELIGIBLE_UNCLAIMED.value,
+    }:
+        return _staged(
+            current.recovery_state,
+            current.restart_class,
+            current.exclusive_attempt,
+            current.restart_class,
+        )
+    if current.recovery_state == RecoveryState.DRY_RUN_ADMITTED.value:
+        advance_correlation(
+            connection,
+            intent.intent_id,
+            RecoveryState.ELIGIBLE_UNCLAIMED,
+            event_id=_event(event_stem, "elig"),
+        )
+    claimed = claim_exclusive_attempt(
+        connection, intent.intent_id, event_id=_event(event_stem, "claim")
+    )
+    if claimed.exclusive_attempt != EXCLUSIVE_ACQUIRED:
+        return _staged(
+            claimed.recovery_state,
+            claimed.restart_class,
+            claimed.exclusive_attempt,
+            "EXCLUSIVE_ATTEMPT_REJECTED",
+        )
+    attempted = record_submission_attempted(
+        connection, intent.intent_id, event_id=_event(event_stem, "send")
+    )
+    if attempted.authorizes_submission or attempted.recovery_state != (
+        RecoveryState.SUBMISSION_ATTEMPTED.value
+    ):
+        return _decision("DISPATCH_REFUSED")
+    return _staged(attempted.recovery_state, attempted.restart_class, EXCLUSIVE_NOT_FRESH)
+
+
+def _observation_refusal(
+    current: CorrelationRecord | None,
+    observation: IndividualOrderObservation,
+    *,
+    intent_id: str,
+    bound_session_id: str | None,
+    bound_campaign_id: str | None,
+    bound_account_id: str | None,
+) -> AttemptDecision | None:
+    """Refuse before a provider write. A copied label does not repair identity."""
+    if current is None or current.binding_sufficiency != BINDING_COMPLETE:
+        return _decision("BINDING_INCOMPLETE")
+    if current.intent_id != intent_id:
+        return _decision("CORRELATION_CONFLICT")
+    if observation.client_order_id != current.broker_client_order_id:
+        return _decision("CLIENT_ORDER_MISMATCH")
+    if current.provider_namespace != PROVIDER_NAMESPACE:
+        return _decision("PROVIDER_NAMESPACE_MISMATCH")
+    if observation.status not in _PROVIDER_STATUS:
+        return _decision("PROVIDER_STATUS_UNSUPPORTED")
+    if observation.symbol != current.instrument_id:
+        return _decision("UNEXPECTED_SYMBOL")
+    if observation.side is None or current.side is None:
+        return _decision("UNEXPECTED_SIDE")
+    if observation.side.lower() != current.side.lower():
+        return _decision("UNEXPECTED_SIDE")
+    if current.authorized_quantity is None:
+        return _decision("QUANTITY_REJECTED")
+    authorized = Decimal(current.authorized_quantity)
+    if observation.qty != authorized or observation.filled_qty > authorized:
+        return _decision("QUANTITY_REJECTED")
+    if not observation.filled_qty.is_finite() or observation.filled_qty < 0:
+        return _decision("MALFORMED_BODY")
+    if current.filled_qty is not None and observation.filled_qty < Decimal(current.filled_qty):
+        return _decision("CONFLICTING_QUANTITY")
+    if current.broker_status is not None:
+        prior = _STATUS_RANK.get(current.broker_status)
+        observed = _STATUS_RANK.get(observation.status)
+        if prior is not None and observed is not None and observed < prior:
+            return _decision("STATUS_REGRESSION")
+    if (
+        current.broker_order_id is not None
+        and current.broker_order_id != observation.broker_order_id
+    ):
+        return _decision("BROKER_ORDER_MISMATCH")
+    if bound_campaign_id != current.campaign or observation.campaign_id != current.campaign:
+        return _decision("CAMPAIGN_IDENTITY_MISMATCH")
+    if (
+        bound_account_id != current.account_namespace
+        or observation.account_id != current.account_namespace
+    ):
+        return _decision("ACCOUNT_MISMATCH")
+    started = _session_start(observation.session_id)
+    if started is None or observation.session_id != bound_session_id:
+        return _decision("SESSION_MISMATCH")
+    try:
+        require_attended_session(started, observation.observed_at)
+    except GrantError as error:
+        return _decision(error.reason)
+    updated = observation.provider_updated_at
+    if (
+        updated is None
+        or updated > observation.observed_at
+        or observation.observed_at - updated > FRESHNESS
+    ):
+        return _decision("STALE_OBSERVATION")
+    return None
 
 
 def _preflight(
@@ -624,14 +831,110 @@ def _event(stem: str, suffix: str) -> str:
     return f"{stem}_{suffix}"
 
 
-def _filled(body: dict[str, object]) -> Decimal:
+def _filled(body: dict[str, object]) -> Decimal | None:
+    """Parse one quantity. Missing or non-finite input is not zero."""
+    if "filled_qty" not in body:
+        return None
     raw = body.get("filled_qty")
-    if type(raw) is not str:
-        return Decimal("0")
+    if type(raw) is not str or raw == "":
+        return None
     try:
-        return Decimal(raw)
+        number = Decimal(raw)
     except (InvalidOperation, ValueError):
-        return Decimal("0")
+        return None
+    if not number.is_finite() or number < 0:
+        return None
+    return number
+
+
+def _authorized(body: dict[str, object]) -> Decimal | None:
+    raw = body.get("qty")
+    if raw is None:
+        return MAX_QTY
+    if type(raw) is not str or raw == "":
+        return None
+    try:
+        number = Decimal(raw)
+    except (InvalidOperation, ValueError):
+        return None
+    if not number.is_finite() or number <= 0 or number > MAX_QTY:
+        return None
+    return number
+
+
+class _CallerBoundary:
+    """One savepoint around adapter writes. A refusal rolls it back."""
+
+    def __init__(self, connection: object) -> None:
+        self.connection = connection
+        self.savepoint: object | None = None
+        self.reason = "TRANSACTION_BOUNDARY_UNAVAILABLE"
+
+    def open(self) -> bool:
+        begin = getattr(self.connection, "begin_nested", None)
+        if not callable(begin):
+            return False
+        try:
+            savepoint = begin()
+        except _DB_ERRORS:
+            self.reason = "DATABASE_UNAVAILABLE"
+            return False
+        if not callable(getattr(savepoint, "commit", None)) or not callable(
+            getattr(savepoint, "rollback", None)
+        ):
+            return False
+        self.savepoint = savepoint
+        return True
+
+    def fail(self, decision: AttemptDecision) -> AttemptDecision:
+        problem = self.rollback()
+        return problem if problem is not None else decision
+
+    def rollback(self) -> AttemptDecision | None:
+        savepoint = self.savepoint
+        self.savepoint = None
+        if savepoint is None:
+            return _decision(self.reason)
+        rollback = getattr(savepoint, "rollback", None)
+        if not callable(rollback):
+            return _decision("TRANSACTION_BOUNDARY_UNAVAILABLE")
+        try:
+            rollback()
+        except _DB_ERRORS:
+            return _decision("DATABASE_UNAVAILABLE")
+        return None
+
+    def commit(self) -> AttemptDecision | None:
+        savepoint = self.savepoint
+        self.savepoint = None
+        if savepoint is None:
+            return _decision(self.reason)
+        commit = getattr(savepoint, "commit", None)
+        if not callable(commit):
+            return _decision("TRANSACTION_BOUNDARY_UNAVAILABLE")
+        try:
+            commit()
+        except _DB_ERRORS:
+            rollback = getattr(savepoint, "rollback", None)
+            if callable(rollback):
+                try:
+                    rollback()
+                except _DB_ERRORS:
+                    return _decision("DATABASE_UNAVAILABLE")
+            return _decision("DATABASE_UNAVAILABLE")
+        return None
+
+
+def _session_start(session_id: str) -> datetime | None:
+    if type(session_id) is not str or not session_id.endswith("Z"):
+        return None
+    try:
+        parsed = datetime.fromisoformat(session_id[:-1] + "+00:00")
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed
 
 
 def _decision(

@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import SQLAlchemyError
 
 from swingtrade.alpaca_paper_attempt import (
@@ -30,6 +31,10 @@ from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_observations import parse_individual_order
 from swingtrade.domain import ExecutionMode, OrderIntent, Side
 from swingtrade.execution_ledger_correlation import (
+    RecoveryState,
+    admit_correlation,
+    advance_correlation,
+    claim_exclusive_attempt,
     inventory_readiness,
     reconcile_correlation,
 )
@@ -120,26 +125,28 @@ def _body(**overrides: object) -> dict[str, object]:
         "qty": "1",
         "filled_qty": "0",
         "status": "new",
-        "created_at": "2026-12-08T14:30:00Z",
-        "updated_at": "2026-12-08T14:31:00Z",
+        "created_at": "2026-12-08T14:58:00Z",
+        "updated_at": "2026-12-08T14:59:00Z",
     }
     body.update(overrides)
     return body
 
 
 def _observation(**overrides: object) -> object:
+    body = _body(**overrides)
     return parse_individual_order(
-        _body(**overrides),
+        body,
         route="order_client",
-        lookup_identity="lane2order0001",
+        lookup_identity=str(body["client_order_id"]),
         observed_at=NOW,
         session_id=SESSION,
-        campaign_id="campaign0001",
-        account_id="accountlabel",
+        campaign_id="campaign_a",
+        account_id="acct_a",
     )
 
 
 def _closed(decision: AttemptDecision) -> None:
+    assert decision.connect_allowed is False
     assert decision.submit_permitted is False
     assert decision.network_permitted is False
     assert decision.cancel_permitted is False
@@ -292,8 +299,8 @@ def test_provider_outcomes_keep_the_broker_id_and_do_not_flatten_a_partial_cance
         _observation(),
         event_id="attempt0001_open",
         bound_session_id=SESSION,
-        bound_campaign_id="campaign0001",
-        bound_account_id="accountlabel",
+        bound_campaign_id="campaign_a",
+        bound_account_id="acct_a",
     )
     assert accepted.reason == "MATCHING_OPEN_ORDER"
     _closed(accepted)
@@ -312,8 +319,8 @@ def test_provider_outcomes_keep_the_broker_id_and_do_not_flatten_a_partial_cance
         _observation(status="partially_filled", filled_qty="0.4"),
         event_id="attempt0001_part",
         bound_session_id=SESSION,
-        bound_campaign_id="campaign0001",
-        bound_account_id="accountlabel",
+        bound_campaign_id="campaign_a",
+        bound_account_id="acct_a",
     )
     assert partial.reason == "PARTIAL_FILL"
     published = connection.published
@@ -327,8 +334,8 @@ def test_provider_outcomes_keep_the_broker_id_and_do_not_flatten_a_partial_cance
         _observation(id="broker9999", status="partially_filled", filled_qty="0.4"),
         event_id="attempt0001_swap",
         bound_session_id=SESSION,
-        bound_campaign_id="campaign0001",
-        bound_account_id="accountlabel",
+        bound_campaign_id="campaign_a",
+        bound_account_id="acct_a",
     )
     assert conflict.reason == "BROKER_ORDER_MISMATCH"
     regressed = record_observed_outcome(
@@ -337,18 +344,18 @@ def test_provider_outcomes_keep_the_broker_id_and_do_not_flatten_a_partial_cance
         _observation(status="new", filled_qty="0"),
         event_id="attempt0001_back",
         bound_session_id=SESSION,
-        bound_campaign_id="campaign0001",
-        bound_account_id="accountlabel",
+        bound_campaign_id="campaign_a",
+        bound_account_id="acct_a",
     )
     assert regressed.reason == "CONFLICTING_QUANTITY"
     canceled = record_observed_outcome(
         writer,
         "intent0001",
-        _observation(status="canceled", filled_qty="0.4", updated_at="2026-12-08T14:40:00Z"),
+        _observation(status="canceled", filled_qty="0.4", updated_at="2026-12-08T14:59:30Z"),
         event_id="attempt0001_stop",
         bound_session_id=SESSION,
-        bound_campaign_id="campaign0001",
-        bound_account_id="accountlabel",
+        bound_campaign_id="campaign_a",
+        bound_account_id="acct_a",
     )
     assert canceled.reason == "CANCELED_PARTIAL_FILL"
     assert canceled.position_flat is False
@@ -383,19 +390,19 @@ def test_timeout_and_http_faults_are_not_recorded_as_rejections() -> None:
         _observation(status="submission_unknown"),
         event_id="attempt0001_unkn",
         bound_session_id=SESSION,
-        bound_campaign_id="campaign0001",
-        bound_account_id="accountlabel",
+        bound_campaign_id="campaign_a",
+        bound_account_id="acct_a",
     )
     assert unknown.reason == "UNKNOWN_SUBMISSION"
     assert unknown.reconcile_required is True
     copied = record_observed_outcome(
         connection,
         "intent0001",
-        _observation(status="filled", filled_qty="1", filled_at="2026-12-08T14:45:00Z"),
+        _observation(status="filled", filled_qty="1", filled_at="2026-12-08T14:59:10Z"),
         event_id="attempt0001_fill",
         bound_session_id="copied-session",
-        bound_campaign_id="campaign0001",
-        bound_account_id="accountlabel",
+        bound_campaign_id="campaign_a",
+        bound_account_id="acct_a",
     )
     assert copied.reason == "SESSION_MISMATCH"
     assert copied.campaign_owned is False
@@ -445,6 +452,10 @@ def test_two_attempts_and_host_bypass_cannot_send() -> None:
     assert request["type"] == "limit"
     assert request["time_in_force"] == "day"
     assert request["qty"] == "1"
+    assert request["sendable"] == "false"
+    assert request["inventory_verified"] == "false"
+    assert request["open_orders_verified"] == "false"
+    assert "inventory_known=True" not in SOURCE.read_text(encoding="utf-8")
     synthetic = classify_synthetic_response({"status": "filled", "filled_qty": "1"})
     assert synthetic.reason == "COMPLETE_FILL"
     assert synthetic.submit_permitted is False
@@ -483,3 +494,185 @@ def test_session_expiry_and_campaign_ceiling_stop_before_a_new_admission() -> No
     )
     assert blocked.reason == "CAMPAIGN_COUNT_REJECTED"
     _closed(blocked)
+
+
+def test_client_order_mismatch_writes_no_provider_outcome() -> None:
+    published = Published()
+    writer = Connection(published)
+    assert _stage(writer).reason == "STAGED_UNSENT"
+    writer.commit()
+    restarted = Connection(published)
+    before = len(restarted.events)
+    mismatched = record_observed_outcome(
+        restarted,
+        "intent0001",
+        _observation(client_order_id="lane2order9999", id="broker0001"),
+        event_id="attempt0001_badclient",
+        bound_session_id=SESSION,
+        bound_campaign_id="campaign_a",
+        bound_account_id="acct_a",
+    )
+    assert mismatched.reason == "CLIENT_ORDER_MISMATCH"
+    assert len(restarted.events) == before
+    _closed(mismatched)
+    unstored = record_observed_outcome(
+        restarted,
+        "intent0001",
+        _observation(client_order_id="lane2order9999"),
+        event_id="attempt0001_noid",
+        bound_session_id=SESSION,
+        bound_campaign_id="campaign_a",
+        bound_account_id="acct_a",
+    )
+    assert unstored.reason == "CLIENT_ORDER_MISMATCH"
+    assert len(restarted.events) == before
+    accepted = record_observed_outcome(
+        restarted,
+        "intent0001",
+        _observation(),
+        event_id="attempt0001_open",
+        bound_session_id=SESSION,
+        bound_campaign_id="campaign_a",
+        bound_account_id="acct_a",
+    )
+    assert accepted.reason == "MATCHING_OPEN_ORDER"
+    accepted_count = len(restarted.events)
+    assert accepted_count > before
+    swapped = record_observed_outcome(
+        restarted,
+        "intent0001",
+        _observation(id="broker9999"),
+        event_id="attempt0001_swap",
+        bound_session_id=SESSION,
+        bound_campaign_id="campaign_a",
+        bound_account_id="acct_a",
+    )
+    assert swapped.reason == "BROKER_ORDER_MISMATCH"
+    assert len(restarted.events) == accepted_count
+    other_account = record_observed_outcome(
+        restarted,
+        "intent0001",
+        _observation(),
+        event_id="attempt0001_acct",
+        bound_session_id=SESSION,
+        bound_campaign_id="campaign_a",
+        bound_account_id="acct_b",
+    )
+    assert other_account.reason == "ACCOUNT_MISMATCH"
+    other_campaign = record_observed_outcome(
+        restarted,
+        "intent0001",
+        _observation(),
+        event_id="attempt0001_camp",
+        bound_session_id=SESSION,
+        bound_campaign_id="campaign_b",
+        bound_account_id="acct_a",
+    )
+    assert other_campaign.reason == "CAMPAIGN_IDENTITY_MISMATCH"
+    assert len(restarted.events) == accepted_count
+    restarted.commit()
+    conflict = record_observed_outcome(
+        Connection(published),
+        "intent0001",
+        _observation(client_order_id="lane2order9999"),
+        event_id="attempt0001_restart",
+        bound_session_id=SESSION,
+        bound_campaign_id="campaign_a",
+        bound_account_id="acct_a",
+    )
+    assert conflict.reason == "CLIENT_ORDER_MISMATCH"
+    stored = reconcile_correlation(Connection(published), "intent0001")
+    assert stored is not None
+    assert stored.broker_order_id == "broker0001"
+    assert stored.recovery_state != "SUBMISSION_ATTEMPTED"
+
+
+def test_claimed_replay_does_not_record_a_submission() -> None:
+    connection = Connection()
+    chosen = _intent()
+    _persist(connection, chosen, NOW, event_id="unused", correlation_id="unused")
+    admit_correlation(
+        connection,
+        chosen,
+        environment="dry_run",
+        account_namespace="acct_a",
+        campaign="campaign_a",
+        event_id="attempt0001_admit",
+        broker_client_order_id="lane2order0001",
+        provider_namespace="alpaca_paper",
+    )
+    advance_correlation(
+        connection,
+        chosen.intent_id,
+        RecoveryState.ELIGIBLE_UNCLAIMED,
+        event_id="attempt0001_elig",
+    )
+    claim_exclusive_attempt(connection, chosen.intent_id, event_id="attempt0001_claim")
+    before = len(connection.events)
+    replayed = _stage(connection)
+    assert replayed.reason == "EXCLUSIVE_ATTEMPT_REJECTED"
+    assert replayed.safe_to_retry is False
+    _closed(replayed)
+    stored = reconcile_correlation(connection, chosen.intent_id)
+    assert stored is not None
+    assert stored.recovery_state == "CLAIMED"
+    assert stored.restart_class == "RESERVED_NOT_SENT"
+    assert len(connection.events) == before
+    connection.commit()
+    durable = reconcile_correlation(Connection(connection.published), chosen.intent_id)
+    assert durable is not None
+    assert durable.recovery_state == "CLAIMED"
+
+
+def test_refused_stage_rolls_back_before_a_later_commit() -> None:
+    class FailLate(Connection):
+        def __init__(self) -> None:
+            super().__init__()
+            self.inserts = 0
+
+        def execute(self, statement: object, parameters: dict[str, object] | None = None) -> object:
+            compiled = statement.compile(dialect=postgresql.dialect())  # type: ignore[attr-defined]
+            if str(compiled).startswith("INSERT INTO domain_events"):
+                self.inserts += 1
+                if self.inserts >= 2:
+                    raise SQLAlchemyError("late")
+            return super().execute(statement, parameters)
+
+    connection = FailLate()
+    refused = _stage(connection)
+    assert refused.reason == "DATABASE_UNAVAILABLE"
+    assert connection.events == []
+    connection.commit()
+    assert reconcile_correlation(Connection(connection.published), "intent0001") is None
+    bare = Connection()
+    bare.begin_nested = None  # type: ignore[method-assign]
+    blocked = _stage(bare)
+    assert blocked.reason == "TRANSACTION_BOUNDARY_UNAVAILABLE"
+    assert bare.events == []
+
+
+def test_malformed_quantities_are_not_treated_as_zero() -> None:
+    assert classify_synthetic_response({"status": "canceled"}).reason == "MALFORMED_BODY"
+    assert classify_synthetic_response({"status": "canceled", "filled_qty": "NaN"}).reason == (
+        "MALFORMED_BODY"
+    )
+    assert classify_synthetic_response(
+        {"status": "partially_filled", "filled_qty": "Infinity"}
+    ).reason == "MALFORMED_BODY"
+    assert classify_synthetic_response({"status": "canceled", "filled_qty": "-1"}).reason == (
+        "MALFORMED_BODY"
+    )
+    assert classify_synthetic_response({"status": "filled", "filled_qty": "nope"}).reason == (
+        "MALFORMED_BODY"
+    )
+    assert classify_synthetic_response({"status": "filled", "filled_qty": "2"}).reason == (
+        "MALFORMED_BODY"
+    )
+    assert classify_synthetic_response({"status": "canceled", "filled_qty": "0"}).reason == (
+        "CANCELED_ORDER"
+    )
+    held = classify_synthetic_response(
+        {"status": "canceled", "filled_qty": "NaN"}, transport_reason="TIMEOUT"
+    )
+    assert held.reason == "TIMEOUT"
+    assert held.submit_permitted is False
