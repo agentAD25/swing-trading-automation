@@ -53,6 +53,10 @@ def test_checkout_and_activation_blockers_perform_no_read(
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_m13_acceptance.checkout_identity", lambda: VERIFIED
     )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_m13_acceptance.artifact_authorization",
+        lambda: "AUTHORIZED",
+    )
     for reason in ("SESSION_EXPIRED", "GRANT_REVOKED", "CAMPAIGN_ANCHOR_ABSENT"):
         monkeypatch.setattr(
             "swingtrade.alpaca_paper_m13_acceptance.activation",
@@ -93,6 +97,10 @@ def test_budget_inspection_does_not_reset_or_reserve(tmp_path: Path) -> None:
 def test_full_ledger_blocks_without_a_read(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_m13_acceptance.checkout_identity", lambda: VERIFIED
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_m13_acceptance.artifact_authorization",
+        lambda: "AUTHORIZED",
     )
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_m13_acceptance.activation",

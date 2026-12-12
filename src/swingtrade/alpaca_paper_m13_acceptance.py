@@ -28,7 +28,9 @@ from swingtrade.alpaca_paper_campaign import (
     BROKER_GET_CEILING,
     VerifiedCampaign,
     authorize_campaign,
+    begin_attended_session,
     confirm_campaign,
+    inspect_installed_publication,
     read_budget_allowed,
 )
 from swingtrade.alpaca_paper_grant import GrantError, program_data_directory
@@ -63,7 +65,9 @@ COMMANDS = frozenset(
         "asset",
         "budget",
         "clock",
+        "begin-session",
         "init-broker-ledger",
+        "inspect",
         "order",
         "orders",
         "positions",
@@ -109,6 +113,31 @@ def checkout_identity() -> dict[str, str]:
     return {"commit": head, "status": "VERIFIED", "tree": tree}
 
 
+def artifact_authorization() -> str:
+    """Authorize provider I/O only when this checkout is integrated on origin/main.
+
+    A clean local commit, a branch name, an environment value, and a caller SHA
+    are not authorization.
+    """
+
+    identity = checkout_identity()
+    if identity["status"] != "VERIFIED":
+        return "CHECKOUT_UNVERIFIED"
+    root = repo_root()
+    canonical = _git(root, ["rev-parse", "--verify", "refs/remotes/origin/main"])
+    if canonical is None or len(canonical) != 40:
+        return "ARTIFACT_AUTHORITY_UNAVAILABLE"
+    completed = subprocess.run(
+        ["git", "-C", str(root), "merge-base", "--is-ancestor", "HEAD", canonical],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        return "ARTIFACT_NOT_INTEGRATED"
+    return "AUTHORIZED"
+
+
 def requests_remaining(kind: str, spent: int) -> int:
     """Return the unused persistent-ledger count. A full ceiling remains zero."""
 
@@ -150,6 +179,10 @@ def execute(command: str) -> dict[str, object]:
             live_read="NOT_RUN",
             broker_io="NOT_USED",
         )
+    if command == "inspect":
+        return _inspect()
+    if command == "begin-session":
+        return _begin_session()
     if command == "order":
         from swingtrade.alpaca_paper_attempt import submit_paper_order
 
@@ -169,7 +202,31 @@ def execute(command: str) -> dict[str, object]:
             tree=identity["tree"],
         )
     if command in {"preflight", "session"}:
-        return _preflight(identity, session_only=command == "session")
+        result = _preflight(identity, session_only=command == "session")
+        result["artifact"] = artifact_authorization()
+        return result
+    if command == "budget":
+        reason, grant = activation()
+        if grant is None:
+            return _result(
+                "BLOCKED",
+                reason,
+                live_read="NOT_RUN",
+                broker_io="NOT_USED",
+                commit=identity["commit"],
+                tree=identity["tree"],
+            )
+        return _budget(identity, grant)
+    artifact = artifact_authorization()
+    if artifact != "AUTHORIZED":
+        return _result(
+            "BLOCKED",
+            artifact,
+            live_read="NOT_RUN",
+            broker_io="NOT_USED",
+            commit=identity["commit"],
+            tree=identity["tree"],
+        )
     reason, grant = activation()
     if grant is None:
         return _result(
@@ -348,24 +405,94 @@ def _reads(identity: dict[str, str], grant: VerifiedCampaign) -> dict[str, objec
     refusal = _budget_gate(identity, grant, account_needed=1, broker_needed=4)
     if refusal is not None:
         return refusal
-    steps = {
-        "account": _account(identity, grant),
-        "clock": _broker(identity, grant, "clock"),
-        "asset": _broker(identity, grant, "asset"),
-        "orders": _broker(identity, grant, "orders"),
-        "positions": _broker(identity, grant, "positions"),
-    }
-    failed = [name for name, step in steps.items() if step.get("status") != "PASS"]
+    steps: dict[str, dict[str, object]] = {}
+    account = _account(identity, grant)
+    steps["account"] = account
+    sequence = ("clock", "asset", "orders", "positions")
+    if _continues("account", account):
+        for route in sequence:
+            step = _broker(identity, grant, route)
+            steps[route] = step
+            if not _continues(route, step):
+                break
+    return _sequence_result(identity, steps)
+
+
+def _continues(route: str, step: dict[str, object]) -> bool:
+    if step.get("status") != "PASS":
+        return False
+    reason = step.get("reason")
+    if route == "account":
+        return reason == "ACCOUNT_OBSERVED"
+    if route == "clock":
+        return reason in {"CLOCK_OPEN", "CLOCK_CLOSED"}
+    if route == "asset":
+        return reason == "ASSET_OBSERVED"
+    if route == "orders":
+        return reason == "ORDERS_OBSERVED" and step.get("position_state") is None
+    if route == "positions":
+        return (
+            reason in {"POSITIONS_FLAT", "POSITIONS_OBSERVED"}
+            and step.get("position_state") != "UNEXPECTED_ACCOUNT_POSITION"
+        )
+    return False
+
+
+def _sequence_result(
+    identity: dict[str, str], steps: dict[str, dict[str, object]]
+) -> dict[str, object]:
+    failed = ""
+    for name in ("account", "clock", "asset", "orders", "positions"):
+        step = steps.get(name)
+        if step is None or not _continues(name, step):
+            failed = name
+            break
+    clock = steps.get("clock", {})
+    market = clock.get("market_clock", "")
+    if market == "" and clock.get("reason") == "CLOCK_CLOSED":
+        market = "CLOSED"
+    if market == "" and clock.get("reason") == "CLOCK_OPEN":
+        market = "OPEN"
+    observed = failed == ""
+    attempted = any(
+        step.get("broker_io") in {"ATTEMPTED", "PERFORMED"} for step in steps.values()
+    )
+    if observed:
+        status, live_read, broker_io = "PASS", "PASS", "PERFORMED"
+    elif attempted:
+        status, live_read, broker_io = "FAIL", "FAIL", "ATTEMPTED"
+    else:
+        status, live_read, broker_io = "BLOCKED", "NOT_RUN", "NOT_USED"
     result = _result(
-        "FAIL" if failed else "PASS",
-        failed[0] if failed else "READS_OBSERVED",
-        live_read="FAIL" if failed else "PASS",
-        broker_io="PERFORMED",
+        status,
+        "READS_OBSERVED" if observed else failed,
+        live_read=live_read,
+        broker_io=broker_io,
         commit=identity["commit"],
         tree=identity["tree"],
     )
     result["steps"] = steps
+    result["market_clock"] = market
+    result["trading_ready"] = False
     return result
+
+
+def _inspect() -> dict[str, object]:
+    publication, session = inspect_installed_publication()
+    status = "PASS" if publication == "PUBLICATION_VERIFIED" else "BLOCKED"
+    result = _result(status, publication, live_read="NOT_RUN", broker_io="NOT_USED")
+    result["campaign"] = publication
+    result["session"] = session
+    result["artifact"] = artifact_authorization()
+    return result
+
+
+def _begin_session() -> dict[str, object]:
+    try:
+        reason = begin_attended_session()
+    except GrantError as error:
+        return _result("BLOCKED", error.reason, live_read="NOT_RUN", broker_io="NOT_USED")
+    return _result("PASS", reason, live_read="NOT_RUN", broker_io="NOT_USED")
 
 
 def _budget_gate(
