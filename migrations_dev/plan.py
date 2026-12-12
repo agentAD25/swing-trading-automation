@@ -66,8 +66,7 @@ GRANT_SQL: tuple[str, ...] = (
     "GRANT SELECT, INSERT, UPDATE ON outbox_items TO swingtrade_app",
     "GRANT SELECT, INSERT ON instruction_receipts TO swingtrade_app",
 )
-# Empty until a later integrated commit pins an external Operator attestation.
-# A manifest cannot supply this value.
+# Empty. A filled digest is not Operator identity and cannot authorize execution.
 EXECUTION_ATTESTATION_SHA256 = ""
 ACCEPTED_MIGRATION_SHA256 = {
     "migrations/versions/0001_offline_foundation.py": (
@@ -253,17 +252,17 @@ def _hex40(value: str) -> bool:
 
 
 def execution_attestation_problem(manifest_text: str) -> str | None:
-    """Refuse until a separately integrated commit pins an external attestation.
+    """A digest match does not prove who issued the authorization.
 
-    The pin is source, not an environment variable. A fabricated manifest cannot
-    satisfy it.
+    No PostgreSQL trust anchor is accepted. This function does not return a
+    success result.
     """
     if len(EXECUTION_ATTESTATION_SHA256) != 64:
         return "ATTESTATION_ABSENT"
     digest = hashlib.sha256(manifest_text.encode("utf-8")).hexdigest()
     if digest != EXECUTION_ATTESTATION_SHA256:
         return "ATTESTATION_REJECTED"
-    return None
+    return "TRUST_ANCHOR_ABSENT"
 
 
 def migration_content_problem(root: Path) -> str | None:

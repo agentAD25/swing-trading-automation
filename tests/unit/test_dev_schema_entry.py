@@ -425,6 +425,42 @@ def test_fabricated_bound_manifest_does_not_authorize(
             os.environ.pop(name, None)
 
 
+def test_matching_digest_is_not_issuer_proof(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from migrations_dev.env import runtime_hashes
+    from migrations_dev.plan import execution_attestation_problem
+
+    def fail_engine(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("engine created")
+
+    monkeypatch.setattr("sqlalchemy.create_engine", fail_engine)
+    commit, tree = _git_identity()
+    body = _bound_manifest(commit, tree, runtime_hashes())
+    monkeypatch.setattr(
+        "migrations_dev.plan.EXECUTION_ATTESTATION_SHA256",
+        hashlib.sha256(body.encode("utf-8")).hexdigest(),
+    )
+    assert execution_attestation_problem(body) == "TRUST_ANCHOR_ABSENT"
+    manifest = tmp_path / "matching.txt"
+    manifest.write_text(body, encoding="utf-8")
+    os.environ["SWINGTRADE_DEV_SCHEMA_MANIFEST"] = str(manifest)
+    os.environ["SWINGTRADE_DEV_SCHEMA_SOURCE_GRANT"] = SOURCE_GRANT
+    os.environ["SWINGTRADE_DEV_SCHEMA_EXECUTION_GRANT"] = EXECUTION_GRANT
+    os.environ[TARGET_ENV] = ACCEPTED_URL
+    try:
+        assert invoke_development_environment() == "TRUST_ANCHOR_ABSENT"
+    finally:
+        for name in (
+            "SWINGTRADE_DEV_SCHEMA_MANIFEST",
+            "SWINGTRADE_DEV_SCHEMA_SOURCE_GRANT",
+            "SWINGTRADE_DEV_SCHEMA_EXECUTION_GRANT",
+            TARGET_ENV,
+        ):
+            os.environ.pop(name, None)
+
+
 def test_arbitrary_or_foreign_commit_is_rejected(tmp_path: Path) -> None:
     from migrations_dev.env import runtime_hashes
 
