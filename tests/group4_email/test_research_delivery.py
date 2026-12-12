@@ -25,6 +25,7 @@ from swingtrade.group4_email.research_delivery import (
     MAX_ACTIVE_RECORDS,
     RECORD_TYPE,
     RETENTION_SECONDS,
+    SEAL_FILE,
     STORE_FILE,
     ResearchCandidateStore,
     ResearchDeliveryRejected,
@@ -547,6 +548,294 @@ def test_no_order_intent_or_network_in_store(tmp_path: Path) -> None:
         "sha256",
     ).hexdigest()
     assert hmac.compare_digest(parsed["mac"], expected)
+
+
+def test_inspect_physically_purges_expired_without_new_delivery(tmp_path: Path) -> None:
+    store = _store(tmp_path, now=FIXED)
+    assert store.deliver(
+        _message(
+            digest=_digest("aging"),
+            category="NEW_ENTRY_CANDIDATE",
+            completeness="INCOMPLETE",
+        )
+    ) == "DELIVERED"
+    raw = json.loads((tmp_path / STORE_FILE).read_text(encoding="utf-8"))
+    assert len(raw["document"]["records"]) == 1
+    store.clock["value"] = FIXED + RETENTION_SECONDS + 1  # type: ignore[index]
+    rendered = store.inspect()
+    assert "item=" not in rendered
+    assert "expired_removed=1" in rendered
+    assert "expired_purged=1" in rendered
+    durable = json.loads((tmp_path / STORE_FILE).read_text(encoding="utf-8"))
+    assert durable["document"]["records"] == []
+    assert durable["document"]["purged_expired"] == 1
+
+
+def test_retention_save_failure_is_not_successful_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path, now=FIXED)
+    store.deliver(
+        _message(
+            digest=_digest("stuck"),
+            category="NEW_ENTRY_CANDIDATE",
+            completeness="INCOMPLETE",
+        )
+    )
+    store.clock["value"] = FIXED + RETENTION_SECONDS + 1  # type: ignore[index]
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise OSError("injected")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(ResearchDeliveryRejected) as rejected:
+        store.inspect()
+    assert rejected.value.code == "RESEARCH_RETENTION_FAILED"
+    durable = json.loads((tmp_path / STORE_FILE).read_text(encoding="utf-8"))
+    assert len(durable["document"]["records"]) == 1
+
+
+def test_content_identity_collapses_distinct_provider_ids(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    digest = _digest("same-body")
+    first = _message(
+        digest=digest,
+        category="NEW_ENTRY_CANDIDATE",
+        completeness="INCOMPLETE",
+        received="2026-12-01 09:00:00 EST",
+        provider_id="provider-a",
+    )
+    second = _message(
+        digest=digest,
+        category="NEW_ENTRY_CANDIDATE",
+        completeness="INCOMPLETE",
+        received="2026-12-12 09:00:00 EST",
+        provider_id="provider-b",
+    )
+    assert store.deliver(first) == "DELIVERED"
+    assert store.deliver(second) == "DELIVERED"
+    rendered = store.inspect()
+    assert rendered.count("item=") == 1
+    assert "received_date=2026-12-01" in rendered
+    raw = (tmp_path / STORE_FILE).read_text(encoding="utf-8")
+    assert "provider-a" not in raw
+    assert "provider-b" not in raw
+
+
+def test_first_run_missing_store_is_empty(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    rendered = store.inspect()
+    assert "active_count=0" in rendered
+    assert not (tmp_path / STORE_FILE).is_file()
+    assert not (tmp_path / SEAL_FILE).is_file()
+
+
+def test_deleted_store_with_seal_fails_closed(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.deliver(
+        _message(
+            digest=_digest("sealed"),
+            category="NEW_ENTRY_CANDIDATE",
+            completeness="INCOMPLETE",
+        )
+    )
+    assert (tmp_path / SEAL_FILE).is_file()
+    (tmp_path / STORE_FILE).unlink()
+    with pytest.raises(ResearchDeliveryRejected) as rejected:
+        store.inspect()
+    assert rejected.value.code == "RESEARCH_STORE_MISSING"
+
+
+def test_deleted_store_and_seal_is_first_run_and_does_not_reread(
+    tmp_path: Path,
+) -> None:
+    raw = (
+        b"Message-ID: <rbrk@signals.example>\r\n"
+        b"From: signals@example.invalid\r\n"
+        b"Subject: Rubrik exact buy\r\n"
+        b"Date: Sat, 12 Dec 2026 14:00:00 +0000\r\n"
+        b"\r\n"
+        b"Here's my exact buy in $RBRK. I like the product cycle.\r\n"
+    )
+    paths = _prepare(tmp_path / "loss")
+    _seal(paths)
+    first = execute_trusted_runtime(
+        paths,
+        now=FIXED,
+        transport=Scripted(
+            [
+                _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                _profile(),
+                _labels(),
+                _listed("rbrkmsg0001"),
+                _rfc822("rbrkmsg0001", raw),
+            ]
+        ),
+        custody_factory=lambda: _Port(),
+    )
+    assert first.message_count == 1
+    (paths.budget_dir / STORE_FILE).unlink()
+    (paths.budget_dir / SEAL_FILE).unlink()
+    listed = Scripted(
+        [
+            _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+            _profile(),
+            _labels(),
+            _listed("rbrkmsg0001"),
+        ]
+    )
+    second = execute_trusted_runtime(
+        paths,
+        now=FIXED,
+        transport=listed,
+        custody_factory=lambda: _Port(),
+    )
+    assert second.message_count == 0
+    assert second.skipped_count >= 1
+    assert not any("rbrkmsg0001?format=full" in url for _method, url in listed.calls)
+    store = ResearchCandidateStore(
+        paths.budget_dir,
+        b"k" * 32,
+        now=lambda: FIXED,
+        protect=lambda _path: None,
+    )
+    assert "active_count=0" in store.inspect()
+
+
+def test_valid_tmp_is_promoted_when_destination_missing(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.deliver(
+        _message(
+            digest=_digest("promote"),
+            category="NEW_ENTRY_CANDIDATE",
+            completeness="INCOMPLETE",
+        )
+    )
+    dest = tmp_path / STORE_FILE
+    temporary = dest.with_name(dest.name + ".tmp")
+    dest.replace(temporary)
+    (tmp_path / SEAL_FILE).unlink()
+    assert "PARTIAL_SUPPORTED" in store.inspect()
+    assert dest.is_file()
+    assert not temporary.is_file()
+
+
+def test_invalid_tmp_is_discarded_not_loaded(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    temporary = tmp_path / f"{STORE_FILE}.tmp"
+    temporary.write_text("{", encoding="utf-8")
+    rendered = store.inspect()
+    assert "active_count=0" in rendered
+    assert not temporary.is_file()
+    assert not (tmp_path / STORE_FILE).is_file()
+
+
+def test_acl_protects_directory_and_empty_tmp_before_payload(tmp_path: Path) -> None:
+    order: list[str] = []
+
+    def protect(path: Path) -> None:
+        size = path.stat().st_size if path.is_file() else -1
+        order.append(f"{path.name}:{size}")
+
+    store = ResearchCandidateStore(
+        tmp_path,
+        b"k" * 32,
+        now=lambda: FIXED,
+        protect=protect,
+    )
+    store.deliver(
+        _message(
+            digest=_digest("acl-order"),
+            category="NEW_ENTRY_CANDIDATE",
+            completeness="INCOMPLETE",
+        )
+    )
+    names = [item.split(":", 1)[0] for item in order]
+    assert names[0] == tmp_path.name
+    assert f"{STORE_FILE}.tmp:0" in order
+    tmp_prefix = f"{STORE_FILE}.tmp:"
+    tmp_with_payload = [
+        item for item in order if item.startswith(tmp_prefix) and item != f"{STORE_FILE}.tmp:0"
+    ]
+    assert tmp_with_payload
+    published = names.index(STORE_FILE)
+    empty_tmp = order.index(f"{STORE_FILE}.tmp:0")
+    assert empty_tmp < published
+
+
+def test_acl_failure_before_replace_does_not_publish(tmp_path: Path) -> None:
+    def protect(path: Path) -> None:
+        if path.name.endswith(".tmp") and path.is_file() and path.stat().st_size > 0:
+            raise ResearchDeliveryRejected("RESEARCH_ACL_REJECTED")
+
+    store = ResearchCandidateStore(
+        tmp_path,
+        b"k" * 32,
+        now=lambda: FIXED,
+        protect=protect,
+    )
+    with pytest.raises(ResearchDeliveryRejected) as rejected:
+        store.deliver(
+            _message(
+                digest=_digest("acl-fail"),
+                category="NEW_ENTRY_CANDIDATE",
+                completeness="INCOMPLETE",
+            )
+        )
+    assert rejected.value.code == "RESEARCH_ACL_REJECTED"
+    assert not (tmp_path / STORE_FILE).is_file()
+
+
+def test_windows_acl_strips_inherited_and_explicit_broad_aces(tmp_path: Path) -> None:
+    if __import__("sys").platform != "win32":
+        pytest.skip("Windows ACL")
+    import subprocess
+
+    parent = tmp_path / "inherited"
+    parent.mkdir()
+    subprocess.run(
+        ["icacls", str(parent), "/grant", "Everyone:(OI)(CI)(F)"],
+        check=False,
+        capture_output=True,
+    )
+    store_dir = parent / "store"
+    store_dir.mkdir()
+    store = ResearchCandidateStore(
+        store_dir,
+        b"k" * 32,
+        now=lambda: FIXED,
+        protect=protect_user_file,
+    )
+    store.deliver(
+        _message(
+            digest=_digest("inherit"),
+            category="NEW_ENTRY_CANDIDATE",
+            completeness="INCOMPLETE",
+        )
+    )
+    published = store_dir / STORE_FILE
+    subprocess.run(
+        ["icacls", str(published), "/grant", "Everyone:F"],
+        check=False,
+        capture_output=True,
+    )
+    store.deliver(
+        _message(
+            digest=_digest("inherit-2"),
+            category="NEW_ENTRY_CANDIDATE",
+            completeness="INCOMPLETE",
+            provider_id="second",
+        )
+    )
+    listing = subprocess.run(
+        ["icacls", str(published)],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.lower()
+    assert "everyone" not in listing
+    assert "authenticated users" not in listing
+    assert "builtin\\users" not in listing
 
 
 def test_canonical_blob_mismatch_still_fails_closed() -> None:

@@ -21,7 +21,10 @@ SCHEMA_VERSION = "lane3.research.1"
 RETENTION_SECONDS = 30 * 24 * 60 * 60
 MAX_ACTIVE_RECORDS = 2048
 STORE_FILE = "research-candidates.json"
+SEAL_FILE = "research-candidates.seal"
 INSPECT_BANNER = "NO_ORDER_RESEARCH_CANDIDATES"
+_SYSTEM_SID = "S-1-5-18"
+_ADMIN_SID = "S-1-5-32-544"
 
 _PERSIST_WATCHLIST = frozenset(
     {
@@ -134,6 +137,8 @@ class ResearchCandidateStore:
         if not callable(now):
             raise ResearchDeliveryRejected("RESEARCH_DELIVERY_FAILED")
         self._path = directory / STORE_FILE
+        self._seal = directory / SEAL_FILE
+        self._tmp = self._path.with_name(self._path.name + ".tmp")
         self._key = key
         self._now = now
         self._protect = protect
@@ -156,22 +161,18 @@ class ResearchCandidateStore:
     def inspect(self) -> str:
         """Render allowlisted records. Private email content is refused."""
 
-        current = self._now()
-        records, purged = self._load()
-        active = [
-            item
-            for item in records
-            if current - int(item["processed_at_unix"]) <= RETENTION_SECONDS
-        ]
+        active, purged, removed = self.maintain()
         lines = [
             INSPECT_BANNER,
             "economic_dispatch=False",
             "order_intent=NONE",
             f"active_count={len(active)}",
+            f"expired_removed={removed}",
             f"expired_purged={purged}",
             f"retention_seconds={RETENTION_SECONDS}",
             f"capacity={MAX_ACTIVE_RECORDS}",
         ]
+        current = self._now()
         for index, item in enumerate(active, start=1):
             age = current - int(item["processed_at_unix"])
             symbols = ",".join(item["mentioned_symbols"]) or "NONE"
@@ -198,6 +199,36 @@ class ResearchCandidateStore:
             )
         lines.append(INSPECT_BANNER)
         return "\n".join(lines)
+
+    def maintain(self) -> tuple[list[dict[str, object]], int, int]:
+        """Physically purge expired rows. This is not a provider call."""
+
+        self._recover_tmp()
+        records, purged = self._load()
+        current = self._now()
+        kept: list[dict[str, object]] = []
+        expired = 0
+        for item in records:
+            processed = item.get("processed_at_unix")
+            if type(processed) is not int:
+                raise ResearchDeliveryRejected("RESEARCH_STORE_TAMPERED")
+            if current - processed > RETENTION_SECONDS:
+                expired += 1
+                continue
+            kept.append(item)
+        if expired:
+            try:
+                self._save(kept, purged + expired)
+            except ResearchDeliveryRejected:
+                raise ResearchDeliveryRejected("RESEARCH_RETENTION_FAILED") from None
+            loaded, purged = self._load()
+            if len(loaded) != len(kept):
+                raise ResearchDeliveryRejected("RESEARCH_RETENTION_FAILED")
+            if any(current - int(item["processed_at_unix"]) > RETENTION_SECONDS for item in loaded):
+                raise ResearchDeliveryRejected("RESEARCH_RETENTION_FAILED")
+        elif self._path.is_file():
+            self._ensure_seal()
+        return kept, purged, expired
 
     def _record(
         self, candidate: SignalCandidate, digest: str, received_at: str
@@ -240,6 +271,7 @@ class ResearchCandidateStore:
         return record
 
     def _upsert(self, record: dict[str, object]) -> None:
+        self._recover_tmp()
         records, purged = self._load()
         current = self._now()
         kept: list[dict[str, object]] = []
@@ -269,20 +301,10 @@ class ResearchCandidateStore:
 
     def _load(self) -> tuple[list[dict[str, object]], int]:
         if not self._path.is_file():
+            if self._seal.is_file():
+                raise ResearchDeliveryRejected("RESEARCH_STORE_MISSING")
             return [], 0
-        try:
-            parsed = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError):
-            raise ResearchDeliveryRejected("RESEARCH_STORE_TAMPERED") from None
-        if type(parsed) is not dict or set(parsed) != {"document", "mac"}:
-            raise ResearchDeliveryRejected("RESEARCH_STORE_TAMPERED")
-        document = parsed.get("document")
-        mac = parsed.get("mac")
-        if type(document) is not dict or type(mac) is not str:
-            raise ResearchDeliveryRejected("RESEARCH_STORE_TAMPERED")
-        expected = hmac.new(self._key, _canonical(document), "sha256").hexdigest()
-        if not hmac.compare_digest(mac, expected):
-            raise ResearchDeliveryRejected("RESEARCH_STORE_TAMPERED")
+        document = self._read_sealed(self._path)
         rows = document.get("records")
         purged = document.get("purged_expired")
         if type(rows) is not list or type(purged) is not int or purged < 0:
@@ -300,15 +322,87 @@ class ResearchCandidateStore:
         digest = hmac.new(self._key, _canonical(document), "sha256").hexdigest()
         payload = json.dumps({"document": document, "mac": digest}, separators=(",", ":"))
         self._reject_private_text(payload)
-        temporary = self._path.with_name(self._path.name + ".tmp")
+        self._atomic_publish(self._path, payload)
+        self._write_seal()
+
+    def _recover_tmp(self) -> None:
+        if self._path.is_file() or not self._tmp.is_file():
+            return
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            temporary.write_text(payload, encoding="utf-8", newline="\n")
-            os.replace(temporary, self._path)
+            document = self._read_sealed(self._tmp)
+        except ResearchDeliveryRejected:
+            try:
+                self._tmp.unlink()
+            except OSError:
+                raise ResearchDeliveryRejected("RESEARCH_DELIVERY_FAILED") from None
+            return
+        rows = document.get("records")
+        if type(rows) is not list:
+            try:
+                self._tmp.unlink()
+            except OSError:
+                raise ResearchDeliveryRejected("RESEARCH_DELIVERY_FAILED") from None
+            return
+        try:
+            self._apply_protect(self._tmp)
+            os.replace(self._tmp, self._path)
+            self._apply_protect(self._path)
+            self._write_seal()
         except OSError:
             raise ResearchDeliveryRejected("RESEARCH_DELIVERY_FAILED") from None
+
+    def _read_sealed(self, path: Path) -> dict[str, object]:
+        try:
+            parsed = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            raise ResearchDeliveryRejected("RESEARCH_STORE_TAMPERED") from None
+        if type(parsed) is not dict or set(parsed) != {"document", "mac"}:
+            raise ResearchDeliveryRejected("RESEARCH_STORE_TAMPERED")
+        document = parsed.get("document")
+        mac = parsed.get("mac")
+        if type(document) is not dict or type(mac) is not str:
+            raise ResearchDeliveryRejected("RESEARCH_STORE_TAMPERED")
+        expected = hmac.new(self._key, _canonical(document), "sha256").hexdigest()
+        if not hmac.compare_digest(mac, expected):
+            raise ResearchDeliveryRejected("RESEARCH_STORE_TAMPERED")
+        return document
+
+    def _atomic_publish(self, path: Path, payload: str) -> None:
+        parent = path.parent
+        temporary = path.with_name(path.name + ".tmp")
+        try:
+            parent.mkdir(parents=True, exist_ok=True)
+            self._apply_protect(parent)
+            if temporary.is_file():
+                temporary.unlink()
+            handle = os.open(str(temporary), os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+            os.close(handle)
+            self._apply_protect(temporary)
+            temporary.write_text(payload, encoding="utf-8", newline="\n")
+            self._apply_protect(temporary)
+            os.replace(temporary, path)
+            self._apply_protect(path)
+        except OSError:
+            raise ResearchDeliveryRejected("RESEARCH_DELIVERY_FAILED") from None
+
+    def _write_seal(self) -> None:
+        document = {"kind": "NO_ORDER_RESEARCH_SEAL", "schema_version": SCHEMA_VERSION}
+        digest = hmac.new(self._key, _canonical(document), "sha256").hexdigest()
+        payload = json.dumps({"document": document, "mac": digest}, separators=(",", ":"))
+        self._reject_private_text(payload)
+        self._atomic_publish(self._seal, payload)
+
+    def _ensure_seal(self) -> None:
+        if self._seal.is_file():
+            document = self._read_sealed(self._seal)
+            if document.get("kind") != "NO_ORDER_RESEARCH_SEAL":
+                raise ResearchDeliveryRejected("RESEARCH_STORE_TAMPERED")
+            return
+        self._write_seal()
+
+    def _apply_protect(self, path: Path) -> None:
         if self._protect is not None:
-            self._protect(self._path)
+            self._protect(path)
 
     def _reject_private(self, record: Mapping[str, object]) -> None:
         text = json.dumps(record, separators=(",", ":"))
@@ -336,24 +430,74 @@ def protect_user_file(
     invoke: Callable[[list[str]], int] | None = None,
     account: Callable[[], str] | None = None,
 ) -> None:
-    """Restrict the file to the current Windows user. Fail closed on error."""
+    """Restrict a file or directory to the current Windows user. Fail closed."""
 
     if invoke is None and sys.platform != "win32":
         return
-    if not isinstance(path, Path) or not path.is_file():
+    if not isinstance(path, Path) or path.is_symlink():
+        raise ResearchDeliveryRejected("RESEARCH_ACL_REJECTED")
+    if not path.is_file() and not path.is_dir():
         raise ResearchDeliveryRejected("RESEARCH_ACL_REJECTED")
     sid = (account or _current_user_sid)()
     if type(sid) is not str or not sid.startswith("S-1-5-"):
         raise ResearchDeliveryRejected("RESEARCH_ACL_REJECTED")
     runner = invoke or _run_acl
-    grant = ["icacls", str(path), "/inheritance:r", "/grant:r", f"*{sid}:(F)"]
-    owner = ["icacls", str(path), "/setowner", f"*{sid}"]
-    if runner(grant) != 0 or runner(owner) != 0:
-        raise ResearchDeliveryRejected("RESEARCH_ACL_REJECTED")
-    if invoke is None:
-        listing = _acl_text(path).lower()
-        if "everyone" in listing or "authenticated users" in listing:
+    inherited = "(OI)(CI)" if path.is_dir() else ""
+    user_grant = f"*{sid}:{inherited}(F)"
+    system_grant = f"*{_SYSTEM_SID}:{inherited}(F)"
+    admin_grant = f"*{_ADMIN_SID}:{inherited}(F)"
+    required = [
+        ["icacls", str(path), "/inheritance:r"],
+        ["icacls", str(path), "/grant:r", user_grant],
+        ["icacls", str(path), "/grant:r", system_grant],
+        ["icacls", str(path), "/grant:r", admin_grant],
+        ["icacls", str(path), "/setowner", f"*{sid}"],
+    ]
+    for argv in required:
+        if runner(argv) != 0:
             raise ResearchDeliveryRejected("RESEARCH_ACL_REJECTED")
+    for principal in ("Everyone", "BUILTIN\\Users", "NT AUTHORITY\\Authenticated Users"):
+        runner(["icacls", str(path), "/remove:g", principal])
+    if invoke is None:
+        listing = _acl_text(path)
+        if _acl_disallowed(listing, sid):
+            raise ResearchDeliveryRejected("RESEARCH_ACL_REJECTED")
+
+
+def _acl_disallowed(listing: str, sid: str) -> bool:
+    lowered = listing.lower()
+    if "everyone" in lowered or "authenticated users" in lowered:
+        return True
+    if "builtin\\users" in lowered:
+        return True
+    account = _account_name().lower()
+    for raw in listing.splitlines():
+        line = raw.strip().lower()
+        if ":(" not in line or "successfully processed" in line:
+            continue
+        allowed = (
+            sid.lower() in line
+            or _SYSTEM_SID.lower() in line
+            or _ADMIN_SID.lower() in line
+            or "nt authority\\system" in line
+            or "builtin\\administrators" in line
+            or (account != "" and account in line)
+        )
+        if not allowed:
+            return True
+    return False
+
+
+def _account_name() -> str:
+    try:
+        import getpass
+
+        value = getpass.getuser()
+    except Exception:
+        return ""
+    if type(value) is not str:
+        return ""
+    return value
 
 
 def _current_user_sid() -> str:

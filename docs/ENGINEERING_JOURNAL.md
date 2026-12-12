@@ -6460,3 +6460,28 @@ source file is not edited. Live `_require_live_anchor()` still
 fail-closes until both commits are an ancestor of canonical main
 together. This entry does not deploy Windows, contact a provider,
 or enable `LIVE`. It does not embed its own hash.
+## 2026-12-12 — Lane 3 ADR-0014 research-delivery hardening
+
+Descendant of `9ee0b61`. Prior source `a98f89b` and authorization
+`9ee0b61` are preserved. No force-push.
+
+ACL: empty temporary file is restricted before payload write;
+directory, temporary, and destination ACLs are verified. SYSTEM and
+Administrators remain. Broad ACEs fail closed.
+
+Retention: `inspect()` and each authorized poll call `maintain()` so
+physical purge does not depend on a new candidate. `expired_removed`
+is this cycle; `expired_purged` is durable. Offline hosts and missed
+Interactive runs delay physical deletion until the next local open.
+
+A sidecar HMAC seal detects store loss without storing provider IDs.
+Deleting both store and seal looks like first-run; completed IDs are
+not reread. Stronger detection needs a later Operator policy.
+
+HMAC identity remains classification plus content digest. Distinct
+provider IDs with identical content share one record.
+
+Focused offline tests were 333 passed, 0 failed, 0 skipped. Ruff
+returned 0 findings. Linux Python 3.12 and the full suite were
+`NOT_RUN`. This entry does not contact a provider, reset checkpoints,
+or enable `LIVE`. It does not embed its own hash.

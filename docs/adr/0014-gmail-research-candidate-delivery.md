@@ -116,6 +116,43 @@ and human-review eligibility. Raw mailbox identity, subjects, senders,
 bodies, spans, provider IDs, OAuth material, and page tokens are
 refused. Age is computed at inspect time from `processed_at_unix`.
 
+## Implementation details (2026-12-12 hardening)
+
+Windows publication writes an empty temporary file, applies restrictive
+ACLs to the directory and that empty file, then writes the payload,
+re-verifies the temporary ACL, and replaces. Destination ACLs are
+verified after replace. SYSTEM and Administrators remain; Everyone,
+Authenticated Users, BUILTIN\\Users, and other unexpected explicit ACEs
+fail closed. An ACL failure is not a successful delivery.
+
+Physical expiration: `inspect()` and each authorized poll call
+`maintain()` so cleanup does not depend on a new research candidate.
+`expired_removed` is this cycle's physical deletions. `expired_purged`
+is the durable cumulative count. Unexpired rows are not rewritten unless
+a purge or identity upsert requires a new sealed document.
+
+Physical 30-day deletion is guaranteed only when an authorized local
+process opens the store (poll-once or research-status), the Windows user
+session can run, and the grant/key is available. Offline hosts, missed
+Interactive scheduled runs, and unavailable user sessions delay physical
+removal until the next successful local open. View filtering and physical
+removal are distinct; this limitation is not a silent weakening of the
+30-day policy.
+
+A sidecar HMAC seal records that a store was published. It stores no
+provider IDs and is not a second ingestion checkpoint. Store missing
+with seal present fails closed. Deleting both the store and the seal is
+indistinguishable from first-run; already-completed provider IDs are
+not reread. Stronger deletion detection would require a policy expansion
+or checkpoint coupling and is not implemented.
+
+HMAC identity remains content-level: classification fields plus the
+content digest as HMAC input. Distinct provider IDs or received dates
+with identical content and classification share one record. That is
+crash-safe content idempotency, not message-level uniqueness. Adding an
+HMAC of the provider ID as additional input would be an Operator
+identity change and is not applied here.
+
 ## Forward recovery
 
 Interrupted `.tmp` write: the prior HMAC file remains the store. The

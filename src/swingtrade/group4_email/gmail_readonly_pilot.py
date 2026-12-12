@@ -2590,6 +2590,10 @@ def execute_trusted_runtime(
             now=lambda: now,
             protect=protect_user_file,
         )
+        try:
+            research_store.maintain()
+        except ResearchDeliveryRejected as rejected:
+            raise PilotRejected(rejected.code) from None
 
         def _bound(address: str) -> bool:
             return verify_mailbox_commitment(address, commitment, pepper)
