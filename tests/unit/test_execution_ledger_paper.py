@@ -97,6 +97,7 @@ class Connection:
         self.lock = threading.RLock()
         self.lock_calls = 0
         self.fail_outbox = False
+        self.tick_bounds: tuple[str, str] = ("", "")
 
     def in_transaction(self) -> bool:
         return True
@@ -158,17 +159,18 @@ class Connection:
             }
             return Result([])
         if sql.startswith("SELECT idempotency_records"):
-            pattern = str(params.get("key_1", ""))
-            if pattern.endswith("%"):
-                prefix = pattern[:-1]
+            if ">=" in sql and "key_2" in params:
+                lower = str(params["key_1"])
+                upper = str(params["key_2"])
+                self.tick_bounds = (lower, upper)
                 return Result(
                     [
                         Row(stored)
                         for key, stored in self.idempotency.items()
-                        if key.startswith(prefix)
+                        if lower <= key < upper
                     ]
                 )
-            stored = self.idempotency.get(pattern)
+            stored = self.idempotency.get(str(params.get("key_1")))
             return Result([] if stored is None else [Row(stored)])
         if sql.startswith("INSERT INTO domain_events"):
             self.events.append(
@@ -526,6 +528,67 @@ def test_concurrent_attempts_have_one_owner() -> None:
     )
     assert counts["exclusive_attempts"] == 1
     assert counts["admissions"] == 1
+
+
+def test_execution_mode_has_no_paper_member_until_the_contract_is_accepted() -> None:
+    assert [mode.value for mode in ExecutionMode] == ["DRY_RUN", "SIM", "LIVE_SHADOW", "LIVE"]
+
+
+def test_counter_query_is_bounded_to_the_requested_campaign() -> None:
+    connection = Connection()
+    admit(connection)
+    admit(
+        connection,
+        paper(
+            intent_id="intent_paper_009",
+            client_order_id="client_paper_009",
+            campaign_id="campaign_paper_009",
+            session_id="session_paper_009",
+            daily_risk_id="risk_paper_000009",
+        ),
+        event_id="event_paper_009",
+    )
+    first = paper_counters(
+        connection, "campaign_paper_001", "session_paper_001", "risk_paper_000001"
+    )
+    assert connection.tick_bounds == (
+        "v1:paper_tick:campaign_paper_001:",
+        "v1:paper_tick:campaign_paper_001;",
+    )
+    assert first["admissions"] == 1
+    second = paper_counters(
+        connection, "campaign_paper_009", "session_paper_009", "risk_paper_000009"
+    )
+    assert connection.tick_bounds[0] == "v1:paper_tick:campaign_paper_009:"
+    assert second["admissions"] == 1
+    assert first["exclusive_attempts"] == 0
+
+
+def test_missing_event_and_excess_fill_are_rejected() -> None:
+    connection = Connection()
+    admitted = admit(connection)
+    connection.events.clear()
+    with pytest.raises(LedgerConflict):
+        confirm_paper_intent(connection, admitted.intent_id, admitted.digest)
+    connection = Connection()
+    admitted = admit(connection)
+    for quantity in (Decimal("0"), Decimal("-1")):
+        with pytest.raises(LedgerRejected):
+            record_paper_outcome(
+                connection,
+                admitted.intent_id,
+                "FILL",
+                event_id="event_fill_000001",
+                fill_quantity=quantity,
+            )
+    with pytest.raises(LedgerConflict):
+        record_paper_outcome(
+            connection,
+            admitted.intent_id,
+            "FILL",
+            event_id="event_fill_000002",
+            fill_quantity=Decimal("2"),
+        )
 
 
 def test_stored_mode_is_paper_not_dry_run() -> None:

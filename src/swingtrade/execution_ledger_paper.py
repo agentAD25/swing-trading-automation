@@ -246,7 +246,7 @@ def record_paper_outcome(
         found = _find_intent(connection, intent_id)
         if found is None:
             raise LedgerConflict()
-        fill = "" if fill_quantity is None else canonical_decimal(fill_quantity)
+        fill = _fill_quantity(found, outcome, fill_quantity)
         current = _current_outcome(connection, intent_id)
         allowed = {
             "NONE": {"UNKNOWN", "ACKNOWLEDGED", "FILL"},
@@ -287,7 +287,7 @@ def paper_counters(
     if any(not _TOKEN.fullmatch(value) for value in (campaign_id, session_id, daily_risk_id)):
         raise LedgerRejected()
     _require_transaction(connection)
-    ticks = _select_ticks(connection)
+    ticks = _select_ticks(connection, campaign_id)
     return {
         "admissions": _matching(ticks, "admission", campaign_id, session_id, daily_risk_id),
         "exclusive_attempts": _matching(
@@ -424,6 +424,19 @@ def _state_key(intent_id: str, kind: str) -> str:
     return idempotency_key("paper_state", intent_id, {"kind": kind})
 
 
+def _tick_key(campaign_id: str, intent_id: str, kind: str) -> str:
+    return idempotency_key(
+        "paper_tick",
+        campaign_id,
+        {"intent_id": intent_id, "kind": f"tick_{kind}"},
+    )
+
+
+def _tick_bounds(campaign_id: str) -> tuple[str, str]:
+    prefix = f"v1:paper_tick:{campaign_id}:"
+    return prefix, prefix[:-1] + chr(ord(prefix[-1]) + 1)
+
+
 def _state_document(found: Mapping[str, Any], kind: str) -> dict[str, Any]:
     return {
         "campaign_id": found["campaign_id"],
@@ -456,13 +469,35 @@ def _insert_tick(connection: object, document: Mapping[str, Any], kind: str) -> 
         "session_id": document["session_id"],
     }
     if not _insert_idempotency(
-        connection, _state_key(str(document["intent_id"]), f"tick_{kind}"), tick
+        connection,
+        _tick_key(str(document["campaign_id"]), str(document["intent_id"]), kind),
+        tick,
     ):
         raise LedgerConflict()
 
 
-def _select_ticks(connection: object) -> list[dict[str, Any]]:
-    statement = select(IdempotencyRow).where(IdempotencyRow.key.like("v1:paper_state:%"))
+def _fill_quantity(found: Mapping[str, Any], outcome: str, fill_quantity: Decimal | None) -> str:
+    if outcome != "FILL":
+        return "" if fill_quantity is None else canonical_decimal(fill_quantity)
+    if type(fill_quantity) is not Decimal:
+        raise LedgerRejected()
+    try:
+        fill = canonical_decimal(fill_quantity)
+    except DomainValidationError:
+        raise LedgerRejected() from None
+    if fill_quantity <= 0:
+        raise LedgerRejected()
+    if fill_quantity > Decimal(str(found["quantity"])):
+        raise LedgerConflict()
+    return fill
+
+
+def _select_ticks(connection: object, campaign_id: str) -> list[dict[str, Any]]:
+    lower, upper = _tick_bounds(campaign_id)
+    statement = select(IdempotencyRow).where(
+        IdempotencyRow.key >= lower,
+        IdempotencyRow.key < upper,
+    )
     rows = _execute(connection, statement).all()
     found: list[dict[str, Any]] = []
     for row in rows:
@@ -549,7 +584,7 @@ def _require_complete(connection: object, document: Mapping[str, Any]) -> None:
     intent_id = str(document["intent_id"])
     order = _load_order(connection, intent_id)
     outbox = _load_outbox(connection, intent_id)
-    if order is None or outbox is None:
+    if order is None or outbox is None or _event_count(connection, intent_id) < 1:
         raise LedgerConflict()
     if order.get("mode") != PAPER_MODE or outbox.get("state") != "CREATED":
         raise LedgerConflict()
@@ -692,9 +727,12 @@ def _insert_event(connection: object, document: Mapping[str, Any], event_id: str
 
 
 def _next_version(connection: object, intent_id: str) -> int:
+    return _event_count(connection, intent_id) + 1
+
+
+def _event_count(connection: object, intent_id: str) -> int:
     statement = select(DomainEventRow).where(DomainEventRow.aggregate_id == intent_id)
-    rows = _execute(connection, statement).all()
-    return len(rows) + 1
+    return len(_execute(connection, statement).all())
 
 
 def _insert_outbox(connection: object, document: Mapping[str, Any]) -> None:
