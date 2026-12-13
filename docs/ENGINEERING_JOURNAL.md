@@ -6607,3 +6607,47 @@ flags stay false. Lane 4 was not interrupted. No Alpaca GET, credential
 access, attended-session activation, PAPER order, PostgreSQL connection,
 or migration was made. `LIVE` stays unauthorized. This entry does not
 embed its own hash.
+
+## 2026-12-13 — PR #153 PAPER mode contract exact integration
+
+Operator decision `OPERATOR_LANE4_PAPER_CONTRACT_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of exact commit
+`8f639f71bb920094a6b8602f4e9bcadfb324f424`, tree
+`722eae5fe47827dab5fd2c5bd340586576ee99f2`, onto then-canonical main
+`34265e9ab9965147898011671db40a2aeedf94d9`, tree
+`43a148514ea22455a1028aa279c4c18eac83ff57`. Semantic decision
+`OPERATOR_LANE4_PAPER_MODE_CONTRACT_SEMANTICS_AUTHORIZED` is already
+accepted and is not a new choice. Custody policy
+`OPERATOR_LANE4_PG_SIGNING_KEY_CUSTODY_AUTHORIZED` is recorded in
+`docs/lane4/signing_key_custody_instruction.md`. No production key is
+provisioned. `TRUST_ANCHOR_MODULUS` stays None. `STAGE_E_CERTIFIED`
+stays false. `DATABASE_EXECUTION_EFFECTIVE` stays false.
+`CAMPAIGN_STATE_PATH` stays empty. Stage E stays `NOT_CERTIFIED`.
+Stage F stays `BLOCKED`.
+
+Independent verifier `53d15e84-94b2-4b8c-8d14-3a5db8fd0038` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that SHA and tree only. This
+governance descendant is not independently source-certified by that
+verifier. The integrated change is ten files only:
+`docs/lane4/paper_execution_mode_contract.md`,
+`docs/lane4/signing_key_custody_instruction.md`,
+`migrations_dev/env.py`, `src/swingtrade/domain.py`,
+`src/swingtrade/execution_ledger.py`,
+`src/swingtrade/execution_ledger_paper.py`,
+`src/swingtrade/persistence.py`,
+`tests/unit/test_dev_schema_entry.py`,
+`tests/unit/test_execution_ledger_paper.py`, and
+`tests/unit/test_paper_mode_contract.py`.
+
+Offline tests were 164 passed, 1 skipped, 0 failed. The skipped real
+PostgreSQL correlation test remains `NOT_RUN`. GitHub `main`
+fast-forwarded `34265e9..8f639f7`. GitHub PR #153 is `MERGED` at
+`2026-12-13T20:00:33Z` with `merge_commit_sha` equal to that SHA.
+`ORDER_DURABILITY_UNAVAILABLE` remains the production stop. The seven
+Gate C2 flags stay false. `trading_ready` stays false. PAPER
+persistence does not authorize order submission.
+`OPERATOR_LANE4_APP_SYNTHETIC_WRITE_AUTHORIZED` remains unissued.
+`DEP-DB-001` and `DEP-DB-002` are not resolved by this record. No
+database connection, migration, privilege change, or broker activity
+was performed by this integration. This entry does not embed its own
+hash.
