@@ -1,0 +1,464 @@
+"""Offline PAPER admission checks. They do not open a database socket."""
+
+from __future__ import annotations
+
+import ast
+import copy
+import socket
+import threading
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import SQLAlchemyError
+
+from swingtrade.domain import ExecutionMode, OrderIntent, Side
+from swingtrade.execution_ledger import LedgerConflict, LedgerRejected, LedgerUnavailable
+from swingtrade.execution_ledger_paper import (
+    AUTHORIZED_ENVIRONMENT,
+    AUTHORIZES_SUBMISSION,
+    PAPER_MODE,
+    REAL_POSTGRESQL_EXECUTION,
+    PaperAdmission,
+    PaperIntent,
+    confirm_paper_intent,
+    paper_counters,
+    record_paper_intent,
+    record_paper_outcome,
+)
+from swingtrade.persistence import canonical_dispatch_key
+
+ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / "src" / "swingtrade" / "execution_ledger_paper.py"
+BINDING = "ab" * 32
+ACCOUNT = "cd" * 32
+
+
+class Row:
+    def __init__(self, mapping: dict[str, object]) -> None:
+        self._mapping = mapping
+
+
+class Result:
+    def __init__(self, rows: list[Row]) -> None:
+        self._rows = rows
+
+    def first(self) -> Row | None:
+        return self._rows[0] if self._rows else None
+
+    def one_or_none(self) -> Row | None:
+        if len(self._rows) > 1:
+            raise AssertionError("multiple rows")
+        return self._rows[0] if self._rows else None
+
+    def all(self) -> list[Row]:
+        return list(self._rows)
+
+
+class Savepoint:
+    def __init__(self, connection: Connection) -> None:
+        connection.lock.acquire()
+        self._connection = connection
+        self._state = connection.snapshot()
+        self._open = True
+
+    def commit(self) -> None:
+        self._release()
+
+    def rollback(self) -> None:
+        self._connection.restore(self._state)
+        self._release()
+
+    def _release(self) -> None:
+        if self._open:
+            self._open = False
+            self._connection.lock.release()
+
+
+class Published:
+    def __init__(self) -> None:
+        self.idempotency: dict[str, dict[str, object]] = {}
+        self.events: list[dict[str, object]] = []
+        self.intents: dict[str, dict[str, object]] = {}
+        self.outbox: dict[str, dict[str, object]] = {}
+
+
+class Connection:
+    def __init__(self, published: Published | None = None) -> None:
+        self.published = published or Published()
+        self.idempotency = copy.deepcopy(self.published.idempotency)
+        self.events = copy.deepcopy(self.published.events)
+        self.intents = copy.deepcopy(self.published.intents)
+        self.outbox = copy.deepcopy(self.published.outbox)
+        self.lock = threading.RLock()
+        self.lock_calls = 0
+        self.fail_outbox = False
+
+    def in_transaction(self) -> bool:
+        return True
+
+    def begin_nested(self) -> Savepoint:
+        return Savepoint(self)
+
+    def snapshot(self) -> dict[str, object]:
+        return {
+            "idempotency": copy.deepcopy(self.idempotency),
+            "events": copy.deepcopy(self.events),
+            "intents": copy.deepcopy(self.intents),
+            "outbox": copy.deepcopy(self.outbox),
+        }
+
+    def restore(self, state: dict[str, object]) -> None:
+        self.idempotency = state["idempotency"]  # type: ignore[assignment]
+        self.events = state["events"]  # type: ignore[assignment]
+        self.intents = state["intents"]  # type: ignore[assignment]
+        self.outbox = state["outbox"]  # type: ignore[assignment]
+
+    def commit(self) -> None:
+        self.published.idempotency = copy.deepcopy(self.idempotency)
+        self.published.events = copy.deepcopy(self.events)
+        self.published.intents = copy.deepcopy(self.intents)
+        self.published.outbox = copy.deepcopy(self.outbox)
+
+    def rollback(self) -> None:
+        self.idempotency = copy.deepcopy(self.published.idempotency)
+        self.events = copy.deepcopy(self.published.events)
+        self.intents = copy.deepcopy(self.published.intents)
+        self.outbox = copy.deepcopy(self.published.outbox)
+
+    def execute(self, statement: object, parameters: dict[str, object] | None = None) -> Result:
+        compiled = statement.compile(dialect=postgresql.dialect())  # type: ignore[attr-defined, no-untyped-call]
+        sql = str(compiled)
+        params = dict(compiled.params)
+        if parameters:
+            params.update(parameters)
+        if "pg_advisory_xact_lock" in sql:
+            self.lock_calls += 1
+            return Result([Row({"pg_advisory_xact_lock": ""})])
+        if sql.startswith("INSERT INTO idempotency_records"):
+            key = str(params["key"])
+            if key in self.idempotency:
+                return Result([])
+            self.idempotency[key] = {
+                "key": key,
+                "canonical_result": params["canonical_result"],
+            }
+            return Result([Row({"key": key})])
+        if sql.startswith("UPDATE idempotency_records"):
+            key = str(params.get("key_1"))
+            if key not in self.idempotency:
+                return Result([])
+            self.idempotency[key] = {
+                "key": key,
+                "canonical_result": params["canonical_result"],
+            }
+            return Result([])
+        if sql.startswith("SELECT idempotency_records"):
+            key = str(params["key_1"])
+            stored = self.idempotency.get(key)
+            return Result([] if stored is None else [Row(stored)])
+        if sql.startswith("INSERT INTO domain_events"):
+            self.events.append(
+                {
+                    "event_id": params["event_id"],
+                    "aggregate_type": params["aggregate_type"],
+                    "aggregate_id": params["aggregate_id"],
+                    "aggregate_version": params["aggregate_version"],
+                    "canonical_event": params["canonical_event"],
+                }
+            )
+            return Result([Row({"event_id": params["event_id"]})])
+        if sql.startswith("SELECT domain_events"):
+            intent_id = str(params["aggregate_id_1"])
+            return Result(
+                [Row(event) for event in self.events if event["aggregate_id"] == intent_id]
+            )
+        if sql.startswith("INSERT INTO order_intents"):
+            intent_id = str(params["intent_id"])
+            key = str(params["idempotency_key"])
+            if intent_id in self.intents or any(
+                row["idempotency_key"] == key for row in self.intents.values()
+            ):
+                return Result([])
+            self.intents[intent_id] = {
+                "intent_id": intent_id,
+                "idempotency_key": key,
+                "canonical_intent": params["canonical_intent"],
+            }
+            return Result([Row({"intent_id": intent_id})])
+        if sql.startswith("SELECT order_intents"):
+            stored = self.intents.get(str(params.get("intent_id_1")))
+            return Result([] if stored is None else [Row(stored)])
+        if sql.startswith("INSERT INTO outbox_items"):
+            if self.fail_outbox:
+                raise SQLAlchemyError("outbox failed")
+            intent_id = str(params["intent_id"])
+            if intent_id in self.outbox:
+                return Result([])
+            self.outbox[intent_id] = {"intent_id": intent_id, "state": params["state"]}
+            return Result([Row({"intent_id": intent_id})])
+        if sql.startswith("SELECT outbox_items"):
+            stored = self.outbox.get(str(params.get("intent_id_1")))
+            return Result([] if stored is None else [Row(stored)])
+        raise AssertionError(sql)
+
+
+class Boom:
+    def in_transaction(self) -> bool:
+        return True
+
+    def execute(self, *_args: object, **_kwargs: object) -> object:
+        raise AssertionError("sql")
+
+    def begin_nested(self) -> object:
+        raise AssertionError("sql")
+
+
+def paper(**overrides: object) -> PaperIntent:
+    values: dict[str, object] = {
+        "intent_id": "intent_paper_001",
+        "decision_id": "decision_paper_001",
+        "instrument_id": "instrument_equity",
+        "symbol": "AAPL",
+        "side": "BUY",
+        "quantity": Decimal("1"),
+        "limit_price": Decimal("10"),
+        "client_order_id": "client_paper_001",
+        "campaign_id": "campaign_paper_001",
+        "campaign_binding": BINDING,
+        "account_namespace": "account_synthetic",
+        "account_binding": ACCOUNT,
+        "session_id": "session_paper_001",
+        "daily_risk_id": "risk_paper_000001",
+        "correlation_id": "corr_paper_000001",
+        "environment": AUTHORIZED_ENVIRONMENT,
+    }
+    values.update(overrides)
+    return PaperIntent(**values)  # type: ignore[arg-type]
+
+
+def dry_intent() -> OrderIntent:
+    candidate = OrderIntent(
+        intent_id="intent_dry_run_001",
+        run_id="run_dry_run_001",
+        decision_id="decision_dry_001",
+        instrument_id="instrument_equity",
+        side=Side.BUY,
+        quantity=Decimal("1"),
+        mode=ExecutionMode.DRY_RUN,
+        idempotency_key="pending",
+    )
+    return replace(candidate, idempotency_key=canonical_dispatch_key(candidate))
+
+
+def admit(
+    connection: Connection, order: PaperIntent | None = None, event_id: str = "event_paper_001"
+) -> PaperAdmission:
+    return record_paper_intent(connection, order or paper(), event_id=event_id)
+
+
+def test_module_has_no_network_or_engine_path() -> None:
+    tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
+    called = {
+        node.func.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "create_engine" not in called
+    assert "urlopen" not in called
+    assert "record_dry_run_intent" not in called
+    assert REAL_POSTGRESQL_EXECUTION == "NOT_RUN"
+    assert AUTHORIZES_SUBMISSION is False
+
+
+def test_socket_connect_is_not_used() -> None:
+    original = socket.socket.connect
+    calls = {"count": 0}
+
+    def blocked(self: socket.socket, *_args: object, **_kwargs: object) -> None:
+        calls["count"] += 1
+        raise AssertionError("socket")
+
+    socket.socket.connect = blocked  # type: ignore[method-assign, assignment]
+    try:
+        connection = Connection()
+        admitted = admit(connection)
+        connection.commit()
+        confirmed = confirm_paper_intent(
+            Connection(connection.published), admitted.intent_id, admitted.digest
+        )
+    finally:
+        socket.socket.connect = original  # type: ignore[method-assign]
+    assert calls["count"] == 0
+    assert confirmed.inserted is False
+    assert confirmed.authorizes_submission is False
+
+
+def test_order_intent_and_rejected_environments_never_reach_sql() -> None:
+    with pytest.raises(LedgerRejected):
+        record_paper_intent(Boom(), dry_intent(), event_id="event_paper_001")
+    for environment in ("paper", "DRY_RUN", "LIVE", "SIM", "live", "sim", "dry_run"):
+        with pytest.raises(LedgerRejected):
+            record_paper_intent(Boom(), paper(environment=environment), event_id="event_paper_001")
+
+
+def test_malformed_quantity_and_binding_are_rejected() -> None:
+    with pytest.raises(LedgerRejected):
+        record_paper_intent(Boom(), paper(quantity=Decimal("-1")), event_id="event_paper_001")
+    with pytest.raises(LedgerRejected):
+        record_paper_intent(
+            Boom(), paper(campaign_binding="not-a-digest"), event_id="event_paper_001"
+        )
+    with pytest.raises(LedgerRejected):
+        record_paper_intent(
+            Boom(), paper(account_namespace="123456789"), event_id="event_paper_001"
+        )
+
+
+def test_same_economics_replay_and_different_economics_conflict() -> None:
+    connection = Connection()
+    first = admit(connection)
+    second = admit(connection)
+    assert first.inserted is True
+    assert second.inserted is False
+    assert first.client_order_id == second.client_order_id
+    assert first.admissions == 1
+    assert second.admissions == 1
+    assert first.authorizes_submission is False
+    with pytest.raises(LedgerConflict):
+        admit(connection, paper(quantity=Decimal("2")), event_id="event_paper_002")
+    assert (
+        paper_counters(connection, "campaign_paper_001", "session_paper_001", "risk_paper_000001")[
+            "admissions"
+        ]
+        == 1
+    )
+
+
+def test_client_order_cannot_move_between_campaigns() -> None:
+    connection = Connection()
+    admit(connection)
+    with pytest.raises(LedgerConflict):
+        admit(
+            connection,
+            paper(intent_id="intent_paper_002", campaign_id="campaign_paper_002"),
+            event_id="event_paper_002",
+        )
+
+
+def test_ceiling_and_replay_do_not_double_count() -> None:
+    connection = Connection()
+    admit(connection, event_id="event_paper_001")
+    with pytest.raises(LedgerConflict):
+        record_paper_intent(
+            connection,
+            paper(intent_id="intent_paper_002", client_order_id="client_paper_002"),
+            event_id="event_paper_002",
+            admission_ceiling=1,
+        )
+    assert paper_counters(
+        connection, "campaign_paper_001", "session_paper_001", "risk_paper_000001"
+    ) == {"admissions": 1, "exclusive_attempts": 1, "fills": 0}
+
+
+def test_partial_outbox_failure_rolls_back_the_unit() -> None:
+    connection = Connection()
+    connection.fail_outbox = True
+    with pytest.raises(LedgerUnavailable):
+        admit(connection)
+    assert connection.intents == {}
+    assert connection.idempotency == {}
+    assert connection.events == []
+
+
+def test_fresh_connection_sees_only_a_committed_unit() -> None:
+    connection = Connection()
+    admitted = admit(connection)
+    with pytest.raises(LedgerConflict):
+        confirm_paper_intent(Connection(connection.published), admitted.intent_id, admitted.digest)
+    connection.rollback()
+    with pytest.raises(LedgerConflict):
+        confirm_paper_intent(connection, admitted.intent_id, admitted.digest)
+    admitted = admit(connection)
+    connection.commit()
+    confirmed = confirm_paper_intent(
+        Connection(connection.published), admitted.intent_id, admitted.digest
+    )
+    assert confirmed.digest == admitted.digest
+    assert confirmed.client_order_id == admitted.client_order_id
+    assert confirmed.outcome == "NONE"
+
+
+def test_unknown_outcome_does_not_mint_another_order() -> None:
+    connection = Connection()
+    admitted = admit(connection)
+    unknown = record_paper_outcome(
+        connection, admitted.intent_id, "UNKNOWN", event_id="event_paper_002"
+    )
+    assert unknown.outcome == "UNKNOWN"
+    assert unknown.client_order_id == admitted.client_order_id
+    assert len(connection.intents) == 1
+    duplicate = record_paper_outcome(
+        connection, admitted.intent_id, "UNKNOWN", event_id="event_paper_003"
+    )
+    assert duplicate.inserted is False
+    acknowledged = record_paper_outcome(
+        connection, admitted.intent_id, "ACKNOWLEDGED", event_id="event_paper_004"
+    )
+    filled = record_paper_outcome(
+        connection,
+        admitted.intent_id,
+        "FILL",
+        event_id="event_paper_005",
+        fill_quantity=Decimal("1"),
+    )
+    assert acknowledged.outcome == "ACKNOWLEDGED"
+    assert filled.outcome == "FILL"
+    with pytest.raises(LedgerConflict):
+        record_paper_outcome(
+            connection,
+            admitted.intent_id,
+            "FILL",
+            event_id="event_paper_006",
+            fill_quantity=Decimal("2"),
+        )
+    counts = paper_counters(
+        connection, "campaign_paper_001", "session_paper_001", "risk_paper_000001"
+    )
+    assert counts["fills"] == 1
+    assert counts["admissions"] == 1
+
+
+def test_concurrent_claimants_do_not_both_insert() -> None:
+    connection = Connection()
+    barrier = threading.Barrier(2)
+    results: list[bool] = []
+
+    def claim() -> None:
+        barrier.wait()
+        results.append(admit(connection).inserted)
+
+    threads = [threading.Thread(target=claim) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert results.count(True) == 1
+    assert (
+        paper_counters(connection, "campaign_paper_001", "session_paper_001", "risk_paper_000001")[
+            "exclusive_attempts"
+        ]
+        == 1
+    )
+
+
+def test_stored_mode_is_paper_not_dry_run() -> None:
+    connection = Connection()
+    admitted = admit(connection)
+    stored = connection.intents[admitted.intent_id]["canonical_intent"]
+    assert isinstance(stored, dict)
+    assert stored["mode"] == PAPER_MODE
+    assert stored["environment"] == AUTHORIZED_ENVIRONMENT
+    assert stored["mode"] != ExecutionMode.DRY_RUN.value
