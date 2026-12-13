@@ -7,13 +7,27 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 
+import tests.integration.test_paper_writer_postgres as harness
 from tests.integration.test_paper_writer_postgres import (
     PROTECTED_DATA,
+    SCHEMA,
     SYSTEM_IDENTIFIER,
+    TABLES,
     CertStop,
+    _connected_system_identifier,
+    _prepare_attended,
+    _revision,
+    collision_problem,
+    connected_identity_problem,
+    credential_problem,
     git_blob,
+    local_identity_problem,
     local_system_identifier,
+    privilege_problem,
+    revision_problem,
+    session_problem,
     source_identity_problem,
     target_problem,
 )
@@ -103,3 +117,160 @@ def test_local_identifier_returns_only_the_system_identifier(
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     assert local_system_identifier(tmp_path / "pg_controldata.exe", data) == SYSTEM_IDENTIFIER
+
+
+def test_identity_revision_and_credential_classifiers() -> None:
+    assert local_identity_problem(SYSTEM_IDENTIFIER) is None
+    assert local_identity_problem("1") == "LOCAL_IDENTIFIER_MISMATCH"
+    assert (
+        connected_identity_problem(SYSTEM_IDENTIFIER, None, unavailable=True)
+        == "SERVER_IDENTITY_UNAVAILABLE"
+    )
+    assert (
+        connected_identity_problem(SYSTEM_IDENTIFIER, "999", unavailable=False)
+        == "CONNECTED_IDENTIFIER_MISMATCH"
+    )
+    assert connected_identity_problem("1", "1", unavailable=False) == "LOCAL_IDENTIFIER_MISMATCH"
+    assert (
+        connected_identity_problem(SYSTEM_IDENTIFIER, SYSTEM_IDENTIFIER, unavailable=False) is None
+    )
+    assert (
+        session_problem(
+            "swingtrade_app", "swingtrade_app", "swingtrade_receipt_test", "127.0.0.1/32", 5433
+        )
+        is None
+    )
+    assert (
+        session_problem(
+            "swingtrade_migrator", "swingtrade_app", "swingtrade_receipt_test", "127.0.0.1/32", 5433
+        )
+        == "SESSION_IDENTITY_MISMATCH"
+    )
+    assert (
+        session_problem(
+            "swingtrade_app", "swingtrade_app", "swingtrade_receipt_dev", "127.0.0.1/32", 5433
+        )
+        == "SESSION_IDENTITY_MISMATCH"
+    )
+    assert (
+        session_problem(
+            "swingtrade_app", "swingtrade_app", "swingtrade_receipt_test", "10.0.0.8/32", 5433
+        )
+        == "SESSION_IDENTITY_MISMATCH"
+    )
+    assert (
+        session_problem(
+            "swingtrade_app", "swingtrade_app", "swingtrade_receipt_test", "127.0.0.1/32", 5432
+        )
+        == "SESSION_IDENTITY_MISMATCH"
+    )
+    assert revision_problem(table_present=False, unreadable=False, version=None) == (
+        "SCHEMA_VERSION_TABLE_ABSENT"
+    )
+    assert revision_problem(table_present=True, unreadable=True, version=None) == (
+        "SCHEMA_VERSION_UNREADABLE"
+    )
+    assert revision_problem(table_present=True, unreadable=False, version="0003") == (
+        "SCHEMA_VERSION_UNEXPECTED"
+    )
+    assert revision_problem(table_present=True, unreadable=False, version=SCHEMA) is None
+    assert credential_problem("") == "CREDENTIALS_ABSENT"
+    assert credential_problem("present") is None
+    assert collision_problem(0) is None
+    assert collision_problem(1) == "IDENTITY_COLLISION"
+    grants = {table: {"SELECT": True, "INSERT": True} for table in TABLES}
+    assert privilege_problem(grants) is None
+    grants["idempotency_records"]["INSERT"] = False
+    assert privilege_problem(grants) == "PRIVILEGE_ABSENT"
+
+
+def test_wrong_local_identifier_does_not_open_a_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(harness, "local_system_identifier", lambda _exe, _data: "1")
+
+    def refused(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("socket")
+
+    monkeypatch.setattr(harness, "create_engine", refused)
+    with pytest.raises(CertStop) as caught:
+        _prepare_attended()
+    assert caught.value.code == "LOCAL_IDENTIFIER_MISMATCH"
+
+
+def test_connected_identity_and_revision_failures_do_not_use_a_socket() -> None:
+    class Denied(SQLAlchemyError):
+        def __init__(self, sqlstate: str) -> None:
+            super().__init__("denied")
+            self.sqlstate = sqlstate
+
+    class Nested:
+        def __init__(self) -> None:
+            self.rolled = False
+
+        def rollback(self) -> None:
+            self.rolled = True
+
+        def commit(self) -> None:
+            return None
+
+    class Result:
+        def __init__(self, value: object) -> None:
+            self.value = value
+
+        def scalar_one(self) -> object:
+            return self.value
+
+    class Unavailable:
+        def begin_nested(self) -> Nested:
+            return Nested()
+
+        def execute(self, _statement: object, _params: object = None) -> Result:
+            raise Denied("42501")
+
+    with pytest.raises(CertStop) as caught:
+        _connected_system_identifier(Unavailable())  # type: ignore[arg-type]
+    assert caught.value.code == "SERVER_IDENTITY_UNAVAILABLE"
+
+    class Missing:
+        def execute(self, _statement: object, _params: object = None) -> Result:
+            return Result(False)
+
+    with pytest.raises(CertStop) as missing:
+        _revision(Missing())  # type: ignore[arg-type]
+    assert missing.value.code == "SCHEMA_VERSION_TABLE_ABSENT"
+
+    class Unreadable:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def begin_nested(self) -> Nested:
+            return Nested()
+
+        def execute(self, _statement: object, _params: object = None) -> Result:
+            self.calls += 1
+            if self.calls == 1:
+                return Result(True)
+            raise Denied("42501")
+
+    with pytest.raises(CertStop) as unreadable:
+        _revision(Unreadable())  # type: ignore[arg-type]
+    assert unreadable.value.code == "SCHEMA_VERSION_UNREADABLE"
+    assert "SCHEMA_ABSENT" not in HARNESS.read_text(encoding="utf-8")
+
+
+def test_source_blob_mismatch_is_refused(tmp_path: Path) -> None:
+    for name in (
+        "src/swingtrade/domain.py",
+        "src/swingtrade/persistence.py",
+        "src/swingtrade/execution_ledger_paper.py",
+    ):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"changed\n")
+    assert source_identity_problem(tmp_path) == "SOURCE_IDENTITY_MISMATCH"
+
+
+def test_missing_grant_keeps_the_live_test_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SWINGTRADE_PAPER_CERT_GRANT", raising=False)
+    assert harness._authorized() is False

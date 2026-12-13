@@ -6,11 +6,12 @@ rows, or open any target other than 127.0.0.1 port 5433.
 
 from __future__ import annotations
 
+import getpass
 import hashlib
 import os
 import subprocess
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
@@ -37,7 +38,6 @@ from swingtrade.execution_ledger_paper import (
 
 CAMPAIGN = "LANE4_PAPER_POSTGRES_CERT_20261213_R1"
 GRANT = "SWINGTRADE_PAPER_CERT_GRANT"
-PASSWORD = "SWINGTRADE_APP_PASSWORD"
 HOST = "127.0.0.1"
 PORT = 5433
 DATABASE = "swingtrade_receipt_test"
@@ -67,7 +67,7 @@ class CertStop(RuntimeError):
 
 
 def _authorized() -> bool:
-    return os.getenv(GRANT) == CAMPAIGN and bool(os.getenv(PASSWORD))
+    return os.getenv(GRANT) == CAMPAIGN
 
 
 pytestmark = pytest.mark.skipif(not _authorized(), reason=NOT_RUN)
@@ -91,6 +91,68 @@ def target_problem(host: str, port: int, database: str, user: str) -> str | None
         return "TARGET_REFUSED"
     if port == 5432 or database != "swingtrade_receipt_test":
         return "TARGET_REFUSED"
+    return None
+
+
+def credential_problem(secret: str) -> str | None:
+    if secret == "":
+        return "CREDENTIALS_ABSENT"
+    return None
+
+
+def local_identity_problem(identifier: str) -> str | None:
+    if identifier != SYSTEM_IDENTIFIER:
+        return "LOCAL_IDENTIFIER_MISMATCH"
+    return None
+
+
+def connected_identity_problem(
+    local_id: str, connected_id: str | None, *, unavailable: bool
+) -> str | None:
+    if local_id != SYSTEM_IDENTIFIER:
+        return "LOCAL_IDENTIFIER_MISMATCH"
+    if unavailable or connected_id is None or connected_id == "":
+        return "SERVER_IDENTITY_UNAVAILABLE"
+    if connected_id != local_id:
+        return "CONNECTED_IDENTIFIER_MISMATCH"
+    return None
+
+
+def session_problem(
+    current_user: str, session_user: str, database: str, address: str, port: int
+) -> str | None:
+    if (
+        current_user != ROLE
+        or session_user != ROLE
+        or database != DATABASE
+        or not address.startswith("127.0.0.1")
+        or port != PORT
+    ):
+        return "SESSION_IDENTITY_MISMATCH"
+    return None
+
+
+def revision_problem(*, table_present: bool, unreadable: bool, version: str | None) -> str | None:
+    if not table_present:
+        return "SCHEMA_VERSION_TABLE_ABSENT"
+    if unreadable:
+        return "SCHEMA_VERSION_UNREADABLE"
+    if version != SCHEMA:
+        return "SCHEMA_VERSION_UNEXPECTED"
+    return None
+
+
+def privilege_problem(grants: dict[str, dict[str, bool]]) -> str | None:
+    for table in TABLES:
+        held = grants.get(table, {})
+        if held.get("SELECT") is not True or held.get("INSERT") is not True:
+            return "PRIVILEGE_ABSENT"
+    return None
+
+
+def collision_problem(count: int) -> str | None:
+    if count != 0:
+        return "IDENTITY_COLLISION"
     return None
 
 
@@ -147,12 +209,42 @@ class Sitting:
     engine: Engine
 
 
+@dataclass
+class _Attended:
+    secret: str
+    local_id: str
+
+
+_ATTENDED: _Attended | None = None
+
+
+def read_attended_secret(reader: Callable[[str], str] | None = None) -> str:
+    prompt = getpass.getpass if reader is None else reader
+    secret = prompt("swingtrade_app password: ")
+    problem = credential_problem(secret)
+    if problem is not None:
+        raise CertStop(problem)
+    return secret
+
+
+def _prepare_attended() -> None:
+    global _ATTENDED
+    local_id = local_system_identifier(CONTROLDATA, DEDICATED_DATA)
+    problem = local_identity_problem(local_id)
+    if problem is not None:
+        raise CertStop(problem)
+    _ATTENDED = _Attended(read_attended_secret(), local_id)
+
+
 @contextmanager
 def _sitting() -> Iterator[Sitting]:
     problem = target_problem(HOST, PORT, DATABASE, ROLE)
     if problem is not None:
         raise CertStop(problem)
-    password = os.environ[PASSWORD]
+    attended = _ATTENDED
+    if attended is None:
+        raise CertStop("CREDENTIALS_ABSENT")
+    password = attended.secret
     engine = create_engine(
         URL.create(
             "postgresql+psycopg",
@@ -178,7 +270,7 @@ def _sitting() -> Iterator[Sitting]:
         raise CertStop("CONNECT_FAILED") from None
     transaction = connection.begin()
     try:
-        _guard(connection)
+        _guard(connection, attended.local_id)
         yield Sitting(connection, transaction, engine)
     except CertStop:
         transaction.rollback()
@@ -188,38 +280,79 @@ def _sitting() -> Iterator[Sitting]:
         engine.dispose()
 
 
-def _guard(connection: Connection) -> None:
-    if local_system_identifier(CONTROLDATA, DEDICATED_DATA) != SYSTEM_IDENTIFIER:
-        raise CertStop("SYSTEM_IDENTIFIER_MISMATCH")
+def _sqlstate(exc: BaseException) -> str | None:
+    state = getattr(exc, "sqlstate", None)
+    if isinstance(state, str):
+        return state
+    nested = getattr(exc, "orig", None)
+    state = getattr(nested, "sqlstate", None)
+    if isinstance(state, str):
+        return state
+    return None
+
+
+def _connected_system_identifier(connection: Connection) -> str:
+    savepoint = connection.begin_nested()
+    try:
+        value = connection.execute(
+            text("SELECT system_identifier::text FROM pg_control_system()")
+        ).scalar_one()
+    except SQLAlchemyError:
+        savepoint.rollback()
+        raise CertStop("SERVER_IDENTITY_UNAVAILABLE") from None
+    savepoint.commit()
+    if not isinstance(value, str) or value == "":
+        raise CertStop("SERVER_IDENTITY_UNAVAILABLE")
+    return value
+
+
+def _guard(connection: Connection, local_id: str) -> None:
     if source_identity_problem(ROOT) is not None:
         raise CertStop("SOURCE_IDENTITY_MISMATCH")
+    connected = _connected_system_identifier(connection)
+    problem = connected_identity_problem(local_id, connected, unavailable=False)
+    if problem is not None:
+        raise CertStop(problem)
     row = connection.execute(
         text(
             "SELECT current_user, session_user, current_database(), "
             "inet_server_addr()::text, inet_server_port()"
         )
     ).one()
-    address = str(row[3])
-    if (
-        row[0] != ROLE
-        or row[1] != ROLE
-        or row[2] != DATABASE
-        or not address.startswith("127.0.0.1")
-        or int(row[4]) != PORT
-    ):
-        raise CertStop("SESSION_IDENTITY_MISMATCH")
+    session = session_problem(str(row[0]), str(row[1]), str(row[2]), str(row[3]), int(row[4]))
+    if session is not None:
+        raise CertStop(session)
     connection.execute(text("SET lock_timeout = '5s'"))
     connection.execute(text("SET statement_timeout = '15s'"))
 
 
-def _preflight(connection: Connection) -> None:
-    _guard(connection)
+def _revision(connection: Connection) -> None:
+    present = connection.execute(
+        text("SELECT to_regclass('public.alembic_version') IS NOT NULL")
+    ).scalar_one()
+    if present is not True:
+        raise CertStop("SCHEMA_VERSION_TABLE_ABSENT")
+    savepoint = connection.begin_nested()
     try:
         version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-    except SQLAlchemyError:
-        raise CertStop("SCHEMA_ABSENT") from None
-    if version != SCHEMA:
-        raise CertStop("SCHEMA_UNEXPECTED")
+    except SQLAlchemyError as exc:
+        savepoint.rollback()
+        if _sqlstate(exc) == "42P01":
+            raise CertStop("SCHEMA_VERSION_TABLE_ABSENT") from None
+        raise CertStop("SCHEMA_VERSION_UNREADABLE") from None
+    savepoint.commit()
+    problem = revision_problem(
+        table_present=True,
+        unreadable=False,
+        version=version if isinstance(version, str) else None,
+    )
+    if problem is not None:
+        raise CertStop(problem)
+
+
+def _preflight(connection: Connection) -> None:
+    _revision(connection)
+    grants: dict[str, dict[str, bool]] = {}
     for table in TABLES:
         present = connection.execute(
             text("SELECT to_regclass(:name) IS NOT NULL"),
@@ -227,19 +360,23 @@ def _preflight(connection: Connection) -> None:
         ).scalar_one()
         if present is not True:
             raise CertStop("TABLE_ABSENT")
+        grants[table] = {}
         for privilege in ("SELECT", "INSERT"):
             allowed = connection.execute(
                 text("SELECT has_table_privilege(current_user, :table, :privilege)"),
                 {"table": "public." + table, "privilege": privilege},
             ).scalar_one()
-            if allowed is not True:
-                raise CertStop("PRIVILEGE_ABSENT")
+            grants[table][privilege] = allowed is True
+    problem = privilege_problem(grants)
+    if problem is not None:
+        raise CertStop(problem)
     collision = connection.execute(
         text("SELECT count(*) FROM order_intents WHERE starts_with(intent_id, :prefix)"),
         {"prefix": PREFIX},
     ).scalar_one()
-    if int(collision) != 0:
-        raise CertStop("IDENTITY_COLLISION")
+    collision_code = collision_problem(int(collision))
+    if collision_code is not None:
+        raise CertStop(collision_code)
 
 
 def _unrelated(connection: Connection) -> int:
@@ -271,6 +408,7 @@ def test_paper_postgres_certification_sitting() -> None:
         return intent_id
 
     try:
+        _prepare_attended()
         with _sitting() as sitting:
             _preflight(sitting.connection)
             preserved = _unrelated(sitting.connection)
