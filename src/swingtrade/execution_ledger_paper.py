@@ -6,10 +6,11 @@ order. ``inserted is True`` means the rows were written inside the still-open
 transaction. Durability is a later read on a new connection after the caller
 commits. ``authorizes_submission`` stays false.
 
-``ExecutionMode`` has no PAPER member. This module does not record a
-``OrderIntent`` and does not call ``record_dry_run_intent``. The stored mode
-is the constant ``PAPER``. The only accepted environment token is
-``alpaca_paper``. Real PostgreSQL execution is ``NOT_RUN`` until a later grant.
+``ExecutionMode.PAPER`` exists on this branch. This module still accepts
+``PaperIntent`` only. It does not record an ``OrderIntent`` and does not call
+``record_dry_run_intent``. The stored mode is the constant ``PAPER``. The only
+accepted environment token is ``alpaca_paper``. Real PostgreSQL execution is
+``NOT_RUN`` until a later grant.
 """
 
 from __future__ import annotations
