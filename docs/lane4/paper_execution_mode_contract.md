@@ -6,9 +6,9 @@
 - Canonical integration: not done. This file is not a merge approval
 - Owner of canonical integration: Lane 1
 
-## Decision requested
+## Accepted semantics
 
-Accept these semantics, and only then edit the shared modules named below:
+The Operator accepted these semantics. The shared edit on this branch is limited to the enum member and the repository guard:
 
 A. `PAPER` is a separate execution-intent classification.
 B. `PAPER` is never stored as `DRY_RUN`.
@@ -28,9 +28,9 @@ Every production `ExecutionMode` use on this branch compares against `DRY_RUN` o
 
 | Module | Current behavior | Required guard if `PAPER` is added |
 | --- | --- | --- |
-| `domain.ExecutionMode` | `DRY_RUN`, `SIM`, `LIVE_SHADOW`, `LIVE` | Add `PAPER = "PAPER"` only in the accepted change |
+| `domain.ExecutionMode` | `DRY_RUN`, `SIM`, `LIVE_SHADOW`, `LIVE`, `PAPER` on this branch. Canonical main still has the first four | Do not add another member in this change |
 | `persistence.canonical_economic_intent` | Copies `intent.mode.value` into the digest | A PAPER value changes the digest. DRY_RUN digests stay stable because their mode string does not change |
-| `persistence.PostgresIntentRepository.create_or_get` | Writes any `OrderIntent` and a DRY_RUN observation. It does not check the mode | Reject every mode other than `DRY_RUN` before SQL |
+| `persistence.PostgresIntentRepository.create_or_get` | Rejects every mode other than `DRY_RUN` before SQL on this branch | Keep that rejection in the same commit as `ExecutionMode.PAPER` |
 | `execution_ledger.record_dry_run_intent` | Rejects a mode other than `DRY_RUN` before SQL | Keep that rejection |
 | `execution_ledger_correlation` | Requires `DRY_RUN` | Keep that rejection |
 | `execution_ledger_paper` | Rejects `OrderIntent`. Stores mode `PAPER` | Keep that separation |
@@ -56,4 +56,4 @@ Open-order count and notional exposure stay blocked. No accepted policy supplies
 
 ## Acceptance checkpoint
 
-Lane 1 acceptance has to name this file's semantics and the exact commit that applies the enum and the `PostgresIntentRepository` guard together. Until that commit exists, `ExecutionMode` has no `PAPER` member.
+The enum member and the repository guard are together on this branch. Lane 1 has not integrated that commit onto canonical main. Until that integration, canonical `ExecutionMode` has no `PAPER` member.
