@@ -531,7 +531,13 @@ def test_concurrent_attempts_have_one_owner() -> None:
 
 
 def test_execution_mode_has_no_paper_member_until_the_contract_is_accepted() -> None:
-    assert [mode.value for mode in ExecutionMode] == ["DRY_RUN", "SIM", "LIVE_SHADOW", "LIVE"]
+    assert [mode.value for mode in ExecutionMode] == [
+        "DRY_RUN",
+        "SIM",
+        "LIVE_SHADOW",
+        "LIVE",
+        "PAPER",
+    ]
 
 
 def test_counter_query_is_bounded_to_the_requested_campaign() -> None:

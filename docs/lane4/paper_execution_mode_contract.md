@@ -1,11 +1,10 @@
 # PAPER execution-mode contract proposal
 
 - Recorded: 2026-12-13
-- Status: PROPOSED. Not accepted. Not applied to `src/swingtrade/domain.py`.
-- Owner of acceptance: Lane 1
-- Source candidate that this proposal accompanies: draft PR #153
-
-This file is the exact shared-contract package. It does not add `ExecutionMode.PAPER`. It does not authorize a database write, a broker request, or a merge.
+- Semantics: accepted by Operator decision `OPERATOR_LANE4_PAPER_MODE_CONTRACT_SEMANTICS_AUTHORIZED`
+- Source: the enum member and the `PostgresIntentRepository.create_or_get` guard are applied together on draft PR #153
+- Canonical integration: not done. This file is not a merge approval
+- Owner of canonical integration: Lane 1
 
 ## Decision requested
 
@@ -43,7 +42,7 @@ Every production `ExecutionMode` use on this branch compares against `DRY_RUN` o
 | `alpaca_paper_correlation_consumer` | Requires `DRY_RUN` | Lane 2. Unchanged |
 | `alpaca_paper_attempt` | Requires `DRY_RUN` | Lane 2. Unchanged |
 
-`PostgresIntentRepository.create_or_get` is the path that would silently accept a new enum member. The accepted change must close it in the same commit as the enum. Lane 4 has not edited `domain.py` or `persistence.py`.
+`PostgresIntentRepository.create_or_get` rejects every mode other than `DRY_RUN` before SQL, in the same commit that adds `ExecutionMode.PAPER`. That commit is not on canonical main.
 
 ## Counter read
 
