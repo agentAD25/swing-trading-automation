@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+import weakref
 from collections.abc import Sequence
 from io import StringIO
 from pathlib import Path
@@ -391,26 +392,26 @@ def signed_manifest_problem(text: str) -> str | None:
 class _ExecutionPermit:
     """In-process permit. A caller-built copy is not this object."""
 
-    __slots__ = ("digest",)
+    __slots__ = ("digest", "__weakref__")
 
     def __init__(self, digest: str) -> None:
         self.digest = digest
 
 
-_LIVE_PERMITS: set[int] = set()
+_LIVE_PERMITS: weakref.WeakSet[_ExecutionPermit] = weakref.WeakSet()
 _LOCK_OWNED = False
 
 
 def _issue_permit(digest: str) -> _ExecutionPermit:
     permit = _ExecutionPermit(digest)
-    _LIVE_PERMITS.add(id(permit))
+    _LIVE_PERMITS.add(permit)
     return permit
 
 
 def _permit_ok(permit: object) -> bool:
     if type(permit) is not _ExecutionPermit:
         return False
-    return id(permit) in _LIVE_PERMITS and len(permit.digest) == 64
+    return permit in _LIVE_PERMITS and len(permit.digest) == 64
 
 
 def _campaign_path() -> Path | None:

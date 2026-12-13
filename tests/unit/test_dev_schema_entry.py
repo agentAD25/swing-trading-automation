@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import gc
 import hashlib
 import json
 import os
@@ -48,9 +49,7 @@ from migrations_dev.plan import (
 REPO = Path(r"d:\swing-trading-automation")
 MANIFEST = Path(r"D:\SwingTrade\stage-f-session\dev-schema-bootstrap\E-schema-manifest.md")
 GUARD_BLOB = "b06473edf6ac64bbe464ee73fc604005532c6240"
-ACCEPTED_URL = (
-    "postgresql+psycopg://swingtrade_migrator@127.0.0.1:5433/swingtrade_receipt_dev"
-)
+ACCEPTED_URL = "postgresql+psycopg://swingtrade_migrator@127.0.0.1:5433/swingtrade_receipt_dev"
 
 
 class _Result:
@@ -307,11 +306,14 @@ def test_external_manifest_gates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
             *[f"sha256={path}:{'0' * 64}" for path in actual],
         ]
     )
-    assert evaluate_manifest(
-        mismatched,
-        actual,
-        identity=("ab" * 20, "cd" * 20),
-    ) == "MANIFEST_MISMATCH"
+    assert (
+        evaluate_manifest(
+            mismatched,
+            actual,
+            identity=("ab" * 20, "cd" * 20),
+        )
+        == "MANIFEST_MISMATCH"
+    )
     inside = Path(__file__).resolve().parents[2] / "alembic.dev.ini"
     os.environ["SWINGTRADE_DEV_SCHEMA_MANIFEST"] = "\\\\?\\" + str(inside)
     try:
@@ -685,16 +687,19 @@ def test_valid_synthetic_signature_stops_before_the_engine(
     modulus = _modulus(signing_key)
     payload = _base_payload(modulus, identity)
     document = _envelope(signing_key, payload)
-    assert authorization_problem(
-        document,
-        modulus=modulus,
-        exponent=65537,
-        identity=identity,
-        windows_identity="operator-test",
-        now=_FIXED,
-        campaign_text="campaign_id=monday-dev-schema-01\nstatus=NOT_STARTED\n",
-        migration_ok=True,
-    ) is None
+    assert (
+        authorization_problem(
+            document,
+            modulus=modulus,
+            exponent=65537,
+            identity=identity,
+            windows_identity="operator-test",
+            now=_FIXED,
+            campaign_text="campaign_id=monday-dev-schema-01\nstatus=NOT_STARTED\n",
+            migration_ok=True,
+        )
+        is None
+    )
     assert execution_block() == "SECURITY_PREREQUISITE_BLOCKED"
     _expect_invoke(
         monkeypatch,
@@ -1384,6 +1389,34 @@ def test_bound_flag_and_forged_permit_do_not_migrate(
     assert forced.value.code == "FORGED_EXECUTION_CONTEXT"
     assert connection.began is False
     assert connection.statements == []
+
+
+def test_freed_permit_identity_cannot_authorize_migration(
+    monkeypatch: pytest.MonkeyPatch,
+    signing_key: RSAPrivateKey,
+) -> None:
+    from migrations_dev.env import (
+        _ExecutionPermit,
+        _issue_permit,
+        _permit_ok,
+        apply_revision_upgrade,
+    )
+
+    monkeypatch.setattr("migrations_dev.plan.TRUST_ANCHOR_MODULUS", _modulus(signing_key))
+    monkeypatch.setattr("migrations_dev.plan.STAGE_E_CERTIFIED", True)
+    monkeypatch.setattr("migrations_dev.plan.DATABASE_EXECUTION_EFFECTIVE", True)
+
+    issued = _issue_permit("cd" * 32)
+    assert _permit_ok(issued) is True
+    del issued
+    gc.collect()
+    forged = [_ExecutionPermit("cd" * 32) for _ in range(64)]
+    assert all(_permit_ok(item) is False for item in forged)
+    connection = _empty_connection()
+    with pytest.raises(DevSchemaRejected) as caught:
+        apply_revision_upgrade(connection, forged[0])
+    assert caught.value.code == "FORGED_EXECUTION_CONTEXT"
+    assert connection.began is False
 
 
 def test_policy_environment_cannot_open_the_execution_gates(
