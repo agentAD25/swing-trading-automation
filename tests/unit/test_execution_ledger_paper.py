@@ -398,6 +398,7 @@ def test_unknown_outcome_does_not_mint_another_order() -> None:
         connection, admitted.intent_id, "UNKNOWN", event_id="event_paper_002"
     )
     assert unknown.outcome == "UNKNOWN"
+    assert unknown.admissions == 1
     assert unknown.client_order_id == admitted.client_order_id
     assert len(connection.intents) == 1
     duplicate = record_paper_outcome(

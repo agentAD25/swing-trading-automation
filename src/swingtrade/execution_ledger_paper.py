@@ -154,7 +154,7 @@ def confirm_paper_intent(connection: object, intent_id: str, digest: str) -> Pap
     if found is None or found.get("digest") != digest:
         raise LedgerConflict()
     _require_complete(connection, found)
-    return _admission(found, inserted=False)
+    return _counted(connection, found, _admission(found, inserted=False))
 
 
 def record_paper_outcome(
@@ -214,7 +214,7 @@ def record_paper_outcome(
         raise LedgerUnavailable() from None
     if stored.authorizes_submission:
         raise LedgerRejected()
-    return stored
+    return _counted(connection, found, stored)
 
 
 def paper_counters(
@@ -401,6 +401,29 @@ def _counter_key(campaign_id: str, session_id: str, daily_risk_id: str) -> str:
         "paper_count",
         campaign_id,
         {"daily_risk_id": daily_risk_id, "session_id": session_id},
+    )
+
+
+def _counted(
+    connection: object, document: Mapping[str, Any], stored: PaperAdmission
+) -> PaperAdmission:
+    counts = paper_counters(
+        connection,
+        str(document["campaign_id"]),
+        str(document["session_id"]),
+        str(document["daily_risk_id"]),
+    )
+    return PaperAdmission(
+        intent_id=stored.intent_id,
+        idempotency_key=stored.idempotency_key,
+        client_order_id=stored.client_order_id,
+        digest=stored.digest,
+        inserted=stored.inserted,
+        attempt_state=stored.attempt_state,
+        outcome=stored.outcome,
+        admissions=counts["admissions"],
+        exclusive_attempts=counts["exclusive_attempts"],
+        authorizes_submission=False,
     )
 
 
