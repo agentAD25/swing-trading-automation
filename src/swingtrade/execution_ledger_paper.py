@@ -22,7 +22,7 @@ from decimal import Decimal
 from typing import Any
 
 import psycopg
-from sqlalchemy import select, text, update
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -154,7 +154,76 @@ def confirm_paper_intent(connection: object, intent_id: str, digest: str) -> Pap
     if found is None or found.get("digest") != digest:
         raise LedgerConflict()
     _require_complete(connection, found)
-    return _counted(connection, found, _admission(found, inserted=False))
+    observed = _current_outcome(connection, intent_id)
+    return _counted(connection, found, _admission(found, inserted=False, outcome=observed))
+
+
+def claim_paper_attempt(connection: object, intent_id: str, *, event_id: str) -> PaperAdmission:
+    """Insert one exclusive attempt. A replay is not a new attempt."""
+
+    if not _TOKEN.fullmatch(event_id):
+        raise LedgerRejected()
+    _require_transaction(connection)
+    savepoint = _begin_savepoint(connection)
+    try:
+        found = _find_intent(connection, intent_id)
+        if found is None:
+            raise LedgerConflict()
+        inserted = _insert_once(
+            connection,
+            _state_key(intent_id, "exclusive_attempt"),
+            _state_document(found, "exclusive_attempt"),
+        )
+        if inserted:
+            _insert_tick(connection, found, "exclusive_attempt")
+            _insert_event(connection, found, event_id)
+        stored = _admission(found, inserted=inserted, attempt_state="EXCLUSIVE")
+        commit = getattr(savepoint, "commit", None)
+        if not callable(commit):
+            raise LedgerUnavailable()
+        commit()
+    except (LedgerConflict, LedgerRejected):
+        _rollback(savepoint)
+        raise
+    except (psycopg.Error, SQLAlchemyError):
+        _rollback(savepoint)
+        raise LedgerUnavailable() from None
+    return _counted(connection, found, stored)
+
+
+def record_paper_submission(connection: object, intent_id: str, *, event_id: str) -> PaperAdmission:
+    """Record that a submission was durably noted. This does not send an order."""
+
+    if not _TOKEN.fullmatch(event_id):
+        raise LedgerRejected()
+    _require_transaction(connection)
+    savepoint = _begin_savepoint(connection)
+    try:
+        found = _find_intent(connection, intent_id)
+        if found is None or _load(connection, _state_key(intent_id, "exclusive_attempt")) is None:
+            raise LedgerConflict()
+        inserted = _insert_once(
+            connection,
+            _state_key(intent_id, "submission"),
+            _state_document(found, "submission"),
+        )
+        if inserted:
+            _insert_tick(connection, found, "submission")
+            _insert_event(connection, found, event_id)
+        stored = _admission(found, inserted=inserted, attempt_state="SUBMISSION_NOTED")
+        commit = getattr(savepoint, "commit", None)
+        if not callable(commit):
+            raise LedgerUnavailable()
+        commit()
+    except (LedgerConflict, LedgerRejected):
+        _rollback(savepoint)
+        raise
+    except (psycopg.Error, SQLAlchemyError):
+        _rollback(savepoint)
+        raise LedgerUnavailable() from None
+    if stored.authorizes_submission:
+        raise LedgerRejected()
+    return _counted(connection, found, stored)
 
 
 def record_paper_outcome(
@@ -165,7 +234,7 @@ def record_paper_outcome(
     event_id: str,
     fill_quantity: Decimal | None = None,
 ) -> PaperAdmission:
-    """Persist a supplied observation. Unknown stays unresolved and is not resent."""
+    """Append a supplied observation. Unknown stays unresolved and is not resent."""
 
     if outcome not in {"UNKNOWN", "ACKNOWLEDGED", "FILL"}:
         raise LedgerRejected()
@@ -178,8 +247,7 @@ def record_paper_outcome(
         if found is None:
             raise LedgerConflict()
         fill = "" if fill_quantity is None else canonical_decimal(fill_quantity)
-        current = str(found.get("outcome"))
-        current_fill = str(found.get("fill_quantity", ""))
+        current = _current_outcome(connection, intent_id)
         allowed = {
             "NONE": {"UNKNOWN", "ACKNOWLEDGED", "FILL"},
             "UNKNOWN": {"UNKNOWN", "ACKNOWLEDGED", "FILL"},
@@ -188,20 +256,14 @@ def record_paper_outcome(
         }
         if outcome not in allowed.get(current, set()):
             raise LedgerConflict()
-        if outcome == "FILL" and current == "FILL" and current_fill != fill:
-            raise LedgerConflict()
-        if current == outcome and current_fill == fill:
-            stored = _admission(found, inserted=False)
-        else:
-            revised = dict(found)
-            revised["outcome"] = outcome
-            revised["fill_quantity"] = fill
-            revised["event_id"] = event_id
-            _replace(connection, str(found["admission_key"]), revised)
-            _insert_event(connection, revised, event_id)
-            if outcome == "FILL" and current != "FILL":
-                _increment_fills(connection, revised)
-            stored = _admission(revised, inserted=True)
+        observation = _state_document(found, outcome)
+        observation["fill_quantity"] = fill
+        inserted = _insert_once(connection, _state_key(intent_id, outcome), observation)
+        if inserted:
+            _insert_event(connection, found, event_id)
+            if outcome == "FILL":
+                _insert_tick(connection, found, "fill")
+        stored = _admission(found, inserted=inserted, outcome=outcome)
         commit = getattr(savepoint, "commit", None)
         if not callable(commit):
             raise LedgerUnavailable()
@@ -225,14 +287,14 @@ def paper_counters(
     if any(not _TOKEN.fullmatch(value) for value in (campaign_id, session_id, daily_risk_id)):
         raise LedgerRejected()
     _require_transaction(connection)
-    key = _counter_key(campaign_id, session_id, daily_risk_id)
-    document = _load(connection, key)
-    if document is None:
-        return {"admissions": 0, "exclusive_attempts": 0, "fills": 0}
+    ticks = _select_ticks(connection)
     return {
-        "admissions": _count(document.get("admissions")),
-        "exclusive_attempts": _count(document.get("exclusive_attempts")),
-        "fills": _count(document.get("fills")),
+        "admissions": _matching(ticks, "admission", campaign_id, session_id, daily_risk_id),
+        "exclusive_attempts": _matching(
+            ticks, "exclusive_attempt", campaign_id, session_id, daily_risk_id
+        ),
+        "submissions": _matching(ticks, "submission", campaign_id, session_id, daily_risk_id),
+        "fills": _matching(ticks, "fill", campaign_id, session_id, daily_risk_id),
     }
 
 
@@ -298,7 +360,7 @@ def _document(intent: PaperIntent, event_id: str) -> dict[str, Any]:
     return {
         **economic,
         "admission_key": admission_key,
-        "attempt_state": "EXCLUSIVE",
+        "attempt_state": "ADMITTED",
         "authorizes_submission": False,
         "binding_key": binding_key,
         "digest": digest,
@@ -355,53 +417,82 @@ def _insert_unit(connection: object, document: dict[str, Any]) -> None:
     _insert_order(connection, document)
     _insert_event(connection, document, str(document["event_id"]))
     _insert_outbox(connection, document)
-    _increment_counter(connection, document)
+    _insert_tick(connection, document, "admission")
 
 
-def _increment_counter(connection: object, document: Mapping[str, Any]) -> None:
-    key = _counter_key(
-        str(document["campaign_id"]),
-        str(document["session_id"]),
-        str(document["daily_risk_id"]),
-    )
-    current = _load(connection, key)
-    admissions = 1 if current is None else _count(current.get("admissions")) + 1
-    attempts = 1 if current is None else _count(current.get("exclusive_attempts")) + 1
-    fills = 0 if current is None else _count(current.get("fills"))
-    revised = {
-        "admissions": admissions,
+def _state_key(intent_id: str, kind: str) -> str:
+    return idempotency_key("paper_state", intent_id, {"kind": kind})
+
+
+def _state_document(found: Mapping[str, Any], kind: str) -> dict[str, Any]:
+    return {
+        "campaign_id": found["campaign_id"],
+        "daily_risk_id": found["daily_risk_id"],
+        "digest": found["digest"],
+        "intent_id": found["intent_id"],
+        "kind": kind,
+        "mode": PAPER_MODE,
+        "session_id": found["session_id"],
+    }
+
+
+def _insert_once(connection: object, key: str, document: dict[str, Any]) -> bool:
+    inserted = _insert_idempotency(connection, key, document)
+    if inserted:
+        return True
+    existing = _load(connection, key)
+    if existing is None or canonical_json(existing) != canonical_json(document):
+        raise LedgerConflict()
+    return False
+
+
+def _insert_tick(connection: object, document: Mapping[str, Any], kind: str) -> None:
+    tick = {
         "campaign_id": document["campaign_id"],
         "daily_risk_id": document["daily_risk_id"],
-        "exclusive_attempts": attempts,
-        "fills": fills,
+        "intent_id": document["intent_id"],
+        "kind": f"tick_{kind}",
         "mode": PAPER_MODE,
         "session_id": document["session_id"],
     }
-    if current is None:
-        if not _insert_idempotency(connection, key, revised):
-            raise LedgerConflict()
-        return
-    _replace(connection, key, revised)
+    if not _insert_idempotency(
+        connection, _state_key(str(document["intent_id"]), f"tick_{kind}"), tick
+    ):
+        raise LedgerConflict()
 
 
-def _increment_fills(connection: object, document: Mapping[str, Any]) -> None:
-    key = _counter_key(
-        str(document["campaign_id"]),
-        str(document["session_id"]),
-        str(document["daily_risk_id"]),
+def _select_ticks(connection: object) -> list[dict[str, Any]]:
+    statement = select(IdempotencyRow).where(IdempotencyRow.key.like("v1:paper_state:%"))
+    rows = _execute(connection, statement).all()
+    found: list[dict[str, Any]] = []
+    for row in rows:
+        mapping = _mapping(row)
+        if mapping is None:
+            continue
+        stored = mapping.get("canonical_result")
+        if isinstance(stored, dict) and str(stored.get("kind", "")).startswith("tick_"):
+            found.append(stored)
+    return found
+
+
+def _matching(
+    ticks: list[dict[str, Any]], kind: str, campaign_id: str, session_id: str, daily_risk_id: str
+) -> int:
+    return sum(
+        1
+        for tick in ticks
+        if tick.get("kind") == f"tick_{kind}"
+        and tick.get("campaign_id") == campaign_id
+        and tick.get("session_id") == session_id
+        and tick.get("daily_risk_id") == daily_risk_id
     )
-    current = _load_required(connection, key)
-    revised = dict(current)
-    revised["fills"] = _count(current.get("fills")) + 1
-    _replace(connection, key, revised)
 
 
-def _counter_key(campaign_id: str, session_id: str, daily_risk_id: str) -> str:
-    return idempotency_key(
-        "paper_count",
-        campaign_id,
-        {"daily_risk_id": daily_risk_id, "session_id": session_id},
-    )
+def _current_outcome(connection: object, intent_id: str) -> str:
+    for name in ("FILL", "ACKNOWLEDGED", "UNKNOWN"):
+        if _load(connection, _state_key(intent_id, name)) is not None:
+            return name
+    return "NONE"
 
 
 def _counted(
@@ -427,15 +518,21 @@ def _counted(
     )
 
 
-def _admission(document: Mapping[str, Any], *, inserted: bool) -> PaperAdmission:
+def _admission(
+    document: Mapping[str, Any],
+    *,
+    inserted: bool,
+    attempt_state: str | None = None,
+    outcome: str | None = None,
+) -> PaperAdmission:
     return PaperAdmission(
         intent_id=str(document["intent_id"]),
         idempotency_key=str(document["admission_key"]),
         client_order_id=str(document["client_order_id"]),
         digest=str(document["digest"]),
         inserted=inserted,
-        attempt_state=str(document.get("attempt_state", "EXCLUSIVE")),
-        outcome=str(document.get("outcome", "NONE")),
+        attempt_state=attempt_state or str(document.get("attempt_state", "ADMITTED")),
+        outcome=outcome or str(document.get("outcome", "NONE")),
         admissions=_count(document.get("admissions", 0)),
         exclusive_attempts=_count(document.get("exclusive_attempts", 0)),
         authorizes_submission=False,
@@ -522,15 +619,6 @@ def _insert_idempotency(connection: object, key: str, document: dict[str, Any]) 
         .returning(IdempotencyRow.key)
     )
     return _execute(connection, statement).first() is not None
-
-
-def _replace(connection: object, key: str, document: dict[str, Any]) -> None:
-    statement = (
-        update(IdempotencyRow)
-        .where(IdempotencyRow.key == key)
-        .values(input_digest=input_digest(document), canonical_result=document)
-    )
-    _execute(connection, statement)
 
 
 def _load(connection: object, key: str) -> dict[str, Any] | None:

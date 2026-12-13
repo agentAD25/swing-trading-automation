@@ -23,10 +23,12 @@ from swingtrade.execution_ledger_paper import (
     REAL_POSTGRESQL_EXECUTION,
     PaperAdmission,
     PaperIntent,
+    claim_paper_attempt,
     confirm_paper_intent,
     paper_counters,
     record_paper_intent,
     record_paper_outcome,
+    record_paper_submission,
 )
 from swingtrade.persistence import canonical_dispatch_key
 
@@ -156,8 +158,17 @@ class Connection:
             }
             return Result([])
         if sql.startswith("SELECT idempotency_records"):
-            key = str(params["key_1"])
-            stored = self.idempotency.get(key)
+            pattern = str(params.get("key_1", ""))
+            if pattern.endswith("%"):
+                prefix = pattern[:-1]
+                return Result(
+                    [
+                        Row(stored)
+                        for key, stored in self.idempotency.items()
+                        if key.startswith(prefix)
+                    ]
+                )
+            stored = self.idempotency.get(pattern)
             return Result([] if stored is None else [Row(stored)])
         if sql.startswith("INSERT INTO domain_events"):
             self.events.append(
@@ -268,6 +279,7 @@ def test_module_has_no_network_or_engine_path() -> None:
     }
     assert "create_engine" not in called
     assert "urlopen" not in called
+    assert "update" not in called
     assert "record_dry_run_intent" not in called
     assert REAL_POSTGRESQL_EXECUTION == "NOT_RUN"
     assert AUTHORIZES_SUBMISSION is False
@@ -360,7 +372,7 @@ def test_ceiling_and_replay_do_not_double_count() -> None:
         )
     assert paper_counters(
         connection, "campaign_paper_001", "session_paper_001", "risk_paper_000001"
-    ) == {"admissions": 1, "exclusive_attempts": 1, "fills": 0}
+    ) == {"admissions": 1, "exclusive_attempts": 0, "submissions": 0, "fills": 0}
 
 
 def test_partial_outbox_failure_rolls_back_the_unit() -> None:
@@ -430,6 +442,7 @@ def test_unknown_outcome_does_not_mint_another_order() -> None:
     )
     assert counts["fills"] == 1
     assert counts["admissions"] == 1
+    assert counts["exclusive_attempts"] == 0
 
 
 def test_concurrent_claimants_do_not_both_insert() -> None:
@@ -451,8 +464,68 @@ def test_concurrent_claimants_do_not_both_insert() -> None:
         paper_counters(connection, "campaign_paper_001", "session_paper_001", "risk_paper_000001")[
             "exclusive_attempts"
         ]
+        == 0
+    )
+    assert (
+        paper_counters(connection, "campaign_paper_001", "session_paper_001", "risk_paper_000001")[
+            "admissions"
+        ]
         == 1
     )
+
+
+def test_attempt_is_separate_from_admission_and_does_not_authorize_submission() -> None:
+    connection = Connection()
+    admitted = admit(connection)
+    assert admitted.attempt_state == "ADMITTED"
+    assert admitted.exclusive_attempts == 0
+    with pytest.raises(LedgerConflict):
+        record_paper_submission(connection, admitted.intent_id, event_id="event_submit_001")
+    claimed = claim_paper_attempt(connection, admitted.intent_id, event_id="event_claim_00001")
+    replay = claim_paper_attempt(connection, admitted.intent_id, event_id="event_claim_00002")
+    submitted = record_paper_submission(connection, admitted.intent_id, event_id="event_submit_001")
+    repeated = record_paper_submission(connection, admitted.intent_id, event_id="event_submit_002")
+    assert claimed.inserted is True
+    assert replay.inserted is False
+    assert submitted.inserted is True
+    assert submitted.authorizes_submission is False
+    assert repeated.inserted is False
+    assert paper_counters(
+        connection, "campaign_paper_001", "session_paper_001", "risk_paper_000001"
+    ) == {"admissions": 1, "exclusive_attempts": 1, "submissions": 1, "fills": 0}
+    connection.commit()
+    restarted = claim_paper_attempt(
+        Connection(connection.published), admitted.intent_id, event_id="event_claim_00003"
+    )
+    assert restarted.inserted is False
+    assert restarted.exclusive_attempts == 1
+
+
+def test_concurrent_attempts_have_one_owner() -> None:
+    connection = Connection()
+    admitted = admit(connection)
+    barrier = threading.Barrier(2)
+    results: list[bool] = []
+
+    def claim() -> None:
+        barrier.wait()
+        results.append(
+            claim_paper_attempt(
+                connection, admitted.intent_id, event_id="event_claim_00009"
+            ).inserted
+        )
+
+    threads = [threading.Thread(target=claim) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert results.count(True) == 1
+    counts = paper_counters(
+        connection, "campaign_paper_001", "session_paper_001", "risk_paper_000001"
+    )
+    assert counts["exclusive_attempts"] == 1
+    assert counts["admissions"] == 1
 
 
 def test_stored_mode_is_paper_not_dry_run() -> None:
