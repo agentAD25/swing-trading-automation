@@ -6651,3 +6651,46 @@ persistence does not authorize order submission.
 database connection, migration, privilege change, or broker activity
 was performed by this integration. This entry does not embed its own
 hash.
+## 2026-12-12 — Lane 3 offline fixture PostgreSQL receipt consumer
+
+Parent canonical main is `b9b2a8f7b493d30cc0723a8f0a8d56574ad87bd9`, tree
+`ae0bff1680d376f366f6a04cee98c69688514702`. Certified Gmail source and public
+authorization blobs are unchanged. `handoff_mime` still requires
+`InMemoryReceiptStore`. `project_receipt` and `PostgresReceiptStore` still
+require fixture provenance. This descendant does not relabel mailbox mail as
+fixtures and does not open a database socket.
+
+`admit_fixture_receipt` projects one `ParseOutcome` through
+`admit_instruction_receipt` onto a caller-owned connection. Commit evidence
+uses `evaluate_receipt_commit`. Lost acknowledgment prohibits resubmission
+until a later authoritative read. `PostgresReceiptStore` has no public
+read method; that read is a future Lane 1 contract. Fresh-connection
+durability remains `NOT_RUN — AUTHORIZATION_REQUIRED`.
+
+Focused offline tests `test_fixture_postgres_receipt_consumer.py`,
+`test_instruction_receipt.py`, `test_receipt_commit.py`, and
+`test_postgres_receipt_store.py` passed. Ruff returned 0 findings. This
+entry does not contact a provider, migrate a database, or enable `LIVE`.
+It does not embed its own hash.
+## 2026-12-15 — Lane 3 fixture PostgreSQL receipt-consumer transaction safety
+
+Canonical baseline is `e7c1ad2f39e7d5da2d7001fe1d1a103a530cf3d5`, tree
+`07d59f12976139010e3a82c4780732e5392c98b7`. Original PR #144 commit
+`ba98fe2f6e319347661384c8e74a8e859332e33d`, tree
+`3a165f54a3c24c1f43891e6d59c1940173da6e36`, remains an unmodified ancestor.
+Certified Gmail source and public authorization blobs are unchanged.
+
+`resubmission_permitted` now allowlists only `MISSING_ROW`. A matching
+synthetic `authoritative_read` after `lost_ack` is an already-existing
+receipt and must not open a second writer. Conflicting reads, commits,
+replays, lost acknowledgment, uncommitted inserts, empty returning, and
+storage uncertainty stay closed. `PostgresReceiptStore` still has no
+public read method. `evidence_after_authoritative_read` is a synthetic
+fold and is not PostgreSQL durability. Fresh-connection execution remains
+`NOT_RUN — AUTHORIZATION_REQUIRED`.
+
+Focused offline tests `test_fixture_postgres_receipt_consumer.py`,
+`test_instruction_receipt.py`, `test_receipt_commit.py`, and
+`test_postgres_receipt_store.py` passed. Ruff returned 0 findings. This
+entry does not contact a provider, migrate a database, or enable `LIVE`.
+It does not embed its own hash.
