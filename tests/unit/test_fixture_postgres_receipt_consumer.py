@@ -18,8 +18,10 @@ from swingtrade.fixture_postgres_receipt_consumer import (
     admit_fixture_receipt,
     evidence_after_authoritative_read,
     evidence_after_commit,
+    evidence_after_conflicting_read,
     evidence_after_insert,
     evidence_after_lost_ack,
+    evidence_after_missing_row,
     resubmission_permitted,
 )
 from swingtrade.group4_email.contract import (
@@ -41,7 +43,8 @@ from swingtrade.instruction_receipt import (
     ReceiptKind,
     ReceiptStoreUnavailable,
 )
-from swingtrade.receipt_commit import CommitClassification
+from swingtrade.postgres_receipt_store import PostgresReceiptStore
+from swingtrade.receipt_commit import CommitClassification, evaluate_receipt_commit
 
 MESSAGE_ID = "<tday@example.invalid>"
 DIGEST_A = content_digest(b"synthetic-receipt-a")
@@ -219,7 +222,7 @@ def test_caller_commit_is_required_before_committed_label() -> None:
 
     assert connection.commits == 1
     assert evidence.classification is CommitClassification.COMMITTED
-    assert resubmission_permitted(evidence) is True
+    assert resubmission_permitted(evidence) is False
 
 
 def test_same_content_replays_without_replacement() -> None:
@@ -266,11 +269,123 @@ def test_lost_ack_prohibits_blind_resubmission() -> None:
 def test_authoritative_read_after_lost_ack_is_not_a_new_insert() -> None:
     connection = FakeConnection()
     decision = admit_fixture_receipt(_outcome(), connection)
+    selects_before = connection.selects
     evidence = evidence_after_authoritative_read(decision)
 
     assert evidence.classification is CommitClassification.AUTHORITATIVE_READ
-    assert resubmission_permitted(evidence) is True
+    assert resubmission_permitted(evidence) is False
     assert connection.inserts == 1
+    assert connection.selects == selects_before
+    assert REAL_POSTGRESQL_EXECUTION.startswith("NOT_RUN")
+
+
+def test_matching_read_does_not_permit_a_second_writer() -> None:
+    first = FakeConnection()
+    decision = admit_fixture_receipt(_outcome(), first)
+    evidence = evidence_after_authoritative_read(decision)
+    second = FakeConnection()
+
+    assert resubmission_permitted(evidence) is False
+    if resubmission_permitted(evidence):
+        admit_fixture_receipt(_outcome(), second)
+    assert second.inserts == 0
+    assert second.rows == {}
+    assert first.inserts == 1
+
+
+def test_missing_row_after_lost_ack_permits_one_new_insert() -> None:
+    connection = FakeConnection()
+    decision = admit_fixture_receipt(_outcome(), connection)
+    connection.rollback()
+    evidence = evidence_after_missing_row(decision)
+
+    assert evidence.classification is CommitClassification.MISSING_ROW
+    assert resubmission_permitted(evidence) is True
+    retry = admit_fixture_receipt(_outcome(), connection)
+    assert retry.kind is ReceiptKind.NEW
+    assert connection.inserts == 2
+
+
+def test_conflicting_read_does_not_permit_resubmission() -> None:
+    connection = FakeConnection()
+    decision = admit_fixture_receipt(_outcome(), connection)
+    evidence = evidence_after_conflicting_read(decision, DIGEST_B)
+
+    assert evidence.classification is CommitClassification.CONFLICT
+    assert evidence.content_digest == DIGEST_A
+    assert resubmission_permitted(evidence) is False
+    assert connection.inserts == 1
+
+
+def test_same_receipt_replay_does_not_permit_another_insert() -> None:
+    connection = FakeConnection()
+    first = admit_fixture_receipt(_outcome(), connection)
+    replay = admit_fixture_receipt(_outcome(), connection)
+    evidence = evaluate_receipt_commit(
+        [
+            {
+                "event": "insert_ok",
+                "receipt_key": first.receipt.receipt_key,
+                "content_digest": first.receipt.content_digest,
+            },
+            {
+                "event": "insert_ok",
+                "receipt_key": replay.receipt.receipt_key,
+                "content_digest": replay.receipt.content_digest,
+            },
+        ]
+    )
+
+    assert replay.kind is ReceiptKind.REPLAY
+    assert evidence.classification is CommitClassification.REPLAY
+    assert resubmission_permitted(evidence) is False
+    assert len(connection.rows) == 1
+
+
+@pytest.mark.parametrize(
+    ("event", "classification"),
+    [
+        ("unavailable", CommitClassification.UNAVAILABLE),
+        ("timeout", CommitClassification.TIMEOUT),
+        ("serialization_uncertain", CommitClassification.SERIALIZATION_UNCERTAIN),
+        ("read_only", CommitClassification.READ_ONLY),
+    ],
+)
+def test_unresolved_storage_outcomes_do_not_permit_resubmission(
+    event: str, classification: CommitClassification
+) -> None:
+    evidence = evaluate_receipt_commit([{"event": event}])
+
+    assert evidence.classification is classification
+    assert resubmission_permitted(evidence) is False
+
+
+def test_empty_returning_does_not_permit_resubmission() -> None:
+    connection = FakeConnection()
+    decision = admit_fixture_receipt(_outcome(), connection)
+    evidence = evaluate_receipt_commit(
+        [
+            {
+                "event": "insert_returning_empty",
+                "receipt_key": decision.receipt.receipt_key,
+                "content_digest": decision.receipt.content_digest,
+            }
+        ]
+    )
+
+    assert evidence.classification is CommitClassification.EMPTY_RETURNING
+    assert resubmission_permitted(evidence) is False
+
+
+def test_postgres_receipt_store_has_no_public_authoritative_read() -> None:
+    public = {name for name in dir(PostgresReceiptStore) if not name.startswith("_")}
+
+    assert "compare_and_insert" in public
+    assert public.isdisjoint({"get", "read", "fetch", "select", "load", "authoritative_read"})
+
+
+def test_rejected_evidence_does_not_permit_resubmission() -> None:
+    assert resubmission_permitted(object()) is False  # type: ignore[arg-type]
 
 
 def test_unavailable_connection_fails_closed_without_sql() -> None:
