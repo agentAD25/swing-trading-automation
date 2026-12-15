@@ -21,6 +21,7 @@ class ExecutionMode(StrEnum):
     SIM = "SIM"
     LIVE_SHADOW = "LIVE_SHADOW"
     LIVE = "LIVE"
+    PAPER = "PAPER"
 
 
 class Side(StrEnum):

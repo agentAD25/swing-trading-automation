@@ -14,6 +14,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from swingtrade.domain import (
     MAX_DECIMAL_COEFFICIENT_DIGITS,
     DomainValidationError,
+    ExecutionMode,
     OrderIntent,
     OrderObservation,
     decimal_value,
@@ -28,9 +29,7 @@ class Base(DeclarativeBase):
 
 class DomainEventRow(Base):
     __tablename__ = "domain_events"
-    __table_args__ = (
-        UniqueConstraint("aggregate_type", "aggregate_id", "aggregate_version"),
-    )
+    __table_args__ = (UniqueConstraint("aggregate_type", "aggregate_id", "aggregate_version"),)
 
     event_id: Mapped[str] = mapped_column(String, primary_key=True)
     aggregate_type: Mapped[str] = mapped_column(String, nullable=False)
@@ -97,9 +96,7 @@ class PersistedIntent:
 MAX_CANONICAL_DECIMAL_DIGIT_POSITIONS = MAX_DECIMAL_COEFFICIENT_DIGITS
 
 
-def _decimal_resource_error(
-    coefficient_digit_count: int, exponent: int
-) -> DomainValidationError:
+def _decimal_resource_error(coefficient_digit_count: int, exponent: int) -> DomainValidationError:
     coefficient_size = (
         str(coefficient_digit_count)
         if coefficient_digit_count <= MAX_CANONICAL_DECIMAL_DIGIT_POSITIONS
@@ -178,9 +175,7 @@ def _stored_dispatch_key(payload: object) -> str:
             "stored canonical intent has an invalid decimal quantity"
         ) from error
     if business_input["quantity"] != canonical_quantity:
-        raise NonCanonicalIntentKey(
-            "stored canonical intent uses a stale noncanonical decimal"
-        )
+        raise NonCanonicalIntentKey("stored canonical intent uses a stale noncanonical decimal")
     business_input["quantity"] = canonical_quantity
     return idempotency_key("dispatch", intent_id, business_input)
 
@@ -205,9 +200,7 @@ def _canonical_dry_run_observation(
     }
 
 
-def canonical_dry_run_observation(
-    intent: OrderIntent, effective_at: datetime
-) -> dict[str, str]:
+def canonical_dry_run_observation(intent: OrderIntent, effective_at: datetime) -> dict[str, str]:
     economic = canonical_economic_intent(intent)
     return _canonical_dry_run_observation(intent, effective_at, economic)
 
@@ -222,9 +215,7 @@ def materialize_dry_run_observation(persisted: PersistedIntent) -> OrderObservat
         "requested_quantity",
         "state",
     }
-    if set(payload) != required or not all(
-        isinstance(payload[field], str) for field in required
-    ):
+    if set(payload) != required or not all(isinstance(payload[field], str) for field in required):
         raise DurableObservationError("durable DRY_RUN observation is not canonical")
     canonical_intent_payload = persisted.canonical_intent
     if (
@@ -234,9 +225,7 @@ def materialize_dry_run_observation(persisted: PersistedIntent) -> OrderObservat
         or payload["state"] != "PENDING"
         or payload["cumulative_quantity"] != "0"
     ):
-        raise DurableObservationError(
-            "durable DRY_RUN observation conflicts with canonical intent"
-        )
+        raise DurableObservationError("durable DRY_RUN observation conflicts with canonical intent")
     try:
         effective_at = datetime.fromisoformat(payload["effective_at"].replace("Z", "+00:00"))
         if _canonical_utc_instant(effective_at) != payload["effective_at"]:
@@ -250,15 +239,11 @@ def materialize_dry_run_observation(persisted: PersistedIntent) -> OrderObservat
             effective_at=effective_at,
         )
     except (TypeError, ValueError, DecimalException) as error:
-        raise DurableObservationError(
-            "durable DRY_RUN observation is not canonical"
-        ) from error
+        raise DurableObservationError("durable DRY_RUN observation is not canonical") from error
     return observation
 
 
-def _canonical_intent(
-    intent: OrderIntent, economic: dict[str, str]
-) -> dict[str, Any]:
+def _canonical_intent(intent: OrderIntent, economic: dict[str, str]) -> dict[str, Any]:
     return {
         "decision_id": economic["decision_id"],
         "idempotency_key": intent.idempotency_key,
@@ -284,9 +269,9 @@ class PostgresIntentRepository:
             raise ValueError("PostgresIntentRepository requires PostgreSQL")
         self._engine = engine
 
-    def create_or_get(
-        self, intent: OrderIntent, *, effective_at: datetime
-    ) -> PersistedIntent:
+    def create_or_get(self, intent: OrderIntent, *, effective_at: datetime) -> PersistedIntent:
+        if type(intent) is not OrderIntent or intent.mode is not ExecutionMode.DRY_RUN:
+            raise DurableObservationError("generic intent repository accepts DRY_RUN only")
         economic = canonical_economic_intent(intent)
         expected_key = idempotency_key("dispatch", intent.intent_id, economic)
         if intent.idempotency_key != expected_key:
@@ -305,9 +290,7 @@ class PostgresIntentRepository:
         }
         try:
             with self._engine.begin() as connection:
-                connection.execute(
-                    insert(OrderIntentRow).values(**values).on_conflict_do_nothing()
-                )
+                connection.execute(insert(OrderIntentRow).values(**values).on_conflict_do_nothing())
                 row = connection.execute(
                     select(OrderIntentRow).where(
                         OrderIntentRow.idempotency_key == intent.idempotency_key

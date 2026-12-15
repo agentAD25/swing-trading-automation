@@ -6537,6 +6537,120 @@ Focused offline tests `test_signal_candidate.py`,
 returned 0 findings. Linux Python 3.12 and the full suite were `NOT_RUN`.
 This entry does not contact a provider, reset checkpoints, or enable
 `LIVE`. It does not embed its own hash.
+## 2026-12-12 — Lane 3 MRNA PDF false-ticker correction
+
+Parent canonical main is `b9b2a8f7b493d30cc0723a8f0a8d56574ad87bd9`, tree
+`ae0bff1680d376f366f6a04cee98c69688514702`. Certified Gmail source and public
+authorization blobs are unchanged. Live `_require_live_anchor()` continues to
+match the already-integrated A2 authorization. Operator decision
+`OPERATOR_LANE3_MRNA_CORRECTION_20261214_ONE_SHOT_AUTHORIZED` is a new one-shot
+corrective grant and does not revive the spent recover-research marker.
+
+Parser defect: `_TICKER_PAREN` accepted `PDF` in `trade sheet (PDF)` as an
+instrument, so the live December 11 record stored `MRNA,PDF,PYPL` as
+`CONFLICTING_OR_AMBIGUOUS`. File-format labels are now rejected. The realistic
+Evening Note fixture classifies as unique `MRNA` `CONDITIONAL_ENTRY` with
+historical `PYPL`, observed limit `$230.17`, empty stop, `PAYWALL_PREVIEW`,
+and `no_order_handoff` is None.
+
+`ResearchCandidateStore.supersede_matched` replaces exactly one HMAC-correlated
+row using the in-memory content digest and stored classification fields. The
+digest is not persisted. Unrelated rows stay unchanged. Retention start is
+preserved. Crash before atomic replace keeps the original row.
+
+`gmail_local_connect correct-mrna-research` rereads at most 10 newest labeled
+messages through the existing lock, grant, selector, and budget, leaves the
+checkpoint and resume token untouched, and writes a distinct HMAC spent marker.
+The certified Gmail source file is not edited. The scheduler is not changed.
+Draft PR #144 remains separate and is not this descendant.
+
+Focused offline tests `test_signal_candidate.py`, `test_gmail_local_connect.py`,
+`test_research_delivery.py`, `test_gmail_readonly_pilot.py`, and `test_attacks.py`
+passed. Ruff returned 0 findings. Linux Python 3.12 and the full suite were
+`NOT_RUN`. This entry does not contact a provider, reset checkpoints, or enable
+`LIVE`. It does not embed its own hash.
+## 2026-12-12 — PR #152 M13.1 canonical integration
+
+Operator decision `LANE1_PR150_M13_1_RECONCILED_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of independently verified commit
+`5890656d6f178cee2c002ffd7a15f66f5ff0bc4a`, tree
+`d2d1b4a24b2a60d322b5c3b4c70a52e0b93339e8`, onto then-canonical main
+`e6959b149e658ec0814a4de49ac57a81a67f2b90`, tree
+`91a2e54809daefafe5b09a9f43c764a03470033c`. Verifier
+`2bf4e029-b5ef-41e5-8fd3-17c99fb2bf32` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. This
+attestation descendant is not independently source-certified by that
+verifier.
+
+GitHub `main` fast-forwarded `e6959b1..5890656`. GitHub PR #152 is
+`MERGED` at `2026-12-12T20:17:53Z` with `merge_commit_sha` equal to that
+SHA. Parents are `e6959b1` then certified PR #150 head
+`24316aee52607ac3ae752e665ba9ba0ef1f8e63e`, tree
+`982524d427a78d2e138ac08ed62b90d846845c91`. That original commit remains
+an unmodified ancestor. GitHub predicted `c21eec90` was not used. PRs
+#142, #145, #147, #148, and #149 were not merged separately.
+
+Offline tests on the reconciled SHA were 491 passed, 1 skipped, 0 failed,
+0 deselected. The skip is `test_real_postgresql_correlation_durability`.
+`REAL_POSTGRESQL_EXECUTION` remains `NOT_RUN`. Real Alpaca reads remain
+`NOT_RUN`. Ruff PASS. Mypy PASS on 23 Lane 2 modules. M4B.2 blobs
+`2787a660`, `b6f22557`, `90986328`, and `9c16ac7f` match `6474d0d`.
+Gmail pilot `71ba1a3aad36f54d4585ec85341c64e1fc7a3ec1` and public JSON
+`6f74ea3f45066c0958a0415e078b6514e7937301` match then-canonical main.
+
+PR #143 `b9b2a8f` is an ancestor; this record consolidates its outstanding
+protocol steps 18 and 19 without a second Gmail integration. Bounded
+Stage E residual `OPERATOR_ITEM40_STAGE_E_RESIDUAL_BOUNDED_APP_CONNECTION_CAMPAIGN_AUTHORIZED`
+is preserved, is not renewed, and is not database authentication
+authority. `ORDER_DURABILITY_UNAVAILABLE` remains. The seven Gate C2
+flags stay false. Lane 4 was not interrupted. No Alpaca GET, credential
+access, attended-session activation, PAPER order, PostgreSQL connection,
+or migration was made. `LIVE` stays unauthorized. This entry does not
+embed its own hash.
+
+## 2026-12-13 — PR #153 PAPER mode contract exact integration
+
+Operator decision `OPERATOR_LANE4_PAPER_CONTRACT_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of exact commit
+`8f639f71bb920094a6b8602f4e9bcadfb324f424`, tree
+`722eae5fe47827dab5fd2c5bd340586576ee99f2`, onto then-canonical main
+`34265e9ab9965147898011671db40a2aeedf94d9`, tree
+`43a148514ea22455a1028aa279c4c18eac83ff57`. Semantic decision
+`OPERATOR_LANE4_PAPER_MODE_CONTRACT_SEMANTICS_AUTHORIZED` is already
+accepted and is not a new choice. Custody policy
+`OPERATOR_LANE4_PG_SIGNING_KEY_CUSTODY_AUTHORIZED` is recorded in
+`docs/lane4/signing_key_custody_instruction.md`. No production key is
+provisioned. `TRUST_ANCHOR_MODULUS` stays None. `STAGE_E_CERTIFIED`
+stays false. `DATABASE_EXECUTION_EFFECTIVE` stays false.
+`CAMPAIGN_STATE_PATH` stays empty. Stage E stays `NOT_CERTIFIED`.
+Stage F stays `BLOCKED`.
+
+Independent verifier `53d15e84-94b2-4b8c-8d14-3a5db8fd0038` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that SHA and tree only. This
+governance descendant is not independently source-certified by that
+verifier. The integrated change is ten files only:
+`docs/lane4/paper_execution_mode_contract.md`,
+`docs/lane4/signing_key_custody_instruction.md`,
+`migrations_dev/env.py`, `src/swingtrade/domain.py`,
+`src/swingtrade/execution_ledger.py`,
+`src/swingtrade/execution_ledger_paper.py`,
+`src/swingtrade/persistence.py`,
+`tests/unit/test_dev_schema_entry.py`,
+`tests/unit/test_execution_ledger_paper.py`, and
+`tests/unit/test_paper_mode_contract.py`.
+
+Offline tests were 164 passed, 1 skipped, 0 failed. The skipped real
+PostgreSQL correlation test remains `NOT_RUN`. GitHub `main`
+fast-forwarded `34265e9..8f639f7`. GitHub PR #153 is `MERGED` at
+`2026-12-13T20:00:33Z` with `merge_commit_sha` equal to that SHA.
+`ORDER_DURABILITY_UNAVAILABLE` remains the production stop. The seven
+Gate C2 flags stay false. `trading_ready` stays false. PAPER
+persistence does not authorize order submission.
+`OPERATOR_LANE4_APP_SYNTHETIC_WRITE_AUTHORIZED` remains unissued.
+`DEP-DB-001` and `DEP-DB-002` are not resolved by this record. No
+database connection, migration, privilege change, or broker activity
+was performed by this integration. This entry does not embed its own
+hash.
 ## 2026-12-12 — Lane 3 offline fixture PostgreSQL receipt consumer
 
 Parent canonical main is `b9b2a8f7b493d30cc0723a8f0a8d56574ad87bd9`, tree
@@ -6552,6 +6666,28 @@ uses `evaluate_receipt_commit`. Lost acknowledgment prohibits resubmission
 until a later authoritative read. `PostgresReceiptStore` has no public
 read method; that read is a future Lane 1 contract. Fresh-connection
 durability remains `NOT_RUN — AUTHORIZATION_REQUIRED`.
+
+Focused offline tests `test_fixture_postgres_receipt_consumer.py`,
+`test_instruction_receipt.py`, `test_receipt_commit.py`, and
+`test_postgres_receipt_store.py` passed. Ruff returned 0 findings. This
+entry does not contact a provider, migrate a database, or enable `LIVE`.
+It does not embed its own hash.
+## 2026-12-15 — Lane 3 fixture PostgreSQL receipt-consumer transaction safety
+
+Canonical baseline is `e7c1ad2f39e7d5da2d7001fe1d1a103a530cf3d5`, tree
+`07d59f12976139010e3a82c4780732e5392c98b7`. Original PR #144 commit
+`ba98fe2f6e319347661384c8e74a8e859332e33d`, tree
+`3a165f54a3c24c1f43891e6d59c1940173da6e36`, remains an unmodified ancestor.
+Certified Gmail source and public authorization blobs are unchanged.
+
+`resubmission_permitted` now allowlists only `MISSING_ROW`. A matching
+synthetic `authoritative_read` after `lost_ack` is an already-existing
+receipt and must not open a second writer. Conflicting reads, commits,
+replays, lost acknowledgment, uncommitted inserts, empty returning, and
+storage uncertainty stay closed. `PostgresReceiptStore` still has no
+public read method. `evidence_after_authoritative_read` is a synthetic
+fold and is not PostgreSQL durability. Fresh-connection execution remains
+`NOT_RUN — AUTHORIZATION_REQUIRED`.
 
 Focused offline tests `test_fixture_postgres_receipt_consumer.py`,
 `test_instruction_receipt.py`, `test_receipt_commit.py`, and

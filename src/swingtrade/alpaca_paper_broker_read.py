@@ -31,6 +31,7 @@ from swingtrade.alpaca_paper_campaign import (
     classify_route,
     confirm_campaign,
     read_budget_allowed,
+    require_attended_session,
 )
 from swingtrade.alpaca_paper_grant import GrantError, program_data_directory
 from swingtrade.alpaca_paper_request_budget import (
@@ -153,6 +154,35 @@ class ReadRetention:
 
     def __repr__(self) -> str:
         return "ReadRetention()"
+
+
+def attended_retention(
+    *,
+    session_started: datetime,
+    observed_at: datetime,
+    campaign_id: str,
+    account_id: str,
+) -> ReadRetention:
+    """Bind several reads to one attended start. The start is not a copied label.
+
+    The session id is the canonical start timestamp. A later observation time
+    does not mint another session. This function does not read a campaign file
+    and does not authorize the caller.
+    """
+    try:
+        require_attended_session(session_started, observed_at)
+    except GrantError as error:
+        raise BrokerReadError(error.reason) from None
+    if type(campaign_id) is not str or campaign_id == "":
+        raise BrokerReadError("CAMPAIGN_IDENTITY_MISMATCH")
+    if type(account_id) is not str or account_id == "":
+        raise BrokerReadError("ACCOUNT_MISMATCH")
+    return ReadRetention(
+        observed_at=observed_at,
+        session_id=session_started.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        campaign_id=campaign_id,
+        account_id=account_id,
+    )
 
 
 class ScriptedBrokerTransport:
@@ -386,19 +416,29 @@ def _exchange(
 
 
 def _retention(grant: object) -> ReadRetention | None:
-    """Bind one read to the grant already loaded. This does not fetch again."""
-    grant_id = getattr(grant, "grant_id", None)
-    account_id = getattr(grant, "account_id", None)
-    if type(grant_id) is not str or grant_id == "":
+    """Bind one read to the attended session already checked on this grant.
+
+    A grant that was not issued by campaign verification does not create a
+    session. The session id is the attended start, not the time of this GET.
+    """
+    if type(grant) is not VerifiedCampaign:
         return None
-    if type(account_id) is not str or account_id == "":
+    started = grant.session_started
+    session_id = grant.session_id
+    if type(started) is not datetime or type(session_id) is not str or session_id == "":
         return None
     observed_at = datetime.now(UTC)
+    try:
+        require_attended_session(started, observed_at)
+    except GrantError as error:
+        raise BrokerReadError(error.reason) from None
+    if session_id != started.strftime("%Y-%m-%dT%H:%M:%SZ"):
+        raise BrokerReadError("SESSION_MISMATCH")
     return ReadRetention(
         observed_at=observed_at,
-        session_id=observed_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        campaign_id=grant_id,
-        account_id=account_id,
+        session_id=session_id,
+        campaign_id=grant.grant_id,
+        account_id=grant.account_id,
     )
 
 
@@ -414,6 +454,10 @@ def _interpret(
 ) -> BrokerReadDecision:
     if redirected or 300 <= status < 400:
         raise BrokerReadError("REDIRECT_DENIED")
+    if status == 404 and route in {"order_client", "order_id"}:
+        return BrokerReadDecision(
+            ReadClassification.ACCEPTED, "ORDER_NOT_FOUND", "NOT_REQUIRED", None
+        )
     http_reason = _http_reason(status)
     if http_reason is not None:
         eligible = http_reason in {"HTTP_429", "HTTP_5XX"}
@@ -421,15 +465,33 @@ def _interpret(
         raise BrokerReadError(http_reason, disposition)
     parsed = _parsed(body)
     reason = _route_reason(route, parsed, client_order_id=client_order_id, order_id=order_id)
-    observation = _retain(route, parsed, retention) if retention is not None else None
+    observation = (
+        _retain(
+            route,
+            parsed,
+            retention,
+            client_order_id=client_order_id,
+            order_id=order_id,
+        )
+        if retention is not None
+        else None
+    )
     return BrokerReadDecision(ReadClassification.ACCEPTED, reason, "NOT_REQUIRED", observation)
 
 
-def _retain(route: str, parsed: object, retention: ReadRetention) -> object | None:
+def _retain(
+    route: str,
+    parsed: object,
+    retention: ReadRetention,
+    *,
+    client_order_id: str | None,
+    order_id: str | None,
+) -> object | None:
     """Type one body that was already parsed. This does not exchange again."""
     from swingtrade.alpaca_paper_observations import (
         parse_asset,
         parse_clock,
+        parse_individual_order,
         parse_orders,
         parse_positions,
     )
@@ -465,6 +527,16 @@ def _retain(route: str, parsed: object, retention: ReadRetention) -> object | No
     if route == "positions":
         return parse_positions(
             parsed,
+            observed_at=observed_at,
+            session_id=session_id,
+            campaign_id=campaign_id,
+            account_id=account_id,
+        )
+    if route in {"order_client", "order_id"}:
+        return parse_individual_order(
+            parsed,
+            route=route,
+            lookup_identity=client_order_id if route == "order_client" else order_id,
             observed_at=observed_at,
             session_id=session_id,
             campaign_id=campaign_id,
@@ -613,12 +685,16 @@ def _one_order(body: object, *, client_order_id: str | None, order_id: str | Non
     symbol = body.get("symbol")
     if symbol is not None and symbol != "AAPL":
         raise BrokerReadError("SYMBOL_REJECTED")
+    qty = None
+    filled = None
     if "qty" in body:
         if body.get("qty") is None:
             raise BrokerReadError("ORDER_UNCONFIRMED")
-        _decimal(body.get("qty"))
+        qty = _decimal(body.get("qty"))
     if "filled_qty" in body and body.get("filled_qty") is not None:
-        _decimal(body.get("filled_qty"))
+        filled = _decimal(body.get("filled_qty"))
+    if qty is not None and filled is not None and filled > qty:
+        raise BrokerReadError("FILLED_EXCEEDS_QTY")
     found_client = body.get("client_order_id")
     if client_order_id is not None and found_client != client_order_id:
         raise BrokerReadError("CLIENT_ORDER_MISMATCH")

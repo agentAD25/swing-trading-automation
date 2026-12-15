@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -68,6 +69,8 @@ class VerifiedCampaign:
         "grant_id",
         "ledger_genesis",
         "ledger_id",
+        "session_id",
+        "session_started",
         "windows_sid",
     )
 
@@ -104,6 +107,8 @@ class VerifiedCampaign:
         ).hexdigest()
         self.activated_at = _moment(str(fields.get("activated_at")))
         self.expires_at = _moment(str(fields.get("expires_at")))
+        self.session_started: datetime | None = None
+        self.session_id: str | None = None
 
     def ensure(self) -> None:
         if self._issue is not _ISSUE:
@@ -114,6 +119,22 @@ class VerifiedCampaign:
         self.ensure()
         self._campaign_sha256 = hashlib.sha256(campaign).hexdigest()
         self._revocation_sha256 = hashlib.sha256(revocation).hexdigest()
+
+    def bind_attended_session(self, started: datetime, now: datetime) -> None:
+        """Keep the session start already checked for this grant.
+
+        The id is the start timestamp, not the time of a later GET. A second
+        call with a different start is refused. This does not read a file.
+        """
+        self.ensure()
+        require_attended_session(started, now)
+        session_id = started.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if self.session_started is not None and (
+            self.session_started != started or self.session_id != session_id
+        ):
+            raise GrantError("SESSION_MISMATCH")
+        self.session_started = started
+        self.session_id = session_id
 
     def __repr__(self) -> str:
         return "VerifiedCampaign()"
@@ -325,7 +346,8 @@ def _authorize_published(
     )
     if verified.grant_id != grant_id or verified.generation != generation:
         raise GrantError("AUTHORIZATION_NOT_COMMITTED")
-    require_attended_session(_session_moment(first.session), now)
+    started = _session_moment(first.session)
+    require_attended_session(started, now)
     second = _read_commitment(root, session=True)
     if not first.matches(second):
         raise GrantError("AUTHORIZATION_NOT_COMMITTED")
@@ -334,6 +356,7 @@ def _authorize_published(
     if not first.matches(third):
         raise GrantError("AUTHORIZATION_NOT_COMMITTED")
     verified.bind_publication(first.campaign, first.revocation)
+    verified.bind_attended_session(started, now)
     return verified
 
 
@@ -438,6 +461,166 @@ def _parse_high_bytes(blob: bytes) -> int:
     if text == "" or not text.isdigit() or (len(text) > 1 and text.startswith("0")):
         raise GrantError("AUTHORIZATION_NOT_COMMITTED")
     return int(text)
+
+
+ATTENDED_CONFIRMATION = "BEGIN ATTENDED PAPER READ"
+
+
+def publication_root() -> Path:
+    """Fixed installed campaign directory. Callers cannot choose another path."""
+
+    return program_data_directory() / "swing-trading" / "alpaca-paper-account-read"
+
+
+def inspect_installed_publication() -> tuple[str, str]:
+    """Classify the installed publication and session. This does not write or connect."""
+
+    try:
+        root = publication_root()
+        _reject_link(root)
+        _verify_unattended_publication(_read_commitment(root, session=False))
+    except GrantError as error:
+        return error.reason, "NOT_CONFIRMED"
+    return "PUBLICATION_VERIFIED", _session_classification(root)
+
+
+def begin_attended_session() -> str:
+    """Publish one attended start after an interactive confirmation.
+
+    The clock is the current UTC time. Campaign and revocation bytes, the seal,
+    the generation record, and request ledgers are not replaced. A current
+    session is not moved forward.
+    """
+
+    if sys.platform != "win32":
+        raise GrantError("RUNTIME_PLATFORM_DENIED")
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise GrantError("SESSION_NOT_ATTENDED")
+    typed = input("Attended PAPER read confirmation: ")
+    if typed != ATTENDED_CONFIRMATION:
+        raise GrantError("SESSION_NOT_ATTENDED")
+    _require_integrated_source()
+    root = publication_root()
+    _reject_link(root)
+    before = _read_commitment(root, session=False)
+    _verify_unattended_publication(before)
+    _require_restricted(root)
+    after = _read_commitment(root, session=False)
+    if not _same_publication_bytes(before, after):
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    session_path = root / "attended-session.txt"
+    incoming = root / "attended-session.txt.incoming"
+    _reject_session_substitute(session_path)
+    _reject_session_substitute(incoming)
+    if incoming.exists():
+        raise GrantError("PARTIAL_PUBLICATION")
+    if _session_is_current(session_path):
+        return "SESSION_ALREADY_CURRENT"
+    started = datetime.now(UTC).replace(microsecond=0)
+    stamp = started.strftime("%Y-%m-%dT%H:%M:%SZ").encode("ascii") + b"\n"
+    _exclusive_replace(incoming, session_path, stamp)
+    try:
+        grant = authorize_campaign()
+        confirm_campaign(grant)
+    except GrantError:
+        if session_path.is_file() and session_path.read_bytes() == stamp:
+            session_path.unlink()
+        raise
+    return "SESSION_PUBLISHED"
+
+
+def _require_integrated_source() -> None:
+    """Refuse a session write until GitHub main contains this checkout."""
+
+    from swingtrade.alpaca_paper_m13_acceptance import artifact_authorization
+
+    authorized = artifact_authorization()
+    if authorized != "AUTHORIZED":
+        raise GrantError(authorized)
+
+
+def _verify_unattended_publication(publication: _Commitment) -> None:
+    """Verify bundles, seal, generation, signature, and SID without a session file."""
+
+    if PRODUCTION_PUBLIC_MODULUS is None:
+        raise GrantError("CAMPAIGN_ANCHOR_ABSENT")
+    generation, grant_id = _committed_identity(publication)
+    verified = load_verified_campaign(
+        publication.campaign,
+        publication.revocation,
+        PRODUCTION_PUBLIC_MODULUS,
+        PRODUCTION_PUBLIC_EXPONENT,
+        observed_sid=_observed_sid(),
+        now=datetime.now(UTC),
+    )
+    if verified.grant_id != grant_id or verified.generation != generation:
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+
+
+def _same_publication_bytes(left: _Commitment, right: _Commitment) -> bool:
+    return (
+        left.campaign == right.campaign
+        and left.revocation == right.revocation
+        and left.seal == right.seal
+        and left.high == right.high
+    )
+
+
+def _session_classification(root: Path) -> str:
+    path = root / "attended-session.txt"
+    if not path.exists() and not path.is_symlink():
+        return "SESSION_UNATTESTED"
+    try:
+        _reject_session_substitute(path)
+        require_attended_session(_session_moment(path.read_bytes()), datetime.now(UTC))
+    except GrantError as error:
+        return error.reason
+    return "CURRENT"
+
+
+def _session_is_current(path: Path) -> bool:
+    if path.is_symlink() or getattr(path, "is_junction", lambda: False)() or not path.is_file():
+        return False
+    try:
+        require_attended_session(_session_moment(path.read_bytes()), datetime.now(UTC))
+    except GrantError:
+        return False
+    return True
+
+
+def _reject_session_substitute(path: Path) -> None:
+    if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+        raise GrantError("PATH_SUBSTITUTE")
+    if _is_reparse(path):
+        raise GrantError("PATH_SUBSTITUTE")
+
+
+def _is_reparse(path: Path) -> bool:
+    if not path.exists() or sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetFileAttributesW.argtypes = (wintypes.LPCWSTR,)
+    kernel.GetFileAttributesW.restype = wintypes.DWORD
+    attributes = int(kernel.GetFileAttributesW(os.fspath(path)))
+    return attributes != 0xFFFFFFFF and bool(attributes & 0x400)
+
+
+def _exclusive_replace(incoming: Path, destination: Path, payload: bytes) -> None:
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    binary = getattr(os, "O_BINARY", 0)
+    flags |= binary
+    descriptor = os.open(incoming, flags)
+    try:
+        os.write(descriptor, payload)
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    os.replace(incoming, destination)
+    if destination.read_bytes() != payload:
+        raise GrantError("PARTIAL_PUBLICATION")
 
 
 def require_published(root: Path) -> None:

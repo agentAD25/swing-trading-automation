@@ -54,6 +54,9 @@ _POLL_PASS = "GMAIL_READONLY_POLL_COMPLETE"
 _RECOVERY_PASS = "GMAIL_READONLY_RESEARCH_RECOVERY_COMPLETE"
 _RECOVERY_SPENT = "research-recovery.spent"
 _RECOVERY_MARK = b"OPERATOR_LANE3_EXISTING_MAIL_RESEARCH_BACKFILL_20261214_AUTHORIZED"
+_CORRECTION_PASS = "GMAIL_READONLY_MRNA_CORRECTION_COMPLETE"
+_CORRECTION_SPENT = "mrna-correction-20261214.spent"
+_CORRECTION_MARK = b"OPERATOR_LANE3_MRNA_CORRECTION_20261214_ONE_SHOT_AUTHORIZED"
 _RECOVERY_LIMIT = 10
 _POLL_INTERVAL_HOURS = 4
 _POLL_PYTHON = r"C:\Users\AlphaDrip\AppData\Local\Programs\Python\Python313\python.exe"
@@ -529,6 +532,293 @@ def execute_targeted_research_recovery(
     finally:
         lock.release()
         _wipe(key)
+
+
+def run_local_windows_mrna_correction() -> str:
+    """One-time keyed MRNA research correction. It never opens a browser."""
+
+    if sys.platform != "win32":
+        raise LocalOAuthProbeRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
+    import time
+
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        PilotRejected,
+        canonical_standing_access_effective,
+        production_runtime_paths,
+        write_local_health,
+    )
+
+    paths = production_runtime_paths()
+    if not canonical_standing_access_effective():
+        write_local_health(
+            paths.grant_file.parent,
+            {
+                "code": "GMAIL_PROVIDER_AUTHORIZATION_NOT_YET_EFFECTIVE",
+                "message_count": 0,
+                "skipped": 0,
+                "economic_dispatch": False,
+                "order_intent": "NONE",
+            },
+        )
+        raise ReadonlyRuntimeRejected("GMAIL_PROVIDER_AUTHORIZATION_NOT_YET_EFFECTIVE")
+    try:
+        result = execute_mrna_research_correction(paths, now=int(time.time()))
+    except PilotRejected as rejected:
+        if rejected.code == "GMAIL_OAUTH_LIVE_UNAUTHORIZED":
+            raise LocalOAuthProbeRejected(rejected.code) from None
+        raise ReadonlyRuntimeRejected(rejected.code) from None
+    return format_runtime_inspection(result)
+
+
+def execute_mrna_research_correction(
+    paths: object,
+    *,
+    now: int,
+    transport: PilotTransport | None = None,
+    custody_factory: Callable[[], object] | None = None,
+) -> RuntimeInspection:
+    """Reread at most ten newest labeled messages and supersede one keyed row.
+
+    The spent recover-research marker is not read or rewritten. Completed
+    provider identities and the stored resume token are left unchanged.
+    """
+
+    import hmac
+    import sys as runtime_sys
+    from typing import cast
+
+    from swingtrade.group4_email.gmail_readonly_pilot import (
+        _MAX_READ_GETS,
+        _MAX_TOKEN_ATTEMPTS,
+        _POLL_MINIMUM_GETS,
+        _RUNTIME_LOCK,
+        _TRUSTED,
+        READONLY_CAMPAIGN,
+        BoundOpenerTransport,
+        PersistentCheckpoint,
+        PilotRejected,
+        ProtectedBudget,
+        RuntimeLock,
+        SealedFileStore,
+        TrustedRuntime,
+        _authenticated_key,
+        _custody_bytes,
+        _custody_port,
+        _desktop_client_material,
+        _HttpOpener,
+        _inspection,
+        _match_grant_to_anchor,
+        _open_budget,
+        _release_port,
+        _require_live_anchor,
+        _wipe,
+        loopback_redirect,
+        new_oauth_state,
+        new_pkce_verifier,
+        production_runtime_paths,
+        readonly_opener,
+        run_readonly_connection,
+        standing_network_allowed,
+        verify_mailbox_commitment,
+        write_local_health,
+    )
+    from swingtrade.group4_email.research_delivery import (
+        ResearchCandidateStore,
+        ResearchDeliveryRejected,
+        candidate_from_acquired,
+        protect_user_file,
+    )
+
+    anchor: dict[str, object] | None = None
+    if transport is None:
+        anchor = _require_live_anchor(now)
+    document, key = _authenticated_key(paths, now)  # type: ignore[arg-type]
+    lock = RuntimeLock(paths.grant_file.parent / _RUNTIME_LOCK)  # type: ignore[attr-defined]
+    lock.acquire()
+    try:
+        if anchor is not None:
+            _match_grant_to_anchor(document, anchor)
+        spent = paths.budget_dir / _CORRECTION_SPENT  # type: ignore[attr-defined]
+        expected = hmac.new(bytes(key), _CORRECTION_MARK, "sha256").hexdigest()
+        if spent.is_file():
+            try:
+                stored = spent.read_text(encoding="utf-8").strip()
+            except OSError:
+                raise PilotRejected("GMAIL_PILOT_MALFORMED") from None
+            if not hmac.compare_digest(stored, expected):
+                raise PilotRejected("GMAIL_PILOT_MALFORMED")
+            raise PilotRejected("GMAIL_MRNA_CORRECTION_SPENT")
+        client_id, desktop_secret = _desktop_client_material(
+            paths.client_file,  # type: ignore[attr-defined]
+            required=transport is None,
+        )
+        if transport is None:
+            if paths != production_runtime_paths() or runtime_sys.platform != "win32":
+                raise PilotRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
+            active: PilotTransport = BoundOpenerTransport(cast(_HttpOpener, readonly_opener()))
+            mode = "live"
+        else:
+            active = transport
+            mode = "injected"
+        store = SealedFileStore(paths.budget_dir)  # type: ignore[attr-defined]
+        current = store.read()
+        if current is None:
+            raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+        opened = _open_budget(current, bytes(key), now)
+        gets = opened.get("read_gets")
+        tokens = opened.get("token_attempts")
+        if type(gets) is not int or type(tokens) is not int:
+            raise PilotRejected("GMAIL_PILOT_BUDGET_INVALID")
+        if gets > _MAX_READ_GETS - _POLL_MINIMUM_GETS or tokens >= _MAX_TOKEN_ATTEMPTS:
+            raise PilotRejected("GMAIL_PILOT_BUDGET_INSUFFICIENT")
+        trusted = TrustedRuntime(campaign=READONLY_CAMPAIGN, proof=_TRUSTED)
+        if not standing_network_allowed(trusted):
+            raise PilotRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
+        port = _custody_port(paths, trusted, custody_factory, mode)  # type: ignore[arg-type]
+        pepper = bytes(key)
+        commitment = str(document["mailbox_hash"])
+        checkpoint = PersistentCheckpoint(paths.budget_dir, pepper)  # type: ignore[attr-defined]
+        prior, prior_resume = checkpoint.load_state()
+        research_store = ResearchCandidateStore(
+            paths.budget_dir,  # type: ignore[attr-defined]
+            bytes(key),
+            now=lambda: now,
+            protect=protect_user_file,
+        )
+        try:
+            research_store.maintain()
+        except ResearchDeliveryRejected as rejected:
+            raise PilotRejected(rejected.code) from None
+        acquired: list[object] = []
+
+        def _bound(address: str) -> bool:
+            return verify_mailbox_commitment(address, commitment, pepper)
+
+        def _research(message: object) -> None:
+            acquired.append(message)
+
+        budget = ProtectedBudget(store, lambda: now, bytes(key))
+        material = bytearray()
+        try:
+            material.extend(_custody_bytes(port))
+            refresh = material.decode("ascii")
+            evidence = run_readonly_connection(
+                active,
+                capability="readonly",
+                client_id=client_id,
+                redirect_uri=loopback_redirect(1),
+                state=new_oauth_state(),
+                code_verifier=new_pkce_verifier(),
+                selectors=(str(document["selector"]),),
+                budget=budget,
+                expected_mailbox="bound-by-hash",
+                mailbox_verifier=_bound,
+                refresh_token=refresh,
+                desktop_secret=desktop_secret,
+                limit=_RECOVERY_LIMIT,
+                seen_provider_ids=set(),
+                on_completed=None,
+                on_research=_research,
+                list_resume_token=None,
+            )
+        finally:
+            _wipe(material)
+            _release_port(port)
+        after_ids, after_resume = checkpoint.load_state()
+        if after_ids != prior or after_resume != prior_resume:
+            raise PilotRejected("GMAIL_PILOT_MALFORMED")
+        try:
+            spent.write_text(expected, encoding="utf-8")
+            protect_user_file(spent)
+        except (OSError, ResearchDeliveryRejected):
+            raise PilotRejected("GMAIL_PILOT_MALFORMED") from None
+        eligible: list[object] = []
+        for message in acquired:
+            digest = getattr(message, "content_digest", "")
+            if bool(getattr(message, "duplicate", False)):
+                continue
+            try:
+                matches = research_store.records_matching_digest(digest)
+            except ResearchDeliveryRejected as rejected:
+                raise PilotRejected(rejected.code) from None
+            if len(matches) != 1:
+                continue
+            candidate = candidate_from_acquired(message)
+            if not _mrna_preview_class(candidate):
+                continue
+            eligible.append(message)
+        if len(eligible) != 1:
+            opened = _open_budget(store.read() or "", bytes(key), now)
+            inspected = _inspection(evidence, opened, mode)
+            write_local_health(
+                paths.grant_file.parent,  # type: ignore[attr-defined]
+                {
+                    "code": "GMAIL_MRNA_CORRECTION_TARGET_ABSENT",
+                    "message_count": inspected.message_count,
+                    "skipped": inspected.skipped_count,
+                    "token_attempts": inspected.token_attempts,
+                    "read_gets": inspected.read_gets,
+                    "economic_dispatch": False,
+                    "order_intent": "NONE",
+                },
+            )
+            raise PilotRejected("GMAIL_MRNA_CORRECTION_TARGET_ABSENT")
+        try:
+            research_store.supersede_matched(eligible[0])
+        except ResearchDeliveryRejected as rejected:
+            raise PilotRejected(rejected.code) from None
+        opened = _open_budget(store.read() or "", bytes(key), now)
+        inspected = _inspection(evidence, opened, mode)
+        write_local_health(
+            paths.grant_file.parent,  # type: ignore[attr-defined]
+            {
+                "code": inspected.code,
+                "message_count": inspected.message_count,
+                "skipped": inspected.skipped_count,
+                "token_attempts": inspected.token_attempts,
+                "read_gets": inspected.read_gets,
+                "economic_dispatch": False,
+                "order_intent": "NONE",
+            },
+        )
+        return inspected
+    except PilotRejected as rejected:
+        if rejected.code != "GMAIL_MRNA_CORRECTION_TARGET_ABSENT":
+            write_local_health(
+                paths.grant_file.parent,  # type: ignore[attr-defined]
+                {
+                    "code": rejected.code,
+                    "message_count": 0,
+                    "skipped": 0,
+                    "economic_dispatch": False,
+                    "order_intent": "NONE",
+                },
+            )
+        raise
+    finally:
+        lock.release()
+        _wipe(key)
+
+
+def _mrna_preview_class(candidate: object) -> bool:
+    from swingtrade.group4_email.signal_candidate import (
+        operator_research_class,
+        research_watchlist,
+    )
+
+    symbols = tuple(getattr(candidate, "mentioned_symbols", ()))
+    return (
+        str(getattr(candidate, "symbol", "")) == "MRNA"
+        and "MRNA" in symbols
+        and "PYPL" in symbols
+        and "PDF" not in symbols
+        and len(symbols) == 2
+        and str(getattr(candidate, "category", "")) == "CONDITIONAL_ENTRY"
+        and str(getattr(candidate, "trade_horizon", "")) == "FUTURE"
+        and str(getattr(candidate, "article_access", "")) == "PAYWALL_OR_PREVIEW"
+        and research_watchlist(candidate) == "PAYWALL_PREVIEW"  # type: ignore[arg-type]
+        and operator_research_class(candidate) == "PAYWALL_LIMITED_PREVIEW"  # type: ignore[arg-type]
+    )
 
 
 def windows_poll_scheduler_command(repo_root: object) -> str:
@@ -1282,6 +1572,7 @@ if __name__ == "__main__":
     poll = len(sys.argv) > 1 and sys.argv[1] == "poll-once"
     status = len(sys.argv) > 1 and sys.argv[1] == "research-status"
     recovery = len(sys.argv) > 1 and sys.argv[1] == "recover-research"
+    correction = len(sys.argv) > 1 and sys.argv[1] == "correct-mrna-research"
     try:
         if poll:
             run_local_windows_readonly_poll()
@@ -1291,6 +1582,9 @@ if __name__ == "__main__":
         elif recovery:
             run_local_windows_research_recovery()
             print(_RECOVERY_PASS)
+        elif correction:
+            run_local_windows_mrna_correction()
+            print(_CORRECTION_PASS)
         else:
             run_local_windows_profile_proof(_path_argument(sys.argv))
     except KeyboardInterrupt:
@@ -1298,5 +1592,5 @@ if __name__ == "__main__":
         raise
     except (LocalOAuthProbeRejected, ReadonlyRuntimeRejected) as rejected:
         print(rejected.code)
-        if poll or status or recovery:
+        if poll or status or recovery or correction:
             raise SystemExit(1) from None

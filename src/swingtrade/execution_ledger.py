@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Any
 
 import psycopg
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -146,6 +146,7 @@ def append_order_event(
         unavailable = False
     if unavailable:
         raise LedgerUnavailable()
+    raise LedgerUnavailable()
 
 
 def load_order_events(connection: object, aggregate_id: str) -> tuple[TransitionEvidence, ...]:
@@ -225,6 +226,7 @@ def remember_idempotency(
         unavailable = False
     if unavailable:
         raise LedgerUnavailable()
+    raise LedgerUnavailable()
 
 
 def enqueue_outbox(connection: object, intent_id: str, idempotency_key: str) -> str | None:
@@ -260,6 +262,7 @@ def enqueue_outbox(connection: object, intent_id: str, idempotency_key: str) -> 
         unavailable = False
     if unavailable:
         raise LedgerUnavailable()
+    raise LedgerUnavailable()
 
 
 def transition_outbox(
@@ -282,7 +285,7 @@ def transition_outbox(
             raise LedgerConflict()
         updated = _execute(
             connection,
-            OutboxRow.__table__.update()
+            update(OutboxRow)
             .where(
                 OutboxRow.intent_id == intent_id,
                 OutboxRow.idempotency_key == idempotency_key,
@@ -305,6 +308,7 @@ def transition_outbox(
         unavailable = False
     if unavailable:
         raise LedgerUnavailable()
+    raise LedgerUnavailable()
 
 
 def record_dry_run_intent(

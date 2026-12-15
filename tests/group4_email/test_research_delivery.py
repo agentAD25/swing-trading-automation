@@ -865,3 +865,130 @@ def test_canonical_blob_mismatch_still_fails_closed() -> None:
         recorded_blob="f" * 40,
     )
     assert code == "GMAIL_PILOT_CANONICAL_MISMATCH"
+
+
+def test_supersede_replaces_one_hmac_matched_record_and_keeps_retention(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path, now=FIXED)
+    digest = _digest("mrna-pdf-body")
+    other = _digest("ntra-body")
+    original = _message(
+        digest=digest,
+        category="UNSUPPORTED_OR_AMBIGUOUS",
+        completeness="INCOMPLETE",
+        symbols=("MRNA", "PDF", "PYPL"),
+        access="PAYWALL_OR_PREVIEW",
+        confidence="AMBIGUOUS",
+        ambiguity="MULTIPLE_SYMBOLS",
+        missing=("MULTIPLE_SYMBOLS", "ambiguous_selection"),
+        received="2026-12-11 21:00:00 EST",
+        provider_id="provider-mrna",
+    )
+    unrelated = _message(
+        digest=other,
+        category="UNSUPPORTED_OR_AMBIGUOUS",
+        completeness="INCOMPLETE",
+        symbols=("NTRA",),
+        access="PAYWALL_OR_PREVIEW",
+        confidence="EXPLICIT_TICKER",
+        ambiguity="CONFLICTING_ENTRY_PRICES",
+        missing=("CONFLICTING_ENTRY_PRICES", "ambiguous_selection"),
+        received="2026-12-09 21:00:00 EST",
+        provider_id="provider-ntra",
+    )
+    assert store.deliver(original) == "DELIVERED"
+    assert store.deliver(unrelated) == "DELIVERED"
+    before = json.loads((tmp_path / STORE_FILE).read_text(encoding="utf-8"))
+    unrelated_row = before["document"]["records"][1]
+    store.clock["value"] = FIXED + 3600  # type: ignore[attr-defined]
+    corrected = _message(
+        digest=digest,
+        category="CONDITIONAL_ENTRY",
+        completeness="INCOMPLETE",
+        symbols=("MRNA", "PYPL"),
+        access="PAYWALL_OR_PREVIEW",
+        confidence="EXPLICIT_TICKER",
+        ambiguity="",
+        missing=("stop_or_invalidation",),
+        received="2026-12-11 21:00:00 EST",
+        provider_id="provider-mrna",
+    )
+    assert store.supersede_matched(corrected) == "SUPERSEDED"
+    assert store.supersede_matched(corrected) == "UNCHANGED"
+    after = json.loads((tmp_path / STORE_FILE).read_text(encoding="utf-8"))
+    rows = after["document"]["records"]
+    assert len(rows) == 2
+    assert rows[1] == unrelated_row
+    assert rows[0]["mentioned_symbols"] == ["MRNA", "PYPL"]
+    assert rows[0]["operator_research_class"] == "PAYWALL_LIMITED_PREVIEW"
+    assert rows[0]["processed_at_unix"] == FIXED
+    assert rows[0]["received_date"] == "2026-12-11"
+    assert rows[0]["record_id"] != before["document"]["records"][0]["record_id"]
+    assert "content_digest" not in json.dumps(after)
+    assert "provider-mrna" not in json.dumps(after)
+    assert store.records_matching_digest(digest)[0]["record_id"] == rows[0]["record_id"]
+    assert len(store.records_matching_digest(other)) == 1
+
+
+def test_supersede_refuses_without_unique_digest_match(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    stored = _message(
+        digest=_digest("stored"),
+        category="NEW_ENTRY_CANDIDATE",
+        completeness="INCOMPLETE",
+    )
+    assert store.deliver(stored) == "DELIVERED"
+    missing = _message(
+        digest=_digest("other"),
+        category="CONDITIONAL_ENTRY",
+        completeness="INCOMPLETE",
+        symbols=("MRNA", "PYPL"),
+        access="PAYWALL_OR_PREVIEW",
+        confidence="EXPLICIT_TICKER",
+        missing=("stop_or_invalidation",),
+    )
+    with pytest.raises(ResearchDeliveryRejected) as rejected:
+        store.supersede_matched(missing)
+    assert rejected.value.code == "RESEARCH_CORRECTION_REFUSED"
+    assert "mentioned_symbols=RBRK" in store.inspect()
+
+
+def test_supersede_crash_before_replace_keeps_original(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path)
+    digest = _digest("crash-before")
+    original = _message(
+        digest=digest,
+        category="UNSUPPORTED_OR_AMBIGUOUS",
+        completeness="INCOMPLETE",
+        symbols=("MRNA", "PDF", "PYPL"),
+        access="PAYWALL_OR_PREVIEW",
+        confidence="AMBIGUOUS",
+        ambiguity="MULTIPLE_SYMBOLS",
+        missing=("MULTIPLE_SYMBOLS", "ambiguous_selection"),
+    )
+    assert store.deliver(original) == "DELIVERED"
+    before = (tmp_path / STORE_FILE).read_text(encoding="utf-8")
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise OSError("injected")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(ResearchDeliveryRejected) as rejected:
+        store.supersede_matched(
+            _message(
+                digest=digest,
+                category="CONDITIONAL_ENTRY",
+                completeness="INCOMPLETE",
+                symbols=("MRNA", "PYPL"),
+                access="PAYWALL_OR_PREVIEW",
+                confidence="EXPLICIT_TICKER",
+                missing=("stop_or_invalidation",),
+            )
+        )
+    monkeypatch.undo()
+    assert rejected.value.code == "RESEARCH_DELIVERY_FAILED"
+    assert (tmp_path / STORE_FILE).read_text(encoding="utf-8") == before
+    assert "PDF" in store.inspect()
