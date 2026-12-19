@@ -6771,3 +6771,24 @@ checkout and was not activated.
 
 Proposed ADR-0016 Decision stays blank. This entry does not embed its
 own hash.
+
+## 2026-12-19 — Lane 3 RuntimeInspection Test B reporting public authorization A
+
+Proposed Dual S+A binding for independently verified source
+`1b6dffbd2dca90369c3db5b50ebd752ef4db869a`, tree
+`b57aa1ca432b5c569f31504a03b3bc0739bf99a9`, Gmail pilot
+`4a193800011f69a96f943a51f75b4627fe8a443a`, verifier
+`bc-ea7a1231-b8ed-42b7-9981-73d3e8699a0a`. Public JSON names that
+source commit and tree only. Mailbox HMAC, `gmail.readonly`, selector
+`label:StatsEdgeSignals`, custody target, campaign, standing decision,
+window, and revocation are unchanged. The Gmail source blob at this
+descendant must remain `4a193800011f69a96f943a51f75b4627fe8a443a`.
+`production_forward_intake_enabled()` stays False. This amendment is
+not live-effective until it is an ancestor of canonical `origin/main`.
+Independent verification of this descendant is not claimed. Rollback
+remains production `80cd2dab318e1673e45f39fe304d01dd1d2f40ef`, prior
+pilot `71ba1a3aad36f54d4585ec85341c64e1fc7a3ec1`, prior public JSON
+`6f74ea3f45066c0958a0415e078b6514e7937301`.
+
+Proposed ADR-0016 Decision stays blank. This entry does not embed its
+own hash.
