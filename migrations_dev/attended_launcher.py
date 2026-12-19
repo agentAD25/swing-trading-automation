@@ -56,6 +56,7 @@ def launch_allowlisted_suite(
     source_tree: str,
     extra_args: tuple[str, ...] = (),
     runner: object | None = None,
+    app_password: str = "",
 ) -> str:
     standing = standing_deny_problem()
     if standing is not None:
@@ -95,6 +96,12 @@ def launch_allowlisted_suite(
     outcome = "FAILED"
     try:
         if runner is None:
+            child_env = None
+            if app_password:
+                import os
+
+                child_env = os.environ.copy()
+                child_env["SWINGTRADE_APP_PASSWORD"] = app_password
             completed = subprocess.run(
                 [
                     sys.executable,
@@ -106,6 +113,7 @@ def launch_allowlisted_suite(
                 ],
                 check=False,
                 timeout=remaining,
+                env=child_env,
             )
             outcome = "PASSED" if completed.returncode == 0 else "FAILED"
         else:

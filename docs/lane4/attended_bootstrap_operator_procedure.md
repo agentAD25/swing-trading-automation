@@ -55,8 +55,12 @@ powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 run-suite
 ```
 
 The bootstrap command displays the fixed target and source identity,
-requires typed decisions and the attendance confirmation, and prompts
-for the administrative password without echoing or storing it.
+requires typed decisions and the attendance confirmation, prompts for
+the administrative and migrator passwords without echoing or storing
+them, starts only `postgresql-swingtrade-16`, grants temporary migrator
+CONNECT/CREATE, migrates once, verifies on a fresh connection, revokes
+the temporary privileges, and restores the dedicated service to
+Stopped/Manual. A failed command returns a nonzero exit code.
 
 Allowlisted suites:
 

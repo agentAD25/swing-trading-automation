@@ -1,0 +1,439 @@
+"""Production attended-bootstrap wiring. Importing this module does not connect."""
+
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+from migrations_dev.attended_env import (
+    dirty_source,
+    invoke_attended_bootstrap,
+    read_bootstrap_state,
+    write_bootstrap_state,
+    write_evidence,
+)
+from migrations_dev.attended_plan import (
+    ADMINISTRATIVE_ACTOR,
+    BOOTSTRAP_CAMPAIGN_ID,
+    BOOTSTRAP_EVIDENCE_PATH,
+    BOOTSTRAP_STATE_PATH,
+    DEDICATED_SERVICE,
+    PROTECTED_SERVICE,
+    REDUCED_ASSURANCE,
+    campaign_status_problem,
+    standing_deny_problem,
+    typed_decision_problem,
+)
+from migrations_dev.env import close_connection, current_windows_identity, source_identity
+from migrations_dev.plan import (
+    APPLICATION_ROLE,
+    REQUIRED_DATABASE,
+    REQUIRED_HOST,
+    REQUIRED_PORT,
+    REQUIRED_ROLE,
+    REQUIRED_SYSTEM_IDENTIFIER,
+    DevSchemaRejected,
+)
+
+SUCCESS_OUTCOMES = frozenset(
+    {
+        "PREFLIGHT_DISPLAYED",
+        "STATE_INITIALIZED",
+        "TRANSACTION_CLOSED",
+        "TEST_CAMPAIGN_ACTIVATED",
+        "PASSED",
+        "SOURCE_UPDATED",
+        "STATUS_DISPLAYED",
+    }
+)
+GRANT_CONNECT_SQL = "GRANT CONNECT ON DATABASE swingtrade_receipt_dev TO swingtrade_migrator"
+GRANT_CREATE_SQL = "GRANT CREATE ON SCHEMA public TO swingtrade_migrator"
+REVOKE_CREATE_SQL = "REVOKE CREATE ON SCHEMA public FROM swingtrade_migrator"
+REVOKE_CONNECT_SQL = "REVOKE CONNECT ON DATABASE swingtrade_receipt_dev FROM swingtrade_migrator"
+ADMIN_IDENTITY_SQL = (
+    "SELECT current_user, current_database(), inet_server_addr()::text, inet_server_port()"
+)
+IDENTIFIER_SQL = "SELECT system_identifier FROM pg_control_system()"
+APP_IDENTITY_SQL = ADMIN_IDENTITY_SQL
+
+ConnectionFactory = Callable[[str, str], object]
+ServiceQuery = Callable[[str], tuple[str, str]]
+ServiceMutator = Callable[[str], None]
+
+
+def outcome_class(outcome: str) -> str:
+    mapping = {
+        "SOURCE_DIRTY": "source_failure",
+        "SOURCE_MISMATCH": "source_failure",
+        "SOURCE_NOT_IMMUTABLE": "source_failure",
+        "MIGRATION_CONTENT_MISMATCH": "source_failure",
+        "CREDENTIAL_MISSING": "credential_failure",
+        "CREDENTIAL_UNUSED": "credential_failure",
+        "CREDENTIAL_REJECTED": "credential_failure",
+        "SECRET_ENVIRONMENT_REJECTED": "credential_failure",
+        "DATABASE_REJECTED": "target_failure",
+        "wrong_port": "target_failure",
+        "PORT_5432_REJECTED": "target_failure",
+        "SYSTEM_IDENTIFIER_REJECTED": "target_failure",
+        "HOST_REJECTED": "target_failure",
+        "identity_check_failed": "target_failure",
+        "TEMPORARY_PRIVILEGE_ABSENT": "privilege_failure",
+        "PRIVILEGE_SETUP_FAILED": "privilege_failure",
+        "PRIVILEGE_CLEANUP_FAILED": "privilege_failure",
+        "PRIVILEGE_REJECTED": "privilege_failure",
+        "PRIVILEGE_EXCESS": "privilege_failure",
+        "REVISION_MISMATCH": "schema_failure",
+        "UNEXPECTED_OBJECTS": "schema_failure",
+        "SCHEMA_ALREADY_PRESENT": "schema_failure",
+        "FAILED_RECONCILIATION_REQUIRED": "commit_uncertainty",
+        "SERVICE_START_FAILED": "service_restoration_failure",
+        "SERVICE_RESTORATION_FAILED": "service_restoration_failure",
+        "PROTECTED_SERVICE_MODIFIED": "service_restoration_failure",
+        "DEDICATED_SERVICE_STATE_REJECTED": "service_restoration_failure",
+        "TEST_CAMPAIGN_EXPIRED": "test_campaign_refusal",
+        "TEST_RUN_LIMIT_REJECTED": "test_campaign_refusal",
+        "UNAUTHORIZED_TEST_MODULE": "test_campaign_refusal",
+        "BOOTSTRAP_NOT_VERIFIED": "test_campaign_refusal",
+        "FAILED": "test_assertion_failure",
+        "TEST_INVOCATION_TIMEOUT": "test_assertion_failure",
+        "TEST_INVOCATION_INTERRUPTED": "test_assertion_failure",
+    }
+    if outcome in SUCCESS_OUTCOMES:
+        return "success"
+    return mapping.get(outcome, "refusal")
+
+
+def exit_code_for(outcome: str) -> int:
+    if outcome in SUCCESS_OUTCOMES:
+        return 0
+    if outcome == "FAILED_RECONCILIATION_REQUIRED":
+        return 3
+    if outcome in {"SERVICE_RESTORATION_FAILED", "SERVICE_START_FAILED"}:
+        return 4
+    return 2
+
+
+def credential_problem(admin_password: str, migrator_password: str) -> str | None:
+    if admin_password == "" or migrator_password == "":
+        return "CREDENTIAL_MISSING"
+    if admin_password == migrator_password:
+        return "CREDENTIAL_REJECTED"
+    return None
+
+
+def sanitize_exception(exc: BaseException) -> str:
+    if isinstance(exc, DevSchemaRejected):
+        return exc.code
+    return "FAILED_RECONCILIATION_REQUIRED"
+
+
+class WindowsServiceBoundary:
+    """Isolated Windows service command boundary. Protected service is never mutated."""
+
+    def query(self, name: str) -> tuple[str, str]:
+        if name not in {DEDICATED_SERVICE, PROTECTED_SERVICE}:
+            return "Unknown", "Unknown"
+        completed = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                (
+                    f"$s = Get-Service -Name '{name}'; "
+                    f"$c = Get-CimInstance Win32_Service -Filter \"Name='{name}'\"; "
+                    "$s.Status.ToString() + ' ' + $c.StartMode"
+                ),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        parts = completed.stdout.strip().split()
+        if len(parts) != 2:
+            return "Unknown", "Unknown"
+        start = "Automatic" if parts[1] == "Auto" else parts[1]
+        if start == "Demand":
+            start = "Manual"
+        return parts[0], start
+
+    def start_dedicated(self) -> None:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", f"Start-Service -Name '{DEDICATED_SERVICE}'"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    def stop_dedicated(self) -> None:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", f"Stop-Service -Name '{DEDICATED_SERVICE}'"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                f"Set-Service -Name '{DEDICATED_SERVICE}' -StartupType Manual",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+
+def open_role_connection(role: str, password: str) -> object:
+    """Open one exact-target connection. The password is not logged."""
+    if role not in {ADMINISTRATIVE_ACTOR, REQUIRED_ROLE, APPLICATION_ROLE}:
+        raise DevSchemaRejected("EXECUTOR_REJECTED")
+    if password == "":
+        raise DevSchemaRejected("CREDENTIAL_MISSING")
+    from sqlalchemy import create_engine
+    from sqlalchemy.engine import URL
+    from sqlalchemy.pool import NullPool
+
+    url = URL.create(
+        "postgresql+psycopg",
+        username=role,
+        password=password,
+        host=REQUIRED_HOST,
+        port=REQUIRED_PORT,
+        database=REQUIRED_DATABASE,
+    )
+    engine = create_engine(url, poolclass=NullPool, echo=False, hide_parameters=True)
+    connection = engine.connect()
+    connection._attended_engine = engine  # type: ignore[attr-defined]
+    return connection
+
+
+def close_role_connection(connection: object | None) -> None:
+    if connection is None:
+        return
+    close_connection(connection)
+    engine = getattr(connection, "_attended_engine", None)
+    dispose = getattr(engine, "dispose", None)
+    if callable(dispose):
+        dispose()
+
+
+def _one(connection: object, sql: str) -> tuple[object, ...]:
+    from sqlalchemy import text
+
+    execute = getattr(connection, "execute", None)
+    if not callable(execute):
+        raise DevSchemaRejected("identity_check_failed")
+    row = execute(text(sql)).one()
+    if isinstance(row, tuple):
+        return row
+    return tuple(row)
+
+
+def verify_role_identity(connection: object, role: str) -> None:
+    user, database, address, server_port = _one(connection, ADMIN_IDENTITY_SQL)
+    address_text = "" if address is None else str(address)
+    if (
+        user != role
+        or database != REQUIRED_DATABASE
+        or address_text not in {REQUIRED_HOST, f"{REQUIRED_HOST}/32"}
+        or type(server_port) is not int
+        or server_port != REQUIRED_PORT
+    ):
+        raise DevSchemaRejected("identity_check_failed")
+    identifier = _one(connection, IDENTIFIER_SQL)
+    if len(identifier) != 1 or identifier[0] != REQUIRED_SYSTEM_IDENTIFIER:
+        raise DevSchemaRejected("SYSTEM_IDENTIFIER_REJECTED")
+
+
+def _execute_sql(connection: object, statement: str) -> None:
+    from sqlalchemy import text
+
+    execute = getattr(connection, "execute", None)
+    if not callable(execute):
+        raise DevSchemaRejected("connection_failed")
+    execute(text(statement))
+    commit = getattr(connection, "commit", None)
+    if callable(commit):
+        commit()
+
+
+def grant_temporary_migrator_privileges(connection: object) -> None:
+    verify_role_identity(connection, ADMINISTRATIVE_ACTOR)
+    _execute_sql(connection, GRANT_CONNECT_SQL)
+    _execute_sql(connection, GRANT_CREATE_SQL)
+
+
+def revoke_temporary_migrator_privileges(connection: object) -> None:
+    verify_role_identity(connection, ADMINISTRATIVE_ACTOR)
+    _execute_sql(connection, REVOKE_CREATE_SQL)
+    _execute_sql(connection, REVOKE_CONNECT_SQL)
+
+
+def attended_before_service_problem(
+    dedicated_status: str,
+    dedicated_start: str,
+    protected_status: str,
+    protected_start: str,
+) -> str | None:
+    if protected_status != "Running" or protected_start != "Automatic":
+        return "PROTECTED_SERVICE_MODIFIED"
+    if dedicated_start != "Manual":
+        return "DEDICATED_SERVICE_STATE_REJECTED"
+    if dedicated_status not in {"Stopped", "Running"}:
+        return "DEDICATED_SERVICE_STATE_REJECTED"
+    return None
+
+
+def execute_production_bootstrap(
+    *,
+    root: Path,
+    expected_commit: str,
+    expected_tree: str,
+    confirmation: str,
+    attended: bool,
+    tty: bool,
+    typed_bootstrap: str,
+    typed_privilege: str,
+    admin_password: str,
+    migrator_password: str,
+    services: WindowsServiceBoundary | None = None,
+    connect: ConnectionFactory | None = None,
+    state_path: Path | None = None,
+    evidence_path: Path | None = None,
+    upgrade: object | None = None,
+) -> str:
+    standing = standing_deny_problem()
+    if standing is not None:
+        return standing
+    credentials = credential_problem(admin_password, migrator_password)
+    if credentials is not None:
+        return credentials
+    identity = source_identity()
+    if identity is None:
+        return "SOURCE_NOT_IMMUTABLE"
+    if identity != (expected_commit, expected_tree) or dirty_source(root):
+        return "SOURCE_MISMATCH" if identity != (expected_commit, expected_tree) else "SOURCE_DIRTY"
+    refusal = typed_decision_problem(
+        typed_bootstrap=typed_bootstrap,
+        typed_privilege=typed_privilege,
+    )
+    if refusal is not None:
+        return refusal
+    boundary = WindowsServiceBoundary() if services is None else services
+    factory = open_role_connection if connect is None else connect
+    dedicated_status, dedicated_start = boundary.query(DEDICATED_SERVICE)
+    protected_status, protected_start = boundary.query(PROTECTED_SERVICE)
+    before = attended_before_service_problem(
+        dedicated_status,
+        dedicated_start,
+        protected_status,
+        protected_start,
+    )
+    if before is not None:
+        return before
+    campaign = Path(BOOTSTRAP_STATE_PATH) if state_path is None else state_path
+    status = campaign_status_problem(read_bootstrap_state(campaign))
+    if status is not None:
+        return status
+    write_bootstrap_state(campaign, "STARTED")
+    used_admin = False
+    used_migrator = False
+    admin_connection: object | None = None
+    outcome = "FAILED_RECONCILIATION_REQUIRED"
+    restoration = None
+    try:
+        if dedicated_status != "Running":
+            boundary.start_dedicated()
+        dedicated_status, dedicated_start = boundary.query(DEDICATED_SERVICE)
+        if dedicated_status != "Running":
+            outcome = "SERVICE_START_FAILED"
+            return outcome
+        admin_connection = factory(ADMINISTRATIVE_ACTOR, admin_password)
+        used_admin = True
+        try:
+            grant_temporary_migrator_privileges(admin_connection)
+        except Exception:
+            close_role_connection(admin_connection)
+            admin_connection = None
+            outcome = "PRIVILEGE_SETUP_FAILED"
+            return outcome
+        close_role_connection(admin_connection)
+        admin_connection = None
+        connection = factory(REQUIRED_ROLE, migrator_password)
+        used_migrator = True
+        fresh = factory(REQUIRED_ROLE, migrator_password)
+        outcome = invoke_attended_bootstrap(
+            root=root,
+            expected_commit=expected_commit,
+            expected_tree=expected_tree,
+            target_url=(
+                f"postgresql+psycopg://{REQUIRED_ROLE}@{REQUIRED_HOST}:"
+                f"{REQUIRED_PORT}/{REQUIRED_DATABASE}"
+            ),
+            confirmation=confirmation,
+            attended=attended,
+            tty=tty,
+            connect_allowed=True,
+            schema_create_allowed=True,
+            dedicated_status="Running",
+            dedicated_start="Manual",
+            protected_status=protected_status,
+            protected_start=protected_start,
+            typed_bootstrap=typed_bootstrap,
+            typed_privilege=typed_privilege,
+            connection=connection,
+            fresh_connection=fresh,
+            state_path=campaign,
+            evidence_path=evidence_path,
+            campaign_claimed=True,
+            upgrade=upgrade,
+        )
+        if not used_admin or not used_migrator:
+            outcome = "CREDENTIAL_UNUSED"
+        admin_connection = factory(ADMINISTRATIVE_ACTOR, admin_password)
+        try:
+            revoke_temporary_migrator_privileges(admin_connection)
+        except Exception:
+            outcome = "PRIVILEGE_CLEANUP_FAILED"
+        finally:
+            close_role_connection(admin_connection)
+            admin_connection = None
+    except Exception as exc:
+        outcome = sanitize_exception(exc)
+        write_bootstrap_state(campaign, "FAILED_RECONCILIATION_REQUIRED")
+    finally:
+        close_role_connection(admin_connection)
+        try:
+            boundary.stop_dedicated()
+            dedicated_status, dedicated_start = boundary.query(DEDICATED_SERVICE)
+            protected_status, protected_start = boundary.query(PROTECTED_SERVICE)
+            if dedicated_status != "Stopped" or dedicated_start != "Manual":
+                restoration = "SERVICE_RESTORATION_FAILED"
+            if protected_status != "Running" or protected_start != "Automatic":
+                restoration = "PROTECTED_SERVICE_MODIFIED"
+        except Exception:
+            restoration = "SERVICE_RESTORATION_FAILED"
+        evidence = Path(BOOTSTRAP_EVIDENCE_PATH) if evidence_path is None else evidence_path
+        write_evidence(
+            evidence,
+            {
+                "campaign_id": BOOTSTRAP_CAMPAIGN_ID,
+                "git_commit": expected_commit,
+                "git_tree": expected_tree,
+                "outcome": restoration or outcome,
+                "outcome_class": outcome_class(restoration or outcome),
+                "reduced_assurance": REDUCED_ASSURANCE,
+                "windows_identity": current_windows_identity(),
+            },
+        )
+    if restoration is not None:
+        write_bootstrap_state(campaign, "FAILED_RECONCILIATION_REQUIRED")
+        return restoration
+    if outcome != "TRANSACTION_CLOSED":
+        current = read_bootstrap_state(campaign) or ""
+        if "COMMITTED_VERIFIED" not in current:
+            write_bootstrap_state(campaign, "FAILED_RECONCILIATION_REQUIRED")
+        return outcome
+    return outcome

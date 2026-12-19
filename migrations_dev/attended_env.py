@@ -156,6 +156,8 @@ def invoke_attended_bootstrap(
     observed_commit: str | None = None,
     observed_tree: str | None = None,
     dirty: bool | None = None,
+    campaign_claimed: bool = False,
+    upgrade: object | None = None,
 ) -> str:
     standing = standing_deny_problem()
     if standing is not None:
@@ -221,12 +223,17 @@ def invoke_attended_bootstrap(
     if service is not None:
         return service
     campaign = Path(BOOTSTRAP_STATE_PATH) if state_path is None else state_path
-    status = campaign_status_problem(read_bootstrap_state(campaign))
-    if status is not None:
-        return status
-    write_bootstrap_state(campaign, "STARTED")
+    current_state = read_bootstrap_state(campaign)
+    if campaign_claimed:
+        if current_state is None or "status=STARTED" not in current_state:
+            return "CAMPAIGN_STATE_REJECTED"
+    else:
+        status = campaign_status_problem(current_state)
+        if status is not None:
+            return status
+        write_bootstrap_state(campaign, "STARTED")
     try:
-        outcome = _migrate(connection, fresh_connection, fixture_label)
+        outcome = _migrate(connection, fresh_connection, fixture_label, upgrade)
     except DevSchemaRejected as exc:
         write_bootstrap_state(campaign, "FAILED_RECONCILIATION_REQUIRED")
         return exc.code
@@ -268,6 +275,7 @@ def _migrate(
     connection: object | None,
     fresh_connection: object | None,
     fixture_label: str | None,
+    upgrade: object | None = None,
 ) -> str:
     if connection is None or fresh_connection is None:
         if fixture_label is None:
@@ -291,7 +299,9 @@ def _migrate(
         unrelated_before = inventory.tables
         if grant_contract_problem(GRANT_SQL) is not None:
             raise DevSchemaRejected("PRIVILEGE_REJECTED")
-        if fixture_label is None:
+        if callable(upgrade):
+            upgrade(connection)
+        elif fixture_label is None:
             from migrations_dev.env import _run_alembic_upgrade
 
             _run_alembic_upgrade(connection)

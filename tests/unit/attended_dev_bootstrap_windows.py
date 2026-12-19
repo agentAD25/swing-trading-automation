@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import subprocess
 import sys
 from pathlib import Path
 
@@ -12,7 +11,6 @@ from migrations_dev.attended_campaign import CampaignStore
 from migrations_dev.attended_env import (
     cursor_environment,
     initialize_attended_deployment,
-    invoke_attended_bootstrap,
     read_bootstrap_state,
 )
 from migrations_dev.attended_launcher import activate_test_campaign, launch_allowlisted_suite
@@ -29,6 +27,12 @@ from migrations_dev.attended_plan import (
     TEST_CAMPAIGN_DIR,
     attendance_confirmation,
 )
+from migrations_dev.attended_runtime import (
+    WindowsServiceBoundary,
+    execute_production_bootstrap,
+    exit_code_for,
+    outcome_class,
+)
 from migrations_dev.env import source_identity
 from migrations_dev.plan import (
     APPLICATION_ROLE,
@@ -38,35 +42,10 @@ from migrations_dev.plan import (
     REQUIRED_PORT,
     REQUIRED_ROLE,
     REQUIRED_SYSTEM_IDENTIFIER,
+    migration_content_problem,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-ACCEPTED_URL = (
-    f"postgresql+psycopg://{REQUIRED_ROLE}@{REQUIRED_HOST}:{REQUIRED_PORT}/{REQUIRED_DATABASE}"
-)
-
-
-def _service(name: str) -> tuple[str, str]:
-    completed = subprocess.run(
-        [
-            "powershell",
-            "-NoProfile",
-            "-Command",
-            (
-                f"$s = Get-Service -Name '{name}'; "
-                f"$c = Get-CimInstance Win32_Service -Filter \"Name='{name}'\"; "
-                "$s.Status.ToString() + ' ' + $c.StartMode"
-            ),
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    parts = completed.stdout.strip().split()
-    if len(parts) != 2:
-        return "Unknown", "Unknown"
-    start = "Automatic" if parts[1] == "Auto" else parts[1]
-    return parts[0], start
 
 
 def _print_target(commit: str, tree: str) -> None:
@@ -88,19 +67,33 @@ def _print_target(commit: str, tree: str) -> None:
     print(f"protected_service={PROTECTED_SERVICE}")
 
 
-def preflight() -> str:
+def _emit(outcome: str) -> int:
+    print(outcome)
+    print(f"outcome_class={outcome_class(outcome)}")
+    return exit_code_for(outcome)
+
+
+def preflight(services: WindowsServiceBoundary | None = None) -> str:
     identity = source_identity()
     if identity is None:
         return "SOURCE_NOT_IMMUTABLE"
+    hashes = migration_content_problem(ROOT)
+    if hashes is not None:
+        return hashes
     _print_target(identity[0], identity[1])
-    dedicated_status, dedicated_start = _service(DEDICATED_SERVICE)
-    protected_status, protected_start = _service(PROTECTED_SERVICE)
+    boundary = WindowsServiceBoundary() if services is None else services
+    dedicated_status, dedicated_start = boundary.query(DEDICATED_SERVICE)
+    protected_status, protected_start = boundary.query(PROTECTED_SERVICE)
     print(f"dedicated_status={dedicated_status}")
     print(f"dedicated_start={dedicated_start}")
     print(f"protected_status={protected_status}")
     print(f"protected_start={protected_start}")
     if cursor_environment():
         return "UNATTENDED_BOOTSTRAP_REJECTED"
+    if protected_status != "Running" or protected_start != "Automatic":
+        return "PROTECTED_SERVICE_MODIFIED"
+    if dedicated_start != "Manual" or dedicated_status not in {"Stopped", "Running"}:
+        return "DEDICATED_SERVICE_STATE_REJECTED"
     return "PREFLIGHT_DISPLAYED"
 
 
@@ -108,7 +101,11 @@ def _prompt(label: str) -> str:
     return input(label).strip()
 
 
-def run_bootstrap() -> str:
+def run_bootstrap(
+    *,
+    services: WindowsServiceBoundary | None = None,
+    connect: object | None = None,
+) -> str:
     identity = source_identity()
     if identity is None:
         return "SOURCE_NOT_IMMUTABLE"
@@ -120,31 +117,28 @@ def run_bootstrap() -> str:
     typed_bootstrap = _prompt("Type the bootstrap decision: ")
     typed_privilege = _prompt("Type the temporary privilege decision: ")
     confirmation = _prompt("Type the attendance confirmation: ")
-    password = getpass.getpass("Administrative password: ")
-    dedicated_status, dedicated_start = _service(DEDICATED_SERVICE)
-    protected_status, protected_start = _service(PROTECTED_SERVICE)
+    admin_password = getpass.getpass("Administrative password: ")
+    migrator_password = getpass.getpass("Migrator password: ")
     try:
-        outcome = invoke_attended_bootstrap(
+        return execute_production_bootstrap(
             root=ROOT,
             expected_commit=identity[0],
             expected_tree=identity[1],
-            target_url=ACCEPTED_URL,
             confirmation=confirmation,
             attended=True,
             tty=True,
-            connect_allowed=True,
-            schema_create_allowed=True,
-            dedicated_status=dedicated_status,
-            dedicated_start=dedicated_start,
-            protected_status=protected_status,
-            protected_start=protected_start,
             typed_bootstrap=typed_bootstrap,
             typed_privilege=typed_privilege,
+            admin_password=admin_password,
+            migrator_password=migrator_password,
+            services=services,
+            connect=connect,  # type: ignore[arg-type]
         )
     finally:
-        password = ""
-        del password
-    return outcome
+        admin_password = ""
+        migrator_password = ""
+        del admin_password
+        del migrator_password
 
 
 def activate_tests() -> str:
@@ -172,14 +166,22 @@ def run_suite(entry: str, invocation_id: str) -> str:
     if identity is None:
         return "SOURCE_NOT_IMMUTABLE"
     store = CampaignStore(Path(TEST_CAMPAIGN_DIR))
-    return launch_allowlisted_suite(
-        store,
-        invocation_id=invocation_id,
-        entry=entry,
-        role=APPLICATION_ROLE,
-        source_commit=identity[0],
-        source_tree=identity[1],
-    )
+    app_password = ""
+    if sys.stdin.isatty() and not cursor_environment():
+        app_password = getpass.getpass("Application-role password: ")
+    try:
+        return launch_allowlisted_suite(
+            store,
+            invocation_id=invocation_id,
+            entry=entry,
+            role=APPLICATION_ROLE,
+            source_commit=identity[0],
+            source_tree=identity[1],
+            app_password=app_password,
+        )
+    finally:
+        app_password = ""
+        del app_password
 
 
 def update_source() -> str:
@@ -216,31 +218,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--invocation-id", default="")
     args = parser.parse_args(argv)
     if args.command == "preflight":
-        print(preflight())
-        return 0
+        return _emit(preflight())
     if args.command == "initialize-state":
         problem = initialize_attended_deployment()
-        print("STATE_INITIALIZED" if problem is None else problem)
-        return 0 if problem is None else 2
+        return _emit("STATE_INITIALIZED" if problem is None else problem)
     if args.command == "bootstrap":
-        print(run_bootstrap())
-        return 0
+        return _emit(run_bootstrap())
     if args.command == "activate-tests":
-        print(activate_tests())
-        return 0
+        return _emit(activate_tests())
     if args.command == "run-suite":
         if args.entry not in ALLOWED_TEST_ENTRIES or args.invocation_id == "":
-            print("UNAUTHORIZED_TEST_MODULE")
-            return 2
-        print(run_suite(args.entry, args.invocation_id))
-        return 0
+            return _emit("UNAUTHORIZED_TEST_MODULE")
+        return _emit(run_suite(args.entry, args.invocation_id))
     if args.command == "update-source":
-        print(update_source())
-        return 0
+        return _emit(update_source())
     store = CampaignStore(Path(TEST_CAMPAIGN_DIR))
     snapshot = store.snapshot()
-    print("CAMPAIGN_STATE_ABSENT" if snapshot is None else snapshot)
-    return 0
+    if snapshot is None:
+        return _emit("CAMPAIGN_STATE_ABSENT")
+    print(snapshot)
+    return _emit("STATUS_DISPLAYED")
 
 
 if __name__ == "__main__":
