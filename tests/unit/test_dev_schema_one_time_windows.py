@@ -7,6 +7,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from dev_schema_one_time_offline import (
@@ -30,6 +31,7 @@ from dev_schema_one_time_windows import (
     post_execution_verification_problem,
     production_trust_anchor_problem,
     reconcile_without_retry,
+    restore_after_attempt,
     source_binding_problem,
     target_url_problem,
     write_machine_result,
@@ -46,8 +48,23 @@ from migrations_dev.plan import (
 
 ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 12, 19, 18, 0, tzinfo=UTC)
-COMMIT = "a" * 40
-TREE = "b" * 40
+
+
+def _git_identity() -> tuple[str, str]:
+    import subprocess
+
+    commit = subprocess.check_output(
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+        text=True,
+    ).strip()
+    tree = subprocess.check_output(
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD^{tree}"],
+        text=True,
+    ).strip()
+    return commit, tree
+
+
+COMMIT, TREE = _git_identity()
 
 
 def _payload(modulus: int) -> dict[str, object]:
@@ -105,6 +122,17 @@ def _document(private_key: rsa.RSAPrivateKey, payload: dict[str, object]) -> str
 def _modulus(private_key: rsa.RSAPrivateKey) -> int:
     public = private_key.public_key().public_numbers()
     return int(public.n)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_approach_b_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        "migrations_dev.plan.APPROACH_B_EVIDENCE_PATH",
+        str(tmp_path / "approach-b-evidence.jsonl"),
+    )
 
 
 def _entry(**overrides: object) -> dict[str, object]:
@@ -318,6 +346,22 @@ def test_replay_started_campaign_duplicate_and_ambiguous_outcomes(tmp_path: Path
     )
 
 
+def test_observed_missing_migrator_privileges_fail_closed() -> None:
+    result = _entry(connect_allowed=False, schema_create_allowed=False)
+    assert result["outcome"] in {
+        "AUTHORIZATION_MISSING",
+        "TRUST_ANCHOR_ABSENT",
+        "TEMPORARY_PRIVILEGE_ABSENT",
+    }
+    observed = _entry(
+        authorization_text="{}",
+        connect_allowed=False,
+        schema_create_allowed=True,
+    )
+    assert observed["database_connected"] is False
+    assert observed["outcome"] != "TRANSACTION_CLOSED"
+
+
 def test_privilege_chain_service_environment_and_unrelated_rows(tmp_path: Path) -> None:
     assert (
         temporary_migrator_privilege_problem(
@@ -402,3 +446,23 @@ def test_privilege_chain_service_environment_and_unrelated_rows(tmp_path: Path) 
     loaded = json.loads(result_path.read_text(encoding="utf-8"))
     assert loaded["privileges_changed"] is False
     assert loaded["database_connected"] is False
+    assert (
+        restore_after_attempt(
+            dedicated_status="Running",
+            dedicated_start="Manual",
+            protected_status="Running",
+            protected_start="Automatic",
+        )
+        == "DEDICATED_SERVICE_STATE_REJECTED"
+    )
+    failed = _entry()
+    assert failed["outcome"] == "AUTHORIZATION_MISSING"
+    assert failed["database_connected"] is False
+    unrestored = _entry(
+        dedicated_after_status="Running",
+        dedicated_after_start="Manual",
+        protected_after_status="Running",
+        protected_after_start="Automatic",
+    )
+    assert unrestored["outcome"] == "AUTHORIZATION_MISSING"
+    assert unrestored["service_restored"] is False

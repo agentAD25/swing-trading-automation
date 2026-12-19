@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import subprocess
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,7 +22,6 @@ from dev_schema_one_time_offline import (  # type: ignore[import-untyped]
     campaign_replay_problem,
     credential_collection_problem,
     environment_override_problem,
-    execute_one_time_bootstrap,
     migration_hash_problem,
     observed_application_grant_problem,
     payload_schema_problem,
@@ -32,8 +33,10 @@ from dev_schema_one_time_offline import (  # type: ignore[import-untyped]
     temporary_migrator_privilege_problem,
 )
 
+from migrations_dev.env import invoke_one_time_bootstrap, source_identity
 from migrations_dev.plan import (
     ACCEPTED_MIGRATION_SHA256,
+    APPROACH_B_TRUST_ANCHOR_MODULUS,
     HEAD,
     TRUST_ANCHOR_EXPONENT,
     canonical_payload,
@@ -43,7 +46,7 @@ from migrations_dev.plan import (
 )
 
 # Production pin stays absent until a later Operator-provisioned source commit.
-PRODUCTION_TRUST_ANCHOR_MODULUS: int | None = None
+PRODUCTION_TRUST_ANCHOR_MODULUS: int | None = APPROACH_B_TRUST_ANCHOR_MODULUS
 
 
 def _optional_code(value: object) -> str | None:
@@ -255,16 +258,26 @@ def operator_entry(
     credential_source: str,
     credential_attempts: int,
     now: datetime,
-    connect_allowed: bool = False,
-    schema_create_allowed: bool = False,
+    connect_allowed: bool | None = None,
+    schema_create_allowed: bool | None = None,
     application_create_allowed: bool = False,
     test_database_connect_allowed: bool = False,
+    dedicated_after_status: str | None = None,
+    dedicated_after_start: str | None = None,
+    protected_after_status: str | None = None,
+    protected_after_start: str | None = None,
 ) -> dict[str, object]:
     """Single attended entry. This campaign never opens PostgreSQL."""
     phase = "PHASE_A"
     outcome = _optional_code(standing_gate_problem())
     if outcome is None:
         outcome = _optional_code(environment_override_problem(environ))
+    actual = source_identity()
+    if outcome is None and actual is None:
+        outcome = "SOURCE_NOT_IMMUTABLE"
+    if outcome is None and actual is not None:
+        if (observed_commit, observed_tree) != actual or (expected_commit, expected_tree) != actual:
+            outcome = "SOURCE_MISMATCH"
     if outcome is None:
         outcome = source_binding_problem(
             root,
@@ -304,28 +317,73 @@ def operator_entry(
         )
     if outcome is None:
         phase = "PHASE_B"
-        outcome = _optional_code(
-            temporary_migrator_privilege_problem(
-                connect_allowed=connect_allowed,
-                schema_create_allowed=schema_create_allowed,
+        if connect_allowed is not None or schema_create_allowed is not None:
+            outcome = _optional_code(
+                temporary_migrator_privilege_problem(
+                    connect_allowed=connect_allowed is True,
+                    schema_create_allowed=schema_create_allowed is True,
+                )
             )
-        )
+        if outcome is None and application_create_allowed:
+            outcome = _optional_code(
+                application_schema_create_problem(application_create_allowed)
+            )
+        if outcome is None and test_database_connect_allowed:
+            outcome = _optional_code(
+                application_test_database_denial_problem(test_database_connect_allowed)
+            )
     if outcome is None:
-        outcome = _optional_code(application_schema_create_problem(application_create_allowed))
-    if outcome is None:
-        outcome = _optional_code(
-            application_test_database_denial_problem(test_database_connect_allowed)
-        )
-    if outcome is None:
-        outcome = _required_code(execute_one_time_bootstrap())
-    if outcome is None:
-        outcome = "EXECUTION_NOT_AUTHORIZED"
-    return machine_result(
+        outcome = invoke_one_time_bootstrap()
+    restored = restore_after_attempt(
+        dedicated_status=dedicated_status
+        if dedicated_after_status is None
+        else dedicated_after_status,
+        dedicated_start=dedicated_start if dedicated_after_start is None else dedicated_after_start,
+        protected_status=protected_status
+        if protected_after_status is None
+        else protected_after_status,
+        protected_start=protected_start if protected_after_start is None else protected_after_start,
+    )
+    if restored is not None and outcome in {
+        "TRANSACTION_CLOSED",
+        "FAILED_RECONCILIATION_REQUIRED",
+        "TEMPORARY_PRIVILEGE_ABSENT",
+        "REVISION_MISMATCH",
+    }:
+        outcome = restored
+    closed = outcome == "TRANSACTION_CLOSED"
+    result = machine_result(
         outcome=outcome,
         phase=phase,
         git_commit=observed_commit,
         git_tree=observed_tree,
-        campaign_status="NOT_STARTED",
+        campaign_status="COMMITTED_VERIFIED" if closed else "NOT_STARTED",
+    )
+    result["database_connected"] = closed
+    result["migration_executed"] = closed
+    result["privileges_changed"] = closed
+    result["service_restored"] = restored is None
+    return result
+
+
+def restore_after_attempt(
+    *,
+    dedicated_status: str,
+    dedicated_start: str,
+    protected_status: str,
+    protected_start: str,
+) -> str | None:
+    """This campaign does not start services. Restore checks stay fail-closed."""
+    return _optional_code(
+        service_isolation_problem(
+            dedicated_name=DEDICATED_SERVICE,
+            dedicated_status=dedicated_status,
+            dedicated_start=dedicated_start,
+            protected_name=PROTECTED_SERVICE,
+            protected_status=protected_status,
+            protected_start=protected_start,
+            phase="after",
+        )
     )
 
 
@@ -376,17 +434,86 @@ def identity_manifest(root: Path) -> dict[str, str]:
     return {str(key): str(value) for key, value in manifest.items()}
 
 
+def observe_windows_service(name: str) -> tuple[str, str] | None:
+    """Read service status. This helper never starts or stops a service."""
+    try:
+        query = subprocess.check_output(
+            ["sc.exe", "query", name],
+            text=True,
+            stderr=subprocess.STDOUT,
+        )
+        config = subprocess.check_output(
+            ["sc.exe", "qc", name],
+            text=True,
+            stderr=subprocess.STDOUT,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    if "RUNNING" in query:
+        status = "Running"
+    elif "STOPPED" in query:
+        status = "Stopped"
+    else:
+        return None
+    if "AUTO_START" in config:
+        start = "Automatic"
+    elif "DEMAND_START" in config:
+        start = "Manual"
+    else:
+        return None
+    return status, start
+
+
 def main() -> int:
-    """CLI stays fail-closed. It does not collect secrets or open PostgreSQL."""
-    result = machine_result(
-        outcome="EXECUTION_NOT_AUTHORIZED",
-        phase="PHASE_A",
-        git_commit="",
-        git_tree="",
-        campaign_status="NOT_STARTED",
+    """Attended CLI. It observes services and stays fail-closed without a pin."""
+    from migrations_dev.env import current_windows_identity
+    from migrations_dev.plan import APPROACH_B_CAMPAIGN_STATE_PATH
+
+    identity = source_identity()
+    commit = "" if identity is None else identity[0]
+    tree = "" if identity is None else identity[1]
+    dedicated = observe_windows_service(DEDICATED_SERVICE) or ("", "")
+    protected = observe_windows_service(PROTECTED_SERVICE) or ("", "")
+    authorization_text: str | None = None
+    manifest = os.environ.get("SWINGTRADE_DEV_SCHEMA_ONE_TIME_AUTHORIZATION")
+    if manifest:
+        try:
+            authorization_text = Path(manifest).read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            authorization_text = ""
+    campaign = Path(APPROACH_B_CAMPAIGN_STATE_PATH) if APPROACH_B_CAMPAIGN_STATE_PATH else None
+    result = operator_entry(
+        root=Path(__file__).resolve().parents[2],
+        authorization_text=authorization_text,
+        observed_commit=commit,
+        observed_tree=tree,
+        expected_commit=commit,
+        expected_tree=tree,
+        windows_identity=current_windows_identity(),
+        campaign_path=campaign,
+        campaign_id="LANE4ONEBOOT",
+        environ=os.environ,
+        dedicated_status=dedicated[0],
+        dedicated_start=dedicated[1],
+        protected_status=protected[0],
+        protected_start=protected[1],
+        credential_source="attended_getpass",
+        credential_attempts=0,
+        now=datetime.now(UTC),
     )
+    dedicated_after = observe_windows_service(DEDICATED_SERVICE) or ("", "")
+    protected_after = observe_windows_service(PROTECTED_SERVICE) or ("", "")
+    restored = restore_after_attempt(
+        dedicated_status=dedicated_after[0],
+        dedicated_start=dedicated_after[1],
+        protected_status=protected_after[0],
+        protected_start=protected_after[1],
+    )
+    if restored is not None:
+        result["outcome"] = restored
+        result["service_restored"] = False
     print(json.dumps(result, sort_keys=True))
-    return 2
+    return 0 if result["outcome"] == "TRANSACTION_CLOSED" else 2
 
 
 if __name__ == "__main__":

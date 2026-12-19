@@ -709,3 +709,376 @@ def sanitize(text: str, secret: str) -> str:
     if "://" in text or "password=" in text.lower():
         return "REDACTED_DIAGNOSTIC"
     return text
+
+
+# Approach B is a separate one-time mechanism. Approach A constants stay closed.
+APPROACH_B_DOMAIN = "SWINGTRADE_PG_DEV_SCHEMA_ONE_TIME_BOOTSTRAP_V1"
+APPROACH_B_POLICY = "OPERATOR_LANE4_DEV_SCHEMA_ONE_TIME_BOOTSTRAP_POLICY_ACCEPTED"
+APPROACH_B_EXECUTION = "OPERATOR_LANE4_DEV_SCHEMA_ONE_TIME_BOOTSTRAP_AUTHORIZED"
+APPROACH_B_TRUST_ANCHOR_MODULUS: int | None = None
+APPROACH_B_TRUST_ANCHOR_FINGERPRINT: str | None = None
+# Approved deployment locations. These paths are not authorization.
+APPROACH_B_CAMPAIGN_STATE_PATH = (
+    r"D:\SwingTrade\stage-f-session\dev-schema-bootstrap\approach-b\campaign-state.txt"
+)
+APPROACH_B_EVIDENCE_PATH = (
+    r"D:\SwingTrade\stage-f-session\dev-schema-bootstrap\approach-b\evidence.jsonl"
+)
+ALPACA_PUBLIC_FINGERPRINT = (
+    "82f1929fc0a1d785aadb95b56b0b65698141e82dbd537b10b4d413f909e81a88"
+)
+# Public Alpaca modulus. A different fingerprint algorithm does not make it a
+# PostgreSQL trust anchor. This file does not import the Alpaca grant module.
+ALPACA_PUBLIC_MODULUS = int(
+    "4044338061482055775082210233603977730454508014715672816879491920049268"
+    "1209752666856777631412542375703735467390854356598366125099834334006537"
+    "7397665405431818892793595737905843567337295735998915023751612805323866"
+    "8706691858283427591923017359402034550338280139008024337773903093517131"
+    "0597773386461866719554723987885083880330015287526964951803652653472170"
+    "0864585876856487399857955091388810838777382673965306055486689611716883"
+    "2149547696883573527910372490604555067533512096617552351544960343895235"
+    "3216915548569859445841373177836166937729363424177206124559858099015543"
+    "8742541467898933410332823432945524837637434484996013825444372687481139"
+    "5693558145676487879833985685467118589871511415339704068243894809294664"
+    "3014160143938845045255261924649599659122063136473054106676896365460163"
+    "5563327975760551279432211221729441733453755657055201529655745043634369"
+    "3856237595459278155922318699070224463371054755650087393916033130432492"
+    "629507461912697"
+)
+APPROACH_B_PAYLOAD_KEYS = frozenset(
+    {
+        "administrative_actor",
+        "campaign_id",
+        "database",
+        "decision",
+        "domain",
+        "executor",
+        "expires_at",
+        "git_commit",
+        "git_tree",
+        "grants",
+        "host",
+        "issued_at",
+        "maximum_attempts",
+        "migration_sha256",
+        "not_before",
+        "policy",
+        "port",
+        "public_key_fingerprint",
+        "replay_policy",
+        "revision_ceiling",
+        "revisions",
+        "runtime_sha256",
+        "system_identifier",
+        "windows_identity",
+    }
+)
+DEDICATED_SERVICE = "postgresql-swingtrade-16"
+PROTECTED_SERVICE = "postgresql-x64-16"
+FORBIDDEN_APP_PRIVILEGES = ("DELETE", "TRUNCATE", "CREATE", "DROP", "ALTER", "ALL")
+LEDGER_TABLES = (
+    "domain_events",
+    "idempotency_records",
+    "order_intents",
+    "outbox_items",
+    "instruction_receipts",
+)
+
+
+def approach_b_standing_problem() -> str | None:
+    """Approach A deny constants remain closed. Approach B does not promote them."""
+    if TRUST_ANCHOR_MODULUS is not None:
+        return "TRUST_ANCHOR_UNEXPECTED"
+    if STAGE_E_CERTIFIED is not False:
+        return "STAGE_E_PROMOTION_REJECTED"
+    if DATABASE_EXECUTION_EFFECTIVE is not False:
+        return "EXECUTION_FLAG_REJECTED"
+    if CAMPAIGN_STATE_PATH != "":
+        return "CAMPAIGN_STATE_UNEXPECTED"
+    return None
+
+
+def approach_b_pin_problem(modulus: int | None, fingerprint: str | None) -> str | None:
+    """Judge a proposed Approach B public pin. None does not authorize execution."""
+    standing = approach_b_standing_problem()
+    if standing is not None:
+        return standing
+    anchor = trust_anchor_problem(modulus, TRUST_ANCHOR_EXPONENT)
+    if anchor is not None or modulus is None:
+        return "TRUST_ANCHOR_ABSENT"
+    if modulus == ALPACA_PUBLIC_MODULUS:
+        return "ALPACA_TRUST_ANCHOR_REJECTED"
+    expected = trust_anchor_fingerprint(modulus, TRUST_ANCHOR_EXPONENT)
+    if expected == ALPACA_PUBLIC_FINGERPRINT or fingerprint == ALPACA_PUBLIC_FINGERPRINT:
+        return "ALPACA_TRUST_ANCHOR_REJECTED"
+    if type(fingerprint) is not str or fingerprint != expected:
+        return "FINGERPRINT_MISMATCH"
+    return None
+
+
+def approach_b_pin_assignment(
+    modulus: int | None,
+    fingerprint: str | None,
+) -> tuple[int, str] | str:
+    """Return the only two public pin values. This does not write source."""
+    if (
+        APPROACH_B_TRUST_ANCHOR_MODULUS is not None
+        or APPROACH_B_TRUST_ANCHOR_FINGERPRINT is not None
+    ):
+        return "TRUST_ANCHOR_UNEXPECTED"
+    problem = approach_b_pin_problem(modulus, fingerprint)
+    if problem is not None:
+        return problem
+    if type(modulus) is not int or type(fingerprint) is not str:
+        return "TRUST_ANCHOR_ABSENT"
+    return (modulus, fingerprint)
+
+
+def approach_b_initialize_problem(
+    *,
+    campaign_exists: bool,
+    journal_text: str,
+    lock_exists: bool,
+    evidence_exists: bool,
+) -> str | None:
+    """Refuse initialization when campaign state is present or ambiguous."""
+    if campaign_exists or lock_exists:
+        return "CAMPAIGN_STATE_REJECTED"
+    if journal_text.strip() != "":
+        return "CAMPAIGN_STATE_REJECTED"
+    if evidence_exists:
+        return "EVIDENCE_PATH_REJECTED"
+    return None
+
+
+def approach_b_path_problem(path_text: str, *, source_root: Path) -> str | None:
+    """A deployment path is usable only when it is absolute and outside source."""
+    if path_text == "":
+        return "CAMPAIGN_STATE_ABSENT"
+    path = Path(path_text)
+    if not path.is_absolute():
+        return "CAMPAIGN_STATE_REJECTED"
+    try:
+        path.resolve().relative_to(source_root.resolve())
+    except ValueError:
+        return None
+    return "CAMPAIGN_STATE_INSIDE_SOURCE"
+
+
+def approach_b_hash_problem(
+    claimed: object,
+    expected: Mapping[str, str],
+) -> str | None:
+    if type(claimed) is not dict:
+        return "MIGRATION_CONTENT_MISMATCH"
+    if set(claimed) != set(expected):
+        return "MIGRATION_CONTENT_MISMATCH"
+    for path, digest in expected.items():
+        value = claimed.get(path)
+        if type(value) is not str or value != digest:
+            return "MIGRATION_CONTENT_MISMATCH"
+    return None
+
+
+def approach_b_authorization_problem(
+    text: str,
+    *,
+    modulus: int | None,
+    exponent: int,
+    identity: tuple[str, str] | None,
+    windows_identity: str,
+    now: datetime,
+    campaign_text: str | None,
+    migration_ok: bool,
+    runtime_hashes: Mapping[str, str],
+) -> str | None:
+    """Verify an Approach B document. None does not open a database."""
+    try:
+        loaded = json.loads(text, object_pairs_hook=_pairs)
+    except (ValueError, UnicodeError, json.JSONDecodeError):
+        return "AUTHORIZATION_MALFORMED"
+    if type(loaded) is not dict or set(loaded) != {"payload", "signature"}:
+        return "AUTHORIZATION_MALFORMED"
+    payload = loaded["payload"]
+    signature_text = loaded["signature"]
+    if type(payload) is not dict or type(signature_text) is not str:
+        return "AUTHORIZATION_MALFORMED"
+    if set(payload) != APPROACH_B_PAYLOAD_KEYS:
+        extra = set(payload) - APPROACH_B_PAYLOAD_KEYS
+        return "UNKNOWN_FIELD" if extra else "AUTHORIZATION_MALFORMED"
+    standing = approach_b_standing_problem()
+    if standing is not None:
+        return standing
+    anchor = trust_anchor_problem(modulus, exponent)
+    if anchor is not None or modulus is None:
+        return "TRUST_ANCHOR_ABSENT"
+    if modulus == ALPACA_PUBLIC_MODULUS:
+        return "ALPACA_TRUST_ANCHOR_REJECTED"
+    try:
+        signature = base64.b64decode(signature_text, validate=True)
+    except (ValueError, TypeError):
+        return "SIGNATURE_REJECTED"
+    if not verify_pkcs1_sha256(canonical_payload(payload), signature, modulus, exponent):
+        return "SIGNATURE_REJECTED"
+    if payload["domain"] != APPROACH_B_DOMAIN:
+        return "DOMAIN_REJECTED"
+    if payload["policy"] != APPROACH_B_POLICY:
+        return "POLICY_REJECTED"
+    if payload["decision"] != APPROACH_B_EXECUTION:
+        return "DECISION_REJECTED"
+    if not _campaign_id_ok(payload["campaign_id"]):
+        return "CAMPAIGN_REJECTED"
+    commit = payload["git_commit"]
+    tree = payload["git_tree"]
+    if type(commit) is not str or type(tree) is not str:
+        return "SOURCE_MISMATCH"
+    if not _hex40(commit) or not _hex40(tree):
+        return "SOURCE_MISMATCH"
+    if identity is None or commit != identity[0] or tree != identity[1]:
+        return "SOURCE_MISMATCH"
+    fingerprint = payload["public_key_fingerprint"]
+    expected = trust_anchor_fingerprint(modulus, exponent)
+    if type(fingerprint) is not str or fingerprint != expected:
+        return "FINGERPRINT_MISMATCH"
+    if type(windows_identity) is not str or windows_identity == "":
+        return "WINDOWS_IDENTITY_UNAVAILABLE"
+    signed_identity = payload["windows_identity"]
+    if type(signed_identity) is not str or signed_identity != windows_identity:
+        return "WINDOWS_IDENTITY_REJECTED"
+    if payload["executor"] != REQUIRED_ROLE:
+        return "ROLE_REJECTED"
+    if payload["administrative_actor"] != ADMINISTRATIVE_ACTOR:
+        return "ROLE_REJECTED"
+    if payload["host"] != REQUIRED_HOST:
+        return "HOST_REJECTED"
+    if type(payload["port"]) is not int or payload["port"] != REQUIRED_PORT:
+        return "PORT_REJECTED"
+    if payload["database"] != REQUIRED_DATABASE:
+        return "DATABASE_REJECTED"
+    if payload["system_identifier"] != REQUIRED_SYSTEM_IDENTIFIER:
+        return "SYSTEM_IDENTIFIER_REJECTED"
+    revisions = _string_list(payload["revisions"])
+    expected_revisions = [revision for revision, _parent in CHAIN]
+    if revisions != expected_revisions or payload["revision_ceiling"] != HEAD:
+        return "REVISION_REJECTED"
+    grants = _string_list(payload["grants"])
+    if grants != list(GRANT_SQL):
+        return "GRANT_REJECTED"
+    if type(payload["maximum_attempts"]) is not int or payload["maximum_attempts"] != 1:
+        return "ATTEMPT_REJECTED"
+    if payload["replay_policy"] != REPLAY_POLICY:
+        return "REPLAY_POLICY_REJECTED"
+    migration_problem = approach_b_hash_problem(
+        payload["migration_sha256"],
+        ACCEPTED_MIGRATION_SHA256,
+    )
+    if migration_problem is not None:
+        return migration_problem
+    runtime_problem = approach_b_hash_problem(payload["runtime_sha256"], runtime_hashes)
+    if runtime_problem is not None:
+        return "SOURCE_MISMATCH"
+    for name in ("issued_at", "not_before", "expires_at"):
+        if not _stamp_ok(payload[name]):
+            return "TIMESTAMP_REJECTED"
+    issued = _parse_stamp(str(payload["issued_at"]))
+    not_before = _parse_stamp(str(payload["not_before"]))
+    expires = _parse_stamp(str(payload["expires_at"]))
+    if issued < not_before or issued >= expires:
+        return "TIMESTAMP_REJECTED"
+    if now.tzinfo is None:
+        return "TIMESTAMP_REJECTED"
+    if now < not_before or now < issued:
+        return "NOT_YET_VALID"
+    if now >= expires:
+        return "AUTHORIZATION_EXPIRED"
+    if not migration_ok:
+        return "MIGRATION_CONTENT_MISMATCH"
+    return campaign_status_problem(campaign_text, str(payload["campaign_id"]))
+
+
+def observed_application_grant_problem(grants: Mapping[str, Mapping[str, bool]]) -> str | None:
+    """Require the reviewed matrix. UPDATE is allowed only on outbox_items."""
+    for table in LEDGER_TABLES:
+        held = grants.get(table, {})
+        if held.get("SELECT") is not True or held.get("INSERT") is not True:
+            return "PRIVILEGE_ABSENT"
+        if any(held.get(name) is True for name in FORBIDDEN_APP_PRIVILEGES):
+            return "PRIVILEGE_EXCESS"
+        if table == "outbox_items":
+            if held.get("UPDATE") is not True:
+                return "PRIVILEGE_ABSENT"
+        elif held.get("UPDATE") is True:
+            return "PRIVILEGE_EXCESS"
+    version = grants.get("alembic_version", {})
+    if version.get("SELECT") is not True:
+        return "PRIVILEGE_ABSENT"
+    if any(version.get(name) is True for name in ("INSERT", "UPDATE", *FORBIDDEN_APP_PRIVILEGES)):
+        return "PRIVILEGE_EXCESS"
+    return None
+
+
+def temporary_migrator_privilege_problem(
+    *,
+    connect_allowed: bool,
+    schema_create_allowed: bool,
+) -> str | None:
+    if not connect_allowed or not schema_create_allowed:
+        return "TEMPORARY_PRIVILEGE_ABSENT"
+    return None
+
+
+def application_schema_create_problem(create_allowed: bool) -> str | None:
+    if create_allowed:
+        return "PRIVILEGE_EXCESS"
+    return None
+
+
+def application_test_database_denial_problem(connect_allowed: bool) -> str | None:
+    if connect_allowed:
+        return "TEST_DATABASE_CONNECT_REJECTED"
+    return None
+
+
+def post_migration_problem(
+    *,
+    revision: str | None,
+    tables: frozenset[str],
+    grants: Mapping[str, Mapping[str, bool]],
+    unrelated_before: frozenset[str],
+    unrelated_after: frozenset[str],
+) -> str | None:
+    if revision != HEAD:
+        return "REVISION_MISMATCH"
+    if not EXPECTED_TABLES.issubset(tables):
+        return "UNEXPECTED_OBJECTS"
+    grant_issue = observed_application_grant_problem(grants)
+    if grant_issue is not None:
+        return grant_issue
+    if unrelated_before != unrelated_after:
+        return "UNRELATED_ROW_MODIFIED"
+    return None
+
+
+def service_isolation_problem(
+    *,
+    dedicated_name: str,
+    dedicated_status: str,
+    dedicated_start: str,
+    protected_name: str,
+    protected_status: str,
+    protected_start: str,
+    phase: str,
+) -> str | None:
+    if dedicated_name != DEDICATED_SERVICE or protected_name != PROTECTED_SERVICE:
+        return "SERVICE_IDENTITY_REJECTED"
+    if protected_status != "Running" or protected_start != "Automatic":
+        return "PROTECTED_SERVICE_MODIFIED"
+    if phase in {"before", "after"}:
+        if dedicated_status != "Stopped" or dedicated_start != "Manual":
+            return "DEDICATED_SERVICE_STATE_REJECTED"
+        return None
+    if phase == "during":
+        if dedicated_status != "Running":
+            return "DEDICATED_SERVICE_STATE_REJECTED"
+        return None
+    return "SERVICE_PHASE_REJECTED"
