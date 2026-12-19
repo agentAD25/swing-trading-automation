@@ -1111,6 +1111,49 @@ def restore_dedicated_service_problem(
     )
 
 
+def initialize_approach_b_deployment() -> str | None:
+    """Create empty deployment files. Existence is not execution authority."""
+    root = Path(__file__).resolve().parents[1]
+    campaign_problem = dev_plan.approach_b_path_problem(
+        dev_plan.APPROACH_B_CAMPAIGN_STATE_PATH,
+        source_root=root,
+    )
+    if campaign_problem is not None:
+        return campaign_problem
+    evidence_problem = dev_plan.approach_b_path_problem(
+        dev_plan.APPROACH_B_EVIDENCE_PATH,
+        source_root=root,
+    )
+    if evidence_problem is not None:
+        return (
+            "EVIDENCE_PATH_ABSENT"
+            if evidence_problem == "CAMPAIGN_STATE_ABSENT"
+            else evidence_problem
+        )
+    campaign = Path(dev_plan.APPROACH_B_CAMPAIGN_STATE_PATH)
+    evidence = Path(dev_plan.APPROACH_B_EVIDENCE_PATH)
+    problem = dev_plan.approach_b_initialize_problem(
+        campaign_exists=campaign.exists(),
+        journal_text=_journal_text(campaign),
+        lock_exists=_lock_path(campaign).exists(),
+        evidence_exists=evidence.exists(),
+    )
+    if problem is not None:
+        return problem
+    try:
+        campaign.parent.mkdir(parents=True, exist_ok=True)
+        evidence.parent.mkdir(parents=True, exist_ok=True)
+        campaign.write_text(
+            "campaign_id=LANE4ONEBOOT\nstatus=NOT_STARTED\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        evidence.write_text("", encoding="utf-8", newline="\n")
+    except OSError:
+        return "CAMPAIGN_STATE_REJECTED"
+    return None
+
+
 def invoke_one_time_bootstrap(argv: tuple[str, ...] = ()) -> str:
     """Approach B attended entry. Production remains closed without a pinned key."""
     outcome = _invoke_one_time_bootstrap_body(argv)

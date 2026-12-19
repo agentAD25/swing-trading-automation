@@ -725,3 +725,32 @@ def test_pin_helper_refuses_absent_weak_mismatched_and_alpaca_keys(
     )
     assert approach_b_path_problem(APPROACH_B_CAMPAIGN_STATE_PATH, source_root=ROOT) is None
     assert approach_b_path_problem(APPROACH_B_EVIDENCE_PATH, source_root=ROOT) is None
+
+
+def test_campaign_initialization_refuses_existing_or_ambiguous_state(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from migrations_dev.env import initialize_approach_b_deployment, invoke_one_time_bootstrap
+    from migrations_dev.plan import approach_b_initialize_problem
+
+    campaign = tmp_path / "campaign-state.txt"
+    evidence = tmp_path / "evidence.jsonl"
+    monkeypatch.setattr("migrations_dev.plan.APPROACH_B_CAMPAIGN_STATE_PATH", str(campaign))
+    monkeypatch.setattr("migrations_dev.plan.APPROACH_B_EVIDENCE_PATH", str(evidence))
+    assert (
+        approach_b_initialize_problem(
+            campaign_exists=True,
+            journal_text="",
+            lock_exists=False,
+            evidence_exists=False,
+        )
+        == "CAMPAIGN_STATE_REJECTED"
+    )
+    assert initialize_approach_b_deployment() is None
+    assert "status=NOT_STARTED" in campaign.read_text(encoding="utf-8")
+    assert evidence.read_text(encoding="utf-8") == ""
+    assert initialize_approach_b_deployment() == "CAMPAIGN_STATE_REJECTED"
+    campaign.write_text("campaign_id=LANE4ONEBOOT\nstatus=STARTED\n", encoding="utf-8")
+    assert initialize_approach_b_deployment() == "CAMPAIGN_STATE_REJECTED"
+    assert invoke_one_time_bootstrap() == "AUTHORIZATION_MISSING"

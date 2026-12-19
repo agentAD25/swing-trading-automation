@@ -3,9 +3,10 @@
 - Recorded: 2026-12-19
 - Status: prepared. Not signed. Not execution authority.
 
-Do not sign this payload against an obsolete commit. Fill `git_commit`,
+Do not sign this payload against an obsolete commit. Do not sign
+against `5ae07b67a821be60e6ed276d630520c935ead1ec`. Fill `git_commit`,
 `git_tree`, and `runtime_sha256` only from the independently verified
-final source identity.
+final trust-anchor pin commit.
 
 ## Target
 

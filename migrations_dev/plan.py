@@ -816,6 +816,23 @@ def approach_b_pin_problem(modulus: int | None, fingerprint: str | None) -> str 
     return None
 
 
+def approach_b_initialize_problem(
+    *,
+    campaign_exists: bool,
+    journal_text: str,
+    lock_exists: bool,
+    evidence_exists: bool,
+) -> str | None:
+    """Refuse initialization when campaign state is present or ambiguous."""
+    if campaign_exists or lock_exists:
+        return "CAMPAIGN_STATE_REJECTED"
+    if journal_text.strip() != "":
+        return "CAMPAIGN_STATE_REJECTED"
+    if evidence_exists:
+        return "EVIDENCE_PATH_REJECTED"
+    return None
+
+
 def approach_b_path_problem(path_text: str, *, source_root: Path) -> str | None:
     """A deployment path is usable only when it is absolute and outside source."""
     if path_text == "":
