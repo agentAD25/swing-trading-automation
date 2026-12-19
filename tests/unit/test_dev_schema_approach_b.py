@@ -630,9 +630,14 @@ def test_privilege_matrix_unrelated_rows_and_protected_service() -> None:
 
 def test_forged_permit_environment_spoof_and_dirty_source(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
     signing_key: RSAPrivateKey,
 ) -> None:
     connection = FakeConnection(_empty_answers())
+    monkeypatch.setattr(
+        "migrations_dev.plan.APPROACH_B_EVIDENCE_PATH",
+        str(tmp_path / "approach-b-evidence.jsonl"),
+    )
     monkeypatch.setattr(
         "migrations_dev.plan.APPROACH_B_TRUST_ANCHOR_MODULUS",
         _modulus(signing_key),

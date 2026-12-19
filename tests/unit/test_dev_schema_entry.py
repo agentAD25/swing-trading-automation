@@ -1509,6 +1509,10 @@ def test_approach_b_production_entry_stays_closed(
 
     _block_engine(monkeypatch)
     monkeypatch.setattr("migrations_dev.env.source_tree_problem", lambda: None)
+    monkeypatch.setattr(
+        "migrations_dev.plan.APPROACH_B_EVIDENCE_PATH",
+        str(tmp_path / "approach-b-evidence.jsonl"),
+    )
     assert APPROACH_B_TRUST_ANCHOR_MODULUS is None
     assert TRUST_ANCHOR_MODULUS is None
     assert STAGE_E_CERTIFIED is False

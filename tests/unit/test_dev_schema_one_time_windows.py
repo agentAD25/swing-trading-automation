@@ -7,6 +7,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from dev_schema_one_time_offline import (
@@ -121,6 +122,17 @@ def _document(private_key: rsa.RSAPrivateKey, payload: dict[str, object]) -> str
 def _modulus(private_key: rsa.RSAPrivateKey) -> int:
     public = private_key.public_key().public_numbers()
     return int(public.n)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_approach_b_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        "migrations_dev.plan.APPROACH_B_EVIDENCE_PATH",
+        str(tmp_path / "approach-b-evidence.jsonl"),
+    )
 
 
 def _entry(**overrides: object) -> dict[str, object]:
