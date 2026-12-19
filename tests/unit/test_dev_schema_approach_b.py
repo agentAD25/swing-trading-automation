@@ -695,6 +695,7 @@ def test_pin_helper_refuses_absent_weak_mismatched_and_alpaca_keys(
         APPROACH_B_CAMPAIGN_STATE_PATH,
         APPROACH_B_EVIDENCE_PATH,
         approach_b_path_problem,
+        approach_b_pin_assignment,
         approach_b_pin_problem,
     )
 
@@ -703,6 +704,12 @@ def test_pin_helper_refuses_absent_weak_mismatched_and_alpaca_keys(
     assert approach_b_pin_problem(None, None) == "TRUST_ANCHOR_ABSENT"
     assert approach_b_pin_problem(modulus, "ab" * 32) == "FINGERPRINT_MISMATCH"
     assert approach_b_pin_problem(modulus, fingerprint) is None
+    assert approach_b_pin_assignment(modulus, fingerprint) == (modulus, fingerprint)
+    assert approach_b_pin_assignment(None, None) == "TRUST_ANCHOR_ABSENT"
+    assert (
+        approach_b_pin_assignment(ALPACA_PUBLIC_MODULUS, ALPACA_PUBLIC_FINGERPRINT)
+        == "ALPACA_TRUST_ANCHOR_REJECTED"
+    )
     assert fingerprint != ALPACA_PUBLIC_FINGERPRINT
     alpaca_approach_b = trust_anchor_fingerprint(ALPACA_PUBLIC_MODULUS, 65537)
     assert alpaca_approach_b != ALPACA_PUBLIC_FINGERPRINT

@@ -816,6 +816,24 @@ def approach_b_pin_problem(modulus: int | None, fingerprint: str | None) -> str 
     return None
 
 
+def approach_b_pin_assignment(
+    modulus: int | None,
+    fingerprint: str | None,
+) -> tuple[int, str] | str:
+    """Return the only two public pin values. This does not write source."""
+    if (
+        APPROACH_B_TRUST_ANCHOR_MODULUS is not None
+        or APPROACH_B_TRUST_ANCHOR_FINGERPRINT is not None
+    ):
+        return "TRUST_ANCHOR_UNEXPECTED"
+    problem = approach_b_pin_problem(modulus, fingerprint)
+    if problem is not None:
+        return problem
+    if type(modulus) is not int or type(fingerprint) is not str:
+        return "TRUST_ANCHOR_ABSENT"
+    return (modulus, fingerprint)
+
+
 def approach_b_initialize_problem(
     *,
     campaign_exists: bool,

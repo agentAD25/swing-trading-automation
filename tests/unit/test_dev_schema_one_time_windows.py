@@ -346,6 +346,22 @@ def test_replay_started_campaign_duplicate_and_ambiguous_outcomes(tmp_path: Path
     )
 
 
+def test_observed_missing_migrator_privileges_fail_closed() -> None:
+    result = _entry(connect_allowed=False, schema_create_allowed=False)
+    assert result["outcome"] in {
+        "AUTHORIZATION_MISSING",
+        "TRUST_ANCHOR_ABSENT",
+        "TEMPORARY_PRIVILEGE_ABSENT",
+    }
+    observed = _entry(
+        authorization_text="{}",
+        connect_allowed=False,
+        schema_create_allowed=True,
+    )
+    assert observed["database_connected"] is False
+    assert observed["outcome"] != "TRANSACTION_CLOSED"
+
+
 def test_privilege_chain_service_environment_and_unrelated_rows(tmp_path: Path) -> None:
     assert (
         temporary_migrator_privilege_problem(

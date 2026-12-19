@@ -258,8 +258,8 @@ def operator_entry(
     credential_source: str,
     credential_attempts: int,
     now: datetime,
-    connect_allowed: bool = False,
-    schema_create_allowed: bool = False,
+    connect_allowed: bool | None = None,
+    schema_create_allowed: bool | None = None,
     application_create_allowed: bool = False,
     test_database_connect_allowed: bool = False,
     dedicated_after_status: str | None = None,
@@ -317,11 +317,11 @@ def operator_entry(
         )
     if outcome is None:
         phase = "PHASE_B"
-        if connect_allowed or schema_create_allowed:
+        if connect_allowed is not None or schema_create_allowed is not None:
             outcome = _optional_code(
                 temporary_migrator_privilege_problem(
-                    connect_allowed=connect_allowed,
-                    schema_create_allowed=schema_create_allowed,
+                    connect_allowed=connect_allowed is True,
+                    schema_create_allowed=schema_create_allowed is True,
                 )
             )
         if outcome is None and application_create_allowed:

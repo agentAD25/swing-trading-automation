@@ -4,7 +4,8 @@
 - Status: prepared. Not signed. Not execution authority.
 
 Do not sign this payload against an obsolete commit. Do not sign
-against `5ae07b67a821be60e6ed276d630520c935ead1ec`. Fill `git_commit`,
+against `5ae07b67a821be60e6ed276d630520c935ead1ec` or
+`66910695921aef53ea0f14b3221d01845817608f`. Fill `git_commit`,
 `git_tree`, and `runtime_sha256` only from the independently verified
 final trust-anchor pin commit.
 
