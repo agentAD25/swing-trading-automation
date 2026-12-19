@@ -5,6 +5,10 @@
 - To: LANE-2
 - Status: offline consumer contract. Not execution permission.
 - Combined Lane 2/Lane 4 acceptance: `NOT_RUN`
+- Supersedes: PR #161 commit `7a0ec2b0f3d61e3f9a6d80b319a03eb31917a070`
+
+This corrected handoff replaces the earlier PR #161 text. That earlier
+text denied writer capabilities that exist on the accepted source.
 
 Lane 2 may implement against this writer now. Development-database
 bootstrap, signing-key provisioning, application-role certification,
@@ -26,7 +30,7 @@ not execution permission.
 | Module path | `src/swingtrade/execution_ledger_paper.py` |
 
 Do not integrate against canonical `main`. `main` does not contain this
-writer.
+writer. Do not change the writer to match any earlier handoff text.
 
 ## B. Module
 
@@ -56,6 +60,9 @@ PaperIntent(
     daily_risk_id: str,
     correlation_id: str,
     environment: str,
+    order_type: str = "limit",
+    time_in_force: str = "day",
+    source_fingerprint: str = "",
 )
 ```
 
@@ -67,15 +74,28 @@ Validation, all fail-closed as `LedgerRejected`:
   `correlation_id`, and every `event_id`.
 - `campaign_binding` and `account_binding` must be 64 lowercase hex.
 - `environment` must be exactly `alpaca_paper`. Tokens `paper`,
-  `dry_run`, `live`, `sim`, `DRY_RUN`, `LIVE`, and `SIM` are rejected.
+  `dry_run`, `live`, `sim`, `live_shadow`, `production`, `DRY_RUN`,
+  `LIVE`, and `SIM` are rejected.
 - `side` must be `BUY` or `SELL`.
 - `symbol` must match `^[A-Z][A-Z0-9.]{0,8}$`.
 - `quantity` must be a positive canonical Decimal.
 - `limit_price`, when present, must be a positive canonical Decimal.
+- `order_type` must be exactly `limit`.
+- `time_in_force` must be exactly `day`.
+- `source_fingerprint` may be the empty string. Any other value must
+  match `^[0-9a-f]{64}$`.
 - The connection must already be inside a transaction.
 
-Hyphens, uppercase letters, and a leading digit are rejected. Length
-must be 8 to 64.
+Hyphens, uppercase letters, and a leading digit are rejected on token
+fields. Length must be 8 to 64.
+
+`order_type`, `time_in_force`, and `source_fingerprint` are economic
+fields. They enter the admission digest. Replaying the same `intent_id`
+with a different fingerprint is `LedgerConflict`.
+
+Lane 4 stores `source_fingerprint`. It does not authenticate StatsEdge
+or any other issuer. An empty fingerprint is permitted. A matching
+digest is not broker authenticity and not submission permission.
 
 ## D. Callable interfaces
 
@@ -115,7 +135,16 @@ record_paper_outcome(
     *,
     event_id: str,
     fill_quantity: Decimal | None = None,
+    broker_order_id: str | None = None,
+    broker_status: str | None = None,
+    observed_at: str | None = None,
 ) -> PaperAdmission
+
+recover_paper_lifecycle(
+    connection: object,
+    intent_id: str,
+    digest: str,
+) -> PaperLifecycle
 
 paper_counters(
     connection: object,
@@ -125,18 +154,14 @@ paper_counters(
 ) -> dict[str, int]
 ```
 
-`recover_paper_lifecycle` is not a function on commit
-`9708acde9824343bbc823d28dc12fe40854e49d6`. Restart recovery is:
-
-1. Open a fresh connection and transaction.
-2. `confirm_paper_intent(connection, intent_id, digest)`.
-3. Read `attempt_state` and `outcome` from the returned admission.
-4. Do not mint a new `intent_id` or `client_order_id`.
-5. Do not resubmit because a previous commit acknowledgement was lost.
-
 `PaperAdmission` fields: `intent_id`, `idempotency_key`,
 `client_order_id`, `digest`, `inserted`, `attempt_state`, `outcome`,
 `admissions`, `exclusive_attempts`, `authorizes_submission`.
+
+`PaperLifecycle` fields: `intent_id`, `digest`, `client_order_id`,
+`attempt_state`, `outcome`, `fill_quantity`, `broker_order_id`,
+`broker_status`, `observed_at`, `restart_class`,
+`authorizes_submission`.
 
 `authorizes_submission` is always `False`.
 
@@ -173,7 +198,7 @@ If commit acknowledgement is lost or raises:
 - Do not retry `record_paper_intent`.
 - Do not mint a replacement identity.
 - Open a fresh connection.
-- `confirm_paper_intent`.
+- `confirm_paper_intent` or `recover_paper_lifecycle`.
 - If the unit is present, continue from the stored identity.
 - If the unit is absent, the write did not become durable. A later
   attended retry may reuse the same `PaperIntent` only after that read.
@@ -200,36 +225,81 @@ submission. It does not send an order. Replay returns `inserted is False`.
 
 ## J. Outcome reconciliation
 
-`record_paper_outcome` accepts only `UNKNOWN`, `ACKNOWLEDGED`, and
-`FILL`.
+`record_paper_outcome` accepts `UNKNOWN`, `ACKNOWLEDGED`, `REJECTED`,
+and `FILL`.
 
 Allowed transitions:
 
-- `NONE` -> `UNKNOWN` | `ACKNOWLEDGED` | `FILL`
-- `UNKNOWN` -> `UNKNOWN` | `ACKNOWLEDGED` | `FILL`
+- `NONE` -> `UNKNOWN` | `ACKNOWLEDGED` | `REJECTED` | `FILL`
+- `UNKNOWN` -> `UNKNOWN` | `ACKNOWLEDGED` | `REJECTED` | `FILL`
 - `ACKNOWLEDGED` -> `ACKNOWLEDGED` | `FILL`
 - `FILL` -> `FILL`
+- `REJECTED` -> `REJECTED`
+
+`ACKNOWLEDGED` cannot move to `REJECTED`. `REJECTED` cannot move to
+`FILL`. `FILL` cannot move to `REJECTED`.
 
 `UNKNOWN` does not mint another order. Replay of the same observation
 returns `inserted is False`.
 
+`REJECTED` is a stored terminal outcome. Replay of the same rejection
+returns `inserted is False`. A later `FILL` after `REJECTED` raises
+`LedgerConflict`.
+
+Optional broker observation fields:
+
+- `broker_order_id`: empty, or `^[A-Za-z0-9._:-]{1,64}$`
+- `broker_status`: empty, or one of `new`, `accepted`, `pending_new`,
+  `partially_filled`, `filled`, `rejected`, `canceled`, `expired`,
+  `unknown`
+- `observed_at`: empty, or `YYYY-MM-DDTHH:MM:SSZ`
+
+A later non-empty `broker_order_id` that differs from the stored
+non-empty value raises `LedgerConflict`.
+
 `FILL` requires a positive Decimal `fill_quantity` not greater than the
-authorized quantity. Partial fill is stored as `FILL` with
-`fill_quantity` less than authorized quantity. Full fill uses
-`fill_quantity` equal to authorized quantity.
+authorized quantity. `fill_quantity` is the cumulative filled quantity,
+not an increment.
 
-Writer limitation Lane 2 must not paper over: a later `FILL` with a
-different `fill_quantity` raises `LedgerConflict`. The current writer
-does not advance a partial fill to a later full fill. Combined
-acceptance must treat that as an open reconciliation defect unless a
-later Lane 4 writer change is independently verified.
+- Partial fill: `FILL` with cumulative quantity less than authorized
+  quantity.
+- Complete fill: `FILL` with cumulative quantity equal to authorized
+  quantity.
+- A greater cumulative quantity may be inserted after a partial fill.
+- A decrease conflicts.
+- An identical cumulative observation is an idempotent replay only when
+  the recorded contents match, including broker fields.
+- The fill counter increments once per intent. Later cumulative fills
+  do not increment `paper_counters(...)["fills"]` again.
 
-`REJECTED` is not a stored PAPER outcome on this commit. Passing
-`REJECTED` raises `LedgerRejected`. Lane 2 must not invent a stored
-`REJECTED` row. Broker rejection remains a Lane 2 observation until a
-later accepted writer mapping exists.
+`fill_quantity` is rejected on any outcome other than `FILL`.
 
-## K. Client-order identity compatibility
+## K. Restart recovery
+
+`recover_paper_lifecycle(connection, intent_id, digest)` reads committed
+state. It does not write and does not resubmit.
+
+Required restart sequence:
+
+1. Open a fresh connection and transaction.
+2. `recover_paper_lifecycle(connection, intent_id, digest)`.
+3. Use `restart_class` to decide the next Lane 2 action.
+4. Do not mint a new `intent_id` or `client_order_id`.
+5. Do not resubmit because a previous commit acknowledgement was lost.
+
+`restart_class` values:
+
+| `restart_class` | Meaning |
+| --- | --- |
+| `TERMINAL` | `REJECTED`, or `FILL` whose cumulative quantity equals the authorized quantity |
+| `RECONCILE` | `UNKNOWN`, `ACKNOWLEDGED`, partial `FILL`, or an exclusive attempt with no terminal outcome |
+| `LOCAL_REPLAY` | Admitted unit with no exclusive attempt and outcome `NONE` |
+
+`LOCAL_REPLAY` is not submission permission. `RECONCILE` means Lane 2
+must observe broker state before any further economic action.
+`TERMINAL` means the stored lifecycle is closed.
+
+## L. Client-order identity compatibility
 
 These identities are distinct and must stay distinct:
 
@@ -238,6 +308,7 @@ These identities are distinct and must stay distinct:
 | Canonical dispatch key | Lane 4 / persistence | `canonical_dispatch_key(OrderIntent)` |
 | PAPER `client_order_id` | Lane 4 writer | `^[a-z][a-z0-9_]{7,63}$` |
 | Broker `client_order_id` | Lane 2 | `lane2` plus the order-builder key; hyphens allowed |
+| Broker order id | Broker observation | `broker_order_id` on `record_paper_outcome` |
 
 Lane 2 `broker_client_order_id()` returns values such as
 `lane2...` that contain a hyphen-capable broker key. Those values fail
@@ -246,15 +317,13 @@ the PAPER token regex. Lane 2 must store a separate PAPER
 durable mapping to the broker-facing `lane2...` id. Passing the broker
 id into `PaperIntent.client_order_id` is `LedgerRejected`.
 
-## L. Source provenance
+## M. Source provenance
 
 Lane 2 supplies `campaign_binding` and `account_binding` as 64-hex
 values. Lane 4 stores them and rejects a conflicting identity. Lane 4
 does not verify the issuer. StatsEdge authenticity remains Lane 3.
-A matching digest is not broker authenticity and not submission
-permission.
 
-## M. Risk-counter scoping
+## N. Risk-counter scoping and isolation
 
 `paper_counters(connection, campaign_id, session_id, daily_risk_id)`
 returns `admissions`, `exclusive_attempts`, `submissions`, and `fills`.
@@ -272,95 +341,111 @@ execution permission.
 
 Open-order count and notional exposure are not provided by this writer.
 
-## N. Negative tests Lane 2 must pass
+## O. Negative tests Lane 2 must pass
 
-Use the fixtures in section O. Each assertion is required.
+Use the fixtures in section P. Each assertion is required.
 
 1. `OrderIntent` into `record_paper_intent` raises `LedgerRejected` and
    performs no SQL.
 2. `environment="paper"` raises `LedgerRejected`.
 3. Broker id `lane2-aapl-001` as `client_order_id` raises
    `LedgerRejected`.
-4. Replay of identical Test A economics returns `inserted is False` and
+4. `order_type="market"` or `time_in_force="gtc"` raises
+   `LedgerRejected`.
+5. A non-empty `source_fingerprint` that is not 64 lowercase hex raises
+   `LedgerRejected`.
+6. Replay of identical Test A economics returns `inserted is False` and
    `admissions == 1`.
-5. Same `intent_id` with `quantity=Decimal("2")` raises `LedgerConflict`.
-6. Same `client_order_id` with a new `intent_id` raises `LedgerConflict`.
-7. `confirm_paper_intent` on a second connection before commit raises
+7. Same `intent_id` with `quantity=Decimal("2")` raises `LedgerConflict`.
+8. Same `client_order_id` with a new `intent_id` raises `LedgerConflict`.
+9. `confirm_paper_intent` on a second connection before commit raises
    `LedgerConflict`.
-8. After commit, a fresh connection confirms the same digest.
-9. `record_paper_submission` before `claim_paper_attempt` raises
-   `LedgerConflict`.
-10. Two concurrent `claim_paper_attempt` calls produce one owner.
-11. `UNKNOWN` then a second admission attempt does not create a second
+10. After commit, a fresh connection confirms the same digest.
+11. `record_paper_submission` before `claim_paper_attempt` raises
+    `LedgerConflict`.
+12. Two concurrent `claim_paper_attempt` calls produce one owner.
+13. `UNKNOWN` then a second admission attempt does not create a second
     intent row.
-12. `record_paper_outcome(..., "REJECTED")` raises `LedgerRejected`.
-13. `authorizes_submission` is false after admit, claim, submit, and
+14. `record_paper_outcome(..., "REJECTED")` stores `REJECTED`. Replay
+    returns `inserted is False`. A later `FILL` raises `LedgerConflict`.
+15. Partial cumulative fill `Decimal("1")` then complete cumulative fill
+    `Decimal("2")` both insert. Replay of the complete fill returns
+    `inserted is False`. A later decrease conflicts. `fills` stays `1`.
+16. After commit, `recover_paper_lifecycle` returns the stored outcome
+    and `authorizes_submission is False`.
+17. `authorizes_submission` is false after admit, claim, submit, and
     outcome.
-14. `PaperOrderPlan.persist` currently raises
+18. `PaperOrderPlan.persist` currently raises
     `PAPER_PERSISTENCE_UNAVAILABLE`. Lane 2 must replace that refusal
     with a `PaperIntent` adapter. Lane 4 will not edit Lane 2 source.
-15. Campaign counters for Test A do not include Test B.
+19. Campaign counters for Test A do not include Test B.
 
-## O. Two-order fixtures
+## P. Two-order fixtures
 
-These fixtures are for offline adapter tests. They are not broker
-orders.
+These fixtures are synthetic offline adapter tests. They are not broker
+orders. The prices are synthetic test values and are not Operator-approved.
+Test B is a synthetic second identity. It is not an authenticated StatsEdge instruction.
 
-Test A, direct AAPL one-share LIMIT DAY:
+Test A, synthetic direct AAPL one-share LIMIT DAY:
 
 ```python
 PaperIntent(
-    intent_id="intent_paper_a001",
-    decision_id="decision_paper_a001",
+    intent_id="intent_paper_001",
+    decision_id="decision_paper_001",
     instrument_id="instrument_equity",
     symbol="AAPL",
     side="BUY",
     quantity=Decimal("1"),
     limit_price=Decimal("10"),
-    client_order_id="client_paper_a001",
+    client_order_id="client_paper_001",
     campaign_id="campaign_paper_001",
     campaign_binding="ab" * 32,
     account_namespace="account_synthetic",
     account_binding="cd" * 32,
     session_id="session_paper_001",
     daily_risk_id="risk_paper_000001",
-    correlation_id="corr_paper_a00001",
+    correlation_id="corr_paper_000001",
     environment="alpaca_paper",
+    order_type="limit",
+    time_in_force="day",
+    source_fingerprint="",
 )
 ```
 
-Event ids: `event_paper_a001` admit, `event_claim_a0001` claim,
+Event ids: `event_paper_001` admit, `event_claim_a0001` claim,
 `event_submit_a001` submission note.
 
-Test B, authenticated StatsEdge instruction, independent economics:
+Test B, synthetic independent identity:
 
 ```python
 PaperIntent(
     intent_id="intent_paper_b001",
     decision_id="decision_paper_b001",
-    instrument_id="instrument_equity",
-    symbol="AAPL",
+    instrument_id="instrument_test_b",
+    symbol="TESTB",
     side="BUY",
     quantity=Decimal("1"),
-    limit_price=Decimal("10"),
+    limit_price=Decimal("11"),
     client_order_id="client_paper_b001",
-    campaign_id="campaign_paper_001",
-    campaign_binding="ab" * 32,
+    campaign_id="campaign_paper_b001",
+    campaign_binding="12" * 32,
     account_namespace="account_synthetic",
     account_binding="cd" * 32,
-    session_id="session_paper_001",
-    daily_risk_id="risk_paper_000001",
+    session_id="session_paper_b001",
+    daily_risk_id="risk_paper_b00001",
     correlation_id="corr_paper_b00001",
     environment="alpaca_paper",
+    order_type="limit",
+    time_in_force="day",
+    source_fingerprint="34" * 32,
 )
 ```
 
-Required assertions after both admissions in one campaign/session/risk
-scope:
+Required assertions after both admissions:
 
 - two intent rows
 - two distinct `client_order_id` values
-- `paper_counters(...)["admissions"] == 2`
+- Test A and Test B counters stay isolated
 - replay of Test A does not change Test B
 - neither admission sets `authorizes_submission`
 
@@ -377,27 +462,26 @@ Lane 2 must keep a separate broker id for each test, for example a
 4. Combined Lane 2/Lane 4 acceptance has not run.
 5. Lane 2 must enforce campaign and account limits rather than treating
    database admission as execution permission.
-6. `recover_paper_lifecycle` is absent; recovery is
-   `confirm_paper_intent` on a fresh connection.
-7. `REJECTED` is not a stored PAPER outcome.
-8. A later `FILL` with a different quantity conflicts with the first
-   stored fill.
 
 ## Lane 2 acceptance checklist
 
 - [ ] Import `swingtrade.execution_ledger_paper` from commit
       `9708acde9824343bbc823d28dc12fe40854e49d6`.
 - [ ] Build Test A and Test B `PaperIntent` fixtures with token-legal
-      ids.
+      ids, including `order_type`, `time_in_force`, and
+      `source_fingerprint`.
 - [ ] Keep broker `lane2...` ids off `PaperIntent.client_order_id`.
 - [ ] Own the connection, transaction, commit, and rollback.
 - [ ] Confirm durability on a fresh connection after commit.
 - [ ] Replay identical economics without a second admission.
 - [ ] Claim one exclusive attempt before noting submission.
+- [ ] Record `UNKNOWN`, `ACKNOWLEDGED`, `REJECTED`, and cumulative
+      `FILL` observations with the optional broker fields.
+- [ ] Recover with `recover_paper_lifecycle` and honor `restart_class`.
 - [ ] Treat `UNKNOWN` as reconcile-before-resubmit.
 - [ ] Do not treat writer success as submit permission.
 - [ ] Enforce Lane 2 campaign and account limits independently.
-- [ ] Run the negative tests in section N.
+- [ ] Run the negative tests in section O.
 - [ ] Do not declare combined acceptance until a combined test exists.
 
 Lane 4 will not modify Lane 2-owned source. Combined acceptance remains
