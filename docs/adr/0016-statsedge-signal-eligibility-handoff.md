@@ -95,14 +95,22 @@ canonical ancestry. Rollback is a later Operator decision that rejects
 or supersedes this ADR. Fabricating an AAPL instruction is outside this
 proposal.
 
+Independent inspection gates are not economic authority. A complete
+non-AAPL review remains a non-executable `COMPLETE_CURRENT_NON_CAMPAIGN`
+candidate. Campaign execution stays AAPL-only until a later Lane 2
+extension is accepted.
+
 ## Unresolved questions
 
-- Whether a later grant may admit Gmail-derived StatsEdge instructions
+- Whether a later grant may admit mailbox-derived StatsEdge instructions
   into the economic parser without fixture provenance.
 - Whether quantity, time-in-force, and order type may ever be derived
   from StatsEdge newsletter grammar.
 - Shared read-only PostgreSQL reconciliation of candidate identity to
   receipts after a separate Lane 1/Lane 4 contract.
+- Whether a later Operator grant may authorize GET-by-ID of completed
+  checkpoint identities without storing bodies. HMAC rows do not name
+  those identities today.
 
 The two-order Monday PAPER objective does not change this ADR's
 options. Test A (direct AAPL) is a Lane 2 campaign path. Test B

@@ -23,6 +23,7 @@ from swingtrade.group4_email.signal_candidate import classify_signal, no_order_h
 from swingtrade.group4_email.signal_eligibility import (
     CAMPAIGN_EXTENSION_NONE,
     CAMPAIGN_EXTENSION_REQUIRED,
+    CONTRACT_GAPS,
     ECONOMIC_FIELD_GAPS,
     EXECUTABLE_AAPL_NONE,
     HANDOFF_BANNER,
@@ -30,6 +31,7 @@ from swingtrade.group4_email.signal_eligibility import (
     LIFECYCLE_RETAINED,
     PAPER_CAMPAIGN_INSTRUMENT,
     PAPER_ORDERS_SENT,
+    InspectionOutcome,
     ProposedHandoffState,
     admit_fixture_correlation,
     campaign_extension_code,
@@ -146,6 +148,14 @@ def test_complete_aapl_review_is_not_economically_authorized() -> None:
     assert candidate.symbol == "AAPL"
     assert candidate.completeness == Completeness.COMPLETE_FOR_REVIEW.value
     assert eligibility.campaign_eligible is True
+    assert eligibility.instruction_complete is True
+    assert eligibility.instruction_current is True
+    assert eligibility.campaign_instrument_authorized is True
+    assert eligibility.economic_admission_authorized is False
+    assert eligibility.broker_submission_authorized is False
+    assert eligibility.inspection_outcome == (
+        InspectionOutcome.AUTHENTIC_LACKING_ECONOMIC_ADMISSION.value
+    )
     assert eligibility.proposed_state == (
         ProposedHandoffState.COMPLETE_BUT_NOT_ECONOMICALLY_AUTHORIZED.value
     )
@@ -178,7 +188,15 @@ def test_non_aapl_complete_review_is_unsupported_for_the_campaign() -> None:
     assert candidate.completeness == Completeness.COMPLETE_FOR_REVIEW.value
     assert eligibility.campaign_eligible is False
     assert eligibility.aapl_reason == "CAMPAIGN_INSTRUMENT_NOT_AAPL"
-    assert eligibility.proposed_state == ProposedHandoffState.REJECTED_UNSUPPORTED.value
+    assert eligibility.instruction_complete is True
+    assert eligibility.instrument_supported is True
+    assert eligibility.campaign_instrument_authorized is False
+    assert eligibility.inspection_outcome == (
+        InspectionOutcome.COMPLETE_CURRENT_NON_CAMPAIGN.value
+    )
+    assert eligibility.proposed_state == (
+        ProposedHandoffState.COMPLETE_BUT_NOT_ECONOMICALLY_AUTHORIZED.value
+    )
     assert eligibility.executable is False
 
 
@@ -245,8 +263,18 @@ def test_existing_inventory_has_no_executable_aapl() -> None:
     assert f"paper_orders_sent={PAPER_ORDERS_SENT}" in packet
     assert "current_test_b_count=0" in packet
     assert "historical_replay_count=5" in packet
+    assert "test_a_symbol=AAPL" in packet
+    assert "test_a_quantity=1" in packet
+    assert "test_a_owner=LANE2" in packet
+    assert "contract_gaps=" + ",".join(CONTRACT_GAPS) in packet
     assert campaign_extension_code(records) == CAMPAIGN_EXTENSION_NONE
     assert f"campaign_extension_proposed={CAMPAIGN_EXTENSION_NONE}" in packet
+    assert rows[0].instruction_current is False
+    assert rows[2].instrument_supported is True
+    assert rows[2].campaign_instrument_authorized is False
+    assert rows[2].inspection_outcome == (
+        InspectionOutcome.AUTHENTIC_INCOMPLETE.value
+    )
 
 
 def test_complete_non_aapl_record_names_campaign_extension_only() -> None:
@@ -266,6 +294,8 @@ def test_complete_non_aapl_record_names_campaign_extension_only() -> None:
     assert eligibility.aapl_reason == "CAMPAIGN_INSTRUMENT_NOT_AAPL"
     assert campaign_extension_code((complete,)) == CAMPAIGN_EXTENSION_REQUIRED
     assert inventory_executable_aapl((complete,)) == EXECUTABLE_AAPL_NONE
+    assert eligibility.campaign_instrument_authorized is False
+    assert eligibility.broker_submission_authorized is False
 
 
 def test_two_fixture_identities_do_not_share_a_receipt() -> None:
@@ -351,8 +381,10 @@ def test_conditional_monday_and_completed_historical_are_not_orders() -> None:
     assert conditional.category == SignalCategory.CONDITIONAL_ENTRY.value
     assert cond.proposed_state == ProposedHandoffState.RESEARCH_ONLY.value
     assert cond.actionable_language == "CONDITIONAL"
+    assert cond.instruction_current is False
     assert hist.proposed_state == ProposedHandoffState.REJECTED_STALE.value
     assert hist.actionable_language == "HISTORICAL"
+    assert hist.inspection_outcome == InspectionOutcome.COMPLETE_STALE.value
     assert hist.executable is False
 
 

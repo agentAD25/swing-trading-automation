@@ -42,6 +42,20 @@ REMAINING_DECISIONS = (
     "LANE2_DIRECT_AAPL_TEST",
     "LANE4_TWO_LIFECYCLE_PROOF",
 )
+NON_INSTRUMENTS = frozenset({"PDF"})
+AUTHENTIC_HEADER = frozenset(
+    {
+        "HEADER_REPORTED_ALIGNMENT",
+        "AUTHENTICATED_ALIGNMENT",
+        "AUTH_PARTIAL",
+    }
+)
+CONTRACT_GAPS = (
+    "ADR0016_NOT_ACCEPTED",
+    "MAILBOX_PROVENANCE_NOT_ON_RECEIPT_ALLOWLIST",
+    "ECONOMIC_ADMISSION_NOT_GRANTED",
+    "REAL_POSTGRESQL_NOT_RUN",
+)
 
 
 class ProposedHandoffState(StrEnum):
@@ -53,6 +67,19 @@ class ProposedHandoffState(StrEnum):
     REJECTED_AMBIGUOUS = "REJECTED_AMBIGUOUS"
     REJECTED_STALE = "REJECTED_STALE"
     REJECTED_UNSUPPORTED = "REJECTED_UNSUPPORTED"
+
+
+class InspectionOutcome(StrEnum):
+    """Independent inspection labels. None of these submit an order."""
+
+    NO_AUTHENTIC_INSTRUCTION = "NO_AUTHENTIC_INSTRUCTION"
+    AUTHENTIC_INCOMPLETE = "AUTHENTIC_INCOMPLETE"
+    COMPLETE_STALE = "COMPLETE_STALE"
+    COMPLETE_CURRENT_NON_CAMPAIGN = "COMPLETE_CURRENT_NON_CAMPAIGN"
+    COMPLETE_CURRENT_AAPL = "COMPLETE_CURRENT_AAPL"
+    AUTHENTIC_LACKING_ECONOMIC_ADMISSION = "AUTHENTIC_LACKING_ECONOMIC_ADMISSION"
+    AUTHENTIC_LACKING_DURABLE_RECEIPT = "AUTHENTIC_LACKING_DURABLE_RECEIPT"
+    READY_FOR_LANE2_EVALUATION = "READY_FOR_LANE2_EVALUATION"
 
 
 @dataclass(frozen=True)
@@ -88,6 +115,15 @@ class SignalEligibility:
     contract_status: str
     lifecycle: str
     actionable_language: str
+    source_authenticated: bool
+    instruction_complete: bool
+    instruction_current: bool
+    instrument_supported: bool
+    campaign_instrument_authorized: bool
+    economic_admission_authorized: bool
+    durable_receipt_confirmed: bool
+    broker_submission_authorized: bool
+    inspection_outcome: str
 
 
 def economic_admission_accepted() -> bool:
@@ -113,6 +149,13 @@ def evaluate_signal_eligibility(
     state = _state(candidate, klass, campaign_ok)
     replay, receipt_key = _receipt(receipt, content_digest)
     digest = content_digest if _digest_ok(content_digest) else ""
+    gates = _gates(
+        candidate,
+        klass,
+        campaign_ok,
+        replay,
+        LIFECYCLE_REPLAY,
+    )
     return SignalEligibility(
         proposed_state=state,
         accepted_operator_class=klass,
@@ -143,6 +186,15 @@ def evaluate_signal_eligibility(
         contract_status="PROPOSED_NOT_ACCEPTED",
         lifecycle=LIFECYCLE_REPLAY,
         actionable_language=_actionable(candidate, klass),
+        source_authenticated=gates[0],
+        instruction_complete=gates[1],
+        instruction_current=gates[2],
+        instrument_supported=gates[3],
+        campaign_instrument_authorized=gates[4],
+        economic_admission_authorized=gates[5],
+        durable_receipt_confirmed=gates[6],
+        broker_submission_authorized=gates[7],
+        inspection_outcome=gates[8],
     )
 
 
@@ -172,6 +224,7 @@ def evaluate_research_record(record: object) -> SignalEligibility:
     missing = tuple(dict.fromkeys((*missing_stored, *ECONOMIC_FIELD_GAPS)))
     if not campaign_ok and "campaign_instrument" not in missing:
         missing = (*missing, "campaign_instrument")
+    gates = _gates(candidate, klass, campaign_ok, "NONE", LIFECYCLE_RETAINED)
     return SignalEligibility(
         proposed_state=state,
         accepted_operator_class=klass,
@@ -202,6 +255,15 @@ def evaluate_research_record(record: object) -> SignalEligibility:
         contract_status="PROPOSED_NOT_ACCEPTED",
         lifecycle=LIFECYCLE_RETAINED,
         actionable_language=_actionable(candidate, klass),
+        source_authenticated=gates[0],
+        instruction_complete=gates[1],
+        instruction_current=gates[2],
+        instrument_supported=gates[3],
+        campaign_instrument_authorized=gates[4],
+        economic_admission_authorized=gates[5],
+        durable_receipt_confirmed=gates[6],
+        broker_submission_authorized=gates[7],
+        inspection_outcome=gates[8],
     )
 
 
@@ -253,10 +315,16 @@ def render_two_order_handoff(records: object) -> str:
     lines = [
         HANDOFF_BANNER,
         "direct_aapl_readiness=LANE3_NOT_BROKER_OWNER",
+        "test_a_symbol=AAPL",
+        "test_a_quantity=1",
+        "test_a_order_type=LIMIT",
+        "test_a_time_in_force=DAY",
+        "test_a_owner=LANE2",
         f"statsedge_readiness={executable}",
         "source_verification=RETAINED_RESEARCH_AND_LIST_WINDOW",
         "real_postgresql=NOT_RUN",
         "broker_execution_authorization=NOT_AUTHORIZED",
+        "contract_gaps=" + ",".join(CONTRACT_GAPS),
         decisions,
         f"current_test_b_count={test_b}",
         f"historical_replay_count={len(rows)}",
@@ -278,6 +346,15 @@ def render_two_order_handoff(records: object) -> str:
                 f"campaign_eligible={row.campaign_eligible}",
                 f"executable={row.executable}",
                 f"aapl_reason={row.aapl_reason}",
+                f"inspection_outcome={row.inspection_outcome}",
+                f"source_authenticated={row.source_authenticated}",
+                f"instruction_complete={row.instruction_complete}",
+                f"instruction_current={row.instruction_current}",
+                f"instrument_supported={row.instrument_supported}",
+                f"campaign_instrument_authorized={row.campaign_instrument_authorized}",
+                f"economic_admission_authorized={row.economic_admission_authorized}",
+                f"durable_receipt_confirmed={row.durable_receipt_confirmed}",
+                f"broker_submission_authorized={row.broker_submission_authorized}",
                 "order_intent=NONE",
             ]
         )
@@ -291,7 +368,23 @@ def admit_fixture_correlation(
 
     decision = admit_instruction_receipt(outcome, store)  # type: ignore[arg-type]
     replay, key = _receipt(decision, eligibility.content_digest)
-    return replace(eligibility, replay=replay, receipt_key=key)
+    durable = replay in {"NEW", "MATCHING"}
+    outcome_label = _inspection_outcome(
+        eligibility.instruction_complete,
+        eligibility.instruction_current,
+        eligibility.campaign_instrument_authorized,
+        eligibility.economic_admission_authorized,
+        durable,
+        eligibility.instrument_supported,
+        eligibility.source_authenticated,
+    )
+    return replace(
+        eligibility,
+        replay=replay,
+        receipt_key=key,
+        durable_receipt_confirmed=durable,
+        inspection_outcome=outcome_label,
+    )
 
 
 def _state(candidate: SignalCandidate, klass: str, campaign_ok: bool) -> str:
@@ -303,12 +396,13 @@ def _state(candidate: SignalCandidate, klass: str, campaign_ok: bool) -> str:
         return ProposedHandoffState.REJECTED_STALE.value
     if klass in {"UNSAFE_OMITTED_BODY", "NONE"} and not candidate.mentioned_symbols:
         return ProposedHandoffState.REJECTED_UNSUPPORTED.value
-    if klass == "COMPLETE_FOR_HUMAN_REVIEW" and campaign_ok:
-        if candidate.timing_resolution in {"WEEKDAY_UNRESOLVED", "SESSION_CUE_UNRESOLVED"}:
+    if klass == "COMPLETE_FOR_HUMAN_REVIEW":
+        if candidate.timing_resolution in {
+            "WEEKDAY_UNRESOLVED",
+            "SESSION_CUE_UNRESOLVED",
+        }:
             return ProposedHandoffState.RESEARCH_ONLY.value
         return ProposedHandoffState.COMPLETE_BUT_NOT_ECONOMICALLY_AUTHORIZED.value
-    if klass == "COMPLETE_FOR_HUMAN_REVIEW" and not campaign_ok:
-        return ProposedHandoffState.REJECTED_UNSUPPORTED.value
     if candidate.category in {
         SignalCategory.EDUCATIONAL_EXAMPLE.value,
         SignalCategory.MARKET_COMMENTARY.value,
@@ -346,6 +440,84 @@ def _economic_gaps(candidate: SignalCandidate) -> tuple[str, ...]:
     if candidate.trade_instrument != PAPER_CAMPAIGN_INSTRUMENT:
         missing.append("campaign_instrument")
     return tuple(dict.fromkeys(item for item in missing if item))
+
+
+def _gates(
+    candidate: SignalCandidate,
+    klass: str,
+    campaign_ok: bool,
+    replay: str,
+    lifecycle: str,
+) -> tuple[bool, bool, bool, bool, bool, bool, bool, bool, str]:
+    authenticated = candidate.source_authentication in AUTHENTIC_HEADER
+    complete = _review_complete(candidate, klass)
+    stale = candidate.category == SignalCategory.COMPLETED_HISTORICAL_TRADE.value
+    stale = stale or klass == "HISTORICAL_NON_ACTIONABLE"
+    conditional = candidate.category == SignalCategory.CONDITIONAL_ENTRY.value
+    current = (
+        complete
+        and not stale
+        and not conditional
+        and lifecycle != LIFECYCLE_RETAINED
+        and candidate.timing_resolution
+        not in {"WEEKDAY_UNRESOLVED", "SESSION_CUE_UNRESOLVED"}
+    )
+    tickers = tuple(
+        item
+        for item in candidate.mentioned_symbols
+        if item and item not in NON_INSTRUMENTS
+    )
+    instrument = candidate.trade_instrument or candidate.symbol
+    supported = bool(instrument and instrument not in NON_INSTRUMENTS)
+    if not supported:
+        supported = len(tickers) == 1
+    economic = economic_admission_accepted()
+    durable = replay in {"NEW", "MATCHING"}
+    broker = False
+    label = _inspection_outcome(
+        complete,
+        current,
+        campaign_ok,
+        economic,
+        durable,
+        supported,
+        authenticated,
+    )
+    if stale:
+        label = InspectionOutcome.COMPLETE_STALE.value
+    return (
+        authenticated,
+        complete,
+        current,
+        supported,
+        campaign_ok,
+        economic,
+        durable,
+        broker,
+        label,
+    )
+
+
+def _inspection_outcome(
+    complete: bool,
+    current: bool,
+    campaign_ok: bool,
+    economic: bool,
+    durable: bool,
+    supported: bool,
+    authenticated: bool,
+) -> str:
+    if complete and current and campaign_ok and economic and durable:
+        return InspectionOutcome.READY_FOR_LANE2_EVALUATION.value
+    if complete and current and campaign_ok and economic:
+        return InspectionOutcome.AUTHENTIC_LACKING_DURABLE_RECEIPT.value
+    if complete and current and campaign_ok:
+        return InspectionOutcome.AUTHENTIC_LACKING_ECONOMIC_ADMISSION.value
+    if complete and current and supported and not campaign_ok:
+        return InspectionOutcome.COMPLETE_CURRENT_NON_CAMPAIGN.value
+    if supported or authenticated or complete:
+        return InspectionOutcome.AUTHENTIC_INCOMPLETE.value
+    return InspectionOutcome.NO_AUTHENTIC_INSTRUCTION.value
 
 
 def _actionable(candidate: SignalCandidate, klass: str) -> str:

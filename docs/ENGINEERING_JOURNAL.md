@@ -6692,3 +6692,23 @@ checkpointed bodies were not reconstructed. No PAPER order was sent.
 `paper_orders_sent=0`. `REAL_POSTGRESQL_EXECUTION` remains `NOT_RUN`.
 Proposed ADR-0016 Decision stays blank. This entry does not embed its
 own hash.
+
+## 2026-12-19 — Lane 3 Test B gates and recovery feasibility
+
+Adds independent Test B inspection gates so a complete non-AAPL
+instruction is not treated as bad source evidence. Campaign matching
+stays AAPL-only. Economic admission and broker submission stay false.
+
+Historical recovery was inspected and not executed. HMAC research
+identity does not include provider message IDs. The local checkpoint
+holds 55 completed provider IDs with no symbol or date. Digest is
+HMAC-input-only and is not stored. Certified list GET skips completed
+IDs. The spent newest-ten recovery cannot target the five retained
+rows. Finding: `STATSEDGE_RECOVERY_IDENTITY_NOT_ESTABLISHED`. A later
+Operator grant would have to name exact IDs or an explicit checkpoint
+scan, a new one-shot spent marker, certified source if GET-by-ID of
+completed IDs is added, and budget bounds. Spent markers, checkpoints,
+and the production checkout were not modified.
+
+Proposed ADR-0016 Decision stays blank. This entry does not embed its
+own hash.
