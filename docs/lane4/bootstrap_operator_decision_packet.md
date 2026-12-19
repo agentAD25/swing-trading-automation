@@ -12,43 +12,15 @@ exists.
 
 Name: `OPERATOR_DEV_SCHEMA_ENTRY_EXACT_INTEGRATION_AUTHORIZED`
 
-This decision is about ADR-0015 Option A source-scope effectiveness.
-It is not a database grant.
+Status: already issued on 2026-12-12 for commit
+`f792ab5696ebdc58b34aec01f1b5409358759990` and tree
+`56abab611daa2deae4ee29946e1a73f75b808661`. Independent verifier
+`9b4ba144-263d-4500-8762-82406d2c96cb` returned
+`INDEPENDENT_EXACT_TREE_PASS`. The commit remains an ancestor of
+canonical main. Do not reissue Decision 1.
 
-The ADR-containing commit is:
-
-- commit `f792ab5696ebdc58b34aec01f1b5409358759990`
-- tree `56abab611daa2deae4ee29946e1a73f75b808661`
-- independent verifier `9b4ba144-263d-4500-8762-82406d2c96cb`
-- result `INDEPENDENT_EXACT_TREE_PASS`
-
-Do not name `ea00dd18ef8d44d00ee12d1d40e4b633e189d66a`. That commit
-failed independent verification.
-
-Required Operator language if the Operator records or reissues Decision 1:
-
-```
-I am the human Operator.
-
-I issue:
-
-OPERATOR_DEV_SCHEMA_ENTRY_EXACT_INTEGRATION_AUTHORIZED
-
-This names exact commit f792ab5696ebdc58b34aec01f1b5409358759990
-and tree 56abab611daa2deae4ee29946e1a73f75b808661.
-
-Independent verifier 9b4ba144-263d-4500-8762-82406d2c96cb returned
-INDEPENDENT_EXACT_TREE_PASS for that commit and tree.
-
-This decision selects ADR-0015 Option A and records the already
-completed non-forced fast-forward of that commit. It does not
-authorize a PostgreSQL connection, a migration, a privilege change,
-a credential read, Approach B execution, or LIVE.
-```
-
-If the Operator treats the 2026-12-12 issuance as still controlling,
-Lane 1 records that same decision in current state. Lane 4 does not
-issue it.
+Lane 1 may later record that historical decision in current state.
+That recording is not a new Operator approval.
 
 ## Decision 2
 
@@ -105,6 +77,5 @@ harness commit, `swingtrade_receipt_dev`, and `swingtrade_app`.
 
 ## Next Operator action
 
-Record Decision 1 for `f792ab5` / `56abab61` if current-state
-effectiveness is to be treated as recorded, then decide Decision 2.
-Do not authorize execution yet.
+Issue Decision 2. Do not reissue Decision 1. Do not authorize
+execution yet.

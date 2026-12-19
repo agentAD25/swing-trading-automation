@@ -100,15 +100,34 @@ Accepted revision SHA-256 values remain:
 - `0003` `613cc1bac24a434632191be5dacaef22ae77d73fd43fb16099138f7d0786513e`
 - `0004` `b7393dc3b914c5542482743078ec5bec7e18953f6366f06b28c0bc0a55c3220a`
 
-## Missing recorded decision
+## Effectiveness verdict, 2026-12-19
 
-The exact missing recorded Operator source-integration decision on
-canonical current state is:
+The four required facts are established:
 
-`OPERATOR_DEV_SCHEMA_ENTRY_EXACT_INTEGRATION_AUTHORIZED`
+1. Exact source `f792ab5696ebdc58b34aec01f1b5409358759990` and tree
+   `56abab611daa2deae4ee29946e1a73f75b808661`.
+2. Independent verifier `9b4ba144-263d-4500-8762-82406d2c96cb` returned
+   `INDEPENDENT_EXACT_TREE_PASS` for that commit and tree.
+3. On 2026-12-12 the Operator issued
+   `OPERATOR_DEV_SCHEMA_ENTRY_EXACT_INTEGRATION_AUTHORIZED` for that
+   exact commit and tree. The issuance is the Operator message in the
+   Lane 4 conversation timestamped Saturday, Dec 12, 2026, 1:14 PM
+   (UTC-5).
+4. Lane 1 fast-forwarded `80cd2da..f792ab5`. `f792ab5` remains an
+   ancestor of current main
+   `e7c1ad2f39e7d5da2d7001fe1d1a103a530cf3d5`.
 
-for commit `f792ab5696ebdc58b34aec01f1b5409358759990` and tree
-`56abab611daa2deae4ee29946e1a73f75b808661`.
+ADR-0015 says specialists treat Option A as effective once those three
+effectiveness facts are true. The header may remain Proposed. Decision 1
+is therefore already satisfied. It is not re-requested.
+
+`docs/CURRENT_STATE.md` on current main still does not record that
+decision. That recording gap does not erase the Operator issuance, the
+independent pass, or the completed fast-forward.
 
 A decision naming `ea00dd1` would name a commit that failed independent
 verification and whose bytes are no longer the integrated source.
+
+Approach B remains a separate policy. Effectiveness of ADR-0015 Option A
+does not issue
+`OPERATOR_LANE4_DEV_SCHEMA_ONE_TIME_BOOTSTRAP_POLICY_ACCEPTED`.
