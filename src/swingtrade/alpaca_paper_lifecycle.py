@@ -19,7 +19,12 @@ from zoneinfo import ZoneInfo
 
 import swingtrade.execution_ledger_paper as paper_writer
 from swingtrade.alpaca_paper_attempt import submit_paper_order
-from swingtrade.alpaca_paper_campaign import LIVE_HOST, MAX_SESSION_HOURS, PAPER_HOST
+from swingtrade.alpaca_paper_campaign import (
+    LIVE_HOST,
+    MAX_SESSION_HOURS,
+    PAPER_HOST,
+    authorize_campaign,
+)
 from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_observations import FRESHNESS
 from swingtrade.alpaca_paper_order_sim import (
@@ -700,6 +705,8 @@ def run_lifecycle(
                 False,
             )
         require_prerequisites(order, session, observed, now=now)
+        if synthetic is None:
+            authorize_campaign()
         if prior_digest is not None:
             reader = _open(open_reader)
             recovered = recover_committed_lifecycle(
@@ -820,6 +827,7 @@ def run_lifecycle(
         if submission_counts["submissions"] < 1:
             raise GrantError("COMMIT_UNCONFIRMED")
         if not modeled_synthetic:
+            authorize_campaign()
             operational_order_gate()
         calls = 0
         try:

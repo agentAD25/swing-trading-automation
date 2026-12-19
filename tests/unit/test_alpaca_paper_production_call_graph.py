@@ -68,18 +68,34 @@ def _observed() -> ObservationSet:
 def test_public_submission_entries_remain_closed() -> None:
     order = _order()
     broker_id = identities(order, observed_at=_NOW)[2]
-    for action in (
-        operational_order_gate,
-        submit_paper_order,
-        submit_campaign_order,
-        lambda: dispatch_paper_order(order, broker_client_order_id=broker_id),
-        lambda: paper_https_order_transport("POST", PAPER_ORDER_URL, b"{}"),
-        lambda: classify_route("POST", PAPER_ORDER_URL),
-    ):
+    closed = (
+        (operational_order_gate, {"ORDER_DURABILITY_UNAVAILABLE"}),
+        (submit_paper_order, {"ORDER_DURABILITY_UNAVAILABLE"}),
+        (
+            submit_campaign_order,
+            {
+                "ORDER_DURABILITY_UNAVAILABLE",
+                "SESSION_EXPIRED",
+                "CAMPAIGN_UNVERIFIED",
+                "CAMPAIGN_ANCHOR_ABSENT",
+                "SIGNED_AUTHORIZATION_ABSENT",
+                "RUNTIME_PLATFORM_DENIED",
+            },
+        ),
+        (
+            lambda: dispatch_paper_order(order, broker_client_order_id=broker_id),
+            {"ORDER_DURABILITY_UNAVAILABLE"},
+        ),
+        (
+            lambda: paper_https_order_transport("POST", PAPER_ORDER_URL, b"{}"),
+            {"ORDER_DURABILITY_UNAVAILABLE"},
+        ),
+        (lambda: classify_route("POST", PAPER_ORDER_URL), {"ORDER_DURABILITY_UNAVAILABLE"}),
+    )
+    for action, allowed in closed:
         with pytest.raises(GrantError) as caught:
             action()
-        assert caught.value.reason != ""
-        assert caught.value.reason != "ORDER_STOP_ABSENT"
+        assert caught.value.reason in allowed
 
 
 def test_lifecycle_source_calls_dispatch_paper_order() -> None:
@@ -103,7 +119,38 @@ def test_lifecycle_source_calls_dispatch_paper_order() -> None:
     assert "paper_https_order_transport" in dispatch
 
 
-def test_production_lifecycle_stops_before_provider_transport() -> None:
+def test_production_lifecycle_requires_signed_campaign(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ledger = MemoryLedger()
+    links = Connections(ledger)
+
+    def expired() -> None:
+        raise GrantError("SESSION_EXPIRED")
+
+    monkeypatch.setattr("swingtrade.alpaca_paper_lifecycle.authorize_campaign", expired)
+    with pytest.raises(GrantError) as caught:
+        run_lifecycle(
+            _order(),
+            _session(),
+            _observed(),
+            ledger,
+            now=_NOW,
+            open_writer=links.open,
+            open_reader=links.open,
+            commit=links.commit,
+            close=links.close,
+        )
+    assert caught.value.reason == "SESSION_EXPIRED"
+    assert ledger.rows == {}
+
+
+def test_production_lifecycle_stops_before_provider_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.authorize_campaign", lambda: None
+    )
     ledger = MemoryLedger()
     links = Connections(ledger)
     calls: list[tuple[str, str, bytes]] = []
@@ -159,6 +206,9 @@ def test_isolated_production_graph_reaches_transport_only_after_submission(
             "filled_qty": "0",
         }
 
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.authorize_campaign", lambda: None
+    )
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_lifecycle.operational_order_gate", open_gate
     )

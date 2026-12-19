@@ -437,7 +437,12 @@ def test_final_writer_daily_ceiling_does_not_enforce_campaign_eight() -> None:
 
 
 @pytest.mark.skipif(_RECOVER is None, reason="FINAL_WRITER_RECOVERY_UNAVAILABLE")
-def test_final_writer_lifecycle_stops_before_dispatch() -> None:
+def test_final_writer_lifecycle_stops_before_dispatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.authorize_campaign", lambda: None
+    )
     published = Published()
 
     def open_connection() -> Connection:

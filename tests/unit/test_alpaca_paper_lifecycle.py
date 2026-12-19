@@ -60,6 +60,13 @@ _NOW = datetime(2026, 12, 21, 15, 0, tzinfo=UTC)
 _PRICE = Decimal("10")
 
 
+@pytest.fixture(autouse=True)
+def _offline_signed_campaign(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.authorize_campaign", lambda: None
+    )
+
+
 class MemoryLedger:
     """In-memory stand-in for the PAPER writer contract. Not a second store."""
 

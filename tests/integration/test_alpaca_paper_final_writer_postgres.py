@@ -17,7 +17,6 @@ from uuid import uuid4
 
 import pytest
 
-from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_lifecycle import (
     IntegratedPaperLedger,
     ObservationSet,
@@ -59,11 +58,16 @@ def final_writer_live_requested() -> bool:
 pytestmark = pytest.mark.skipif(not final_writer_live_requested(), reason=_NOT_RUN)
 
 
-def _order(instruction_id: str) -> object:
+def _order(
+    instruction_id: str,
+    *,
+    campaign_id: str = "camp",
+    account_id: str = "acct",
+) -> object:
     return approved_test_order(
         limit_price=Decimal("10"),
-        campaign_id="camp",
-        account_id="acct",
+        campaign_id=campaign_id,
+        account_id=account_id,
         session_id="sess",
         instruction_id=instruction_id,
     )
@@ -73,6 +77,18 @@ def _open(engine: object) -> object:
     connection = engine.connect()  # type: ignore[attr-defined]
     begin_read_committed(connection)
     return connection
+
+
+def test_final_writer_identity_role_and_revision() -> None:
+    engine = open_engine()
+    before = snapshot(engine)
+    try:
+        assert before["revision"] == "0004_instruction_receipts"
+    finally:
+        after = snapshot(engine)
+        engine.dispose()
+        assert after["intent_ids"] == before["intent_ids"]
+        assert after["counts"] == before["counts"]
 
 
 def test_final_writer_digest_and_independent_confirm() -> None:
@@ -248,13 +264,16 @@ def test_final_writer_replay_at_capacity_and_concurrent_eighth() -> None:
                 seeded += 1
         winners: list[str] = []
         errors: list[str] = []
+        unexpected: list[str] = []
+        lock = threading.Lock()
 
         def compete(instruction_id: str) -> None:
             intent, _a, _b = identities(
                 _order(instruction_id),  # type: ignore[arg-type]
                 observed_at=datetime(2026, 12, 23, 15, 0, tzinfo=UTC),
             )
-            created.append(intent.intent_id)
+            with lock:
+                created.append(intent.intent_id)
             connection = _open(engine)
             try:
                 result = ledger.record_intent(
@@ -265,9 +284,14 @@ def test_final_writer_replay_at_capacity_and_concurrent_eighth() -> None:
                 )
                 connection.commit()  # type: ignore[attr-defined]
                 if result.inserted:
-                    winners.append(instruction_id)
+                    with lock:
+                        winners.append(instruction_id)
             except LedgerConflict:
-                errors.append(instruction_id)
+                with lock:
+                    errors.append(instruction_id)
+            except Exception as error:
+                with lock:
+                    unexpected.append(type(error).__name__)
             finally:
                 connection.close()  # type: ignore[attr-defined]
 
@@ -279,7 +303,18 @@ def test_final_writer_replay_at_capacity_and_concurrent_eighth() -> None:
             thread.start()
         for thread in threads:
             thread.join()
-        assert len(winners) + len(errors) == 2
+        assert unexpected == []
+        assert len(winners) == 1
+        assert len(errors) == 1
+        replay_writer = _open(engine)
+        try:
+            capacity_replay = ledger.record_intent(
+                replay_writer, first, event_id=f"rep3_{uuid4().hex[:8]}", admission_ceiling=3
+            )
+            replay_writer.commit()  # type: ignore[attr-defined]
+        finally:
+            replay_writer.close()  # type: ignore[attr-defined]
+        assert capacity_replay.inserted is False
     finally:
         cleanup(engine, created)
         engine.dispose()
@@ -455,7 +490,175 @@ def test_final_writer_rejection_correlation_and_fills() -> None:
         engine.dispose()
 
 
-def test_final_writer_cross_day_recovery_and_unknown_commit() -> None:
+def test_final_writer_daily_ceiling_is_independent() -> None:
+    engine = open_engine()
+    created: list[str] = []
+    try:
+        ledger = IntegratedPaperLedger()
+        for index in range(3):
+            intent, _a, _b = identities(
+                _order(f"direct_aapl_day_{index}_{uuid4().hex[:6]}"),  # type: ignore[arg-type]
+                observed_at=_NOW,
+            )
+            created.append(intent.intent_id)
+            writer = _open(engine)
+            try:
+                ledger.record_intent(
+                    writer,
+                    intent,
+                    event_id=f"day_{index}_{uuid4().hex[:6]}",
+                    admission_ceiling=3,
+                )
+                writer.commit()  # type: ignore[attr-defined]
+            finally:
+                writer.close()  # type: ignore[attr-defined]
+        fourth = identities(
+            _order(f"direct_aapl_day_fourth_{uuid4().hex[:6]}"),  # type: ignore[arg-type]
+            observed_at=_NOW,
+        )[0]
+        created.append(fourth.intent_id)
+        writer = _open(engine)
+        try:
+            with pytest.raises(LedgerConflict):
+                ledger.record_intent(
+                    writer,
+                    fourth,
+                    event_id=f"day4_{uuid4().hex[:6]}",
+                    admission_ceiling=3,
+                )
+        finally:
+            writer.close()  # type: ignore[attr-defined]
+        next_day = identities(
+            _order(f"direct_aapl_nextday_{uuid4().hex[:6]}"),  # type: ignore[arg-type]
+            observed_at=datetime(2026, 12, 22, 15, 0, tzinfo=UTC),
+        )[0]
+        created.append(next_day.intent_id)
+        writer = _open(engine)
+        try:
+            admitted = ledger.record_intent(
+                writer,
+                next_day,
+                event_id=f"nextday_{uuid4().hex[:6]}",
+                admission_ceiling=3,
+            )
+            writer.commit()  # type: ignore[attr-defined]
+        finally:
+            writer.close()  # type: ignore[attr-defined]
+        assert admitted.inserted is True
+    finally:
+        cleanup(engine, created)
+        engine.dispose()
+
+
+def test_final_writer_campaign_and_account_isolation() -> None:
+    engine = open_engine()
+    created: list[str] = []
+    try:
+        ledger = IntegratedPaperLedger()
+        for index in range(3):
+            intent, _a, _b = identities(
+                _order(f"direct_aapl_iso_{index}_{uuid4().hex[:6]}"),  # type: ignore[arg-type]
+                observed_at=_NOW,
+            )
+            created.append(intent.intent_id)
+            writer = _open(engine)
+            try:
+                ledger.record_intent(
+                    writer,
+                    intent,
+                    event_id=f"iso_{index}_{uuid4().hex[:6]}",
+                    admission_ceiling=3,
+                )
+                writer.commit()  # type: ignore[attr-defined]
+            finally:
+                writer.close()  # type: ignore[attr-defined]
+        other_campaign = identities(
+            _order(
+                f"direct_aapl_othercamp_{uuid4().hex[:6]}",
+                campaign_id="camp_other",
+            ),  # type: ignore[arg-type]
+            observed_at=_NOW,
+        )[0]
+        created.append(other_campaign.intent_id)
+        writer = _open(engine)
+        try:
+            isolated = ledger.record_intent(
+                writer,
+                other_campaign,
+                event_id=f"ocamp_{uuid4().hex[:6]}",
+                admission_ceiling=3,
+            )
+            writer.commit()  # type: ignore[attr-defined]
+        finally:
+            writer.close()  # type: ignore[attr-defined]
+        assert isolated.inserted is True
+        other_account = identities(
+            _order(
+                f"direct_aapl_otheracct_{uuid4().hex[:6]}",
+                account_id="acct_other",
+            ),  # type: ignore[arg-type]
+            observed_at=_NOW,
+        )[0]
+        created.append(other_account.intent_id)
+        writer = _open(engine)
+        try:
+            with pytest.raises(LedgerConflict):
+                ledger.record_intent(
+                    writer,
+                    other_account,
+                    event_id=f"oacct_{uuid4().hex[:6]}",
+                    admission_ceiling=3,
+                )
+        finally:
+            writer.close()  # type: ignore[attr-defined]
+        left, _b, _c = identities(
+            _order(f"direct_aapl_acct_a_{uuid4().hex[:6]}", campaign_id="camp_acct"),  # type: ignore[arg-type]
+            observed_at=_NOW,
+        )
+        right, _d, _e = identities(
+            _order(
+                f"direct_aapl_acct_b_{uuid4().hex[:6]}",
+                campaign_id="camp_acct",
+                account_id="acct_other",
+            ),  # type: ignore[arg-type]
+            observed_at=_NOW,
+        )
+        created.extend([left.intent_id, right.intent_id])
+        writer = _open(engine)
+        try:
+            left_admission = ledger.record_intent(
+                writer, left, event_id=f"acca_{uuid4().hex[:6]}", admission_ceiling=3
+            )
+            writer.commit()  # type: ignore[attr-defined]
+        finally:
+            writer.close()  # type: ignore[attr-defined]
+        writer = _open(engine)
+        try:
+            right_admission = ledger.record_intent(
+                writer, right, event_id=f"accb_{uuid4().hex[:6]}", admission_ceiling=3
+            )
+            writer.commit()  # type: ignore[attr-defined]
+        finally:
+            writer.close()  # type: ignore[attr-defined]
+        assert left.intent_id != right.intent_id
+        assert left_admission.digest != right_admission.digest
+        reader = _open(engine)
+        try:
+            with pytest.raises(LedgerConflict):
+                ledger.confirm(reader, right.intent_id, left_admission.digest)
+        finally:
+            reader.close()  # type: ignore[attr-defined]
+    finally:
+        cleanup(engine, created)
+        engine.dispose()
+
+
+def test_final_writer_cross_day_recovery_and_unknown_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.authorize_campaign", lambda: None
+    )
     engine = open_engine()
     created: list[str] = []
     try:
@@ -535,10 +738,6 @@ def test_final_writer_cross_day_recovery_and_unknown_commit() -> None:
         )
         assert replay.reason in {"ECONOMIC_REPLAY", "RESTART_ADMITTED_NO_RESUBMIT"}
         assert replay.submit_calls == 0
-    except GrantError as error:
-        if error.reason == "WRITER_RECOVERY_UNAVAILABLE":
-            raise
-        raise
     finally:
         cleanup(engine, created)
         engine.dispose()
