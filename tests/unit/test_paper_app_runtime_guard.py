@@ -42,6 +42,8 @@ def test_app_harness_does_not_name_the_test_runner_grant() -> None:
     assert 'DATABASE = "swingtrade_receipt_test"' not in text
     assert "SWINGTRADE_PAPER_CERT_GRANT" not in text
     assert "swingtrade_receipt_dev" in text
+    assert "paper_app_intent_09" in text
+    assert "COUNTER_CROSS_CONTAMINATION" in text
     tree = ast.parse(text)
     called = {
         node.func.id

@@ -34,6 +34,7 @@ from swingtrade.execution_ledger_paper import (
     record_paper_intent,
     record_paper_outcome,
     record_paper_submission,
+    recover_paper_lifecycle,
 )
 
 CAMPAIGN = "LANE4_PAPER_APP_RUNTIME_20261221"
@@ -462,7 +463,7 @@ def test_paper_app_runtime_sitting() -> None:
     used: set[str] = set()
 
     def claim_id(intent_id: str) -> str:
-        if not intent_id.startswith(PREFIX) or intent_id in used or len(used) >= 8:
+        if not intent_id.startswith(PREFIX) or intent_id in used or len(used) >= 9:
             raise CertStop("INTENT_BUDGET")
         used.add(intent_id)
         return intent_id
@@ -597,6 +598,75 @@ def test_paper_app_runtime_sitting() -> None:
                 raise CertStop("COUNTER_FAILED")
             if counts["submissions"] != 1 or counts["fills"] != 1:
                 raise CertStop("COUNTER_FAILED")
+            fresh.transaction.rollback()
+        with _sitting() as sitting:
+            second = record_paper_intent(
+                sitting.connection,
+                _intent(
+                    claim_id("paper_app_intent_09"),
+                    decision_id="paper_app_decision09",
+                    instrument_id="paper_app_instr_09",
+                    symbol="TESTB",
+                    limit_price=Decimal("11"),
+                    client_order_id="paper_app_client_009",
+                    campaign_id="paper_app_campaign09",
+                    campaign_binding="12" * 32,
+                    session_id="paper_app_session_09",
+                    daily_risk_id="paper_app_risk_0009",
+                    correlation_id="paper_app_corr_0009",
+                    source_fingerprint="34" * 32,
+                ),
+                event_id="paper_app_event_0030",
+            )
+            if not second.inserted or second.digest == digest or second.authorizes_submission:
+                raise CertStop("SECOND_LIFECYCLE_FAILED")
+            claim_paper_attempt(
+                sitting.connection,
+                "paper_app_intent_09",
+                event_id="paper_app_event_0031",
+            )
+            record_paper_submission(
+                sitting.connection,
+                "paper_app_intent_09",
+                event_id="paper_app_event_0032",
+            )
+            record_paper_outcome(
+                sitting.connection,
+                "paper_app_intent_09",
+                "UNKNOWN",
+                event_id="paper_app_event_0033",
+                broker_status="unknown",
+                observed_at="2026-12-21T15:02:00Z",
+            )
+            counts_a = paper_counters(
+                sitting.connection,
+                "paper_app_campaign01",
+                "paper_app_session_01",
+                "paper_app_risk_0001",
+            )
+            counts_b = paper_counters(
+                sitting.connection,
+                "paper_app_campaign09",
+                "paper_app_session_09",
+                "paper_app_risk_0009",
+            )
+            if counts_a["fills"] != 1 or counts_b["fills"] != 0:
+                raise CertStop("COUNTER_CROSS_CONTAMINATION")
+            if counts_b["admissions"] != 1 or counts_b["submissions"] != 1:
+                raise CertStop("SECOND_COUNTER_FAILED")
+            sitting.transaction.commit()
+            second_digest = second.digest
+        with _sitting() as fresh:
+            recovered_a = recover_paper_lifecycle(fresh.connection, "paper_app_intent_01", digest)
+            recovered_b = recover_paper_lifecycle(
+                fresh.connection, "paper_app_intent_09", second_digest
+            )
+            if recovered_a.outcome != "FILL" or recovered_b.outcome != "UNKNOWN":
+                raise CertStop("TWO_LIFECYCLE_RECOVERY_FAILED")
+            if recovered_a.authorizes_submission or recovered_b.authorizes_submission:
+                raise CertStop("TWO_LIFECYCLE_RECOVERY_FAILED")
+            with pytest.raises(LedgerConflict):
+                recover_paper_lifecycle(fresh.connection, "paper_app_intent_01", second_digest)
             fresh.transaction.rollback()
         with _sitting() as sitting:
             record_paper_intent(

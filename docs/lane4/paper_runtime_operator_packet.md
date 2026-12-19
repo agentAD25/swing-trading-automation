@@ -35,3 +35,8 @@ Issue one decision that names all of the following, or issue none:
 
 Until that decision is effective, the application-role sitting stays
 `NOT_RUN`.
+
+The same sitting, when later authorized, must record two independent
+PAPER lifecycles on the one application database. It must not create a
+second ledger. Persistence readiness is not broker-submission authority
+and is not StatsEdge symbol eligibility.

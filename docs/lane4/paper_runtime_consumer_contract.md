@@ -57,6 +57,31 @@ smaller later fill conflicts. A changed `broker_order_id` conflicts.
 the PAPER economic ledger. Broker order identity for PAPER is stored on
 the PAPER outcome observation.
 
+## Two independent PAPER lifecycles
+
+The same writer and the same revision-0004 tables record both Monday
+acceptance tracks. There is no second database and no StatsEdge ledger.
+
+Each lifecycle needs its own `intent_id`, `client_order_id`, economic
+digest, campaign/session/daily-risk identities, attempt, submission note,
+and outcome observations. `paper_counters` reads only the requested
+campaign, session, and daily-risk identity. A fill or UNKNOWN outcome on
+one intent does not change the other intent.
+
+A reused `client_order_id` in the same account namespace conflicts, even
+when the second instruction is otherwise distinct. Replay of the same
+economics remains idempotent and does not increment counters.
+
+Lane 4 stores the supplied symbol. It does not decide whether that symbol
+is inside the accepted AAPL campaign. Campaign eligibility, including any
+StatsEdge symbol outside current authority, stays with Lane 2 and the
+Operator.
+
+Direct AAPL admission may leave `source_fingerprint` empty. A StatsEdge
+admission should carry the Lane 3 privacy-safe fingerprint when Lane 3
+supplies one. Persistence of that fingerprint is not Gmail authenticity
+and is not order authority.
+
 ## Runtime target, not yet certified
 
 Application-role certification, when later authorized, uses

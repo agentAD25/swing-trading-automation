@@ -758,3 +758,150 @@ def test_dry_run_repository_still_rejects_paper_mode() -> None:
     assert "generic intent repository accepts DRY_RUN only" in source
     with pytest.raises(LedgerRejected):
         record_paper_intent(Boom(), dry_intent(), event_id="event_paper_001")
+
+
+def _test_b(**overrides: object) -> PaperIntent:
+    values: dict[str, object] = {
+        "intent_id": "intent_paper_b001",
+        "decision_id": "decision_paper_b001",
+        "instrument_id": "instrument_test_b",
+        "symbol": "TESTB",
+        "side": "BUY",
+        "quantity": Decimal("1"),
+        "limit_price": Decimal("11"),
+        "client_order_id": "client_paper_b001",
+        "campaign_id": "campaign_paper_b001",
+        "campaign_binding": "12" * 32,
+        "account_namespace": "account_synthetic",
+        "account_binding": ACCOUNT,
+        "session_id": "session_paper_b001",
+        "daily_risk_id": "risk_paper_b00001",
+        "correlation_id": "corr_paper_b00001",
+        "environment": AUTHORIZED_ENVIRONMENT,
+        "source_fingerprint": "34" * 32,
+    }
+    values.update(overrides)
+    return PaperIntent(**values)  # type: ignore[arg-type]
+
+
+def test_two_independent_lifecycles_do_not_share_identity_or_counters() -> None:
+    connection = Connection()
+    first = admit(connection)
+    second = record_paper_intent(connection, _test_b(), event_id="event_paper_b001")
+    assert first.inserted is True
+    assert second.inserted is True
+    assert first.digest != second.digest
+    assert first.client_order_id != second.client_order_id
+    replay_a = admit(connection)
+    replay_b = record_paper_intent(connection, _test_b(), event_id="event_paper_b001")
+    assert replay_a.inserted is False
+    assert replay_b.inserted is False
+    claim_paper_attempt(connection, first.intent_id, event_id="event_claim_a0001")
+    record_paper_submission(connection, first.intent_id, event_id="event_submit_a001")
+    record_paper_outcome(
+        connection,
+        first.intent_id,
+        "ACKNOWLEDGED",
+        event_id="event_ack_a000001",
+        broker_order_id="paper-order-a",
+        broker_status="accepted",
+        observed_at="2026-12-21T15:00:00Z",
+    )
+    record_paper_outcome(
+        connection,
+        first.intent_id,
+        "FILL",
+        event_id="event_fill_a00001",
+        fill_quantity=Decimal("1"),
+        broker_order_id="paper-order-a",
+        broker_status="filled",
+        observed_at="2026-12-21T15:01:00Z",
+    )
+    claim_paper_attempt(connection, second.intent_id, event_id="event_claim_b0001")
+    record_paper_submission(connection, second.intent_id, event_id="event_submit_b001")
+    record_paper_outcome(
+        connection,
+        second.intent_id,
+        "UNKNOWN",
+        event_id="event_unk_b000001",
+        broker_status="unknown",
+        observed_at="2026-12-21T15:02:00Z",
+    )
+    counts_a = paper_counters(
+        connection, "campaign_paper_001", "session_paper_001", "risk_paper_000001"
+    )
+    counts_b = paper_counters(
+        connection, "campaign_paper_b001", "session_paper_b001", "risk_paper_b00001"
+    )
+    assert counts_a == {
+        "admissions": 1,
+        "exclusive_attempts": 1,
+        "submissions": 1,
+        "fills": 1,
+    }
+    assert counts_b == {
+        "admissions": 1,
+        "exclusive_attempts": 1,
+        "submissions": 1,
+        "fills": 0,
+    }
+    connection.commit()
+    recovered_a = recover_paper_lifecycle(
+        Connection(connection.published), first.intent_id, first.digest
+    )
+    recovered_b = recover_paper_lifecycle(
+        Connection(connection.published), second.intent_id, second.digest
+    )
+    assert recovered_a.outcome == "FILL"
+    assert recovered_a.broker_order_id == "paper-order-a"
+    assert recovered_a.authorizes_submission is False
+    assert recovered_b.outcome == "UNKNOWN"
+    assert recovered_b.broker_order_id == ""
+    assert recovered_b.restart_class == "RECONCILE"
+    with pytest.raises(LedgerConflict):
+        recover_paper_lifecycle(Connection(connection.published), first.intent_id, second.digest)
+    with pytest.raises(LedgerConflict):
+        confirm_paper_intent(Connection(connection.published), second.intent_id, first.digest)
+
+
+def test_shared_client_order_id_cannot_cross_the_two_tests() -> None:
+    connection = Connection()
+    admit(connection)
+    with pytest.raises(LedgerConflict):
+        record_paper_intent(
+            connection,
+            _test_b(client_order_id="client_paper_001"),
+            event_id="event_paper_b002",
+        )
+    counts_b = paper_counters(
+        connection, "campaign_paper_b001", "session_paper_b001", "risk_paper_b00001"
+    )
+    assert counts_b["admissions"] == 0
+
+
+def test_same_campaign_sequential_admissions_accumulate_without_identity_reuse() -> None:
+    connection = Connection()
+    first = admit(connection)
+    second = admit(
+        connection,
+        paper(
+            intent_id="intent_paper_002",
+            client_order_id="client_paper_002",
+            decision_id="decision_paper_002",
+            correlation_id="corr_paper_000002",
+        ),
+        event_id="event_paper_002",
+    )
+    assert first.intent_id != second.intent_id
+    counts = paper_counters(
+        connection, "campaign_paper_001", "session_paper_001", "risk_paper_000001"
+    )
+    assert counts["admissions"] == 2
+    replay = admit(connection)
+    assert replay.inserted is False
+    assert (
+        paper_counters(connection, "campaign_paper_001", "session_paper_001", "risk_paper_000001")[
+            "admissions"
+        ]
+        == 2
+    )
