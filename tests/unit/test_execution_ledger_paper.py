@@ -29,6 +29,7 @@ from swingtrade.execution_ledger_paper import (
     record_paper_intent,
     record_paper_outcome,
     record_paper_submission,
+    recover_paper_lifecycle,
 )
 from swingtrade.persistence import canonical_dispatch_key
 
@@ -605,3 +606,155 @@ def test_stored_mode_is_paper_not_dry_run() -> None:
     assert stored["mode"] == PAPER_MODE
     assert stored["environment"] == AUTHORIZED_ENVIRONMENT
     assert stored["mode"] != ExecutionMode.DRY_RUN.value
+    assert stored["order_type"] == "limit"
+    assert stored["time_in_force"] == "day"
+
+
+def test_commit_ack_loss_reconciles_from_a_fresh_connection() -> None:
+    connection = Connection()
+    admitted = admit(connection)
+    connection.commit()
+    replay = admit(Connection(connection.published))
+    confirmed = confirm_paper_intent(
+        Connection(connection.published), admitted.intent_id, admitted.digest
+    )
+    assert replay.inserted is False
+    assert confirmed.digest == admitted.digest
+    assert confirmed.authorizes_submission is False
+
+
+def test_rejected_outcome_is_terminal_and_does_not_mint_another_order() -> None:
+    connection = Connection()
+    admitted = admit(connection)
+    rejected = record_paper_outcome(
+        connection,
+        admitted.intent_id,
+        "REJECTED",
+        event_id="event_reject_0001",
+        broker_status="rejected",
+        observed_at="2026-12-21T14:30:00Z",
+    )
+    replay = record_paper_outcome(
+        connection,
+        admitted.intent_id,
+        "REJECTED",
+        event_id="event_reject_0002",
+        broker_status="rejected",
+        observed_at="2026-12-21T14:30:00Z",
+    )
+    assert rejected.outcome == "REJECTED"
+    assert replay.inserted is False
+    with pytest.raises(LedgerConflict):
+        record_paper_outcome(
+            connection,
+            admitted.intent_id,
+            "FILL",
+            event_id="event_fill_after_reject",
+            fill_quantity=Decimal("1"),
+        )
+    assert len(connection.intents) == 1
+
+
+def test_partial_fill_then_complete_fill_is_monotonic() -> None:
+    connection = Connection()
+    admitted = admit(connection, paper(quantity=Decimal("2")))
+    partial = record_paper_outcome(
+        connection,
+        admitted.intent_id,
+        "FILL",
+        event_id="event_fill_partial",
+        fill_quantity=Decimal("1"),
+        broker_order_id="paper-order-1",
+        broker_status="partially_filled",
+        observed_at="2026-12-21T14:31:00Z",
+    )
+    complete = record_paper_outcome(
+        connection,
+        admitted.intent_id,
+        "FILL",
+        event_id="event_fill_complete",
+        fill_quantity=Decimal("2"),
+        broker_order_id="paper-order-1",
+        broker_status="filled",
+        observed_at="2026-12-21T14:32:00Z",
+    )
+    replay = record_paper_outcome(
+        connection,
+        admitted.intent_id,
+        "FILL",
+        event_id="event_fill_replay",
+        fill_quantity=Decimal("2"),
+        broker_order_id="paper-order-1",
+        broker_status="filled",
+        observed_at="2026-12-21T14:32:00Z",
+    )
+    assert partial.inserted is True
+    assert complete.inserted is True
+    assert replay.inserted is False
+    with pytest.raises(LedgerConflict):
+        record_paper_outcome(
+            connection,
+            admitted.intent_id,
+            "FILL",
+            event_id="event_fill_regress",
+            fill_quantity=Decimal("1"),
+            broker_order_id="paper-order-1",
+            broker_status="partially_filled",
+            observed_at="2026-12-21T14:33:00Z",
+        )
+    counts = paper_counters(
+        connection, "campaign_paper_001", "session_paper_001", "risk_paper_000001"
+    )
+    assert counts["fills"] == 1
+
+
+def test_restart_recovery_reads_committed_lifecycle_only() -> None:
+    connection = Connection()
+    admitted = admit(connection)
+    claim_paper_attempt(connection, admitted.intent_id, event_id="event_claim_restart")
+    record_paper_submission(connection, admitted.intent_id, event_id="event_submit_restart")
+    record_paper_outcome(
+        connection,
+        admitted.intent_id,
+        "UNKNOWN",
+        event_id="event_unknown_restart",
+        broker_status="unknown",
+        observed_at="2026-12-21T14:34:00Z",
+    )
+    connection.commit()
+    recovered = recover_paper_lifecycle(
+        Connection(connection.published), admitted.intent_id, admitted.digest
+    )
+    assert recovered.outcome == "UNKNOWN"
+    assert recovered.attempt_state == "SUBMISSION_NOTED"
+    assert recovered.restart_class == "RECONCILE"
+    assert recovered.authorizes_submission is False
+    lost = Connection()
+    admit(lost)
+    with pytest.raises(LedgerConflict):
+        recover_paper_lifecycle(Connection(lost.published), admitted.intent_id, admitted.digest)
+
+
+def test_source_fingerprint_and_order_type_are_economic() -> None:
+    connection = Connection()
+    fingerprint = "ef" * 32
+    first = admit(connection, paper(source_fingerprint=fingerprint))
+    replay = admit(connection, paper(source_fingerprint=fingerprint))
+    assert first.inserted is True
+    assert replay.inserted is False
+    with pytest.raises(LedgerConflict):
+        admit(connection, paper(source_fingerprint="aa" * 32), event_id="event_paper_fp")
+    with pytest.raises(LedgerRejected):
+        record_paper_intent(Boom(), paper(order_type="market"), event_id="event_paper_001")
+    with pytest.raises(LedgerRejected):
+        record_paper_intent(Boom(), paper(time_in_force="gtc"), event_id="event_paper_001")
+
+
+def test_dry_run_repository_still_rejects_paper_mode() -> None:
+    source = (ROOT / "src" / "swingtrade" / "persistence.py").read_text(encoding="utf-8")
+    paper_mode_intent = replace(dry_intent(), mode=ExecutionMode.PAPER)
+    assert paper_mode_intent.mode is ExecutionMode.PAPER
+    assert 'intent.mode is not ExecutionMode.DRY_RUN' in source
+    assert "generic intent repository accepts DRY_RUN only" in source
+    with pytest.raises(LedgerRejected):
+        record_paper_intent(Boom(), dry_intent(), event_id="event_paper_001")
