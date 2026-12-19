@@ -895,6 +895,13 @@ def signed_approach_b_problem(text: str) -> str | None:
     standing = approach_b_standing_problem()
     if standing is not None:
         return standing
+    if dev_plan.APPROACH_B_TRUST_ANCHOR_MODULUS is not None:
+        pin = dev_plan.approach_b_pin_problem(
+            dev_plan.APPROACH_B_TRUST_ANCHOR_MODULUS,
+            dev_plan.APPROACH_B_TRUST_ANCHOR_FINGERPRINT,
+        )
+        if pin is not None:
+            return pin
     dirty = source_tree_problem()
     if dirty is not None:
         return dirty
@@ -1158,8 +1165,19 @@ def _invoke_one_time_bootstrap_body(argv: tuple[str, ...] = ()) -> str:
     refusal = signed_approach_b_problem(manifest_text)
     if refusal is not None:
         return refusal
-    if dev_plan.APPROACH_B_EVIDENCE_PATH == "":
-        return "EVIDENCE_PATH_ABSENT"
+    root = Path(__file__).resolve().parents[1]
+    campaign_path = dev_plan.approach_b_path_problem(
+        dev_plan.APPROACH_B_CAMPAIGN_STATE_PATH,
+        source_root=root,
+    )
+    if campaign_path is not None:
+        return campaign_path
+    evidence_path = dev_plan.approach_b_path_problem(
+        dev_plan.APPROACH_B_EVIDENCE_PATH,
+        source_root=root,
+    )
+    if evidence_path is not None:
+        return "EVIDENCE_PATH_ABSENT" if evidence_path == "CAMPAIGN_STATE_ABSENT" else evidence_path
     campaign_id = dev_plan.authorization_campaign_id(manifest_text)
     if campaign_id is None:
         return "AUTHORIZATION_MALFORMED"

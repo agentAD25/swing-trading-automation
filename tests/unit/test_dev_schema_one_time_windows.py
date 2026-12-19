@@ -30,6 +30,7 @@ from dev_schema_one_time_windows import (
     post_execution_verification_problem,
     production_trust_anchor_problem,
     reconcile_without_retry,
+    restore_after_attempt,
     source_binding_problem,
     target_url_problem,
     write_machine_result,
@@ -46,8 +47,23 @@ from migrations_dev.plan import (
 
 ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 12, 19, 18, 0, tzinfo=UTC)
-COMMIT = "a" * 40
-TREE = "b" * 40
+
+
+def _git_identity() -> tuple[str, str]:
+    import subprocess
+
+    commit = subprocess.check_output(
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+        text=True,
+    ).strip()
+    tree = subprocess.check_output(
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD^{tree}"],
+        text=True,
+    ).strip()
+    return commit, tree
+
+
+COMMIT, TREE = _git_identity()
 
 
 def _payload(modulus: int) -> dict[str, object]:
@@ -402,3 +418,15 @@ def test_privilege_chain_service_environment_and_unrelated_rows(tmp_path: Path) 
     loaded = json.loads(result_path.read_text(encoding="utf-8"))
     assert loaded["privileges_changed"] is False
     assert loaded["database_connected"] is False
+    assert (
+        restore_after_attempt(
+            dedicated_status="Running",
+            dedicated_start="Manual",
+            protected_status="Running",
+            protected_start="Automatic",
+        )
+        == "DEDICATED_SERVICE_STATE_REJECTED"
+    )
+    failed = _entry()
+    assert failed["outcome"] == "AUTHORIZATION_MISSING"
+    assert failed["database_connected"] is False

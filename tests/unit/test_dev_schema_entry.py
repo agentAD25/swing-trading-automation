@@ -1287,8 +1287,10 @@ def test_source_gates_stay_closed() -> None:
     assert DATABASE_EXECUTION_EFFECTIVE is False
     assert CAMPAIGN_STATE_PATH == ""
     assert APPROACH_B_TRUST_ANCHOR_MODULUS is None
-    assert APPROACH_B_CAMPAIGN_STATE_PATH == ""
-    assert APPROACH_B_EVIDENCE_PATH == ""
+    assert APPROACH_B_CAMPAIGN_STATE_PATH.endswith("campaign-state.txt")
+    assert APPROACH_B_EVIDENCE_PATH.endswith("evidence.jsonl")
+    assert "swing-trading-automation" not in APPROACH_B_CAMPAIGN_STATE_PATH
+    assert "swing-trading-automation" not in APPROACH_B_EVIDENCE_PATH
     assert execution_attestation_problem("status=BOUND") == "TRUST_ANCHOR_ABSENT"
 
 

@@ -31,20 +31,35 @@ committed to GitHub, printed in logs, or included in chat.
 
 ## Operator-only provisioning
 
-Perform every step in a terminal that is not an agent session.
+A standalone provisioning utility is outside the ADR-0015 five-path
+source scope. The verified implementation is unchanged. The Operator
+runs the following single local procedure in a terminal that is not an
+agent session.
 
-1. Choose a directory outside the repository, every Cursor worktree,
-   staging, and `D:\SwingTrade\PostgreSQL16\data`.
-2. Create one encrypted PKCS#8 RSA-3072 key with exponent 65537.
-   Read the passphrase with a local `getpass` prompt. Do not pass the
-   passphrase as an argument or environment variable.
-3. Remove inherited ACEs on the encrypted file. An ACL that still names
-   the Windows identity Cursor uses is not isolation.
-4. In that same independent terminal, load only the public numbers.
-   Compute the fingerprint with
-   `migrations_dev.plan.trust_anchor_fingerprint`.
-5. Stop. Record the public modulus and fingerprint for later review.
-   Do not pin source in this step.
+Required approval text before generation:
+
+`OPERATOR_LANE4_PG_SIGNING_KEY_PROVISIONING_AUTHORIZED`
+
+Single command, after that decision, from the verified checkout:
+
+```powershell
+C:\Users\AlphaDrip\AppData\Local\Programs\Python\Python313\python.exe -c "from pathlib import Path; import getpass, json, os, stat, subprocess; from cryptography.hazmat.primitives.asymmetric import rsa; from cryptography.hazmat.primitives.serialization import BestAvailableEncryption, Encoding, PrivateFormat, PublicFormat; from migrations_dev.plan import trust_anchor_fingerprint; root=Path(r'D:\SwingTrade\operator-custody\pg-dev-schema'); forbidden=[Path(r'D:\swing-trading-automation'), Path(r'D:\SwingTrade\PostgreSQL16\data'), Path(r'D:\SwingTrade\lane4-approach-b-impl')];
+assert all(root.resolve()!=item.resolve() and item.resolve() not in root.resolve().parents and root.resolve() not in item.resolve().parents for item in forbidden); root.mkdir(parents=True, exist_ok=True); key_path=root/'pg-dev-schema.pk8'; packet=root/'public-approval-packet.json';
+assert not str(root).lower().startswith(r'd:\swing-trading-automation'.lower()); passphrase=getpass.getpass('PostgreSQL signing passphrase: ').encode('utf-8'); assert passphrase; key=rsa.generate_private_key(public_exponent=65537, key_size=3072); key_path.write_bytes(key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, BestAvailableEncryption(passphrase))); subprocess.check_call(['icacls', str(key_path), '/inheritance:r']); subprocess.check_call(['icacls', str(key_path), '/grant:r', os.getlogin()+':F']); acl=subprocess.check_output(['icacls', str(key_path)], text=True); assert 'Everyone' not in acl and 'BUILTIN\\Users' not in acl; pub=key.public_key().public_numbers(); packet.write_text(json.dumps({'modulus': str(pub.n), 'exponent': pub.e, 'fingerprint': trust_anchor_fingerprint(pub.n, pub.e), 'bits': pub.n.bit_length()}, indent=2)+'\n', encoding='utf-8'); print(packet.read_text(encoding='utf-8'))"
+```
+
+That command:
+
+- creates an encrypted RSA-3072 PKCS#8 key
+- uses exponent 65537
+- prompts for the passphrase with `getpass`
+- writes only under `D:\SwingTrade\operator-custody\pg-dev-schema`
+- refuses repository, worktree, and database-data parents
+- restricts the key ACL and rejects Everyone/Users
+- prints only the public approval packet
+
+If the custody directory, ACL model, or Python environment differs, stop
+and do not improvise a second command. Do not run this command in Cursor.
 
 A later separate Operator decision is required before any production
 key is generated. This procedure does not itself authorize generation.

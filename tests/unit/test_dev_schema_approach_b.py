@@ -407,6 +407,10 @@ def _arm_approach_b(
         "migrations_dev.plan.APPROACH_B_TRUST_ANCHOR_MODULUS",
         _modulus(signing_key),
     )
+    monkeypatch.setattr(
+        "migrations_dev.plan.APPROACH_B_TRUST_ANCHOR_FINGERPRINT",
+        trust_anchor_fingerprint(_modulus(signing_key), 65537),
+    )
     monkeypatch.setattr("migrations_dev.env.current_windows_identity", lambda: "operator-test")
     monkeypatch.setattr("migrations_dev.plan.current_time", lambda: NOW)
     monkeypatch.setattr("migrations_dev.env.source_tree_problem", lambda: None)
@@ -633,6 +637,10 @@ def test_forged_permit_environment_spoof_and_dirty_source(
         "migrations_dev.plan.APPROACH_B_TRUST_ANCHOR_MODULUS",
         _modulus(signing_key),
     )
+    monkeypatch.setattr(
+        "migrations_dev.plan.APPROACH_B_TRUST_ANCHOR_FINGERPRINT",
+        trust_anchor_fingerprint(_modulus(signing_key), 65537),
+    )
     with pytest.raises(DevSchemaRejected) as caught:
         run_approach_b_migration(connection, permit=object())
     assert caught.value.code == "FORGED_EXECUTION_CONTEXT"
@@ -671,3 +679,33 @@ def test_concurrent_lock_refuses_a_second_engine(
         assert calls["socket"] == 0
     finally:
         _clear_approach_b_env()
+
+
+def test_pin_helper_refuses_absent_weak_mismatched_and_alpaca_keys(
+    signing_key: RSAPrivateKey,
+) -> None:
+    from migrations_dev.plan import (
+        ALPACA_PUBLIC_FINGERPRINT,
+        APPROACH_B_CAMPAIGN_STATE_PATH,
+        APPROACH_B_EVIDENCE_PATH,
+        approach_b_path_problem,
+        approach_b_pin_problem,
+    )
+
+    modulus = _modulus(signing_key)
+    fingerprint = trust_anchor_fingerprint(modulus, 65537)
+    assert approach_b_pin_problem(None, None) == "TRUST_ANCHOR_ABSENT"
+    assert approach_b_pin_problem(modulus, "ab" * 32) == "FINGERPRINT_MISMATCH"
+    assert approach_b_pin_problem(modulus, fingerprint) is None
+    assert fingerprint != ALPACA_PUBLIC_FINGERPRINT
+    small = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    small_modulus = small.public_key().public_numbers().n
+    assert type(small_modulus) is int
+    assert approach_b_pin_problem(small_modulus, "cd" * 32) == "TRUST_ANCHOR_ABSENT"
+    assert approach_b_path_problem("", source_root=ROOT) == "CAMPAIGN_STATE_ABSENT"
+    assert (
+        approach_b_path_problem(str(ROOT / "alembic.dev.ini"), source_root=ROOT)
+        == "CAMPAIGN_STATE_INSIDE_SOURCE"
+    )
+    assert approach_b_path_problem(APPROACH_B_CAMPAIGN_STATE_PATH, source_root=ROOT) is None
+    assert approach_b_path_problem(APPROACH_B_EVIDENCE_PATH, source_root=ROOT) is None

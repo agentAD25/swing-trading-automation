@@ -716,8 +716,17 @@ APPROACH_B_DOMAIN = "SWINGTRADE_PG_DEV_SCHEMA_ONE_TIME_BOOTSTRAP_V1"
 APPROACH_B_POLICY = "OPERATOR_LANE4_DEV_SCHEMA_ONE_TIME_BOOTSTRAP_POLICY_ACCEPTED"
 APPROACH_B_EXECUTION = "OPERATOR_LANE4_DEV_SCHEMA_ONE_TIME_BOOTSTRAP_AUTHORIZED"
 APPROACH_B_TRUST_ANCHOR_MODULUS: int | None = None
-APPROACH_B_CAMPAIGN_STATE_PATH = ""
-APPROACH_B_EVIDENCE_PATH = ""
+APPROACH_B_TRUST_ANCHOR_FINGERPRINT: str | None = None
+# Approved deployment locations. These paths are not authorization.
+APPROACH_B_CAMPAIGN_STATE_PATH = (
+    r"D:\SwingTrade\stage-f-session\dev-schema-bootstrap\approach-b\campaign-state.txt"
+)
+APPROACH_B_EVIDENCE_PATH = (
+    r"D:\SwingTrade\stage-f-session\dev-schema-bootstrap\approach-b\evidence.jsonl"
+)
+ALPACA_PUBLIC_FINGERPRINT = (
+    "82f1929fc0a1d785aadb95b56b0b65698141e82dbd537b10b4d413f909e81a88"
+)
 APPROACH_B_PAYLOAD_KEYS = frozenset(
     {
         "administrative_actor",
@@ -769,6 +778,36 @@ def approach_b_standing_problem() -> str | None:
     if CAMPAIGN_STATE_PATH != "":
         return "CAMPAIGN_STATE_UNEXPECTED"
     return None
+
+
+def approach_b_pin_problem(modulus: int | None, fingerprint: str | None) -> str | None:
+    """Judge a proposed Approach B public pin. None does not authorize execution."""
+    standing = approach_b_standing_problem()
+    if standing is not None:
+        return standing
+    anchor = trust_anchor_problem(modulus, TRUST_ANCHOR_EXPONENT)
+    if anchor is not None or modulus is None:
+        return "TRUST_ANCHOR_ABSENT"
+    expected = trust_anchor_fingerprint(modulus, TRUST_ANCHOR_EXPONENT)
+    if expected == ALPACA_PUBLIC_FINGERPRINT:
+        return "ALPACA_TRUST_ANCHOR_REJECTED"
+    if type(fingerprint) is not str or fingerprint != expected:
+        return "FINGERPRINT_MISMATCH"
+    return None
+
+
+def approach_b_path_problem(path_text: str, *, source_root: Path) -> str | None:
+    """A deployment path is usable only when it is absolute and outside source."""
+    if path_text == "":
+        return "CAMPAIGN_STATE_ABSENT"
+    path = Path(path_text)
+    if not path.is_absolute():
+        return "CAMPAIGN_STATE_REJECTED"
+    try:
+        path.resolve().relative_to(source_root.resolve())
+    except ValueError:
+        return None
+    return "CAMPAIGN_STATE_INSIDE_SOURCE"
 
 
 def approach_b_hash_problem(

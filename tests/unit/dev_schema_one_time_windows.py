@@ -31,7 +31,7 @@ from dev_schema_one_time_offline import (  # type: ignore[import-untyped]
     temporary_migrator_privilege_problem,
 )
 
-from migrations_dev.env import invoke_one_time_bootstrap
+from migrations_dev.env import invoke_one_time_bootstrap, source_identity
 from migrations_dev.plan import (
     ACCEPTED_MIGRATION_SHA256,
     APPROACH_B_TRUST_ANCHOR_MODULUS,
@@ -266,6 +266,12 @@ def operator_entry(
     outcome = _optional_code(standing_gate_problem())
     if outcome is None:
         outcome = _optional_code(environment_override_problem(environ))
+    actual = source_identity()
+    if outcome is None and actual is None:
+        outcome = "SOURCE_NOT_IMMUTABLE"
+    if outcome is None and actual is not None:
+        if (observed_commit, observed_tree) != actual or (expected_commit, expected_tree) != actual:
+            outcome = "SOURCE_MISMATCH"
     if outcome is None:
         outcome = source_binding_problem(
             root,
@@ -322,15 +328,19 @@ def operator_entry(
             )
     if outcome is None:
         outcome = invoke_one_time_bootstrap()
-    if outcome == "TRANSACTION_CLOSED":
-        restored = restore_after_attempt(
-            dedicated_status="Stopped",
-            dedicated_start="Manual",
-            protected_status=protected_status,
-            protected_start=protected_start,
-        )
-        if restored is not None:
-            outcome = restored
+    restored = restore_after_attempt(
+        dedicated_status=dedicated_status,
+        dedicated_start=dedicated_start,
+        protected_status=protected_status,
+        protected_start=protected_start,
+    )
+    if restored is not None and outcome in {
+        "TRANSACTION_CLOSED",
+        "FAILED_RECONCILIATION_REQUIRED",
+        "TEMPORARY_PRIVILEGE_ABSENT",
+        "REVISION_MISMATCH",
+    }:
+        outcome = restored
     return machine_result(
         outcome=outcome,
         phase=phase,
