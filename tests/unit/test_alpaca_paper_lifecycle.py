@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -11,30 +12,44 @@ from pathlib import Path
 
 import pytest
 
+from swingtrade.alpaca_paper_dispatch import (
+    PAPER_ORDER_URL,
+    build_paper_order_request,
+    dispatch_paper_order,
+    reconcile_paper_order,
+    validate_paper_order_response,
+)
 from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_lifecycle import (
     APPLICATION_DATABASE,
+    IDENTITY_ALGORITHM,
     RUNTIME_ROLE_CERTIFIED,
     TEST_DATABASE,
     ApprovedOrder,
+    ExecutableStatsEdgeInstruction,
     IntegratedPaperLedger,
     ObservationSet,
     SessionFacts,
+    application_role_certified,
     approved_test_order,
     campaign_extension_proposal,
     classify_statsedge_handoff,
+    consume_executable_statsedge,
     consume_research_candidate,
     economic_identity,
     identities,
+    instruction_identity,
     operational_order_gate,
     rehearse_broker_outcome,
     require_prerequisites,
     run_lifecycle,
     statsedge_approved_order,
+    v1_economic_identity,
 )
-from swingtrade.alpaca_paper_order_sim import broker_client_order_id
+from swingtrade.alpaca_paper_order_sim import MAX_NEW_PER_DAY, broker_client_order_id
 from swingtrade.execution_ledger import LedgerConflict
 from swingtrade.execution_ledger_paper import PaperAdmission, PaperIntent
+from swingtrade.persistence import canonical_decimal
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src" / "swingtrade" / "alpaca_paper_lifecycle.py"
@@ -49,25 +64,44 @@ class MemoryLedger:
         self.rows: dict[str, dict[str, object]] = {}
         self.clients: dict[str, str] = {}
         self.commits = 0
+        self.closed = 0
 
     def record_intent(
-        self, connection: object, intent: PaperIntent, *, event_id: str
+        self,
+        connection: object,
+        intent: PaperIntent,
+        *,
+        event_id: str,
+        admission_ceiling: int | None = None,
     ) -> PaperAdmission:
         del connection, event_id
         existing = self.rows.get(intent.intent_id)
+        digest = _writer_digest(intent)
         if existing is not None:
-            if existing["digest"] != _digest(intent):
+            if existing["digest"] != digest:
                 raise LedgerConflict()
             return _admission(intent, str(existing["digest"]), inserted=False)
         owner = self.clients.get(intent.client_order_id)
         if owner is not None and owner != intent.intent_id:
             raise LedgerConflict()
-        digest = _digest(intent)
+        scoped = [
+            row
+            for row in self.rows.values()
+            if row["campaign_id"] == intent.campaign_id
+            and row["session_id"] == intent.session_id
+            and row["daily_risk_id"] == intent.daily_risk_id
+        ]
+        if admission_ceiling is not None and len(scoped) >= admission_ceiling:
+            raise LedgerConflict()
         self.rows[intent.intent_id] = {
             "digest": digest,
             "attempt": "ADMITTED",
             "outcome": "NONE",
             "client": intent.client_order_id,
+            "campaign_id": intent.campaign_id,
+            "session_id": intent.session_id,
+            "daily_risk_id": intent.daily_risk_id,
+            "fill": None,
         }
         self.clients[intent.client_order_id] = intent.intent_id
         return _admission(intent, digest, inserted=True)
@@ -86,12 +120,12 @@ class MemoryLedger:
             quantity=Decimal("1"),
             limit_price=_PRICE,
             client_order_id=str(row["client"]),
-            campaign_id="campaign_placeholder",
+            campaign_id=str(row["campaign_id"]),
             campaign_binding="ab" * 32,
             account_namespace="account_placeholder",
             account_binding="cd" * 32,
-            session_id="session_placeholder",
-            daily_risk_id="risk_placeholder",
+            session_id=str(row["session_id"]),
+            daily_risk_id=str(row["daily_risk_id"]),
             correlation_id="corr_placeholder",
             environment="alpaca_paper",
         )
@@ -118,6 +152,7 @@ class MemoryLedger:
     ) -> PaperAdmission:
         del event_id
         row = self.rows[intent_id]
+        row["attempt"] = "SUBMISSION_NOTED"
         return self.confirm(connection, intent_id, str(row["digest"]))
 
     def record_outcome(
@@ -129,16 +164,33 @@ class MemoryLedger:
         event_id: str,
         fill_quantity: Decimal | None = None,
     ) -> PaperAdmission:
-        del connection, event_id, fill_quantity
+        del connection, event_id
+        if outcome not in {"UNKNOWN", "ACKNOWLEDGED", "FILL"}:
+            raise LedgerConflict()
         row = self.rows[intent_id]
+        if outcome == "FILL" and row["fill"] not in {None, fill_quantity}:
+            raise LedgerConflict()
         row["outcome"] = outcome
+        row["fill"] = fill_quantity
         return self.confirm(object(), intent_id, str(row["digest"]))
 
     def counters(
         self, connection: object, campaign_id: str, session_id: str, daily_risk_id: str
     ) -> dict[str, int]:
-        del connection, campaign_id, session_id, daily_risk_id
-        return {"admissions": len(self.rows), "exclusive_attempts": 0, "submissions": 0, "fills": 0}
+        del connection
+        scoped = [
+            row
+            for row in self.rows.values()
+            if row["campaign_id"] == campaign_id
+            and row["session_id"] == session_id
+            and row["daily_risk_id"] == daily_risk_id
+        ]
+        return {
+            "admissions": len(scoped),
+            "exclusive_attempts": sum(1 for row in scoped if row["attempt"] != "ADMITTED"),
+            "submissions": sum(1 for row in scoped if row["attempt"] == "SUBMISSION_NOTED"),
+            "fills": sum(1 for row in scoped if row["outcome"] == "FILL"),
+        }
 
 
 def _admission(
@@ -163,31 +215,29 @@ def _admission(
     )
 
 
-def _digest(intent: PaperIntent) -> str:
-    return economic_identity(
-        ApprovedOrder(
-            symbol=intent.symbol,
-            side=intent.side,
-            quantity=intent.quantity,
-            limit_price=intent.limit_price or Decimal("0"),
-            order_type="LIMIT",
-            time_in_force="DAY",
-            campaign_id="camp",
-            account_id="acct",
-            session_id="sess",
-            host="paper-api.alpaca.markets",
-            track="DIRECT_AAPL",
-            provenance_id="direct_aapl",
+def _writer_digest(intent: PaperIntent) -> str:
+    payload = "|".join(
+        (
+            "writer-memory",
+            intent.intent_id,
+            intent.client_order_id,
+            intent.session_id,
+            intent.daily_risk_id,
+            intent.correlation_id,
+            canonical_decimal(intent.quantity),
+            canonical_decimal(intent.limit_price or Decimal("0")),
         )
     )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _order(price: Decimal = _PRICE) -> ApprovedOrder:
+def _order(price: Decimal = _PRICE, instruction_id: str = "direct_aapl_test_a") -> ApprovedOrder:
     return approved_test_order(
         limit_price=price,
         campaign_id="camp",
         account_id="acct",
         session_id="sess",
+        instruction_id=instruction_id,
     )
 
 
@@ -230,6 +280,27 @@ class Connections:
     def commit(self, connection: object) -> None:
         del connection
         self.ledger.commits += 1
+
+    def close(self, connection: object) -> None:
+        del connection
+        self.ledger.closed += 1
+
+
+def _run(ledger: MemoryLedger, order: ApprovedOrder | None = None, **overrides: object):
+    links = Connections(ledger)
+    values: dict[str, object] = {
+        "order": order or _order(),
+        "session": _session(),
+        "observed": _observed(),
+        "ledger": ledger,
+        "now": _NOW,
+        "open_writer": links.open,
+        "open_reader": links.open,
+        "commit": links.commit,
+        "close": links.close,
+    }
+    values.update(overrides)
+    return run_lifecycle(**values), links  # type: ignore[arg-type]
 
 
 def test_missing_price_is_rejected() -> None:
@@ -275,20 +346,22 @@ def test_unsupported_symbol_and_live_host_are_rejected() -> None:
 
 def test_identities_are_stable_and_distinct() -> None:
     order = _order()
-    first = identities(order)
-    second = identities(order)
+    first = identities(order, observed_at=_NOW)
+    second = identities(order, observed_at=_NOW)
     assert first == second
-    intent, digest, broker_id = first
+    intent, identity, broker_id = first
     assert intent.environment == "alpaca_paper"
-    assert broker_id == broker_client_order_id(digest)
+    assert broker_id == broker_client_order_id(identity)
     assert broker_id != intent.client_order_id
+    assert instruction_identity(order) == identity
     assert economic_identity(order) == economic_identity(_order())
     assert economic_identity(order) != economic_identity(_order(Decimal("11")))
+    assert instruction_identity(order) == instruction_identity(_order(Decimal("11")))
+    assert economic_identity(_order(Decimal("10.0"))) == economic_identity(_order(Decimal("10")))
 
 
 def test_lifecycle_persists_confirms_and_stops_before_submit() -> None:
     ledger = MemoryLedger()
-    links = Connections(ledger)
     calls = {"n": 0}
 
     def transport(request: dict[str, str]) -> dict[str, object]:
@@ -296,17 +369,7 @@ def test_lifecycle_persists_confirms_and_stops_before_submit() -> None:
         calls["n"] += 1
         return {"status": "accepted"}
 
-    result = run_lifecycle(
-        _order(),
-        _session(),
-        _observed(),
-        ledger,
-        now=_NOW,
-        open_writer=links.open,
-        open_reader=links.open,
-        commit=links.commit,
-        transport=transport,
-    )
+    result, links = _run(ledger, transport=transport)
     assert result.reason == "ORDER_DURABILITY_UNAVAILABLE"
     assert result.submit_calls == 0
     assert result.resubmit_permitted is False
@@ -314,25 +377,30 @@ def test_lifecycle_persists_confirms_and_stops_before_submit() -> None:
     assert calls["n"] == 0
     assert ledger.commits >= 2
     assert links.opens >= 3
+    assert ledger.closed == links.opens
+    intent, identity, _broker = identities(_order(), observed_at=_NOW)
+    stored = str(ledger.rows[intent.intent_id]["digest"])
+    assert result.digest == stored
+    assert result.digest != identity
+    assert result.digest != economic_identity(_order())
     assert RUNTIME_ROLE_CERTIFIED is False
     assert APPLICATION_DATABASE != TEST_DATABASE
 
 
+def test_consumer_digest_cannot_confirm_writer_row() -> None:
+    ledger = MemoryLedger()
+    _run(ledger)
+    intent, identity, _broker = identities(_order(), observed_at=_NOW)
+    with pytest.raises(LedgerConflict):
+        ledger.confirm(object(), intent.intent_id, identity)
+    with pytest.raises(LedgerConflict):
+        ledger.confirm(object(), intent.intent_id, economic_identity(_order()))
+
+
 def test_duplicate_economic_identity_does_not_resubmit() -> None:
     ledger = MemoryLedger()
-    links = Connections(ledger)
-    kwargs = dict(
-        order=_order(),
-        session=_session(),
-        observed=_observed(),
-        ledger=ledger,
-        now=_NOW,
-        open_writer=links.open,
-        open_reader=links.open,
-        commit=links.commit,
-    )
-    first = run_lifecycle(**kwargs)  # type: ignore[arg-type]
-    second = run_lifecycle(**kwargs)  # type: ignore[arg-type]
+    first, _links = _run(ledger)
+    second, _links = _run(ledger)
     assert first.reason == "ORDER_DURABILITY_UNAVAILABLE"
     assert second.reason == "ECONOMIC_REPLAY"
     assert second.submit_calls == 0
@@ -341,43 +409,15 @@ def test_duplicate_economic_identity_does_not_resubmit() -> None:
 
 def test_conflicting_economic_identity_is_rejected() -> None:
     ledger = MemoryLedger()
-    links = Connections(ledger)
-    run_lifecycle(
-        _order(),
-        _session(),
-        _observed(),
-        ledger,
-        now=_NOW,
-        open_writer=links.open,
-        open_reader=links.open,
-        commit=links.commit,
-    )
-    intent, _digest, _broker = identities(_order())
-    changed = PaperIntent(
-        intent_id=intent.intent_id,
-        decision_id=intent.decision_id,
-        instrument_id=intent.instrument_id,
-        symbol=intent.symbol,
-        side=intent.side,
-        quantity=intent.quantity,
-        limit_price=Decimal("11"),
-        client_order_id=intent.client_order_id,
-        campaign_id=intent.campaign_id,
-        campaign_binding=intent.campaign_binding,
-        account_namespace=intent.account_namespace,
-        account_binding=intent.account_binding,
-        session_id=intent.session_id,
-        daily_risk_id=intent.daily_risk_id,
-        correlation_id=intent.correlation_id,
-        environment=intent.environment,
-    )
-    with pytest.raises(LedgerConflict):
-        ledger.record_intent(object(), changed, event_id="event_conflict_01")
+    _run(ledger)
+    with pytest.raises(GrantError) as caught:
+        _run(ledger, order=_order(Decimal("11")))
+    assert caught.value.reason == "ECONOMIC_IDENTITY_CONFLICT"
 
 
 def test_duplicate_client_order_id_conflicts() -> None:
     ledger = MemoryLedger()
-    intent, _digest, _broker = identities(_order())
+    intent, _identity, _broker = identities(_order(), observed_at=_NOW)
     ledger.record_intent(object(), intent, event_id="event_client_0001")
     other = PaperIntent(
         intent_id="i" + "b" * 20,
@@ -405,11 +445,6 @@ def test_missing_commit_confirmation_stops() -> None:
     ledger = MemoryLedger()
     links = Connections(ledger)
 
-    def open_reader() -> object:
-        return object()
-
-    original = ledger.confirm
-
     def missing(connection: object, intent_id: str, digest: str) -> PaperAdmission:
         del connection, intent_id, digest
         raise LedgerConflict()
@@ -423,38 +458,31 @@ def test_missing_commit_confirmation_stops() -> None:
             ledger,
             now=_NOW,
             open_writer=links.open,
-            open_reader=open_reader,
+            open_reader=links.open,
             commit=links.commit,
         )
     assert caught.value.reason == "COMMIT_UNCONFIRMED"
-    ledger.confirm = original  # type: ignore[method-assign]
 
 
 def test_exclusive_attempt_collision_stops() -> None:
     ledger = MemoryLedger()
-    links = Connections(ledger)
-    intent, digest, _broker = identities(_order())
+    intent, _identity, _broker = identities(_order(), observed_at=_NOW)
     ledger.record_intent(object(), intent, event_id="event_claim_0001")
     ledger.rows[intent.intent_id]["attempt"] = "EXCLUSIVE"
 
     def replay_insert(
-        connection: object, stored: PaperIntent, *, event_id: str
+        connection: object,
+        stored: PaperIntent,
+        *,
+        event_id: str,
+        admission_ceiling: int | None = None,
     ) -> PaperAdmission:
-        del connection, event_id
-        return _admission(stored, digest, inserted=True)
+        del connection, event_id, admission_ceiling
+        return _admission(stored, _writer_digest(stored), inserted=True)
 
     ledger.record_intent = replay_insert  # type: ignore[method-assign]
     with pytest.raises(GrantError) as caught:
-        run_lifecycle(
-            _order(),
-            _session(),
-            _observed(),
-            ledger,
-            now=_NOW,
-            open_writer=links.open,
-            open_reader=links.open,
-            commit=links.commit,
-        )
+        _run(ledger)
     assert caught.value.reason == "EXCLUSIVE_ATTEMPT_COLLISION"
 
 
@@ -466,7 +494,7 @@ def test_commit_timeout_does_not_submit() -> None:
         del connection
         raise TimeoutError
 
-    with pytest.raises(TimeoutError):
+    with pytest.raises(GrantError) as caught:
         run_lifecycle(
             _order(),
             _session(),
@@ -477,6 +505,7 @@ def test_commit_timeout_does_not_submit() -> None:
             open_reader=links.open,
             commit=boom,
         )
+    assert caught.value.reason == "COMMIT_UNCERTAIN"
 
 
 @pytest.mark.parametrize(
@@ -511,7 +540,6 @@ def test_prerequisite_refusals(
 
 def test_prior_unknown_outcome_never_resubmits() -> None:
     ledger = MemoryLedger()
-    links = Connections(ledger)
     calls = {"n": 0}
 
     def transport(request: dict[str, str]) -> dict[str, object]:
@@ -519,26 +547,15 @@ def test_prior_unknown_outcome_never_resubmits() -> None:
         calls["n"] += 1
         raise TimeoutError
 
-    result = run_lifecycle(
-        _order(),
-        _session(),
-        _observed(),
-        ledger,
-        now=_NOW,
-        open_writer=links.open,
-        open_reader=links.open,
-        commit=links.commit,
-        transport=transport,
-        prior_outcome="UNKNOWN",
-    )
+    result, _links = _run(ledger, transport=transport, prior_outcome="UNKNOWN")
     assert result.reason == "AMBIGUOUS_RESULT_NO_RESUBMIT"
     assert result.submit_calls == 0
     assert calls["n"] == 0
-    assert result.broker_client_order_id == identities(_order())[2]
+    assert result.broker_client_order_id == identities(_order(), observed_at=_NOW)[2]
 
 
 def test_broker_timeout_rejection_and_partial_fill_do_not_resubmit() -> None:
-    broker_id = identities(_order())[2]
+    broker_id = identities(_order(), observed_at=_NOW)[2]
 
     def timeout(request: dict[str, str]) -> dict[str, object]:
         del request
@@ -575,6 +592,7 @@ def test_operational_gate_stays_closed() -> None:
     with pytest.raises(GrantError) as caught:
         operational_order_gate()
     assert caught.value.reason == "ORDER_DURABILITY_UNAVAILABLE"
+    assert application_role_certified() is False
 
 
 def test_lifecycle_module_uses_paper_writer_only() -> None:
@@ -595,6 +613,8 @@ def test_lifecycle_module_uses_paper_writer_only() -> None:
     assert "swingtrade.execution_ledger" in imported
     adapter = IntegratedPaperLedger()
     assert adapter.record_intent.__func__ is IntegratedPaperLedger.record_intent
+    assert "admission.digest" in source
+    assert "admission_ceiling=MAX_NEW_PER_DAY" in source
 
 
 def test_direct_and_statsedge_identities_differ_and_replay() -> None:
@@ -611,11 +631,12 @@ def test_direct_and_statsedge_identities_differ_and_replay() -> None:
         session_id="sess",
         host="paper-api.alpaca.markets",
         track="STATSEDGE",
-        provenance_id="abc123def456",
+        provenance_id="abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+        instruction_id="statsedge_instruction_01",
     )
-    assert economic_identity(direct) != economic_identity(stats)
-    assert identities(direct)[2] != identities(stats)[2]
-    assert economic_identity(direct) == economic_identity(_order())
+    assert instruction_identity(direct) != instruction_identity(stats)
+    assert identities(direct, observed_at=_NOW)[2] != identities(stats, observed_at=_NOW)[2]
+    assert instruction_identity(direct) == instruction_identity(_order())
 
 
 def test_retained_statsedge_records_are_not_executable() -> None:
@@ -646,6 +667,101 @@ def test_retained_statsedge_records_are_not_executable() -> None:
             proposal = campaign_extension_proposal(str(symbols[0]))
             assert proposal["authorized"] is False
             assert proposal["required"] is True
+            assert proposal["proposed_notional_bounds"] == "OPERATOR_DECISION_REQUIRED"
+
+
+def test_research_flags_cannot_build_an_order() -> None:
+    record = {
+        "record_id": "a" * 64,
+        "mentioned_symbols": ["AAPL"],
+        "completeness": "COMPLETE",
+        "handoff": True,
+        "economic_dispatch": False,
+        "order_intent": "NONE",
+        "article_access": "FULL",
+    }
+    decision = classify_statsedge_handoff(record)
+    assert decision["eligible_for_paper_campaign"] is False
+    with pytest.raises(GrantError) as caught:
+        statsedge_approved_order(
+            record,
+            limit_price=_PRICE,
+            campaign_id="camp",
+            account_id="acct",
+            session_id="sess",
+        )
+    assert caught.value.reason == "STATSEDGE_NOT_ELIGIBLE"
+
+
+def test_executable_statsedge_uses_same_lifecycle() -> None:
+    instruction = ExecutableStatsEdgeInstruction(
+        instruction_id="statsedge_instruction_01",
+        provenance_id="b" * 64,
+        authenticity="AUTHENTICATED",
+        completeness="COMPLETE",
+        current_validity="CURRENT",
+        historical_replay=False,
+        symbol="AAPL",
+        side="BUY",
+        quantity=Decimal("1"),
+        limit_price=_PRICE,
+        order_type="LIMIT",
+        time_in_force="DAY",
+        amendment_of=None,
+        campaign_eligible=True,
+    )
+    order = consume_executable_statsedge(
+        instruction, campaign_id="camp", account_id="acct", session_id="sess"
+    )
+    ledger = MemoryLedger()
+    result, _links = _run(ledger, order=order)
+    assert result.reason == "ORDER_DURABILITY_UNAVAILABLE"
+    assert result.submit_calls == 0
+    replay = ExecutableStatsEdgeInstruction(
+        instruction_id="statsedge_instruction_01",
+        provenance_id="b" * 64,
+        authenticity="AUTHENTICATED",
+        completeness="COMPLETE",
+        current_validity="CURRENT",
+        historical_replay=True,
+        symbol="AAPL",
+        side="BUY",
+        quantity=Decimal("1"),
+        limit_price=_PRICE,
+        order_type="LIMIT",
+        time_in_force="DAY",
+        amendment_of=None,
+        campaign_eligible=True,
+    )
+    with pytest.raises(GrantError) as caught:
+        consume_executable_statsedge(
+            replay, campaign_id="camp", account_id="acct", session_id="sess"
+        )
+    assert caught.value.reason == "HISTORICAL_REPLAY_NOT_EXECUTABLE"
+
+
+def test_missing_statsedge_economics_are_not_defaulted() -> None:
+    instruction = ExecutableStatsEdgeInstruction(
+        instruction_id="statsedge_instruction_02",
+        provenance_id="c" * 64,
+        authenticity="AUTHENTICATED",
+        completeness="COMPLETE",
+        current_validity="CURRENT",
+        historical_replay=False,
+        symbol="AAPL",
+        side="BUY",
+        quantity=Decimal("1"),
+        limit_price=Decimal("0"),
+        order_type="LIMIT",
+        time_in_force="DAY",
+        amendment_of=None,
+        campaign_eligible=True,
+    )
+    with pytest.raises(GrantError) as caught:
+        consume_executable_statsedge(
+            instruction, campaign_id="camp", account_id="acct", session_id="sess"
+        )
+    assert caught.value.reason == "LIMIT_PRICE_REJECTED"
 
 
 def test_second_sequential_order_obeys_position_and_open_limits() -> None:
@@ -669,7 +785,7 @@ def test_second_sequential_order_obeys_position_and_open_limits() -> None:
 
 def test_two_tracks_do_not_share_writer_identity() -> None:
     ledger = MemoryLedger()
-    direct, direct_digest, _broker = identities(_order())
+    direct, _direct_identity, _broker = identities(_order(), observed_at=_NOW)
     other = ApprovedOrder(
         symbol="AAPL",
         side="BUY",
@@ -682,15 +798,113 @@ def test_two_tracks_do_not_share_writer_identity() -> None:
         session_id="sess",
         host="paper-api.alpaca.markets",
         track="STATSEDGE",
-        provenance_id="abc123def456",
+        provenance_id="abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+        instruction_id="statsedge_instruction_01",
     )
-    stats, stats_digest, _stats_broker = identities(other)
+    stats, _stats_identity, _stats_broker = identities(other, observed_at=_NOW)
     ledger.record_intent(object(), direct, event_id="event_direct_0001")
     ledger.record_intent(object(), stats, event_id="event_stats_00001")
     assert direct.intent_id != stats.intent_id
     assert direct.client_order_id != stats.client_order_id
-    assert direct_digest != stats_digest
+    assert direct.daily_risk_id == stats.daily_risk_id
     stored_direct = str(ledger.rows[direct.intent_id]["digest"])
     stored_stats = str(ledger.rows[stats.intent_id]["digest"])
+    assert stored_direct != stored_stats
     assert ledger.confirm(object(), direct.intent_id, stored_direct).intent_id == direct.intent_id
     assert ledger.confirm(object(), stats.intent_id, stored_stats).intent_id == stats.intent_id
+    counts = ledger.counters(
+        object(), direct.campaign_id, direct.session_id, direct.daily_risk_id
+    )
+    assert counts["admissions"] == 2
+
+
+def test_distinct_instructions_with_identical_economics_stay_independent() -> None:
+    first = identities(_order(instruction_id="direct_aapl_test_a"), observed_at=_NOW)
+    second = identities(_order(instruction_id="direct_aapl_test_b"), observed_at=_NOW)
+    assert first[0].intent_id != second[0].intent_id
+    assert first[2] != second[2]
+    assert first[0].daily_risk_id == second[0].daily_risk_id
+
+
+def test_session_change_does_not_mint_a_new_economic_identity() -> None:
+    first = identities(_order(), observed_at=_NOW)
+    changed = approved_test_order(
+        limit_price=_PRICE,
+        campaign_id="camp",
+        account_id="acct",
+        session_id="other_session",
+    )
+    second = identities(changed, observed_at=_NOW)
+    assert first[0].intent_id == second[0].intent_id
+    assert first[0].session_id == second[0].session_id
+    assert first[0].daily_risk_id == second[0].daily_risk_id
+    assert first[2] == second[2]
+
+
+def test_v1_identity_remains_recoverable() -> None:
+    order = _order()
+    recovered = v1_economic_identity(order)
+    assert recovered != instruction_identity(order)
+    assert IDENTITY_ALGORITHM == "lane2.paper.instruction.v2"
+    assert len(recovered) == 64
+
+
+def test_admission_ceiling_blocks_a_fourth_same_day_intent() -> None:
+    ledger = MemoryLedger()
+    for index in range(MAX_NEW_PER_DAY):
+        _run(ledger, order=_order(instruction_id=f"direct_aapl_test_{index}"))
+    with pytest.raises(GrantError) as caught:
+        _run(ledger, order=_order(instruction_id="direct_aapl_test_overflow"))
+    assert caught.value.reason == "ECONOMIC_IDENTITY_CONFLICT"
+
+
+def test_unknown_first_order_blocks_unsafe_progression() -> None:
+    with pytest.raises(GrantError) as caught:
+        require_prerequisites(
+            _order(instruction_id="direct_aapl_test_b"),
+            _session(),
+            _observed(open_orders=1, campaign_count=1, day_count=1),
+            now=_NOW,
+        )
+    assert caught.value.reason == "OPEN_ORDER_LIMIT"
+
+
+def test_dispatch_source_builds_request_and_stays_denied() -> None:
+    order = _order()
+    broker_id = identities(order, observed_at=_NOW)[2]
+    body = build_paper_order_request(order, broker_client_order_id=broker_id)
+    assert body["symbol"] == "AAPL"
+    assert body["qty"] == "1"
+    assert body["side"] == "buy"
+    assert PAPER_ORDER_URL == "https://paper-api.alpaca.markets/v2/orders"
+    calls = {"n": 0}
+
+    def transport(method: str, url: str, payload: bytes) -> dict[str, object]:
+        del method, url, payload
+        calls["n"] += 1
+        return {"status": "accepted"}
+
+    with pytest.raises(GrantError) as caught:
+        dispatch_paper_order(order, broker_client_order_id=broker_id, transport=transport)
+    assert caught.value.reason == "ORDER_DURABILITY_UNAVAILABLE"
+    assert calls["n"] == 0
+    with pytest.raises(GrantError) as lookup:
+        reconcile_paper_order(broker_client_order_id=broker_id)
+    assert lookup.value.reason == "ORDER_DURABILITY_UNAVAILABLE"
+
+
+def test_broker_identity_conflict_fails_closed() -> None:
+    with pytest.raises(GrantError) as caught:
+        validate_paper_order_response(
+            {"status": "accepted", "client_order_id": "lane2other", "id": "abc"},
+            broker_client_order_id="lane2expected",
+            quantity=Decimal("1"),
+        )
+    assert caught.value.reason == "BROKER_IDENTITY_CONFLICT"
+
+
+def test_confirmed_rejection_is_not_stored_as_unknown() -> None:
+    source = SOURCE.read_text(encoding="utf-8")
+    assert "BROKER_REJECTED_UNPERSISTABLE" in source
+    mapped = 'stored = outcome if outcome in {"UNKNOWN", "ACKNOWLEDGED", "FILL"} else "UNKNOWN"'
+    assert mapped not in source

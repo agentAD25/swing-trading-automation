@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 from swingtrade.alpaca_paper_attempt import submit_paper_order
 from swingtrade.alpaca_paper_campaign import LIVE_HOST, MAX_SESSION_HOURS, PAPER_HOST
@@ -41,17 +42,27 @@ from swingtrade.execution_ledger_paper import (
     record_paper_outcome,
     record_paper_submission,
 )
+from swingtrade.persistence import canonical_decimal
 
 RUNTIME_ROLE_CERTIFIED = False
 APPLICATION_DATABASE = "swingtrade_receipt_dev"
 TEST_DATABASE = "swingtrade_receipt_test"
+IDENTITY_ALGORITHM = "lane2.paper.instruction.v2"
+IDENTITY_ALGORITHM_V1 = "lane2.paper.economic.v1"
+_TRADING_ZONE = ZoneInfo("America/New_York")
+_WRITER_OUTCOMES = frozenset({"UNKNOWN", "ACKNOWLEDGED", "FILL"})
 
 
 class PaperLedger(Protocol):
     """The accepted PAPER writer surface. A DRY_RUN writer is not accepted."""
 
     def record_intent(
-        self, connection: object, intent: PaperIntent, *, event_id: str
+        self,
+        connection: object,
+        intent: PaperIntent,
+        *,
+        event_id: str,
+        admission_ceiling: int | None = None,
     ) -> PaperAdmission: ...
 
     def confirm(self, connection: object, intent_id: str, digest: str) -> PaperAdmission: ...
@@ -83,9 +94,19 @@ class IntegratedPaperLedger:
     """Production adapter. Every call goes to ``execution_ledger_paper``."""
 
     def record_intent(
-        self, connection: object, intent: PaperIntent, *, event_id: str
+        self,
+        connection: object,
+        intent: PaperIntent,
+        *,
+        event_id: str,
+        admission_ceiling: int | None = None,
     ) -> PaperAdmission:
-        return record_paper_intent(connection, intent, event_id=event_id)
+        return record_paper_intent(
+            connection,
+            intent,
+            event_id=event_id,
+            admission_ceiling=admission_ceiling,
+        )
 
     def confirm(self, connection: object, intent_id: str, digest: str) -> PaperAdmission:
         return confirm_paper_intent(connection, intent_id, digest)
@@ -139,6 +160,28 @@ class ApprovedOrder:
     host: str
     track: str = "DIRECT_AAPL"
     provenance_id: str = "direct_aapl"
+    instruction_id: str = "direct_aapl_test_a"
+    identity_algorithm: str = IDENTITY_ALGORITHM
+
+
+@dataclass(frozen=True)
+class ExecutableStatsEdgeInstruction:
+    """Lane 3 executable handoff. Research records cannot construct this."""
+
+    instruction_id: str
+    provenance_id: str
+    authenticity: str
+    completeness: str
+    current_validity: str
+    historical_replay: bool
+    symbol: str
+    side: str
+    quantity: Decimal
+    limit_price: Decimal
+    order_type: str
+    time_in_force: str
+    amendment_of: str | None
+    campaign_eligible: bool
 
 
 @dataclass(frozen=True)
@@ -179,6 +222,12 @@ class LifecycleResult:
         return False
 
 
+def application_role_certified() -> bool:
+    """Application-role certification cannot be fabricated by a caller flag."""
+
+    return RUNTIME_ROLE_CERTIFIED
+
+
 def consume_research_candidate(record: Mapping[str, object]) -> None:
     """A Lane 3 research record is never an executable order."""
 
@@ -187,11 +236,11 @@ def consume_research_candidate(record: Mapping[str, object]) -> None:
 
 
 def classify_statsedge_handoff(record: Mapping[str, object]) -> dict[str, object]:
-    """Classify one retained StatsEdge record. Missing terms are not invented."""
+    """Classify one retained StatsEdge research record. It is never executable."""
 
     symbols = record.get("mentioned_symbols")
     symbol_list = list(symbols) if isinstance(symbols, (list, tuple)) else []
-    reasons: list[str] = []
+    reasons: list[str] = ["RESEARCH_CANDIDATE_NOT_EXECUTABLE"]
     if record.get("economic_dispatch") is not False or record.get("order_intent") != "NONE":
         reasons.append("RESEARCH_CANDIDATE_REJECTED")
     if record.get("completeness") != "COMPLETE":
@@ -205,25 +254,26 @@ def classify_statsedge_handoff(record: Mapping[str, object]) -> dict[str, object
         reasons.append("CAMPAIGN_SYMBOL_UNAUTHORIZED")
     if record.get("article_access") == "PAYWALL_OR_PREVIEW":
         reasons.append("SOURCE_INCOMPLETE")
-    eligible = (
-        not reasons
-        and symbol == SYMBOL
-        and record.get("completeness") == "COMPLETE"
-        and record.get("handoff") is True
-    )
+    reasons.append("HISTORICAL_REPLAY_NOT_EXECUTABLE")
     return {
         "record_id": record.get("record_id"),
         "received_date": record.get("received_date"),
         "mentioned_symbols": symbol_list,
-        "eligible_for_paper_campaign": eligible,
+        "eligible_for_paper_campaign": False,
         "historical_replay": True,
-        "reasons": reasons or ["RESEARCH_CANDIDATE_NOT_EXECUTABLE"],
+        "reasons": reasons,
         "required_terms": [
             "authenticated_complete_instruction",
+            "stable_source_instruction_identity",
+            "provenance",
+            "authenticity",
+            "current_validity",
             "single_symbol",
             "side",
             "limit_price",
             "quantity",
+            "order_type",
+            "time_in_force",
             "campaign_symbol_authority",
         ],
     }
@@ -237,32 +287,55 @@ def statsedge_approved_order(
     account_id: str,
     session_id: str,
 ) -> ApprovedOrder:
-    """Admit a StatsEdge instruction only after the handoff is eligible."""
+    """A research record cannot become an order, even with a supplied price."""
 
+    del limit_price, campaign_id, account_id, session_id
     decision = classify_statsedge_handoff(record)
     reasons = decision["reasons"]
     if isinstance(reasons, list) and "CAMPAIGN_SYMBOL_UNAUTHORIZED" in reasons:
         raise GrantError("CAMPAIGN_EXTENSION_REQUIRED")
-    if decision["eligible_for_paper_campaign"] is not True:
+    raise GrantError("STATSEDGE_NOT_ELIGIBLE")
+
+
+def consume_executable_statsedge(
+    instruction: ExecutableStatsEdgeInstruction,
+    *,
+    campaign_id: str,
+    account_id: str,
+    session_id: str,
+) -> ApprovedOrder:
+    """Admit only a complete authenticated Lane 3 executable instruction."""
+
+    if instruction.historical_replay:
+        raise GrantError("HISTORICAL_REPLAY_NOT_EXECUTABLE")
+    if instruction.authenticity != "AUTHENTICATED":
+        raise GrantError("INSTRUCTION_UNAUTHENTICATED")
+    if instruction.completeness != "COMPLETE":
+        raise GrantError("INSTRUCTION_INCOMPLETE")
+    if instruction.current_validity != "CURRENT":
+        raise GrantError("INSTRUCTION_NOT_CURRENT")
+    if instruction.campaign_eligible is not True:
         raise GrantError("STATSEDGE_NOT_ELIGIBLE")
-    if limit_price is None:
-        raise GrantError("LIMIT_PRICE_REQUIRED")
-    record_id = record.get("record_id")
-    if type(record_id) is not str or record_id == "":
+    if instruction.amendment_of not in {None, ""}:
+        raise GrantError("AMENDMENT_RELATION_UNRESOLVED")
+    if instruction.instruction_id == "" or instruction.provenance_id == "":
         raise GrantError("PROVENANCE_REJECTED")
+    if instruction.symbol != SYMBOL:
+        raise GrantError("CAMPAIGN_EXTENSION_REQUIRED")
     order = ApprovedOrder(
-        symbol=SYMBOL,
-        side="BUY",
-        quantity=MAX_QTY,
-        limit_price=limit_price,
-        order_type="LIMIT",
-        time_in_force="DAY",
+        symbol=instruction.symbol,
+        side=instruction.side,
+        quantity=instruction.quantity,
+        limit_price=instruction.limit_price,
+        order_type=instruction.order_type,
+        time_in_force=instruction.time_in_force,
         campaign_id=campaign_id,
         account_id=account_id,
         session_id=session_id,
         host=PAPER_HOST,
         track="STATSEDGE",
-        provenance_id=record_id[:32].lower(),
+        provenance_id=instruction.provenance_id,
+        instruction_id=instruction.instruction_id,
     )
     _require_terms(order)
     return order
@@ -278,6 +351,19 @@ def campaign_extension_proposal(symbol: str) -> dict[str, object]:
         "symbol": symbol,
         "authorized": False,
         "current_campaign_symbol": SYMBOL,
+        "instruction_identity": "UNESTABLISHED",
+        "required_side": "UNESTABLISHED",
+        "required_quantity": "UNESTABLISHED",
+        "required_order_type": "UNESTABLISHED",
+        "required_time_in_force": "UNESTABLISHED",
+        "proposed_notional_bounds": "OPERATOR_DECISION_REQUIRED",
+        "aggregate_position": "OPERATOR_DECISION_REQUIRED",
+        "open_order_limit": "OPERATOR_DECISION_REQUIRED",
+        "daily_limit": "OPERATOR_DECISION_REQUIRED",
+        "campaign_limit": "OPERATOR_DECISION_REQUIRED",
+        "session_and_campaign_expiration": "OPERATOR_DECISION_REQUIRED",
+        "sequential_execution": "REQUIRED",
+        "reconciliation": "REQUIRED",
         "proposal": (
             "A separate Operator campaign decision is required before any "
             f"PAPER order in {symbol}. The accepted campaign remains AAPL-only."
@@ -297,6 +383,8 @@ def approved_test_order(
     order_type: str = "LIMIT",
     time_in_force: str = "DAY",
     host: str = PAPER_HOST,
+    instruction_id: str = "direct_aapl_test_a",
+    provenance_id: str = "direct_aapl",
 ) -> ApprovedOrder:
     """Build the Monday AAPL fallback. The Operator must supply the price."""
 
@@ -313,20 +401,41 @@ def approved_test_order(
         account_id=account_id,
         session_id=session_id,
         host=host,
+        instruction_id=instruction_id,
+        provenance_id=provenance_id,
     )
     _require_terms(order)
     return order
 
 
-def economic_identity(order: ApprovedOrder) -> str:
-    """Stable economic digest. A retry must reuse this identity."""
+def instruction_identity(order: ApprovedOrder) -> str:
+    """Stable source-instruction identity. Price and session are excluded."""
 
     _require_terms(order)
     payload = "|".join(
         (
+            order.identity_algorithm,
             AUTHORIZED_ENVIRONMENT,
             order.track,
+            order.instruction_id,
             order.provenance_id,
+            order.campaign_id,
+            order.account_id,
+        )
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def v1_economic_identity(order: ApprovedOrder) -> str:
+    """Recover the 26f3df7 economic digest. This is not the writer digest."""
+
+    payload = "|".join(
+        (
+            AUTHORIZED_ENVIRONMENT,
+            order.track,
+            order.provenance_id[:32].lower()
+            if order.track == "STATSEDGE"
+            else order.provenance_id,
             order.campaign_id,
             order.account_id,
             order.symbol,
@@ -340,32 +449,68 @@ def economic_identity(order: ApprovedOrder) -> str:
     return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
-def identities(order: ApprovedOrder) -> tuple[PaperIntent, str, str]:
-    """Return the PAPER intent, writer client id, and Alpaca client-order id."""
+def economic_identity(order: ApprovedOrder) -> str:
+    """Canonical economics fingerprint. This is not the writer digest."""
 
-    digest = economic_identity(order)
-    intent_id = _token("intent", digest)
-    writer_client = _token("client", digest)
-    broker_id = broker_client_order_id(digest)
+    _require_terms(order)
+    payload = "|".join(
+        (
+            IDENTITY_ALGORITHM,
+            AUTHORIZED_ENVIRONMENT,
+            order.track,
+            order.instruction_id,
+            order.provenance_id,
+            order.campaign_id,
+            order.account_id,
+            order.symbol,
+            order.side,
+            canonical_decimal(order.quantity),
+            canonical_decimal(order.limit_price),
+            order.order_type,
+            order.time_in_force,
+        )
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def trading_day(observed_at: datetime) -> str:
+    """Broker trading day in America/New_York. Session id is not used."""
+
+    if observed_at.tzinfo is None:
+        raise GrantError("OBSERVATION_STALE")
+    return observed_at.astimezone(_TRADING_ZONE).date().isoformat()
+
+
+def identities(
+    order: ApprovedOrder, *, observed_at: datetime | None = None
+) -> tuple[PaperIntent, str, str]:
+    """Return the PAPER intent, instruction identity, and Alpaca client-order id."""
+
+    identity = instruction_identity(order)
+    day = trading_day(observed_at) if observed_at is not None else "1970-01-01"
+    intent_id = _token("intent", identity)
+    writer_client = _token("client", identity)
+    broker_id = broker_client_order_id(identity)
+    campaign_token = _token("campaign", order.campaign_id)
     intent = PaperIntent(
         intent_id=intent_id,
-        decision_id=_token("decision", digest),
-        instrument_id=_token("instr", digest),
+        decision_id=_token("decision", identity),
+        instrument_id=_token("instr", f"{order.symbol}|{IDENTITY_ALGORITHM}"),
         symbol=order.symbol,
         side=order.side,
         quantity=order.quantity,
         limit_price=order.limit_price,
         client_order_id=writer_client,
-        campaign_id=_token("campaign", order.campaign_id),
+        campaign_id=campaign_token,
         campaign_binding=hashlib.sha256(order.campaign_id.encode()).hexdigest(),
         account_namespace=_token("account", order.account_id),
         account_binding=hashlib.sha256(order.account_id.encode()).hexdigest(),
-        session_id=_token("session", order.session_id),
-        daily_risk_id=_token("risk", digest),
-        correlation_id=_token("corr", digest),
+        session_id=_token("sess", order.campaign_id),
+        daily_risk_id=_token("day", f"{order.campaign_id}|{day}"),
+        correlation_id=_token("corr", identity),
         environment=AUTHORIZED_ENVIRONMENT,
     )
-    return intent, digest, broker_id
+    return intent, identity, broker_id
 
 
 def require_prerequisites(
@@ -409,6 +554,8 @@ def require_prerequisites(
 def operational_order_gate() -> None:
     """Production dispatch stays closed. Arguments cannot open it."""
 
+    if not application_role_certified():
+        submit_paper_order()
     submit_paper_order()
 
 
@@ -442,7 +589,9 @@ def rehearse_broker_outcome(
             1,
             False,
         )
-    outcome, _fill = _classify(response)
+    outcome, _fill = classify_broker_response(
+        response, expected_client_order_id=broker_client_order_id
+    )
     return LifecycleResult(
         outcome,
         None,
@@ -466,147 +615,225 @@ def run_lifecycle(
     commit: Callable[[object], None],
     transport: Callable[[dict[str, str]], Mapping[str, object]] | None = None,
     prior_outcome: str | None = None,
+    close: Callable[[object], None] | None = None,
 ) -> LifecycleResult:
     """Persist, confirm, and stop before any broker POST while the gate is closed."""
 
-    intent, digest, broker_id = identities(order)
-    if prior_outcome in {"UNKNOWN", "ACKNOWLEDGED", "FILL", "REJECTED"}:
-        return LifecycleResult(
-            "AMBIGUOUS_RESULT_NO_RESUBMIT",
-            intent.intent_id,
-            digest,
-            broker_id,
-            prior_outcome,
-            0,
-            False,
-        )
-    require_prerequisites(order, session, observed, now=now)
-    writer = open_writer()
+    intent, identity, broker_id = identities(order, observed_at=observed.observed_at)
+    opened: list[object] = []
+
+    def _open(factory: Callable[[], object]) -> object:
+        connection = factory()
+        opened.append(connection)
+        return connection
+
+    def _close_all() -> None:
+        if close is None:
+            return
+        while opened:
+            close(opened.pop())
+
     try:
-        admission = ledger.record_intent(
-            writer, intent, event_id=_token("admit", digest)
+        if prior_outcome in {"UNKNOWN", "ACKNOWLEDGED", "FILL", "REJECTED"}:
+            return LifecycleResult(
+                "AMBIGUOUS_RESULT_NO_RESUBMIT",
+                intent.intent_id,
+                identity,
+                broker_id,
+                prior_outcome,
+                0,
+                False,
+            )
+        require_prerequisites(order, session, observed, now=now)
+        writer = _open(open_writer)
+        try:
+            admission = ledger.record_intent(
+                writer,
+                intent,
+                event_id=_token("admit", identity),
+                admission_ceiling=MAX_NEW_PER_DAY,
+            )
+            _commit(commit, writer)
+        except LedgerConflict:
+            raise GrantError("ECONOMIC_IDENTITY_CONFLICT") from None
+        except (LedgerRejected, LedgerUnavailable):
+            raise GrantError("INTENT_PERSIST_FAILED") from None
+        if admission.authorizes_submission:
+            raise GrantError("WRITER_AUTHORIZATION_REJECTED")
+        writer_digest = admission.digest
+        reader = _open(open_reader)
+        confirmed = _confirm_identity(ledger, reader, intent, writer_digest)
+        counts = ledger.counters(
+            reader, intent.campaign_id, intent.session_id, intent.daily_risk_id
         )
-        commit(writer)
-    except LedgerConflict:
-        raise GrantError("ECONOMIC_IDENTITY_CONFLICT") from None
-    except (LedgerRejected, LedgerUnavailable):
-        raise GrantError("INTENT_PERSIST_FAILED") from None
-    if admission.authorizes_submission:
-        raise GrantError("WRITER_AUTHORIZATION_REJECTED")
-    reader = open_reader()
-    try:
-        confirmed = ledger.confirm(reader, intent.intent_id, digest)
-    except (LedgerConflict, LedgerRejected, LedgerUnavailable):
-        raise GrantError("COMMIT_UNCONFIRMED") from None
-    if confirmed.intent_id != intent.intent_id:
-        raise GrantError("COMMIT_UNCONFIRMED")
-    if not admission.inserted:
-        return LifecycleResult(
-            "ECONOMIC_REPLAY",
-            intent.intent_id,
-            digest,
-            broker_id,
-            confirmed.outcome,
-            0,
-            False,
+        if counts["admissions"] > MAX_NEW_PER_DAY:
+            raise GrantError("RISK_LIMIT_EXHAUSTED")
+        if not admission.inserted:
+            return LifecycleResult(
+                "ECONOMIC_REPLAY",
+                intent.intent_id,
+                writer_digest,
+                broker_id,
+                confirmed.outcome,
+                0,
+                False,
+            )
+        attempt_writer = _open(open_writer)
+        claimed = ledger.claim_attempt(
+            attempt_writer, intent.intent_id, event_id=_token("claim", identity)
         )
-    attempt_writer = open_writer()
-    claimed = ledger.claim_attempt(
-        attempt_writer, intent.intent_id, event_id=_token("claim", digest)
-    )
-    commit(attempt_writer)
-    if not claimed.inserted:
-        raise GrantError("EXCLUSIVE_ATTEMPT_COLLISION")
-    confirm_reader = open_reader()
-    ledger.confirm(confirm_reader, intent.intent_id, digest)
-    try:
+        _commit(commit, attempt_writer)
+        if not claimed.inserted:
+            raise GrantError("EXCLUSIVE_ATTEMPT_COLLISION")
+        claim_reader = _open(open_reader)
+        _confirm_identity(ledger, claim_reader, intent, writer_digest)
+        claim_counts = ledger.counters(
+            claim_reader, intent.campaign_id, intent.session_id, intent.daily_risk_id
+        )
+        if claim_counts["exclusive_attempts"] < 1:
+            raise GrantError("COMMIT_UNCONFIRMED")
+        try:
+            operational_order_gate()
+        except GrantError as error:
+            return LifecycleResult(
+                error.reason,
+                intent.intent_id,
+                writer_digest,
+                broker_id,
+                "NONE",
+                0,
+                False,
+            )
+        if transport is None:
+            raise GrantError("TRANSPORT_ABSENT")
+        submission = _open(open_writer)
+        ledger.record_submission(
+            submission, intent.intent_id, event_id=_token("submit", identity)
+        )
+        _commit(commit, submission)
+        submission_reader = _open(open_reader)
+        _confirm_identity(ledger, submission_reader, intent, writer_digest)
+        submission_counts = ledger.counters(
+            submission_reader,
+            intent.campaign_id,
+            intent.session_id,
+            intent.daily_risk_id,
+        )
+        if submission_counts["submissions"] < 1:
+            raise GrantError("COMMIT_UNCONFIRMED")
         operational_order_gate()
-    except GrantError as error:
-        return LifecycleResult(
-            error.reason,
-            intent.intent_id,
-            digest,
-            broker_id,
-            "NONE",
-            0,
-            False,
+        calls = 0
+        try:
+            calls = 1
+            response = transport(
+                {
+                    "client_order_id": broker_id,
+                    "symbol": order.symbol,
+                    "qty": canonical_decimal(order.quantity),
+                    "side": "buy",
+                    "type": "limit",
+                    "time_in_force": "day",
+                    "limit_price": canonical_decimal(order.limit_price),
+                }
+            )
+        except TimeoutError:
+            _record(
+                ledger,
+                open_writer,
+                commit,
+                intent.intent_id,
+                identity,
+                "UNKNOWN",
+            )
+            return LifecycleResult(
+                "BROKER_OUTCOME_UNKNOWN",
+                intent.intent_id,
+                writer_digest,
+                broker_id,
+                "UNKNOWN",
+                calls,
+                False,
+            )
+        outcome, fill = classify_broker_response(
+            response,
+            expected_client_order_id=broker_id,
+            expected_symbol=order.symbol,
+            expected_quantity=order.quantity,
         )
-    if transport is None:
-        raise GrantError("TRANSPORT_ABSENT")
-    submission = open_writer()
-    ledger.record_submission(
-        submission, intent.intent_id, event_id=_token("submit", digest)
-    )
-    commit(submission)
-    calls = 0
-    try:
-        calls = 1
-        response = transport(
-            {
-                "client_order_id": broker_id,
-                "symbol": order.symbol,
-                "qty": "1",
-                "side": "buy",
-                "type": "limit",
-                "time_in_force": "day",
-                "limit_price": format(order.limit_price, "f"),
-            }
-        )
-    except TimeoutError:
-        _record(ledger, open_writer, commit, intent.intent_id, digest, "UNKNOWN")
-        return LifecycleResult(
-            "BROKER_OUTCOME_UNKNOWN",
+        if outcome == "REJECTED":
+            return LifecycleResult(
+                "BROKER_REJECTED_UNPERSISTABLE",
+                intent.intent_id,
+                writer_digest,
+                broker_id,
+                "REJECTED",
+                calls,
+                False,
+            )
+        if outcome not in _WRITER_OUTCOMES:
+            _record(
+                ledger,
+                open_writer,
+                commit,
+                intent.intent_id,
+                identity,
+                "UNKNOWN",
+            )
+            return LifecycleResult(
+                "BROKER_OUTCOME_UNKNOWN",
+                intent.intent_id,
+                writer_digest,
+                broker_id,
+                "UNKNOWN",
+                calls,
+                False,
+            )
+        _record(
+            ledger,
+            open_writer,
+            commit,
             intent.intent_id,
-            digest,
+            identity,
+            outcome,
+            fill,
+        )
+        return LifecycleResult(
+            outcome,
+            intent.intent_id,
+            writer_digest,
             broker_id,
-            "UNKNOWN",
+            outcome,
             calls,
             False,
         )
-    outcome, fill = _classify(response)
-    _record(ledger, open_writer, commit, intent.intent_id, digest, outcome, fill)
-    return LifecycleResult(
-        outcome,
-        intent.intent_id,
-        digest,
-        broker_id,
-        outcome,
-        calls,
-        False,
-    )
+    finally:
+        _close_all()
 
 
-def _record(
-    ledger: PaperLedger,
-    open_writer: Callable[[], object],
-    commit: Callable[[object], None],
-    intent_id: str,
-    digest: str,
-    outcome: str,
-    fill: Decimal | None = None,
-) -> None:
-    writer = open_writer()
-    stored = outcome if outcome in {"UNKNOWN", "ACKNOWLEDGED", "FILL"} else "UNKNOWN"
-    ledger.record_outcome(
-        writer,
-        intent_id,
-        stored,
-        event_id=_token("out", digest),
-        fill_quantity=fill if stored == "FILL" else None,
-    )
-    commit(writer)
+def classify_broker_response(
+    response: Mapping[str, object],
+    *,
+    expected_client_order_id: str,
+    expected_symbol: str = SYMBOL,
+    expected_quantity: Decimal = MAX_QTY,
+) -> tuple[str, Decimal | None]:
+    """Validate broker identity and economics. A status string is not enough."""
 
-
-def _classify(response: Mapping[str, object]) -> tuple[str, Decimal | None]:
+    observed_client = response.get("client_order_id")
+    if observed_client not in {None, expected_client_order_id}:
+        raise GrantError("BROKER_IDENTITY_CONFLICT")
+    observed_symbol = response.get("symbol")
+    if observed_symbol not in {None, expected_symbol}:
+        raise GrantError("BROKER_IDENTITY_CONFLICT")
     status = response.get("status")
     filled = response.get("filled_qty")
     if status in {"rejected", "canceled"}:
         return "REJECTED", None
     if status == "filled" or filled in {"1", 1, Decimal("1")}:
-        return "FILL", Decimal("1")
+        return "FILL", expected_quantity
     if status == "partially_filled":
         quantity = Decimal(str(filled)) if filled is not None else Decimal("0")
-        if quantity <= 0:
+        if quantity <= 0 or quantity > expected_quantity:
             return "UNKNOWN", None
         return "FILL", quantity
     if status in {"accepted", "new", "pending_new"}:
@@ -614,16 +841,65 @@ def _classify(response: Mapping[str, object]) -> tuple[str, Decimal | None]:
     return "UNKNOWN", None
 
 
+def _confirm_identity(
+    ledger: PaperLedger,
+    connection: object,
+    intent: PaperIntent,
+    writer_digest: str,
+) -> PaperAdmission:
+    try:
+        confirmed = ledger.confirm(connection, intent.intent_id, writer_digest)
+    except (LedgerConflict, LedgerRejected, LedgerUnavailable):
+        raise GrantError("COMMIT_UNCONFIRMED") from None
+    if (
+        confirmed.intent_id != intent.intent_id
+        or confirmed.digest != writer_digest
+        or confirmed.client_order_id != intent.client_order_id
+    ):
+        raise GrantError("COMMIT_UNCONFIRMED")
+    return confirmed
+
+
+def _commit(commit: Callable[[object], None], connection: object) -> None:
+    try:
+        commit(connection)
+    except Exception:
+        raise GrantError("COMMIT_UNCERTAIN") from None
+
+
+def _record(
+    ledger: PaperLedger,
+    open_writer: Callable[[], object],
+    commit: Callable[[object], None],
+    intent_id: str,
+    identity: str,
+    outcome: str,
+    fill: Decimal | None = None,
+) -> None:
+    if outcome not in _WRITER_OUTCOMES:
+        raise GrantError("OUTCOME_CONTRACT_MISSING")
+    writer = open_writer()
+    material = identity if fill is None else f"{identity}|{canonical_decimal(fill)}"
+    ledger.record_outcome(
+        writer,
+        intent_id,
+        outcome,
+        event_id=_token(outcome[:3].lower(), material),
+        fill_quantity=fill if outcome == "FILL" else None,
+    )
+    _commit(commit, writer)
+
+
 def _require_terms(order: ApprovedOrder) -> None:
+    if order.identity_algorithm != IDENTITY_ALGORITHM:
+        raise GrantError("IDENTITY_ALGORITHM_REJECTED")
     if order.track not in {"DIRECT_AAPL", "STATSEDGE"}:
         raise GrantError("TRACK_REJECTED")
+    if order.instruction_id == "" or order.provenance_id == "":
+        raise GrantError("PROVENANCE_REJECTED")
     if order.track == "DIRECT_AAPL" and order.provenance_id != "direct_aapl":
         raise GrantError("PROVENANCE_REJECTED")
-    if order.track == "STATSEDGE" and (
-        order.provenance_id in {"", "direct_aapl"}
-        or not order.provenance_id.isalnum()
-        or order.provenance_id != order.provenance_id.lower()
-    ):
+    if order.track == "STATSEDGE" and order.provenance_id == "direct_aapl":
         raise GrantError("PROVENANCE_REJECTED")
     if order.symbol != SYMBOL:
         raise GrantError("UNSUPPORTED_SYMBOL")
@@ -641,4 +917,7 @@ def _require_terms(order: ApprovedOrder) -> None:
 
 def _token(prefix: str, material: str) -> str:
     digest = hashlib.sha256(f"{prefix}:{material}".encode()).hexdigest()
-    return f"{prefix[0]}{digest[:20]}"
+    token = f"{prefix[0]}{digest[:20]}"
+    if prefix[0] < "a" or prefix[0] > "z":
+        raise GrantError("TOKEN_PREFIX_REJECTED")
+    return token
