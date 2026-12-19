@@ -56,7 +56,9 @@ WRITER_BLOBS = {
     "src/swingtrade/execution_ledger_paper.py": "3f416c3945e72d12334bb8827e6a4f5a36a61b41",
 }
 TABLES = ("order_intents", "domain_events", "idempotency_records", "outbox_items")
+OUTBOX_TABLE = "outbox_items"
 VERSION_TABLE = "alembic_version"
+AUTH_ATTEMPT_LIMIT = 3
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
 REFUSED_ROLES = frozenset(
     {
@@ -158,13 +160,22 @@ def revision_problem(*, table_present: bool, unreadable: bool, version: str | No
 
 
 def privilege_problem(grants: dict[str, dict[str, bool]]) -> str | None:
-    """Require writer SELECT/INSERT and refuse mutation or DDL-shaped rights."""
+    """Require the reviewed application matrix and refuse unauthorized rights.
+
+    ``transition_outbox`` updates ``outbox_items.state``. That UPDATE is an
+    accepted runtime requirement. UPDATE on the other ledger tables is excess.
+    """
 
     for table in TABLES:
         held = grants.get(table, {})
         if held.get("SELECT") is not True or held.get("INSERT") is not True:
             return "PRIVILEGE_ABSENT"
-        if held.get("UPDATE") is True or held.get("DELETE") is True or held.get("TRUNCATE") is True:
+        if held.get("DELETE") is True or held.get("TRUNCATE") is True:
+            return "PRIVILEGE_EXCESS"
+        if table == OUTBOX_TABLE:
+            if held.get("UPDATE") is not True:
+                return "PRIVILEGE_ABSENT"
+        elif held.get("UPDATE") is True:
             return "PRIVILEGE_EXCESS"
     version = grants.get(VERSION_TABLE, {})
     if version.get("SELECT") is not True:
@@ -262,13 +273,98 @@ def read_attended_secret(reader: Callable[[str], str] | None = None) -> str:
     return secret
 
 
+def authentication_retry_problem(sqlstate: str | None, attempts_used: int) -> str | None:
+    """A rejected password is not a synthetic certification attempt."""
+
+    if sqlstate != "28P01":
+        return None
+    if attempts_used < AUTH_ATTEMPT_LIMIT:
+        return "AUTHENTICATION_RETRY"
+    return "AUTHENTICATION_FAILED"
+
+
+def confirm_application_login(secret: str) -> None:
+    """Read-only authentication. This does not admit a PAPER row."""
+
+    problem = target_problem(HOST, PORT, DATABASE, ROLE)
+    if problem is not None:
+        raise CertStop(problem)
+    engine = create_engine(
+        URL.create(
+            "postgresql+psycopg",
+            username=ROLE,
+            password=secret,
+            host=HOST,
+            port=PORT,
+            database=DATABASE,
+        ),
+        poolclass=NullPool,
+        echo=False,
+        connect_args={"connect_timeout": 5},
+    )
+    connection: Connection | None = None
+    try:
+        connection = engine.connect()
+        transaction = connection.begin()
+        try:
+            connection.execute(text("SET TRANSACTION READ ONLY"))
+            row = connection.execute(
+                text(
+                    "SELECT current_user, session_user, current_database(), "
+                    "inet_server_addr()::text, inet_server_port()"
+                )
+            ).one()
+            session = session_problem(
+                str(row[0]), str(row[1]), str(row[2]), str(row[3]), int(row[4])
+            )
+            if session is not None:
+                raise CertStop(session)
+        finally:
+            transaction.rollback()
+    except SQLAlchemyError as exc:
+        sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
+        if sqlstate == "28P01":
+            raise CertStop("AUTHENTICATION_FAILED") from None
+        if sqlstate == "3D000":
+            raise CertStop("DATABASE_ABSENT") from None
+        raise CertStop("CONNECT_FAILED") from None
+    finally:
+        if connection is not None:
+            connection.close()
+        engine.dispose()
+
+
+def collect_attended_secret(
+    reader: Callable[[str], str] | None = None,
+    login: Callable[[str], None] | None = None,
+) -> str:
+    """Permit up to three attended attempts after an explicit auth rejection."""
+
+    attempts = 0
+    checker = confirm_application_login if login is None else login
+    while True:
+        secret = read_attended_secret(reader)
+        attempts += 1
+        try:
+            checker(secret)
+        except CertStop as stopped:
+            retry = authentication_retry_problem(
+                "28P01" if stopped.code == "AUTHENTICATION_FAILED" else None,
+                attempts,
+            )
+            if retry == "AUTHENTICATION_RETRY":
+                continue
+            raise
+        return secret
+
+
 def _prepare_attended() -> None:
     global _ATTENDED
     local_id = local_system_identifier(CONTROLDATA, DEDICATED_DATA)
     problem = local_identity_problem(local_id)
     if problem is not None:
         raise CertStop(problem)
-    _ATTENDED = _Attended(read_attended_secret(), local_id)
+    _ATTENDED = _Attended(collect_attended_secret(), local_id)
 
 
 def _reserve_connection() -> None:

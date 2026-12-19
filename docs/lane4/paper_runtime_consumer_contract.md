@@ -87,3 +87,6 @@ and is not order authority.
 Application-role certification, when later authorized, uses
 `127.0.0.1:5433/swingtrade_receipt_dev` as `swingtrade_app`.
 `swingtrade_app` stays denied on `swingtrade_receipt_test`.
+The reviewed application matrix includes `UPDATE` on `outbox_items`
+because `transition_outbox` updates that table. The PAPER writer itself
+inserts and selects only.

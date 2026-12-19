@@ -5,6 +5,7 @@ migration, grant, credential read, or broker call.
 
 ## Current denials
 
+- The read-only inventory grant `LANE4_PAPER_APP_INVENTORY_20261221` is not issued.
 - `OPERATOR_LANE4_DEV_SCHEMA_BOOTSTRAP_AUTHORIZED` is not issued.
 - `OPERATOR_LANE4_APP_SYNTHETIC_WRITE_AUTHORIZED` is not issued.
 - ADR-0015 remains Proposed. `OPERATOR_DEV_SCHEMA_ENTRY_EXACT_INTEGRATION_AUTHORIZED`
@@ -22,15 +23,20 @@ private key from this packet.
 Issue one decision that names all of the following, or issue none:
 
 1. Exact source commit and tree of the independently verified candidate.
-2. Whether `swingtrade_receipt_dev` must first be bootstrapped to
+2. One attended read-only inventory of `swingtrade_receipt_dev` using
+   `docs/lane4/paper_app_readonly_inventory.md`. Current schema state is
+   otherwise unknown.
+3. Whether `swingtrade_receipt_dev` must first be bootstrapped to
    `0004_instruction_receipts` under
-   `OPERATOR_LANE4_DEV_SCHEMA_BOOTSTRAP_AUTHORIZED`.
-3. Whether `swingtrade_app` already holds the reviewed SELECT/INSERT
-   matrix on that database. Do not grant `swingtrade_app` on
+   `OPERATOR_LANE4_DEV_SCHEMA_BOOTSTRAP_AUTHORIZED`. That path is not
+   ready while `TRUST_ANCHOR_MODULUS` is None and
+   `DATABASE_EXECUTION_EFFECTIVE` is false.
+4. Whether `swingtrade_app` already holds the reviewed matrix, including
+   `UPDATE` on `outbox_items` only. Do not grant `swingtrade_app` on
    `swingtrade_receipt_test`.
-4. `OPERATOR_LANE4_APP_SYNTHETIC_WRITE_AUTHORIZED` for one attended
+5. `OPERATOR_LANE4_APP_SYNTHETIC_WRITE_AUTHORIZED` for one attended
    `swingtrade_app` sitting on `swingtrade_receipt_dev` only.
-5. Dedicated service start/stop of `postgresql-swingtrade-16` only.
+6. Dedicated service start/stop of `postgresql-swingtrade-16` only.
    Leave `postgresql-x64-16` untouched.
 
 Until that decision is effective, the application-role sitting stays
