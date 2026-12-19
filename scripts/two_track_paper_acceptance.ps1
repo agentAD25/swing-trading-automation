@@ -40,7 +40,13 @@ param(
     [string]$AccountId = "",
     [string]$ExpectedAccountId = "",
     [string]$EvidenceExpiresAt = "",
-    [string]$ReleaseId = ""
+    [string]$ReleaseId = "",
+    [string]$ClockOpen = "",
+    [string]$AssetTradable = "",
+    [string]$Position = "",
+    [string]$OpenOrders = "",
+    [string]$DayCount = "",
+    [string]$CampaignCount = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -79,6 +85,8 @@ from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_lifecycle import (
     application_role_certified,
     approved_test_order,
+    campaign_atomic_ceiling_certified,
+    invoke_operational_lifecycle,
     operational_order_gate,
     run_lifecycle,
 )
@@ -113,6 +121,14 @@ else:
 
 if application_role_certified():
     print("DENIAL_PROBE_ROLE_FABRICATED")
+    sys.exit(3)
+
+if campaign_atomic_ceiling_certified():
+    print("DENIAL_PROBE_CAMPAIGN_FABRICATED")
+    sys.exit(3)
+
+if invoke_operational_lifecycle.__name__ != "invoke_operational_lifecycle":
+    print("DENIAL_PROBE_UNEXPECTED_EXCEPTION")
     sys.exit(3)
 
 order = approved_test_order(
@@ -213,6 +229,13 @@ if ($SessionId -eq "" -or $ObservedAt -eq "") {
     Write-Result "TWO_TRACK_DENIED ATTENDED_SESSION_AND_OBSERVATIONS_REQUIRED"
     exit 1
 }
+if (
+    $ClockOpen -eq "" -or $AssetTradable -eq "" -or $Position -eq "" -or
+    $OpenOrders -eq "" -or $DayCount -eq "" -or $CampaignCount -eq ""
+) {
+    Write-Result "TWO_TRACK_DENIED FRESH_OBSERVATIONS_REQUIRED"
+    exit 1
+}
 
 $env:LANE2_TRACK = $Track
 $env:LANE2_INSTRUCTION_ID = $InstructionId
@@ -231,6 +254,12 @@ $env:LANE2_ACCOUNT_ID = $AccountId
 $env:LANE2_EXPECTED_ACCOUNT_ID = $ExpectedAccountId
 $env:LANE2_EVIDENCE_EXPIRES_AT = $EvidenceExpiresAt
 $env:LANE2_RELEASE_ID = $ReleaseId
+$env:LANE2_CLOCK_OPEN = $ClockOpen
+$env:LANE2_ASSET_TRADABLE = $AssetTradable
+$env:LANE2_POSITION = $Position
+$env:LANE2_OPEN_ORDERS = $OpenOrders
+$env:LANE2_DAY_COUNT = $DayCount
+$env:LANE2_CAMPAIGN_COUNT = $CampaignCount
 
 $previous = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
@@ -257,6 +286,12 @@ finally {
     Remove-Item Env:LANE2_EXPECTED_ACCOUNT_ID -ErrorAction SilentlyContinue
     Remove-Item Env:LANE2_EVIDENCE_EXPIRES_AT -ErrorAction SilentlyContinue
     Remove-Item Env:LANE2_RELEASE_ID -ErrorAction SilentlyContinue
+    Remove-Item Env:LANE2_CLOCK_OPEN -ErrorAction SilentlyContinue
+    Remove-Item Env:LANE2_ASSET_TRADABLE -ErrorAction SilentlyContinue
+    Remove-Item Env:LANE2_POSITION -ErrorAction SilentlyContinue
+    Remove-Item Env:LANE2_OPEN_ORDERS -ErrorAction SilentlyContinue
+    Remove-Item Env:LANE2_DAY_COUNT -ErrorAction SilentlyContinue
+    Remove-Item Env:LANE2_CAMPAIGN_COUNT -ErrorAction SilentlyContinue
     Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
 }
 $authText = ($authOut | Out-String).Trim()

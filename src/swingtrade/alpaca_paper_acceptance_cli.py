@@ -10,13 +10,21 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 
 from swingtrade.alpaca_paper_campaign import MAX_SESSION_HOURS, authorize_campaign
 from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_lifecycle import (
     APPLICATION_DATABASE,
+    IntegratedPaperLedger,
+    ObservationSet,
+    SessionFacts,
+    application_role_certified,
+    approved_test_order,
     evaluate_acceptance_authority,
+    invoke_operational_lifecycle,
     operational_order_gate,
+    refuse_operational_connection,
 )
 from swingtrade.alpaca_paper_m13_acceptance import checkout_identity
 
@@ -36,6 +44,20 @@ def _parse_moment(value: str) -> datetime | None:
     if parsed.tzinfo is None:
         return None
     return parsed.astimezone(UTC)
+
+
+def _parse_bool(value: str) -> bool | None:
+    if value == "true":
+        return True
+    if value == "false":
+        return False
+    return None
+
+
+def _parse_int(value: str) -> int | None:
+    if value == "" or not value.isdigit():
+        return None
+    return int(value)
 
 
 def session_is_fresh(session_id: str, observed_at: str, *, now: datetime) -> bool:
@@ -114,12 +136,89 @@ def classify_operational_sitting(*, now: datetime | None = None) -> tuple[int, l
         return 1, lines
     if track == "B":
         lines.append("TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
-        lines.append("PROVIDER_DISPATCH_SOURCE_IMPLEMENTED_OPERATIONAL_INVOCATION_DENIED")
+        lines.append("LIFECYCLE_ENTRY=NOT_INVOKED")
         lines.append("ORDER_DURABILITY_UNAVAILABLE")
         return 2, lines
     if instruction_id == "" or _env("LANE2_LIMIT_PRICE") == "":
         lines.append("TEST_A_DENIED INSTRUCTION_AND_PRICE_REQUIRED")
         return 1, lines
+    campaign_id = _env("LANE2_CAMPAIGN_ID")
+    account_id = _env("LANE2_ACCOUNT_ID")
+    if campaign_id == "" or account_id == "":
+        lines.append("TWO_TRACK_DENIED CAMPAIGN_AND_ACCOUNT_REQUIRED")
+        return 1, lines
+    try:
+        limit_price = Decimal(_env("LANE2_LIMIT_PRICE"))
+    except (InvalidOperation, ValueError):
+        lines.append("TEST_A_DENIED LIMIT_PRICE_REJECTED")
+        return 1, lines
+    started = _parse_moment(session_id)
+    observed_moment = _parse_moment(observed_at)
+    if started is None or observed_moment is None:
+        lines.append("TWO_TRACK_DENIED ATTENDED_SESSION_AND_OBSERVATIONS_REQUIRED")
+        return 1, lines
+    clock_open = _parse_bool(_env("LANE2_CLOCK_OPEN"))
+    asset_tradable = _parse_bool(_env("LANE2_ASSET_TRADABLE"))
+    open_orders = _parse_int(_env("LANE2_OPEN_ORDERS"))
+    day_count = _parse_int(_env("LANE2_DAY_COUNT"))
+    campaign_count = _parse_int(_env("LANE2_CAMPAIGN_COUNT"))
+    position_text = _env("LANE2_POSITION")
+    if (
+        clock_open is None
+        or asset_tradable is None
+        or open_orders is None
+        or day_count is None
+        or campaign_count is None
+        or position_text == ""
+    ):
+        lines.append("TWO_TRACK_DENIED FRESH_OBSERVATIONS_REQUIRED")
+        return 1, lines
+    try:
+        position = Decimal(position_text)
+    except (InvalidOperation, ValueError):
+        lines.append("TWO_TRACK_DENIED FRESH_OBSERVATIONS_REQUIRED")
+        return 1, lines
+    order = approved_test_order(
+        limit_price=limit_price,
+        campaign_id=campaign_id,
+        account_id=account_id,
+        session_id=session_id,
+        instruction_id=instruction_id,
+    )
+    session = SessionFacts(
+        attested=True,
+        windows_identity_ok=True,
+        signed_campaign_ok=True,
+        started_at=started,
+        runtime_role_certified=application_role_certified(),
+    )
+    observed = ObservationSet(
+        account_id=order.account_id,
+        clock_open=clock_open,
+        asset_tradable=asset_tradable,
+        position=position,
+        open_orders=open_orders,
+        day_count=day_count,
+        campaign_count=campaign_count,
+        observed_at=observed_moment,
+    )
+    lines.append("LIFECYCLE_ENTRY=invoke_operational_lifecycle")
+    try:
+        result = invoke_operational_lifecycle(
+            order,
+            session,
+            observed,
+            IntegratedPaperLedger(),
+            now=current,
+            open_writer=refuse_operational_connection,
+            open_reader=refuse_operational_connection,
+            commit=lambda _connection: None,
+        )
+        lines.append(f"LIFECYCLE={result.reason}")
+        lines.append(f"SUBMIT_CALLS={result.submit_calls}")
+    except GrantError as error:
+        lines.append(f"LIFECYCLE={error.reason}")
+        lines.append("SUBMIT_CALLS=0")
     lines.extend(
         [
             "TEST_A_PREPARATION_ONLY",
@@ -128,7 +227,7 @@ def classify_operational_sitting(*, now: datetime | None = None) -> tuple[int, l
             "CANONICAL_INTEGRATION_REQUIRED",
             "APPLICATION_ROLE_CERTIFICATION_NOT_RUN",
             "REAL_POSTGRESQL_CONSUMER_ACCEPTANCE_NOT_RUN",
-            "PROVIDER_DISPATCH_SOURCE_IMPLEMENTED_OPERATIONAL_INVOCATION_DENIED",
+            "CAMPAIGN_ADMISSION_UNCERTIFIED",
             "ORDER_DURABILITY_UNAVAILABLE",
         ]
     )

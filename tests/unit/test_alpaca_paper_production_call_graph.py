@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from swingtrade.alpaca_paper_acceptance_cli import classify_operational_sitting
 from swingtrade.alpaca_paper_attempt import submit_paper_order
 from swingtrade.alpaca_paper_campaign import classify_route
 from swingtrade.alpaca_paper_dispatch import (
@@ -23,6 +24,7 @@ from swingtrade.alpaca_paper_lifecycle import (
     SessionFacts,
     approved_test_order,
     identities,
+    invoke_operational_lifecycle,
     operational_order_gate,
     run_lifecycle,
 )
@@ -96,6 +98,20 @@ def test_public_submission_entries_remain_closed() -> None:
         with pytest.raises(GrantError) as caught:
             action()
         assert caught.value.reason in allowed
+
+
+def test_cli_source_invokes_operational_lifecycle() -> None:
+    source = (_SRC / "alpaca_paper_acceptance_cli.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    called = {
+        node.func.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "invoke_operational_lifecycle" in called
+    lifecycle = (_SRC / "alpaca_paper_lifecycle.py").read_text(encoding="utf-8")
+    assert "def invoke_operational_lifecycle(" in lifecycle
+    assert "return run_lifecycle(" in lifecycle
 
 
 def test_lifecycle_source_calls_dispatch_paper_order() -> None:
@@ -178,6 +194,40 @@ def test_production_lifecycle_stops_before_provider_transport(
     assert ledger.rows[intent.intent_id]["attempt"] == "EXCLUSIVE"
 
 
+def test_uncertified_campaign_blocks_transport_after_durability_opens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.authorize_campaign", lambda: None
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.operational_order_gate", lambda: None
+    )
+    ledger = MemoryLedger()
+    links = Connections(ledger)
+    calls: list[tuple[str, str, bytes]] = []
+
+    def isolated(method: str, url: str, payload: bytes) -> dict[str, object]:
+        calls.append((method, url, payload))
+        return {"status": "accepted", "client_order_id": "unused", "id": "paper-x"}
+
+    with pytest.raises(GrantError) as caught:
+        run_lifecycle(
+            _order(),
+            _session(),
+            _observed(),
+            ledger,
+            now=_NOW,
+            open_writer=links.open,
+            open_reader=links.open,
+            commit=links.commit,
+            close=links.close,
+            provider_transport=isolated,
+        )
+    assert caught.value.reason == "CAMPAIGN_ADMISSION_UNCERTIFIED"
+    assert calls == []
+
+
 def test_isolated_production_graph_reaches_transport_only_after_submission(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -219,7 +269,11 @@ def test_isolated_production_graph_reaches_transport_only_after_submission(
         "swingtrade.alpaca_paper_dispatch.application_role_certified", lambda: True
     )
     monkeypatch.setattr("swingtrade.alpaca_paper_dispatch.classify_route", allow_route)
-    result = run_lifecycle(
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.campaign_atomic_ceiling_certified",
+        lambda: True,
+    )
+    result = invoke_operational_lifecycle(
         _order(),
         _session(),
         _observed(),
@@ -234,6 +288,68 @@ def test_isolated_production_graph_reaches_transport_only_after_submission(
     assert result.reason == "ACKNOWLEDGED"
     assert result.submit_calls == 1
     assert seen == ["SUBMISSION_NOTED"]
+
+
+def test_cli_invokes_lifecycle_and_stays_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_acceptance_cli.checkout_identity",
+        lambda: {"commit": "a" * 40, "tree": "b" * 40, "status": "VERIFIED"},
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_acceptance_cli.authorize_campaign", lambda: None
+    )
+    monkeypatch.setenv("LANE2_TRACK", "A")
+    monkeypatch.setenv("LANE2_INSTRUCTION_ID", "direct_aapl_test_a")
+    monkeypatch.setenv("LANE2_LIMIT_PRICE", "10")
+    monkeypatch.setenv("LANE2_SESSION_ID", "2026-12-21T14:50:00Z")
+    monkeypatch.setenv("LANE2_OBSERVED_AT", "2026-12-21T15:00:00Z")
+    monkeypatch.setenv("LANE2_POSTGRES_EVIDENCE", "NOT_RUN")
+    monkeypatch.setenv("LANE2_APPLICATION_ROLE_EVIDENCE", "NOT_RUN")
+    monkeypatch.setenv("LANE2_OPERATIONAL_RELEASE", "DENIED")
+    monkeypatch.setenv("LANE2_DATABASE", "swingtrade_receipt_dev")
+    monkeypatch.setenv("LANE2_CAMPAIGN_ID", "camp")
+    monkeypatch.setenv("LANE2_EXPECTED_CAMPAIGN_ID", "camp")
+    monkeypatch.setenv("LANE2_ACCOUNT_ID", "acct")
+    monkeypatch.setenv("LANE2_EXPECTED_ACCOUNT_ID", "acct")
+    monkeypatch.setenv("LANE2_CLOCK_OPEN", "true")
+    monkeypatch.setenv("LANE2_ASSET_TRADABLE", "true")
+    monkeypatch.setenv("LANE2_POSITION", "0")
+    monkeypatch.setenv("LANE2_OPEN_ORDERS", "0")
+    monkeypatch.setenv("LANE2_DAY_COUNT", "0")
+    monkeypatch.setenv("LANE2_CAMPAIGN_COUNT", "0")
+    code, lines = classify_operational_sitting(now=_NOW)
+    text = "\n".join(lines)
+    assert code == 2
+    assert "LIFECYCLE_ENTRY=invoke_operational_lifecycle" in text
+    assert "LIFECYCLE=RUNTIME_ROLE_UNCERTIFIED" in text
+    assert "SUBMIT_CALLS=0" in text
+    assert "ORDER_DURABILITY_UNAVAILABLE" in text
+    assert "CAMPAIGN_ADMISSION_UNCERTIFIED" in text
+
+
+def test_cli_refuses_fabricated_observations(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_acceptance_cli.checkout_identity",
+        lambda: {"commit": "a" * 40, "tree": "b" * 40, "status": "VERIFIED"},
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_acceptance_cli.authorize_campaign", lambda: None
+    )
+    monkeypatch.setenv("LANE2_TRACK", "A")
+    monkeypatch.setenv("LANE2_INSTRUCTION_ID", "direct_aapl_test_a")
+    monkeypatch.setenv("LANE2_LIMIT_PRICE", "10")
+    monkeypatch.setenv("LANE2_SESSION_ID", "2026-12-21T14:50:00Z")
+    monkeypatch.setenv("LANE2_OBSERVED_AT", "2026-12-21T15:00:00Z")
+    monkeypatch.setenv("LANE2_POSTGRES_EVIDENCE", "NOT_RUN")
+    monkeypatch.setenv("LANE2_APPLICATION_ROLE_EVIDENCE", "NOT_RUN")
+    monkeypatch.setenv("LANE2_OPERATIONAL_RELEASE", "DENIED")
+    monkeypatch.setenv("LANE2_CAMPAIGN_ID", "camp")
+    monkeypatch.setenv("LANE2_ACCOUNT_ID", "acct")
+    code, lines = classify_operational_sitting(now=_NOW)
+    assert code == 1
+    assert "FRESH_OBSERVATIONS_REQUIRED" in "\n".join(lines)
 
 
 def test_production_entry_refuses_synthetic_transport() -> None:

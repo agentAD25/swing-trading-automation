@@ -52,6 +52,7 @@ from swingtrade.execution_ledger_paper import (
 from swingtrade.persistence import canonical_decimal
 
 RUNTIME_ROLE_CERTIFIED = False
+CAMPAIGN_ATOMIC_CEILING_CERTIFIED = False
 APPLICATION_DATABASE = "swingtrade_receipt_dev"
 TEST_DATABASE = "swingtrade_receipt_test"
 IDENTITY_ALGORITHM = "lane2.paper.instruction.v2"
@@ -263,6 +264,19 @@ def application_role_certified() -> bool:
     """Application-role certification cannot be fabricated by a caller flag."""
 
     return RUNTIME_ROLE_CERTIFIED
+
+
+def campaign_atomic_ceiling_certified() -> bool:
+    """Campaign-wide atomic admission cannot be fabricated by a caller flag."""
+
+    return CAMPAIGN_ATOMIC_CEILING_CERTIFIED
+
+
+def require_certified_campaign_admission() -> None:
+    """Real execution stays closed until daily and campaign caps are both atomic."""
+
+    if not campaign_atomic_ceiling_certified():
+        raise GrantError("CAMPAIGN_ADMISSION_UNCERTIFIED")
 
 
 def consume_research_candidate(record: Mapping[str, object]) -> None:
@@ -549,24 +563,35 @@ def identities(
     writer_client = _token("client", identity)
     broker_id = broker_client_order_id(identity)
     campaign_token = _token("campaign", order.campaign_id)
-    intent = PaperIntent(
-        intent_id=intent_id,
-        decision_id=_token("decision", identity),
-        instrument_id=_token("instr", f"{order.symbol}|{IDENTITY_ALGORITHM}"),
-        symbol=order.symbol,
-        side=order.side,
-        quantity=order.quantity,
-        limit_price=order.limit_price,
-        client_order_id=writer_client,
-        campaign_id=campaign_token,
-        campaign_binding=hashlib.sha256(order.campaign_id.encode()).hexdigest(),
-        account_namespace=_token("account", order.account_id),
-        account_binding=hashlib.sha256(order.account_id.encode()).hexdigest(),
-        session_id=_token("sess", order.campaign_id),
-        daily_risk_id=_token("day", f"{order.campaign_id}|{day}"),
-        correlation_id=_token("corr", identity),
-        environment=AUTHORIZED_ENVIRONMENT,
-    )
+    fields: dict[str, object] = {
+        "intent_id": intent_id,
+        "decision_id": _token("decision", identity),
+        "instrument_id": _token("instr", f"{order.symbol}|{IDENTITY_ALGORITHM}"),
+        "symbol": order.symbol,
+        "side": order.side,
+        "quantity": order.quantity,
+        "limit_price": order.limit_price,
+        "client_order_id": writer_client,
+        "campaign_id": campaign_token,
+        "campaign_binding": hashlib.sha256(order.campaign_id.encode()).hexdigest(),
+        "account_namespace": _token("account", order.account_id),
+        "account_binding": hashlib.sha256(order.account_id.encode()).hexdigest(),
+        "session_id": _token("sess", order.campaign_id),
+        "daily_risk_id": _token("day", f"{order.campaign_id}|{day}"),
+        "correlation_id": _token("corr", identity),
+        "environment": AUTHORIZED_ENVIRONMENT,
+    }
+    parameters = inspect.signature(PaperIntent).parameters
+    if "order_type" in parameters:
+        fields["order_type"] = "limit"
+        fields["time_in_force"] = "day"
+        fingerprint = ""
+        if order.track == "STATSEDGE" and len(order.provenance_id) == 64:
+            fingerprint = order.provenance_id
+        fields["source_fingerprint"] = fingerprint
+    intent = PaperIntent(**fields)  # type: ignore[arg-type]
+    if intent.client_order_id == broker_id or intent.client_order_id.startswith("lane2"):
+        raise GrantError("CLIENT_ORDER_ID_REJECTED")
     return intent, identity, broker_id
 
 
@@ -829,6 +854,7 @@ def run_lifecycle(
         if not modeled_synthetic:
             authorize_campaign()
             operational_order_gate()
+            require_certified_campaign_admission()
         calls = 0
         try:
             calls = 1
@@ -971,6 +997,47 @@ def classify_broker_response(
     return "UNKNOWN", None
 
 
+def invoke_operational_lifecycle(
+    order: ApprovedOrder,
+    session: SessionFacts,
+    observed: ObservationSet,
+    ledger: PaperLedger,
+    *,
+    now: datetime,
+    open_writer: Callable[[], object],
+    open_reader: Callable[[], object],
+    commit: Callable[[object], None],
+    close: Callable[[object], None] | None = None,
+    provider_transport: Callable[[str, str, bytes], Mapping[str, object]] | None = None,
+    prior_digest: str | None = None,
+) -> LifecycleResult:
+    """Operational CLI entry. This is the production lifecycle, not the synthetic path."""
+
+    return run_lifecycle(
+        order,
+        session,
+        observed,
+        ledger,
+        now=now,
+        open_writer=open_writer,
+        open_reader=open_reader,
+        commit=commit,
+        close=close,
+        provider_transport=provider_transport,
+        prior_digest=prior_digest,
+    )
+
+
+def refuse_operational_connection() -> object:
+    """Production CLI has no authorized operational database connection."""
+
+    operational_order_gate()
+    require_certified_campaign_admission()
+    if not application_role_certified():
+        raise GrantError("RUNTIME_ROLE_UNCERTIFIED")
+    raise GrantError("POSTGRES_OPERATIONAL_CONNECTION_UNAVAILABLE")
+
+
 def recover_after_restart(
     ledger: PaperLedger,
     connection: object,
@@ -983,6 +1050,37 @@ def recover_after_restart(
     outcome = str(getattr(recovered, "outcome", "NONE"))
     attempt = str(getattr(recovered, "attempt_state", ""))
     broker_id = str(getattr(recovered, "client_order_id", ""))
+    restart_class = getattr(recovered, "restart_class", None)
+    if restart_class == "TERMINAL":
+        return LifecycleResult(
+            outcome if outcome in {"FILL", "REJECTED"} else "RECONCILE_REQUIRED",
+            intent_id,
+            digest,
+            broker_id,
+            outcome,
+            0,
+            False,
+        )
+    if restart_class == "RECONCILE":
+        return LifecycleResult(
+            "RECONCILE_REQUIRED",
+            intent_id,
+            digest,
+            broker_id,
+            outcome if outcome != "NONE" else "UNKNOWN",
+            0,
+            False,
+        )
+    if restart_class == "LOCAL_REPLAY":
+        return LifecycleResult(
+            "RESTART_LOCAL",
+            intent_id,
+            digest,
+            broker_id,
+            outcome,
+            0,
+            False,
+        )
     if outcome in {"UNKNOWN", "ACKNOWLEDGED"} or attempt == "SUBMISSION_NOTED":
         return LifecycleResult(
             "RECONCILE_REQUIRED",
