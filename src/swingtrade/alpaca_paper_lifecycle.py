@@ -666,6 +666,7 @@ def run_lifecycle(
     open_reader: Callable[[], object],
     commit: Callable[[object], None],
     transport: Callable[[dict[str, str]], Mapping[str, object]] | None = None,
+    provider_transport: Callable[[str, str, bytes], Mapping[str, object]] | None = None,
     prior_outcome: str | None = None,
     prior_digest: str | None = None,
     close: Callable[[object], None] | None = None,
@@ -798,7 +799,7 @@ def run_lifecycle(
             if not callable(exchange):
                 raise GrantError("SYNTHETIC_BOUNDARY_REQUIRED") from None
             transport = exchange
-        if transport is None:
+        if modeled_synthetic and transport is None:
             raise GrantError("TRANSPORT_ABSENT")
         submission = _open(open_writer)
         ledger.record_submission(
@@ -823,17 +824,28 @@ def run_lifecycle(
         calls = 0
         try:
             calls = 1
-            response = transport(
-                {
-                    "client_order_id": broker_id,
-                    "symbol": order.symbol,
-                    "qty": canonical_decimal(order.quantity),
-                    "side": "buy",
-                    "type": "limit",
-                    "time_in_force": "day",
-                    "limit_price": canonical_decimal(order.limit_price),
-                }
-            )
+            if modeled_synthetic:
+                if transport is None:
+                    raise GrantError("TRANSPORT_ABSENT")
+                response = transport(
+                    {
+                        "client_order_id": broker_id,
+                        "symbol": order.symbol,
+                        "qty": canonical_decimal(order.quantity),
+                        "side": "buy",
+                        "type": "limit",
+                        "time_in_force": "day",
+                        "limit_price": canonical_decimal(order.limit_price),
+                    }
+                )
+            else:
+                from swingtrade.alpaca_paper_dispatch import dispatch_paper_order
+
+                response = dispatch_paper_order(
+                    order,
+                    broker_client_order_id=broker_id,
+                    transport=provider_transport,
+                )
         except TimeoutError:
             _record(
                 ledger,

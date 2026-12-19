@@ -11,10 +11,12 @@ from __future__ import annotations
 import os
 from datetime import UTC, datetime, timedelta
 
-from swingtrade.alpaca_paper_campaign import MAX_SESSION_HOURS
+from swingtrade.alpaca_paper_campaign import MAX_SESSION_HOURS, authorize_campaign
+from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_lifecycle import (
     APPLICATION_DATABASE,
     evaluate_acceptance_authority,
+    operational_order_gate,
 )
 from swingtrade.alpaca_paper_m13_acceptance import checkout_identity
 
@@ -63,6 +65,12 @@ def classify_operational_sitting(*, now: datetime | None = None) -> tuple[int, l
     if identity["status"] != "VERIFIED":
         lines.append("TWO_TRACK_DENIED CHECKOUT_UNVERIFIED")
         return 1, lines
+    try:
+        authorize_campaign()
+        lines.append("SIGNED_CAMPAIGN=VERIFIED")
+    except GrantError as error:
+        lines.append(f"TWO_TRACK_DENIED {error.reason}")
+        return 1, lines
     track = _env("LANE2_TRACK")
     instruction_id = _env("LANE2_INSTRUCTION_ID")
     expected_instruction = "direct_aapl_test_a" if track == "A" else instruction_id
@@ -93,6 +101,16 @@ def classify_operational_sitting(*, now: datetime | None = None) -> tuple[int, l
     lines.append(f"AUTHORITY={decision}")
     if decision not in {"RUNTIME_ROLE_UNCERTIFIED", "ORDER_DURABILITY_UNAVAILABLE"}:
         lines.append(f"TWO_TRACK_DENIED {decision}")
+        return 1, lines
+    try:
+        operational_order_gate()
+    except GrantError as error:
+        lines.append(f"PRODUCTION_ENTRY={error.reason}")
+        if error.reason != "ORDER_DURABILITY_UNAVAILABLE":
+            lines.append(f"TWO_TRACK_DENIED {error.reason}")
+            return 1, lines
+    else:
+        lines.append("TWO_TRACK_DENIED ORDER_STOP_ABSENT")
         return 1, lines
     if track == "B":
         lines.append("TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")

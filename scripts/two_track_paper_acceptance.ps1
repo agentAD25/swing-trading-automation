@@ -74,8 +74,16 @@ if ($dirty) {
 $probe = @'
 import sys
 from swingtrade.alpaca_paper_attempt import submit_paper_order
+from swingtrade.alpaca_paper_dispatch import dispatch_paper_order
 from swingtrade.alpaca_paper_grant import GrantError
-from swingtrade.alpaca_paper_lifecycle import application_role_certified, operational_order_gate
+from swingtrade.alpaca_paper_lifecycle import (
+    application_role_certified,
+    approved_test_order,
+    operational_order_gate,
+    run_lifecycle,
+)
+from decimal import Decimal
+from datetime import UTC, datetime
 
 try:
     operational_order_gate()
@@ -105,6 +113,29 @@ else:
 
 if application_role_certified():
     print("DENIAL_PROBE_ROLE_FABRICATED")
+    sys.exit(3)
+
+order = approved_test_order(
+    limit_price=Decimal("10"),
+    campaign_id="camp",
+    account_id="acct",
+    session_id="sess",
+)
+try:
+    dispatch_paper_order(order, broker_client_order_id="lane2probe")
+except GrantError as error:
+    if error.reason != "ORDER_DURABILITY_UNAVAILABLE":
+        print("DENIAL_PROBE_UNEXPECTED_REASON")
+        sys.exit(3)
+except Exception:
+    print("DENIAL_PROBE_UNEXPECTED_EXCEPTION")
+    sys.exit(3)
+else:
+    print("DENIAL_PROBE_GATE_OPEN")
+    sys.exit(3)
+
+if run_lifecycle.__name__ != "run_lifecycle":
+    print("DENIAL_PROBE_UNEXPECTED_EXCEPTION")
     sys.exit(3)
 print("ORDER_DURABILITY_UNAVAILABLE")
 '@
