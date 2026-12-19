@@ -939,6 +939,8 @@ def format_runtime_inspection(result: RuntimeInspection) -> str:
             lines.append(f"extracted_symbol={symbol}")
     if result.no_order_report:
         lines.append(result.no_order_report)
+    if result.forward_handoff:
+        lines.append(result.forward_handoff)
     return "\n".join(lines)
 
 

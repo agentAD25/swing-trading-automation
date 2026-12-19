@@ -2220,6 +2220,7 @@ class RuntimeInspection:
     extracted_symbols: tuple[str, ...] = ()
     no_order_report: str = ""
     skipped_count: int = 0
+    forward_handoff: str = ""
 
     def __post_init__(self) -> None:
         if self.economic_dispatch is not False or self.transport_mode not in {"injected", "live"}:
@@ -2819,6 +2820,10 @@ def _inspection(
             code = "GMAIL_READONLY_CONNECTED_NO_MATCHING_SIGNALS"
     else:
         code = "READONLY_RUNTIME_INJECTED_PASS"
+    try:
+        handoff = _runtime_forward_handoff()
+    except Exception:
+        handoff = ""
     return RuntimeInspection(
         code=code,
         profile_matched=True,
@@ -2845,7 +2850,27 @@ def _inspection(
         extracted_symbols=tuple(message.extracted_symbol for message in evidence.messages),
         no_order_report=_runtime_no_order_report(evidence.messages),
         skipped_count=skipped,
+        forward_handoff=handoff,
     )
+
+
+def _runtime_forward_handoff() -> str:
+    """Attach ephemeral Test B packets. Reporting faults do not raise."""
+
+    try:
+        from swingtrade.group4_email.signal_eligibility import drain_forward_handoffs
+
+        packets = drain_forward_handoffs()
+    except Exception:
+        return ""
+    if type(packets) is not tuple or not packets:
+        return ""
+    text = "\n".join(item for item in packets if type(item) is str)
+    if text == "" or "@" in text or "secret" in text.lower():
+        return ""
+    if "refresh-token" in text.lower() or "page_token" in text.lower():
+        return ""
+    return text
 
 
 def _runtime_no_order_report(messages: tuple[AcquiredMessage, ...]) -> str:

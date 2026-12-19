@@ -120,12 +120,15 @@ extension is accepted.
   named Operator source/runtime decision and independent certification
   of that exact commit. Import, merge, and Windows deploy do not arm
   inspection. Recovery CLIs do not enter the poll context.
-- Surfacing packets inside certified `RuntimeInspection` would change
-  Gmail pilot blob `71ba1a3aad36f54d4585ec85341c64e1fc7a3ec1` and needs
-  Dual S+A. Proposed unapplied hook: call `inspect_acquired_if_enabled`
-  from the existing `on_research` `_research` closure and append
-  `drain_forward_handoffs()` in `_inspection` without provider refs.
-  This candidate does not apply that blob change.
+- This source attaches `drain_forward_handoffs()` inside `_inspection` as
+  `RuntimeInspection.forward_handoff`. That changes the Gmail pilot blob
+  and live `_require_live_anchor()` fail-closes until Dual S+A public
+  authorization names this exact source commit, tree, blob, and verifier.
+  `production_forward_intake_enabled()` stays False until a later named
+  Operator grant for that same identity. Rollback is the previous
+  certified pair: production `80cd2dab318e1673e45f39fe304d01dd1d2f40ef`,
+  pilot `71ba1a3aad36f54d4585ec85341c64e1fc7a3ec1`, public JSON
+  `6f74ea3f45066c0958a0415e078b6514e7937301`.
 
 The two-order Monday PAPER objective does not change this ADR's
 options. Test A (direct AAPL) is a Lane 2 campaign path. Test B

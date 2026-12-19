@@ -6756,3 +6756,18 @@ unapplied Dual S+A source diff.
 
 Proposed ADR-0016 Decision stays blank. This entry does not embed its
 own hash.
+
+## 2026-12-19 — Lane 3 RuntimeInspection Test B reporting source
+
+Attaches sanitized ephemeral Test B packets to
+`RuntimeInspection.forward_handoff` after research delivery. A reporting
+fault returns an empty handoff and does not raise into checkpoint
+persistence. Health JSON stays count-only. `production_forward_intake_enabled()`
+stays False. The certified Gmail source blob changes. Live polling
+fail-closes until a matching public-authorization amendment names this
+source. HMAC schema, selector, scope, budgets, and `order_intent=NONE`
+are unchanged. This source was not installed into the production
+checkout and was not activated.
+
+Proposed ADR-0016 Decision stays blank. This entry does not embed its
+own hash.

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from swingtrade.gmail_local_connect import format_runtime_inspection
 from swingtrade.group4_email.gmail_readonly_pilot import (
     READONLY_SCOPE,
     AcquiredMessage,
@@ -36,6 +37,12 @@ from swingtrade.group4_email.research_delivery import (
 from swingtrade.group4_email.signal_candidate import (
     operator_research_class,
     research_watchlist,
+)
+from swingtrade.group4_email.signal_eligibility import (
+    FORWARD_HANDOFF_BANNER,
+    arm_forward_intake_poll,
+    disarm_forward_intake_poll,
+    drain_forward_handoffs,
 )
 from tests.group4_email.test_gmail_readonly_pilot import (
     FIXED,
@@ -992,3 +999,121 @@ def test_supersede_crash_before_replace_keeps_original(
     assert rejected.value.code == "RESEARCH_DELIVERY_FAILED"
     assert (tmp_path / STORE_FILE).read_text(encoding="utf-8") == before
     assert "PDF" in store.inspect()
+
+
+def _exact_buy_raw() -> bytes:
+    return (
+        b"Message-ID: <rbrk@signals.example>\r\n"
+        b"From: signals@example.invalid\r\n"
+        b"Authentication-Results: mx.google.com; dkim=pass header.d=example.invalid; "
+        b"spf=pass smtp.mailfrom=example.invalid; dmarc=pass header.from=example.invalid\r\n"
+        b"Subject: Rubrik exact buy\r\n"
+        b"Date: Sat, 12 Dec 2026 14:00:00 +0000\r\n"
+        b"\r\n"
+        b"Here's my exact buy in $RBRK. Buy $12.00. Stop-loss $10.00.\r\n"
+    )
+
+
+def test_disabled_runtime_report_has_no_forward_handoff(tmp_path: Path) -> None:
+    paths = _prepare(tmp_path / "disabled-report")
+    _seal(paths)
+    result = execute_trusted_runtime(
+        paths,
+        now=FIXED,
+        transport=Scripted(
+            [
+                _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                _profile(),
+                _labels(),
+                _listed("rbrkmsg0001"),
+                _rfc822("rbrkmsg0001", _exact_buy_raw()),
+            ]
+        ),
+        custody_factory=lambda: _Port(),
+    )
+    rendered = format_runtime_inspection(result)
+    health = (paths.grant_file.parent / "health.json").read_text(encoding="utf-8")
+
+    assert result.forward_handoff == ""
+    assert FORWARD_HANDOFF_BANNER not in rendered
+    assert FORWARD_HANDOFF_BANNER not in health
+    assert result.economic_dispatch is False
+    assert "rbrkmsg0001" in PersistentCheckpoint(paths.budget_dir, b"k" * 32).load()
+
+
+def test_enabled_runtime_attaches_sanitized_handoff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = _prepare(tmp_path / "enabled-report")
+    _seal(paths)
+    monkeypatch.setattr(
+        "swingtrade.group4_email.signal_eligibility.production_forward_intake_enabled",
+        lambda: True,
+    )
+    arm_forward_intake_poll()
+    try:
+        result = execute_trusted_runtime(
+            paths,
+            now=FIXED,
+            transport=Scripted(
+                [
+                    _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                    _profile(),
+                    _labels(),
+                    _listed("rbrkmsg0001"),
+                    _rfc822("rbrkmsg0001", _exact_buy_raw()),
+                ]
+            ),
+            custody_factory=lambda: _Port(),
+        )
+    finally:
+        disarm_forward_intake_poll()
+        drain_forward_handoffs()
+    rendered = format_runtime_inspection(result)
+    health = (paths.grant_file.parent / "health.json").read_text(encoding="utf-8")
+
+    assert FORWARD_HANDOFF_BANNER in result.forward_handoff
+    assert "status=NON_AAPL_EXTENSION_REQUIRED" in result.forward_handoff
+    assert "executable=False" in result.forward_handoff
+    assert "order_intent=NONE" in result.forward_handoff
+    assert "rbrkmsg0001" not in result.forward_handoff
+    assert "@" not in result.forward_handoff
+    assert FORWARD_HANDOFF_BANNER in rendered
+    assert FORWARD_HANDOFF_BANNER not in health
+    assert "rbrkmsg0001" not in health
+    assert result.economic_dispatch is False
+    assert "rbrkmsg0001" in PersistentCheckpoint(paths.budget_dir, b"k" * 32).load()
+
+
+def test_forward_handoff_fault_does_not_block_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = _prepare(tmp_path / "report-fault")
+    _seal(paths)
+
+    def boom() -> tuple[str, ...]:
+        raise RuntimeError("report-fault")
+
+    monkeypatch.setattr(
+        "swingtrade.group4_email.signal_eligibility.drain_forward_handoffs",
+        boom,
+    )
+    result = execute_trusted_runtime(
+        paths,
+        now=FIXED,
+        transport=Scripted(
+            [
+                _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                _profile(),
+                _labels(),
+                _listed("rbrkmsg0001"),
+                _rfc822("rbrkmsg0001", _exact_buy_raw()),
+            ]
+        ),
+        custody_factory=lambda: _Port(),
+    )
+
+    assert result.forward_handoff == ""
+    assert result.message_count == 1
+    assert result.economic_dispatch is False
+    assert "rbrkmsg0001" in PersistentCheckpoint(paths.budget_dir, b"k" * 32).load()
