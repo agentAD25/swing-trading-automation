@@ -15,9 +15,12 @@ PostgreSQL connection.
 
 `tests/unit/dev_schema_one_time_windows.py`
 
-`operator_entry()` is the single controlled entry. `main()` invokes the
-Approach B entry and exits 2 unless a later authorized sitting returns
-`TRANSACTION_CLOSED`.
+`operator_entry()` is the single controlled entry. `main()` observes the
+dedicated and protected Windows services, reads the authorization file
+from `SWINGTRADE_DEV_SCHEMA_ONE_TIME_AUTHORIZATION`, calls
+`operator_entry()`, re-observes service state after the attempt, and
+exits 2 unless a later authorized sitting returns `TRANSACTION_CLOSED`.
+This package never starts or stops a service.
 
 The entry verifies:
 

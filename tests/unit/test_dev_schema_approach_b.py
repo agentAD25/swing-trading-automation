@@ -686,6 +686,7 @@ def test_pin_helper_refuses_absent_weak_mismatched_and_alpaca_keys(
 ) -> None:
     from migrations_dev.plan import (
         ALPACA_PUBLIC_FINGERPRINT,
+        ALPACA_PUBLIC_MODULUS,
         APPROACH_B_CAMPAIGN_STATE_PATH,
         APPROACH_B_EVIDENCE_PATH,
         approach_b_path_problem,
@@ -698,6 +699,16 @@ def test_pin_helper_refuses_absent_weak_mismatched_and_alpaca_keys(
     assert approach_b_pin_problem(modulus, "ab" * 32) == "FINGERPRINT_MISMATCH"
     assert approach_b_pin_problem(modulus, fingerprint) is None
     assert fingerprint != ALPACA_PUBLIC_FINGERPRINT
+    alpaca_approach_b = trust_anchor_fingerprint(ALPACA_PUBLIC_MODULUS, 65537)
+    assert alpaca_approach_b != ALPACA_PUBLIC_FINGERPRINT
+    assert (
+        approach_b_pin_problem(ALPACA_PUBLIC_MODULUS, ALPACA_PUBLIC_FINGERPRINT)
+        == "ALPACA_TRUST_ANCHOR_REJECTED"
+    )
+    assert (
+        approach_b_pin_problem(ALPACA_PUBLIC_MODULUS, alpaca_approach_b)
+        == "ALPACA_TRUST_ANCHOR_REJECTED"
+    )
     small = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     small_modulus = small.public_key().public_numbers().n
     assert type(small_modulus) is int

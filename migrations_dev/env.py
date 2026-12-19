@@ -1086,6 +1086,7 @@ def write_approach_b_evidence(
     if "://" in text or "password" in lowered or "private" in lowered:
         return "REDACTED_DIAGNOSTIC"
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(text + "\n")
     except OSError:

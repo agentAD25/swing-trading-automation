@@ -23,8 +23,11 @@ Do not invent a production modulus or fingerprint.
 3. Refuse the pin unless `approach_b_pin_problem(modulus, fingerprint)`
    returns `None`.
 4. That helper requires RSA-3072 or stronger, exponent 65537, a matching
-   fingerprint, Approach A still closed, and refusal of Alpaca fingerprint
+   Approach B fingerprint, Approach A still closed, and refusal of the
+   known Alpaca public modulus and Alpaca fingerprint
    `82f1929fc0a1d785aadb95b56b0b65698141e82dbd537b10b4d413f909e81a88`.
+   The Alpaca fingerprint uses a different algorithm, so modulus identity
+   is the refusal that matters.
 5. Change only `APPROACH_B_TRUST_ANCHOR_MODULUS` and
    `APPROACH_B_TRUST_ANCHOR_FINGERPRINT` in `migrations_dev/plan.py`.
 6. Do not accept a runtime key from an environment variable, caller

@@ -430,3 +430,11 @@ def test_privilege_chain_service_environment_and_unrelated_rows(tmp_path: Path) 
     failed = _entry()
     assert failed["outcome"] == "AUTHORIZATION_MISSING"
     assert failed["database_connected"] is False
+    unrestored = _entry(
+        dedicated_after_status="Running",
+        dedicated_after_start="Manual",
+        protected_after_status="Running",
+        protected_after_start="Automatic",
+    )
+    assert unrestored["outcome"] == "AUTHORIZATION_MISSING"
+    assert unrestored["service_restored"] is False
