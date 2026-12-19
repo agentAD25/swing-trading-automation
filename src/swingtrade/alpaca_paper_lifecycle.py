@@ -667,6 +667,7 @@ def run_lifecycle(
     commit: Callable[[object], None],
     transport: Callable[[dict[str, str]], Mapping[str, object]] | None = None,
     prior_outcome: str | None = None,
+    prior_digest: str | None = None,
     close: Callable[[object], None] | None = None,
     synthetic: object | None = None,
 ) -> LifecycleResult:
@@ -698,6 +699,28 @@ def run_lifecycle(
                 False,
             )
         require_prerequisites(order, session, observed, now=now)
+        if prior_digest is not None:
+            reader = _open(open_reader)
+            recovered = recover_committed_lifecycle(
+                ledger, reader, intent.intent_id, prior_digest
+            )
+            outcome = str(getattr(recovered, "outcome", "NONE"))
+            attempt = str(getattr(recovered, "attempt_state", ""))
+            if outcome in {"UNKNOWN", "ACKNOWLEDGED"} or attempt == "SUBMISSION_NOTED":
+                reason = "RECONCILE_REQUIRED"
+            elif outcome in {"FILL", "REJECTED"}:
+                reason = outcome
+            else:
+                reason = "ECONOMIC_REPLAY"
+            return LifecycleResult(
+                reason,
+                intent.intent_id,
+                prior_digest,
+                broker_id,
+                outcome if outcome != "NONE" else "NONE",
+                0,
+                False,
+            )
         writer = _open(open_writer)
         try:
             admission = ledger.record_intent(
@@ -971,6 +994,9 @@ def recover_after_restart(
     )
 
 
+_CONSUMED_RELEASES: set[str] = set()
+
+
 def evaluate_acceptance_authority(
     *,
     postgres_evidence: str,
@@ -979,6 +1005,19 @@ def evaluate_acceptance_authority(
     instruction_id: str,
     expected_instruction_id: str,
     session_fresh: bool,
+    source_commit: str = "",
+    expected_commit: str = "",
+    source_tree: str = "",
+    expected_tree: str = "",
+    database: str = "",
+    expected_database: str = APPLICATION_DATABASE,
+    campaign_id: str = "",
+    expected_campaign_id: str = "",
+    account_id: str = "",
+    expected_account_id: str = "",
+    evidence_expires_at: str = "",
+    now: str = "",
+    release_id: str = "",
 ) -> str:
     """Classify runner evidence. Nonempty strings are not authorization."""
 
@@ -990,6 +1029,18 @@ def evaluate_acceptance_authority(
         return "OPERATIONAL_RELEASE_REQUIRED"
     if instruction_id != expected_instruction_id:
         return "INSTRUCTION_IDENTITY_MISMATCH"
+    if expected_commit and source_commit != expected_commit:
+        return "OTHER_CANDIDATE_EVIDENCE"
+    if expected_tree and source_tree != expected_tree:
+        return "OTHER_CANDIDATE_EVIDENCE"
+    if database and database != expected_database:
+        return "OTHER_DATABASE_EVIDENCE"
+    if expected_campaign_id and campaign_id != expected_campaign_id:
+        return "OTHER_CAMPAIGN_EVIDENCE"
+    if expected_account_id and account_id != expected_account_id:
+        return "OTHER_ACCOUNT_EVIDENCE"
+    if evidence_expires_at and now and evidence_expires_at <= now:
+        return "EVIDENCE_EXPIRED"
     if not session_fresh:
         return "SESSION_EXPIRED"
     if postgres_evidence not in {"NOT_RUN"}:
@@ -998,6 +1049,11 @@ def evaluate_acceptance_authority(
         return "FABRICATED_APPLICATION_ROLE_EVIDENCE"
     if operational_release not in {"DENIED"}:
         return "FABRICATED_OPERATIONAL_RELEASE"
+    if release_id:
+        if release_id in _CONSUMED_RELEASES:
+            return "OPERATIONAL_RELEASE_REPLAYED"
+        _CONSUMED_RELEASES.add(release_id)
+        return "UNTRUSTED_OPERATIONAL_ACTIVATION"
     if not application_role_certified():
         return "RUNTIME_ROLE_UNCERTIFIED"
     try:

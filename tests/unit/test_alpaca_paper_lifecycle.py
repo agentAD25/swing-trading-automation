@@ -103,7 +103,10 @@ class MemoryLedger:
             and row["daily_risk_id"] == intent.daily_risk_id
         ]
         campaign_rows = [
-            row for row in self.rows.values() if row["campaign_id"] == intent.campaign_id
+            row
+            for row in self.rows.values()
+            if row["campaign_id"] == intent.campaign_id
+            and row["account_namespace"] == intent.account_namespace
         ]
         if admission_ceiling is not None and len(scoped) >= admission_ceiling:
             raise LedgerConflict()

@@ -396,6 +396,23 @@ def test_synthetic_campaign_ceiling_across_days_sessions_and_replay() -> None:
         object(), other, event_id="event_camp_other", admission_ceiling=MAX_NEW_PER_DAY
     )
     assert isolated.inserted is True
+    other_account = identities(
+        approved_test_order(
+            limit_price=_PRICE,
+            campaign_id="camp",
+            account_id="otheracct",
+            session_id="sess",
+            instruction_id="direct_aapl_other_acct",
+        ),
+        observed_at=days[2],
+    )[0]
+    isolated_account = ledger.record_intent(
+        object(),
+        other_account,
+        event_id="event_camp_other_acct",
+        admission_ceiling=MAX_NEW_PER_DAY,
+    )
+    assert isolated_account.inserted is True
 
 
 def test_concurrent_eighth_allocation_has_one_winner() -> None:
@@ -513,6 +530,262 @@ def test_fabricated_runner_evidence_is_rejected() -> None:
         session_fresh=True,
     )
     assert honest in {"RUNTIME_ROLE_UNCERTIFIED", "ORDER_DURABILITY_UNAVAILABLE"}
+
+
+def test_authority_rejects_bound_and_replayed_evidence() -> None:
+    assert (
+        evaluate_acceptance_authority(
+            postgres_evidence="NOT_RUN",
+            application_role_evidence="NOT_RUN",
+            operational_release="DENIED",
+            instruction_id="direct_aapl_test_a",
+            expected_instruction_id="direct_aapl_test_a",
+            session_fresh=True,
+            source_commit="a" * 40,
+            expected_commit="b" * 40,
+        )
+        == "OTHER_CANDIDATE_EVIDENCE"
+    )
+    assert (
+        evaluate_acceptance_authority(
+            postgres_evidence="NOT_RUN",
+            application_role_evidence="NOT_RUN",
+            operational_release="DENIED",
+            instruction_id="direct_aapl_test_a",
+            expected_instruction_id="direct_aapl_test_a",
+            session_fresh=True,
+            database="swingtrade_receipt_test",
+        )
+        == "OTHER_DATABASE_EVIDENCE"
+    )
+    assert (
+        evaluate_acceptance_authority(
+            postgres_evidence="NOT_RUN",
+            application_role_evidence="NOT_RUN",
+            operational_release="DENIED",
+            instruction_id="direct_aapl_test_a",
+            expected_instruction_id="direct_aapl_test_a",
+            session_fresh=True,
+            campaign_id="other",
+            expected_campaign_id="camp",
+        )
+        == "OTHER_CAMPAIGN_EVIDENCE"
+    )
+    assert (
+        evaluate_acceptance_authority(
+            postgres_evidence="NOT_RUN",
+            application_role_evidence="NOT_RUN",
+            operational_release="DENIED",
+            instruction_id="direct_aapl_test_a",
+            expected_instruction_id="direct_aapl_test_a",
+            session_fresh=True,
+            account_id="other",
+            expected_account_id="acct",
+        )
+        == "OTHER_ACCOUNT_EVIDENCE"
+    )
+    assert (
+        evaluate_acceptance_authority(
+            postgres_evidence="NOT_RUN",
+            application_role_evidence="NOT_RUN",
+            operational_release="DENIED",
+            instruction_id="direct_aapl_test_a",
+            expected_instruction_id="direct_aapl_test_a",
+            session_fresh=True,
+            evidence_expires_at="2026-12-21T14:00:00Z",
+            now="2026-12-21T15:00:00Z",
+        )
+        == "EVIDENCE_EXPIRED"
+    )
+    first = evaluate_acceptance_authority(
+        postgres_evidence="NOT_RUN",
+        application_role_evidence="NOT_RUN",
+        operational_release="DENIED",
+        instruction_id="direct_aapl_test_a",
+        expected_instruction_id="direct_aapl_test_a",
+        session_fresh=True,
+        release_id="release-1",
+    )
+    second = evaluate_acceptance_authority(
+        postgres_evidence="NOT_RUN",
+        application_role_evidence="NOT_RUN",
+        operational_release="DENIED",
+        instruction_id="direct_aapl_test_a",
+        expected_instruction_id="direct_aapl_test_a",
+        session_fresh=True,
+        release_id="release-1",
+    )
+    assert first == "UNTRUSTED_OPERATIONAL_ACTIVATION"
+    assert second == "OPERATIONAL_RELEASE_REPLAYED"
+
+
+def test_recovery_commit_uncertainty_and_unknown_capacity() -> None:
+    ledger = MemoryLedger(campaign_ceiling=MAX_NEW_CAMPAIGN)
+    links = Connections(ledger)
+    commits = {"n": 0}
+
+    def uncertain(connection: object) -> None:
+        commits["n"] += 1
+        if commits["n"] == 3:
+            raise TimeoutError
+        links.commit(connection)
+
+    transport = SyntheticPaperTransport(_ack)
+    with pytest.raises(GrantError) as caught:
+        run_lifecycle(
+            _order(),
+            _session(),
+            _observed(),
+            ledger,
+            now=_NOW,
+            open_writer=links.open,
+            open_reader=links.open,
+            commit=uncertain,
+            close=links.close,
+            synthetic=transport,
+        )
+    assert caught.value.reason == "COMMIT_UNCERTAIN"
+    assert transport.calls == []
+    intent = identities(_order(), observed_at=_NOW)[0]
+    recovered = recover_after_restart(
+        ledger, object(), intent.intent_id, str(ledger.rows[intent.intent_id]["digest"])
+    )
+    assert recovered.reason == "RECONCILE_REQUIRED"
+    replay, _links = _run(ledger, synthetic=transport)
+    assert replay.reason == "ECONOMIC_REPLAY"
+    assert transport.calls == []
+
+    unknown_ledger = MemoryLedger(campaign_ceiling=MAX_NEW_CAMPAIGN)
+    timeout = SyntheticPaperTransport(_ack, fault="timeout")
+    unknown, _links = _run(unknown_ledger, synthetic=timeout)
+    assert unknown.reason == "BROKER_OUTCOME_UNKNOWN"
+    days = (
+        _NOW,
+        datetime(2026, 12, 22, 15, 0, tzinfo=UTC),
+        datetime(2026, 12, 23, 15, 0, tzinfo=UTC),
+    )
+    kept = 1
+    for day_index, day in enumerate(days):
+        remaining = 2 if day_index == 0 else (3 if day_index == 1 else 2)
+        for item in range(remaining):
+            intent = identities(
+                _order(f"direct_aapl_keep_{day_index}_{item}"), observed_at=day
+            )[0]
+            unknown_ledger.record_intent(
+                object(),
+                intent,
+                event_id=f"event_keep_{kept:04d}",
+                admission_ceiling=MAX_NEW_PER_DAY,
+            )
+            kept += 1
+    extra = identities(
+        _order("direct_aapl_after_unknown"),
+        observed_at=datetime(2026, 12, 23, 15, 0, tzinfo=UTC),
+    )[0]
+    with pytest.raises(LedgerConflict):
+        unknown_ledger.record_intent(
+            object(),
+            extra,
+            event_id="event_after_unknown",
+            admission_ceiling=MAX_NEW_PER_DAY,
+        )
+
+
+def test_restart_on_later_day_requires_reconciliation() -> None:
+    ledger = MemoryLedger()
+    transport = SyntheticPaperTransport(_ack)
+    result, _links = _run(ledger, synthetic=transport)
+    intent = identities(_order(), observed_at=_NOW)[0]
+    recovered = recover_after_restart(
+        ledger, object(), intent.intent_id, str(result.digest)
+    )
+    assert recovered.reason == "RECONCILE_REQUIRED"
+    later, _links = _run(
+        ledger,
+        synthetic=transport,
+        prior_digest=str(result.digest),
+        now=datetime(2026, 12, 22, 15, 0, tzinfo=UTC),
+        observed=_observed(observed_at=datetime(2026, 12, 22, 15, 0, tzinfo=UTC)),
+        session=_session(started_at=datetime(2026, 12, 22, 14, 50, tzinfo=UTC)),
+    )
+    assert later.reason == "RECONCILE_REQUIRED"
+    assert later.submit_calls == 0
+    assert len(transport.calls) == 1
+
+
+def test_two_track_engine_matrix_after_test_a_outcomes() -> None:
+    stats = consume_executable_statsedge(
+        _stats(), campaign_id="camp", account_id="acct", session_id="sess"
+    )
+    open_ledger = MemoryLedger()
+    accepted = SyntheticPaperTransport(_ack)
+    first, _links = _run(open_ledger, synthetic=accepted)
+    assert first.reason == "ACKNOWLEDGED"
+    with pytest.raises(GrantError) as blocked:
+        require_prerequisites(
+            stats,
+            _session(),
+            _observed(open_orders=1, campaign_count=1, day_count=1),
+            now=_NOW,
+        )
+    assert blocked.value.reason == "OPEN_ORDER_LIMIT"
+
+    rejected = SyntheticPaperTransport(
+        lambda request: {
+            "status": "rejected",
+            "client_order_id": request["client_order_id"],
+            "id": "paper-reject-a",
+        }
+    )
+    reject_result, _links = _run(MemoryLedger(), synthetic=rejected)
+    assert reject_result.reason == "REJECTED"
+    eligible, _links = _run(
+        MemoryLedger(),
+        order=stats,
+        synthetic=SyntheticPaperTransport(_ack),
+        observed=_observed(campaign_count=1, day_count=1),
+    )
+    assert eligible.reason == "ACKNOWLEDGED"
+
+    filled = SyntheticPaperTransport(
+        lambda request: {
+            "status": "filled",
+            "filled_qty": "1",
+            "client_order_id": request["client_order_id"],
+            "symbol": "AAPL",
+            "id": "paper-fill-a",
+        }
+    )
+    fill_result, _links = _run(MemoryLedger(), synthetic=filled)
+    assert fill_result.reason == "FILL"
+    with pytest.raises(GrantError) as position:
+        require_prerequisites(
+            stats,
+            _session(),
+            _observed(position=Decimal("1"), campaign_count=1, day_count=1),
+            now=_NOW,
+        )
+    assert position.value.reason == "POSITION_LIMIT"
+
+    replay_a, _links = _run(open_ledger, synthetic=accepted)
+    assert replay_a.reason == "ECONOMIC_REPLAY"
+    stats_ledger = MemoryLedger()
+    stats_transport = SyntheticPaperTransport(_ack)
+    first_b, _links = _run(stats_ledger, order=stats, synthetic=stats_transport)
+    replay_b, _links = _run(stats_ledger, order=stats, synthetic=stats_transport)
+    assert first_b.reason == "ACKNOWLEDGED"
+    assert replay_b.reason == "ECONOMIC_REPLAY"
+    changed = consume_executable_statsedge(
+        _stats(limit_price=Decimal("11")),
+        campaign_id="camp",
+        account_id="acct",
+        session_id="sess",
+    )
+    conflict_ledger = MemoryLedger()
+    _run(conflict_ledger, order=stats, synthetic=SyntheticPaperTransport(_ack))
+    with pytest.raises(GrantError) as economics:
+        _run(conflict_ledger, order=changed, synthetic=SyntheticPaperTransport(_ack))
+    assert economics.value.reason == "ECONOMIC_IDENTITY_CONFLICT"
 
 
 def test_synthetic_dispatch_helper_rejects_generic_callable() -> None:

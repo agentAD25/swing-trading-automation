@@ -1,0 +1,132 @@
+"""Two-track PAPER acceptance classifier. This module opens no broker route.
+
+Parameters arrive through the process environment. Command-line strings and
+nonempty evidence values are not authorization. Production dispatch stays
+closed while durability, role certification, and operational release remain
+unsatisfied.
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import UTC, datetime, timedelta
+
+from swingtrade.alpaca_paper_campaign import MAX_SESSION_HOURS
+from swingtrade.alpaca_paper_lifecycle import (
+    APPLICATION_DATABASE,
+    evaluate_acceptance_authority,
+)
+from swingtrade.alpaca_paper_m13_acceptance import checkout_identity
+
+
+def _env(name: str) -> str:
+    value = os.environ.get(name, "")
+    return value if type(value) is str else ""
+
+
+def _parse_moment(value: str) -> datetime | None:
+    if value == "":
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(UTC)
+
+
+def session_is_fresh(session_id: str, observed_at: str, *, now: datetime) -> bool:
+    """Return True only when the attended session and observation are current."""
+
+    started = _parse_moment(session_id)
+    observed = _parse_moment(observed_at)
+    if started is None or observed is None:
+        return False
+    if now - started > timedelta(hours=MAX_SESSION_HOURS) or started > now:
+        return False
+    if observed > now + timedelta(seconds=30):
+        return False
+    return True
+
+
+def classify_operational_sitting(*, now: datetime | None = None) -> tuple[int, list[str]]:
+    """Classify one operational sitting. This function never submits an order."""
+
+    current = now or datetime.now(UTC)
+    identity = checkout_identity()
+    lines = [
+        f"SOURCE_COMMIT={identity['commit']}",
+        f"SOURCE_TREE={identity['tree']}",
+        f"CHECKOUT_STATUS={identity['status']}",
+    ]
+    if identity["status"] != "VERIFIED":
+        lines.append("TWO_TRACK_DENIED CHECKOUT_UNVERIFIED")
+        return 1, lines
+    track = _env("LANE2_TRACK")
+    instruction_id = _env("LANE2_INSTRUCTION_ID")
+    expected_instruction = "direct_aapl_test_a" if track == "A" else instruction_id
+    session_id = _env("LANE2_SESSION_ID")
+    observed_at = _env("LANE2_OBSERVED_AT")
+    fresh = session_is_fresh(session_id, observed_at, now=current)
+    decision = evaluate_acceptance_authority(
+        postgres_evidence=_env("LANE2_POSTGRES_EVIDENCE"),
+        application_role_evidence=_env("LANE2_APPLICATION_ROLE_EVIDENCE"),
+        operational_release=_env("LANE2_OPERATIONAL_RELEASE"),
+        instruction_id=instruction_id,
+        expected_instruction_id=expected_instruction,
+        session_fresh=fresh,
+        source_commit=_env("LANE2_EVIDENCE_COMMIT") or identity["commit"],
+        expected_commit=identity["commit"],
+        source_tree=_env("LANE2_EVIDENCE_TREE") or identity["tree"],
+        expected_tree=identity["tree"],
+        database=_env("LANE2_DATABASE"),
+        expected_database=APPLICATION_DATABASE,
+        campaign_id=_env("LANE2_CAMPAIGN_ID"),
+        expected_campaign_id=_env("LANE2_EXPECTED_CAMPAIGN_ID"),
+        account_id=_env("LANE2_ACCOUNT_ID"),
+        expected_account_id=_env("LANE2_EXPECTED_ACCOUNT_ID"),
+        evidence_expires_at=_env("LANE2_EVIDENCE_EXPIRES_AT"),
+        now=current.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        release_id=_env("LANE2_RELEASE_ID"),
+    )
+    lines.append(f"AUTHORITY={decision}")
+    if decision not in {"RUNTIME_ROLE_UNCERTIFIED", "ORDER_DURABILITY_UNAVAILABLE"}:
+        lines.append(f"TWO_TRACK_DENIED {decision}")
+        return 1, lines
+    if track == "B":
+        lines.append("TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
+        lines.append("PROVIDER_DISPATCH_SOURCE_IMPLEMENTED_OPERATIONAL_INVOCATION_DENIED")
+        lines.append("ORDER_DURABILITY_UNAVAILABLE")
+        return 2, lines
+    if instruction_id == "" or _env("LANE2_LIMIT_PRICE") == "":
+        lines.append("TEST_A_DENIED INSTRUCTION_AND_PRICE_REQUIRED")
+        return 1, lines
+    lines.extend(
+        [
+            "TEST_A_PREPARATION_ONLY",
+            f"INSTRUCTION_ID={instruction_id}",
+            f"LIMIT_PRICE={_env('LANE2_LIMIT_PRICE')}",
+            "CANONICAL_INTEGRATION_REQUIRED",
+            "APPLICATION_ROLE_CERTIFICATION_NOT_RUN",
+            "REAL_POSTGRESQL_CONSUMER_ACCEPTANCE_NOT_RUN",
+            "PROVIDER_DISPATCH_SOURCE_IMPLEMENTED_OPERATIONAL_INVOCATION_DENIED",
+            "ORDER_DURABILITY_UNAVAILABLE",
+        ]
+    )
+    return 2, lines
+
+
+def main() -> int:
+    try:
+        code, lines = classify_operational_sitting()
+    except Exception:
+        print("TWO_TRACK_DENIED UNEXPECTED_PYTHON_EXCEPTION")
+        return 1
+    for line in lines:
+        print(line)
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
