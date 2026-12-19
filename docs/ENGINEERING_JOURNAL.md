@@ -6737,3 +6737,22 @@ write, or broker POST was performed.
 
 Proposed ADR-0016 Decision stays blank. This entry does not embed its
 own hash.
+
+## 2026-12-19 — Lane 3 forward-intake integration, disabled by default
+
+Hooks same-run Test B inspection into the existing research-delivery
+path that certified acquisition already calls before checkpoint. The
+Gmail pilot blob is unchanged. `production_forward_intake_enabled()`
+stays False. Poll-once arms an ephemeral context; recovery CLIs do not.
+Inspection packets are ephemeral, have no provider IDs, and are not a
+ledger. HMAC identity match marks replay instead of a second economic
+admission. A crash before persist leaves the checkpoint untouched.
+
+Default disabled behavior does not add Gmail GETs, rewrite HMAC rows,
+or emit `FORWARD_TEST_B_HANDOFF`. Activation requires a later named
+Operator source/runtime grant and certification of that commit.
+Surfacing packets inside certified `RuntimeInspection` remains an
+unapplied Dual S+A source diff.
+
+Proposed ADR-0016 Decision stays blank. This entry does not embed its
+own hash.

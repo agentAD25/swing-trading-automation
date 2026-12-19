@@ -29,6 +29,8 @@ LIFECYCLE_RETAINED = "RETAINED_RESEARCH"
 LIFECYCLE_REPLAY = "PARSER_REPLAY"
 PAPER_ORDERS_SENT = 0
 FORWARD_HANDOFF_BANNER = "FORWARD_TEST_B_HANDOFF"
+_POLL_CONTEXT = False
+_PACKETS: list[str] = []
 ECONOMIC_FIELD_GAPS = (
     "quantity_or_sizing_authority",
     "order_type",
@@ -137,6 +139,59 @@ def production_forward_intake_enabled() -> bool:
     """Same-run inspection is offline until a later Operator grant."""
 
     return False
+
+
+def forward_intake_poll_armed() -> bool:
+    """True only during an armed poll after a later activation grant."""
+
+    return _POLL_CONTEXT and production_forward_intake_enabled()
+
+
+def arm_forward_intake_poll() -> None:
+    """Mark the current poll as the same-run inspection window."""
+
+    global _POLL_CONTEXT
+    _POLL_CONTEXT = True
+
+
+def disarm_forward_intake_poll() -> None:
+    """Clear the same-run inspection window. Packets are not persisted."""
+
+    global _POLL_CONTEXT
+    _POLL_CONTEXT = False
+
+
+def drain_forward_handoffs() -> tuple[str, ...]:
+    """Return and clear ephemeral packets. This is not a ledger."""
+
+    packets = tuple(_PACKETS)
+    _PACKETS.clear()
+    return packets
+
+
+def append_forward_handoffs(rendered: str) -> str:
+    """Append ephemeral packets when any exist. Disabled polls are unchanged."""
+
+    packets = drain_forward_handoffs()
+    if not packets:
+        return rendered
+    if type(rendered) is not str or rendered == "":
+        return "\n".join(packets)
+    return rendered + "\n" + "\n".join(packets)
+
+
+def inspect_acquired_if_enabled(message: object, *, replay: bool = False) -> str | None:
+    """Inspect one in-memory message. Disabled by default. Nothing is stored."""
+
+    if not production_forward_intake_enabled() or not _POLL_CONTEXT:
+        return None
+    viewed: object = message
+    if replay and not bool(getattr(message, "duplicate", False)):
+        viewed = _ReplayView(message)
+    eligibility = eligibility_from_acquired(viewed)
+    packet = render_forward_handoff(eligibility)
+    _PACKETS.append(packet)
+    return packet
 
 
 def evaluate_signal_eligibility(
@@ -689,6 +744,18 @@ def _symbols(value: object) -> tuple[str, ...]:
     if type(value) is list:
         return tuple(item for item in value if type(item) is str)
     return ()
+
+
+class _ReplayView:
+    """Present a duplicate flag without mutating the acquired message."""
+
+    def __init__(self, message: object) -> None:
+        self._message = message
+
+    def __getattr__(self, name: str) -> object:
+        if name == "duplicate":
+            return True
+        return getattr(self._message, name)
 
 
 def _proxy(

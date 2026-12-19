@@ -14,6 +14,10 @@ from swingtrade.group4_email.signal_candidate import (
     operator_research_class,
     research_watchlist,
 )
+from swingtrade.group4_email.signal_eligibility import (
+    forward_intake_poll_armed,
+    inspect_acquired_if_enabled,
+)
 from swingtrade.group4_email.signal_taxonomy import Completeness
 
 RECORD_TYPE = "NO_ORDER_RESEARCH_CANDIDATE"
@@ -146,7 +150,13 @@ class ResearchCandidateStore:
     def deliver(self, message: object) -> str:
         """Persist one eligible candidate. Idempotent. Not a checkpoint."""
 
-        if bool(getattr(message, "duplicate", False)):
+        replay = bool(getattr(message, "duplicate", False))
+        if forward_intake_poll_armed() and not replay:
+            digest = getattr(message, "content_digest", "")
+            if type(digest) is str and len(digest) == 64 and not (set(digest) - _HEX):
+                replay = len(self.records_matching_digest(digest)) > 0
+        inspect_acquired_if_enabled(message, replay=replay)
+        if replay or bool(getattr(message, "duplicate", False)):
             return "SKIPPED"
         candidate = candidate_from_acquired(message)
         if not research_should_persist(candidate):

@@ -867,17 +867,28 @@ def _run_local_windows_readonly(*, attended: bool) -> str:
             },
         )
         raise ReadonlyRuntimeRejected("GMAIL_PROVIDER_AUTHORIZATION_NOT_YET_EFFECTIVE")
+    from swingtrade.group4_email.signal_eligibility import (
+        append_forward_handoffs,
+        arm_forward_intake_poll,
+        disarm_forward_intake_poll,
+        drain_forward_handoffs,
+    )
+
+    arm_forward_intake_poll()
     try:
         result = execute_trusted_runtime(
             paths,
             now=int(time.time()),
             attended_login=_attended_browser_login if attended else None,
         )
+        return append_forward_handoffs(format_runtime_inspection(result))
     except PilotRejected as rejected:
         if rejected.code == "GMAIL_OAUTH_LIVE_UNAUTHORIZED":
             raise LocalOAuthProbeRejected(rejected.code) from None
         raise ReadonlyRuntimeRejected(rejected.code) from None
-    return format_runtime_inspection(result)
+    finally:
+        disarm_forward_intake_poll()
+        drain_forward_handoffs()
 
 
 def format_runtime_inspection(result: RuntimeInspection) -> str:

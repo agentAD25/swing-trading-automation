@@ -38,11 +38,17 @@ from swingtrade.group4_email.signal_eligibility import (
     InspectionOutcome,
     ProposedHandoffState,
     admit_fixture_correlation,
+    append_forward_handoffs,
+    arm_forward_intake_poll,
     campaign_extension_code,
+    disarm_forward_intake_poll,
+    drain_forward_handoffs,
     economic_admission_accepted,
     eligibility_from_acquired,
     evaluate_research_record,
     evaluate_signal_eligibility,
+    forward_intake_poll_armed,
+    inspect_acquired_if_enabled,
     inventory_executable_aapl,
     production_forward_intake_enabled,
     render_forward_handoff,
@@ -766,3 +772,267 @@ def test_forward_handoff_never_submits_and_production_stays_disabled() -> None:
     assert "economic_admission=False" in packet
     assert "broker_submission=False" in packet
     assert "executable=False" in packet
+
+
+def _enable_poll(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "swingtrade.group4_email.signal_eligibility.production_forward_intake_enabled",
+        lambda: True,
+    )
+    arm_forward_intake_poll()
+
+
+def _store(root: Path) -> ResearchCandidateStore:
+    return ResearchCandidateStore(
+        root,
+        b"k" * 32,
+        now=lambda: 1_766_145_600,
+        protect=lambda _path: None,
+    )
+
+
+def test_disabled_integration_does_not_emit_or_arm() -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-off",
+        "<off@example.invalid>",
+        aligned=True,
+    )
+    rendered = "READONLY_RUNTIME_INJECTED_PASS"
+
+    assert production_forward_intake_enabled() is False
+    assert forward_intake_poll_armed() is False
+    assert inspect_acquired_if_enabled(_acquired(candidate, digest)) is None
+    assert drain_forward_handoffs() == ()
+    assert append_forward_handoffs(rendered) is rendered
+    assert FORWARD_HANDOFF_BANNER not in rendered
+
+
+def test_enabled_poll_emits_aapl_and_non_aapl_without_execution(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    aapl, digest_a = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-on-aapl",
+        "<on-aapl@example.invalid>",
+        aligned=True,
+    )
+    other, digest_b = _classify(
+        "Rubrik exact buy",
+        "Here's my exact buy in $RBRK. Buy $12.00. Stop-loss $10.00.",
+        "provider-on-rbrk",
+        "<on-rbrk@example.invalid>",
+        aligned=True,
+    )
+    store = _store(tmp_path)
+    _enable_poll(monkeypatch)
+    try:
+        first = store.deliver(_acquired(aapl, digest_a, provider="provideraapl"))
+        second = store.deliver(_acquired(other, digest_b, provider="providerrbrk"))
+        packets = drain_forward_handoffs()
+    finally:
+        disarm_forward_intake_poll()
+        drain_forward_handoffs()
+
+    assert first == "DELIVERED"
+    assert second == "DELIVERED"
+    assert len(packets) == 2
+    assert "status=AAPL_CAMPAIGN" in packets[0]
+    assert "status=NON_AAPL_EXTENSION_REQUIRED" in packets[1]
+    assert "NO_AUTHENTIC_INSTRUCTION" not in packets[1]
+    assert all("order_intent=NONE" in item for item in packets)
+    assert all("executable=False" in item for item in packets)
+    assert all("provider-on" not in item for item in packets)
+    assert all("@example.invalid" not in item for item in packets)
+    assert economic_admission_accepted() is False
+
+
+def test_enabled_without_poll_context_is_not_recovery_intake(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-recovery",
+        "<recovery@example.invalid>",
+        aligned=True,
+    )
+    monkeypatch.setattr(
+        "swingtrade.group4_email.signal_eligibility.production_forward_intake_enabled",
+        lambda: True,
+    )
+    store = _store(tmp_path)
+    delivered = store.deliver(_acquired(candidate, digest, provider="providerrec"))
+
+    assert delivered == "DELIVERED"
+    assert inspect_acquired_if_enabled(_acquired(candidate, digest)) is None
+    assert drain_forward_handoffs() == ()
+
+
+def test_enabled_duplicate_and_hmac_replay_are_not_admission(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-replay",
+        "<replay@example.invalid>",
+        aligned=True,
+    )
+    store = _store(tmp_path)
+    _enable_poll(monkeypatch)
+    try:
+        first = store.deliver(_acquired(candidate, digest, provider="providerrep"))
+        again = store.deliver(_acquired(candidate, digest, provider="providerrep"))
+        duplicate = store.deliver(
+            _acquired(candidate, digest, provider="providerrep", duplicate=True)
+        )
+        packets = drain_forward_handoffs()
+    finally:
+        disarm_forward_intake_poll()
+        drain_forward_handoffs()
+
+    assert first == "DELIVERED"
+    assert again == "SKIPPED"
+    assert duplicate == "SKIPPED"
+    assert len(packets) == 3
+    assert "replay=DUPLICATE" in packets[1]
+    assert "replay=DUPLICATE" in packets[2]
+    assert all("executable=False" in item for item in packets)
+
+
+def test_crash_before_inspect_leaves_checkpoint_untouched(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-crash-b",
+        "<crash-b@example.invalid>",
+        aligned=True,
+    )
+    store = _store(tmp_path)
+
+    def boom(_message: object, *, replay: bool = False) -> str | None:
+        raise RuntimeError("crash-before-inspect")
+
+    monkeypatch.setattr(
+        "swingtrade.group4_email.research_delivery.inspect_acquired_if_enabled",
+        boom,
+    )
+    _enable_poll(monkeypatch)
+    try:
+        with pytest.raises(RuntimeError, match="crash-before-inspect"):
+            store.deliver(_acquired(candidate, digest, provider="providercrash"))
+        rows, _purged, _removed = store.maintain()
+    finally:
+        disarm_forward_intake_poll()
+        drain_forward_handoffs()
+
+    assert rows == []
+    assert drain_forward_handoffs() == ()
+
+
+def test_crash_after_inspect_does_not_checkpoint(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-crash-a",
+        "<crash-a@example.invalid>",
+        aligned=True,
+    )
+    store = _store(tmp_path)
+
+    def fail_save(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("crash-after-inspect")
+
+    monkeypatch.setattr(store, "_upsert", fail_save)
+    _enable_poll(monkeypatch)
+    try:
+        with pytest.raises(RuntimeError, match="crash-after-inspect"):
+            store.deliver(_acquired(candidate, digest, provider="providercrash"))
+        packets = drain_forward_handoffs()
+        rows, _purged, _removed = store.maintain()
+    finally:
+        disarm_forward_intake_poll()
+        drain_forward_handoffs()
+
+    assert len(packets) == 1
+    assert "executable=False" in packets[0]
+    assert rows == []
+
+
+def test_incomplete_historical_conditional_conflict_and_unauth_when_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    incomplete, digest_i = _classify(
+        "Watchlist",
+        "Ticker: AAPL. No exact buy is given.",
+        "provider-inc",
+        "<inc@example.invalid>",
+        aligned=True,
+    )
+    historical, digest_h = _classify(
+        "Completed sell +36%",
+        "I sold $AAPL today and booked +36%. The trade is closed.",
+        "provider-hist",
+        "<hist@example.invalid>",
+        aligned=True,
+    )
+    conditional, digest_c = _classify(
+        "Plan",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00. Good for Monday only.",
+        "provider-cond",
+        "<cond@example.invalid>",
+        aligned=True,
+    )
+    conflict, digest_x = _classify(
+        "Evening Note",
+        "Primary ticker (MRNA). trade sheet (PDF). PYPL did not fill. Members-only preview.",
+        "provider-mix",
+        "<mix@example.invalid>",
+        aligned=True,
+    )
+    unauth, digest_u = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-unauth",
+        "<unauth@example.invalid>",
+    )
+    amended, digest_m = _classify(
+        "Change",
+        "Cancel the buy in $AAPL. Replace the buy at $190.00.",
+        "provider-amd",
+        "<amd@example.invalid>",
+        aligned=True,
+    )
+    _enable_poll(monkeypatch)
+    try:
+        for item, digest in (
+            (incomplete, digest_i),
+            (historical, digest_h),
+            (conditional, digest_c),
+            (conflict, digest_x),
+            (unauth, digest_u),
+            (amended, digest_m),
+        ):
+            inspect_acquired_if_enabled(_acquired(item, digest))
+        packets = drain_forward_handoffs()
+    finally:
+        disarm_forward_intake_poll()
+        drain_forward_handoffs()
+
+    assert len(packets) == 6
+    assert "incomplete=True" in packets[0]
+    assert "historical=True" in packets[1]
+    assert "conditional=True" in packets[2]
+    assert "authorized=False" in packets[3]
+    assert "status=AAPL_CAMPAIGN" not in packets[3]
+    assert "unauthenticated=True" in packets[4]
+    assert "amended=True" in packets[5]
+    assert all("executable=False" in item for item in packets)
+    assert all("order_intent=NONE" in item for item in packets)

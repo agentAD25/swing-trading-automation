@@ -116,6 +116,16 @@ extension is accepted.
   intake remains disabled. HMAC restart cannot reconstruct digest,
   direction, or entry without a mailbox reread, which this ADR does not
   authorize.
+- Activation of `production_forward_intake_enabled()` requires a later
+  named Operator source/runtime decision and independent certification
+  of that exact commit. Import, merge, and Windows deploy do not arm
+  inspection. Recovery CLIs do not enter the poll context.
+- Surfacing packets inside certified `RuntimeInspection` would change
+  Gmail pilot blob `71ba1a3aad36f54d4585ec85341c64e1fc7a3ec1` and needs
+  Dual S+A. Proposed unapplied hook: call `inspect_acquired_if_enabled`
+  from the existing `on_research` `_research` closure and append
+  `drain_forward_handoffs()` in `_inspection` without provider refs.
+  This candidate does not apply that blob change.
 
 The two-order Monday PAPER objective does not change this ADR's
 options. Test A (direct AAPL) is a Lane 2 campaign path. Test B
