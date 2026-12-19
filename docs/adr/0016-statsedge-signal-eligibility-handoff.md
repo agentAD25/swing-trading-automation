@@ -104,6 +104,14 @@ proposal.
 - Shared read-only PostgreSQL reconciliation of candidate identity to
   receipts after a separate Lane 1/Lane 4 contract.
 
+The two-order Monday PAPER objective does not change this ADR's
+options. Test A (direct AAPL) is a Lane 2 campaign path. Test B
+requires an authentic complete StatsEdge instruction plus later
+economic admission. Incomplete retained rows are historical research
+and parser replay only. A campaign-extension proposal is emitted only
+when a complete unique non-AAPL instruction exists; current inventory
+does not meet that bar.
+
 ## Evidence
 
 - Repository reference: HMAC research-status on the production Windows
@@ -111,6 +119,13 @@ proposal.
   MRNA/PDF/PYPL, PYPL/PDF, NTRA, SMMT, RXST; none AAPL; all
   `CONFLICTING_OR_AMBIGUOUS`; `handoff=no`. Limitation: content digests
   are not stored in the research file.
+- Operator-attended remaining-window list on 2026-12-19 after the 06:00
+  ET poll: leftover `GMAIL_READONLY_LIST_WINDOW_EXHAUSTED` (`skipped=50`)
+  then `GMAIL_IDEMPOTENT_REPLAY_PASS` (`skipped=15`, `message_count=0`),
+  checkpoint 55, resume cleared, store mtime 2026-12-12, recovery and
+  MRNA-correction markers spent. Supported claim: no new persistable
+  research and no current Test B instruction were acquired. Limitation:
+  checkpointed bodies were not re-fetched.
 - Repository reference: accepted ADR-0014 and `NoOrderHandoff.executable=False`.
   Supported claim: research delivery is non-executable. Limitation: this
   ADR is Proposed.

@@ -6670,3 +6670,25 @@ Focused offline tests `test_signal_eligibility.py`, `test_signal_candidate.py`,
 and `test_attacks.py` passed. Ruff returned 0 findings. This entry does not
 contact a provider, migrate a database, or enable `LIVE`. It does not embed
 its own hash.
+
+## 2026-12-19 — Lane 3 two-order Monday PAPER acceptance amendment
+
+Operator scope correction requires two acceptance tracks: direct AAPL
+Test A (Lane 2 broker owner) and StatsEdge Test B (Lane 3 intake). This
+descendant adds `render_two_order_handoff`, lifecycle labels
+`RETAINED_RESEARCH` versus `PARSER_REPLAY`, and
+`CAMPAIGN_EXTENSION_NOT_PROPOSED` unless a complete unique non-AAPL
+instruction exists.
+
+Attended remaining-window inspection on the production checkout used
+standing read-only authority only. After 06:00 ET `Last Result=0`, one
+leftover window returned `GMAIL_READONLY_LIST_WINDOW_EXHAUSTED` with
+`skipped=50`, and the next poll returned `GMAIL_IDEMPOTENT_REPLAY_PASS`
+with `skipped=15`, `message_count=0`, checkpoint 55, resume cleared.
+HMAC store mtime stayed 2026-12-12. Five retained rows are unchanged.
+`recover-research` and `correct-mrna-research` remain spent, so
+checkpointed bodies were not reconstructed. No PAPER order was sent.
+
+`paper_orders_sent=0`. `REAL_POSTGRESQL_EXECUTION` remains `NOT_RUN`.
+Proposed ADR-0016 Decision stays blank. This entry does not embed its
+own hash.

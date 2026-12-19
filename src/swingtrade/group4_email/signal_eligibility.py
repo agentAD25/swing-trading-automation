@@ -22,12 +22,25 @@ from swingtrade.instruction_receipt import (
 
 PAPER_CAMPAIGN_INSTRUMENT = "AAPL"
 EXECUTABLE_AAPL_NONE = "STATSEDGE_EXECUTABLE_AAPL_CANDIDATE_NONE"
+HANDOFF_BANNER = "LANE3_TWO_ORDER_HANDOFF"
+CAMPAIGN_EXTENSION_NONE = "CAMPAIGN_EXTENSION_NOT_PROPOSED"
+CAMPAIGN_EXTENSION_REQUIRED = "CAMPAIGN_EXTENSION_REQUIRED_NON_AAPL"
+LIFECYCLE_RETAINED = "RETAINED_RESEARCH"
+LIFECYCLE_REPLAY = "PARSER_REPLAY"
+PAPER_ORDERS_SENT = 0
 ECONOMIC_FIELD_GAPS = (
     "quantity_or_sizing_authority",
     "order_type",
     "time_in_force",
     "validity_or_expiration",
     "economic_admission_grant",
+)
+REMAINING_DECISIONS = (
+    "ADR0016_OPTION",
+    "ECONOMIC_ADMISSION_GRANT",
+    "AUTHENTIC_COMPLETE_INSTRUCTION",
+    "LANE2_DIRECT_AAPL_TEST",
+    "LANE4_TWO_LIFECYCLE_PROOF",
 )
 
 
@@ -73,6 +86,8 @@ class SignalEligibility:
     missing_fields: tuple[str, ...]
     aapl_reason: str
     contract_status: str
+    lifecycle: str
+    actionable_language: str
 
 
 def economic_admission_accepted() -> bool:
@@ -126,6 +141,8 @@ def evaluate_signal_eligibility(
         missing_fields=missing,
         aapl_reason=aapl_reason,
         contract_status="PROPOSED_NOT_ACCEPTED",
+        lifecycle=LIFECYCLE_REPLAY,
+        actionable_language=_actionable(candidate, klass),
     )
 
 
@@ -183,6 +200,8 @@ def evaluate_research_record(record: object) -> SignalEligibility:
         missing_fields=missing,
         aapl_reason=aapl_reason,
         contract_status="PROPOSED_NOT_ACCEPTED",
+        lifecycle=LIFECYCLE_RETAINED,
+        actionable_language=_actionable(candidate, klass),
     )
 
 
@@ -200,6 +219,69 @@ def inventory_executable_aapl(records: object) -> str:
         ):
             return eligibility.candidate_id
     return EXECUTABLE_AAPL_NONE
+
+
+def campaign_extension_code(records: object) -> str:
+    """Name a Lane 2 bound only when a complete non-AAPL instruction exists."""
+
+    if type(records) is not tuple:
+        return CAMPAIGN_EXTENSION_NONE
+    for item in records:
+        eligibility = evaluate_research_record(item)
+        if eligibility.aapl_reason != "CAMPAIGN_INSTRUMENT_NOT_AAPL":
+            continue
+        if eligibility.accepted_operator_class != "COMPLETE_FOR_HUMAN_REVIEW":
+            continue
+        if eligibility.ambiguity:
+            continue
+        return CAMPAIGN_EXTENSION_REQUIRED
+    return CAMPAIGN_EXTENSION_NONE
+
+
+def render_two_order_handoff(records: object) -> str:
+    """Emit one machine-testable Lane 3 packet. It is not a broker fill."""
+
+    rows = ()
+    if type(records) is tuple:
+        rows = tuple(evaluate_research_record(item) for item in records)
+    executable = inventory_executable_aapl(records)
+    extension = campaign_extension_code(records)
+    test_b = 0 if executable == EXECUTABLE_AAPL_NONE else 1
+    decisions = "remaining_operator_decisions=" + ",".join(
+        REMAINING_DECISIONS
+    )
+    lines = [
+        HANDOFF_BANNER,
+        "direct_aapl_readiness=LANE3_NOT_BROKER_OWNER",
+        f"statsedge_readiness={executable}",
+        "source_verification=RETAINED_RESEARCH_AND_LIST_WINDOW",
+        "real_postgresql=NOT_RUN",
+        "broker_execution_authorization=NOT_AUTHORIZED",
+        decisions,
+        f"current_test_b_count={test_b}",
+        f"historical_replay_count={len(rows)}",
+        f"campaign_extension_proposed={extension}",
+        f"paper_orders_sent={PAPER_ORDERS_SENT}",
+        f"economic_admission_accepted={economic_admission_accepted()}",
+    ]
+    for index, row in enumerate(rows, start=1):
+        symbol = row.instrument or ",".join(row.mentioned_symbols) or "NONE"
+        lines.extend(
+            [
+                f"item={index}",
+                f"record_id={row.candidate_id}",
+                f"received_date={row.received_date}",
+                f"mentioned_symbols={symbol}",
+                f"proposed_state={row.proposed_state}",
+                f"lifecycle={row.lifecycle}",
+                f"actionable_language={row.actionable_language}",
+                f"campaign_eligible={row.campaign_eligible}",
+                f"executable={row.executable}",
+                f"aapl_reason={row.aapl_reason}",
+                "order_intent=NONE",
+            ]
+        )
+    return "\n".join(lines)
 
 
 def admit_fixture_correlation(
@@ -264,6 +346,18 @@ def _economic_gaps(candidate: SignalCandidate) -> tuple[str, ...]:
     if candidate.trade_instrument != PAPER_CAMPAIGN_INSTRUMENT:
         missing.append("campaign_instrument")
     return tuple(dict.fromkeys(item for item in missing if item))
+
+
+def _actionable(candidate: SignalCandidate, klass: str) -> str:
+    if candidate.category == SignalCategory.COMPLETED_HISTORICAL_TRADE.value:
+        return "HISTORICAL"
+    if candidate.category == SignalCategory.CONDITIONAL_ENTRY.value:
+        return "CONDITIONAL"
+    if klass == "CONFLICTING_OR_AMBIGUOUS" or candidate.ambiguity:
+        return "NOT_ACTIONABLE"
+    if _review_complete(candidate, klass):
+        return "IMMEDIATE"
+    return "NOT_ACTIONABLE"
 
 
 def _review_complete(candidate: SignalCandidate, klass: str) -> bool:

@@ -21,15 +21,23 @@ from swingtrade.group4_email.contract import (
 from swingtrade.group4_email.normalize import content_digest, inspect_visible_source
 from swingtrade.group4_email.signal_candidate import classify_signal, no_order_handoff
 from swingtrade.group4_email.signal_eligibility import (
+    CAMPAIGN_EXTENSION_NONE,
+    CAMPAIGN_EXTENSION_REQUIRED,
     ECONOMIC_FIELD_GAPS,
     EXECUTABLE_AAPL_NONE,
+    HANDOFF_BANNER,
+    LIFECYCLE_REPLAY,
+    LIFECYCLE_RETAINED,
     PAPER_CAMPAIGN_INSTRUMENT,
+    PAPER_ORDERS_SENT,
     ProposedHandoffState,
     admit_fixture_correlation,
+    campaign_extension_code,
     economic_admission_accepted,
     evaluate_research_record,
     evaluate_signal_eligibility,
     inventory_executable_aapl,
+    render_two_order_handoff,
 )
 from swingtrade.group4_email.signal_taxonomy import Completeness, SignalCategory
 from swingtrade.group4_email.source_authentication import assess_source_authentication
@@ -144,6 +152,8 @@ def test_complete_aapl_review_is_not_economically_authorized() -> None:
     assert eligibility.executable is False
     assert eligibility.economic_dispatch is False
     assert eligibility.order_intent is None
+    assert eligibility.lifecycle == LIFECYCLE_REPLAY
+    assert eligibility.actionable_language == "IMMEDIATE"
     assert economic_admission_accepted() is False
     assert eligibility.proposed_state != (
         ProposedHandoffState.ELIGIBLE_UNDER_ACCEPTED_CONTRACT.value
@@ -174,27 +184,44 @@ def test_non_aapl_complete_review_is_unsupported_for_the_campaign() -> None:
 
 def test_existing_inventory_has_no_executable_aapl() -> None:
     records = (
-        _record(),
         _record(
-            record_id="bb" * 32,
+            record_id=(
+                "3223d9df90535d9a0eadfafc92a9a614"
+                "41ca46a959b49a7ca51474fb224b626b"
+            ),
+        ),
+        _record(
+            record_id=(
+                "69eb613fe135d8a03e9188d95c99ffb7"
+                "ceb0539fb38352f58716bec799c80f79"
+            ),
             mentioned_symbols=["PYPL", "PDF"],
             received_date="2026-12-10",
         ),
         _record(
-            record_id="cc" * 32,
+            record_id=(
+                "65a00f5e4f1e980644947fa2499e62e5"
+                "6e7934bfe4522c79884a4143ee46ac01"
+            ),
             mentioned_symbols=["NTRA"],
             ambiguity="CONFLICTING_ENTRY_PRICES",
             missing_fields=["CONFLICTING_ENTRY_PRICES", "ambiguous_selection"],
             received_date="2026-12-09",
         ),
         _record(
-            record_id="dd" * 32,
+            record_id=(
+                "f56429aaffd1e3f622a0b648ecd44729"
+                "db0584fda189e415b5b82c15c3a4a672"
+            ),
             mentioned_symbols=["SMMT"],
             ambiguity="MIXED_OR_CONFLICTING_STATEMENTS",
             received_date="2026-12-08",
         ),
         _record(
-            record_id="ee" * 32,
+            record_id=(
+                "04e004e81fb4ff1092210190fe5b6620"
+                "868770f8d59ae40404dcdc7d1ae07c88"
+            ),
             mentioned_symbols=["RXST"],
             ambiguity="MIXED_OR_CONFLICTING_STATEMENTS",
             received_date="2026-12-03",
@@ -207,6 +234,72 @@ def test_existing_inventory_has_no_executable_aapl() -> None:
     assert all(row.campaign_eligible is False for row in rows)
     assert all(row.executable is False for row in rows)
     assert all(row.order_intent is None for row in rows)
+    assert all(row.lifecycle == LIFECYCLE_RETAINED for row in rows)
+    assert all(row.actionable_language == "NOT_ACTIONABLE" for row in rows)
+    packet = render_two_order_handoff(records)
+    assert packet.splitlines()[0] == HANDOFF_BANNER
+    assert "statsedge_readiness=" + EXECUTABLE_AAPL_NONE in packet
+    assert "direct_aapl_readiness=LANE3_NOT_BROKER_OWNER" in packet
+    assert "real_postgresql=NOT_RUN" in packet
+    assert "broker_execution_authorization=NOT_AUTHORIZED" in packet
+    assert f"paper_orders_sent={PAPER_ORDERS_SENT}" in packet
+    assert "current_test_b_count=0" in packet
+    assert "historical_replay_count=5" in packet
+    assert campaign_extension_code(records) == CAMPAIGN_EXTENSION_NONE
+    assert f"campaign_extension_proposed={CAMPAIGN_EXTENSION_NONE}" in packet
+
+
+def test_complete_non_aapl_record_names_campaign_extension_only() -> None:
+    complete = _record(
+        operator_research_class="COMPLETE_FOR_HUMAN_REVIEW",
+        mentioned_symbols=["RBRK"],
+        ambiguity="",
+        completeness="COMPLETE_FOR_REVIEW",
+        signal_category="PROPOSED_ENTRY",
+        missing_fields=[],
+        received_date="2026-12-19",
+    )
+    eligibility = evaluate_research_record(complete)
+
+    assert eligibility.campaign_eligible is False
+    assert eligibility.executable is False
+    assert eligibility.aapl_reason == "CAMPAIGN_INSTRUMENT_NOT_AAPL"
+    assert campaign_extension_code((complete,)) == CAMPAIGN_EXTENSION_REQUIRED
+    assert inventory_executable_aapl((complete,)) == EXECUTABLE_AAPL_NONE
+
+
+def test_two_fixture_identities_do_not_share_a_receipt() -> None:
+    first, digest_a = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-one",
+        "<one@example.invalid>",
+    )
+    second, digest_b = _classify(
+        "Rubrik exact buy",
+        "Here's my exact buy in $RBRK. Buy $12.00. Stop-loss $10.00.",
+        "provider-two",
+        "<two@example.invalid>",
+    )
+    store = InMemoryReceiptStore()
+    a = admit_fixture_correlation(
+        _outcome(digest=digest_a, message_id="<one@example.invalid>"),
+        store,
+        evaluate_signal_eligibility(first, digest_a),
+    )
+    b = admit_fixture_correlation(
+        _outcome(digest=digest_b, message_id="<two@example.invalid>"),
+        store,
+        evaluate_signal_eligibility(second, digest_b),
+    )
+
+    assert digest_a != digest_b
+    assert a.receipt_key != b.receipt_key
+    assert a.replay == "NEW"
+    assert b.replay == "NEW"
+    assert len(store) == 2
+    assert a.executable is False
+    assert b.executable is False
 
 
 def test_pdf_label_and_historical_unfilled_are_not_new_aapl() -> None:
@@ -257,7 +350,9 @@ def test_conditional_monday_and_completed_historical_are_not_orders() -> None:
 
     assert conditional.category == SignalCategory.CONDITIONAL_ENTRY.value
     assert cond.proposed_state == ProposedHandoffState.RESEARCH_ONLY.value
+    assert cond.actionable_language == "CONDITIONAL"
     assert hist.proposed_state == ProposedHandoffState.REJECTED_STALE.value
+    assert hist.actionable_language == "HISTORICAL"
     assert hist.executable is False
 
 
