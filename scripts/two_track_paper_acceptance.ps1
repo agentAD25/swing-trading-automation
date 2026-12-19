@@ -87,8 +87,18 @@ print("ORDER_DURABILITY_UNAVAILABLE")
 
 $env:PYTHONDONTWRITEBYTECODE = "1"
 $env:PYTHONPATH = Join-Path $repo "src"
-$probeOut = & py -3 -c $probe 2>&1
-$probeCode = $LASTEXITCODE
+$probeFile = Join-Path $env:TEMP "lane2-two-track-denial-probe.py"
+$previous = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    Set-Content -Path $probeFile -Value $probe -Encoding ascii
+    $probeOut = & py -3 $probeFile 2>&1
+    $probeCode = $LASTEXITCODE
+}
+finally {
+    $ErrorActionPreference = $previous
+    Remove-Item $probeFile -ErrorAction SilentlyContinue
+}
 if ($probeCode -ne 0 -or ($probeOut | Out-String).Trim() -ne "ORDER_DURABILITY_UNAVAILABLE") {
     Write-Result "TWO_TRACK_DENIED DENIAL_PROBE_FAILED"
     Write-Result ($probeOut | Out-String).Trim()
