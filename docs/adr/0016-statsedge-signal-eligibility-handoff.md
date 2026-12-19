@@ -111,6 +111,11 @@ extension is accepted.
 - Whether a later Operator grant may authorize GET-by-ID of completed
   checkpoint identities without storing bodies. HMAC rows do not name
   those identities today.
+- Whether a later Dual S+A or named adapter grant may invoke same-run
+  `eligibility_from_acquired` from the certified Gmail poll. Production
+  intake remains disabled. HMAC restart cannot reconstruct digest,
+  direction, or entry without a mailbox reread, which this ADR does not
+  authorize.
 
 The two-order Monday PAPER objective does not change this ADR's
 options. Test A (direct AAPL) is a Lane 2 campaign path. Test B

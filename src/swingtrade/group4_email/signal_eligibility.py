@@ -28,6 +28,7 @@ CAMPAIGN_EXTENSION_REQUIRED = "CAMPAIGN_EXTENSION_REQUIRED_NON_AAPL"
 LIFECYCLE_RETAINED = "RETAINED_RESEARCH"
 LIFECYCLE_REPLAY = "PARSER_REPLAY"
 PAPER_ORDERS_SENT = 0
+FORWARD_HANDOFF_BANNER = "FORWARD_TEST_B_HANDOFF"
 ECONOMIC_FIELD_GAPS = (
     "quantity_or_sizing_authority",
     "order_type",
@@ -128,6 +129,12 @@ class SignalEligibility:
 
 def economic_admission_accepted() -> bool:
     """StatsEdge mail has no accepted path to an OrderIntent."""
+
+    return False
+
+
+def production_forward_intake_enabled() -> bool:
+    """Same-run inspection is offline until a later Operator grant."""
 
     return False
 
@@ -358,6 +365,109 @@ def render_two_order_handoff(records: object) -> str:
                 "order_intent=NONE",
             ]
         )
+    return "\n".join(lines)
+
+
+def eligibility_from_acquired(message: object) -> SignalEligibility:
+    """Project one in-memory acquired message. Nothing is archived."""
+
+    digest = getattr(message, "content_digest", "")
+    received = getattr(message, "received_at", "")
+    received_date = received[:10] if type(received) is str else ""
+    candidate = SignalCandidate(
+        category=str(getattr(message, "signal_category", "")),
+        relevant=bool(getattr(message, "signal_relevant", False)),
+        completeness=str(getattr(message, "completeness", "")),
+        evidence_basis=str(getattr(message, "evidence_basis", "")),
+        rfc_recognized=bool(getattr(message, "rfc_recognized", False)),
+        source_authentication=str(getattr(message, "source_authentication", "")),
+        symbol=str(getattr(message, "extracted_symbol", "")),
+        asset_class="",
+        direction=str(getattr(message, "extracted_direction", "")),
+        entry_text=str(getattr(message, "entry_text", "")),
+        stop_text=str(getattr(message, "stop_text", "")),
+        target_text=str(getattr(message, "target_text", "")),
+        timing_text=str(getattr(message, "timing_text", "")),
+        missing_fields=tuple(getattr(message, "missing_fields", ()) or ()),
+        candidate_id=str(getattr(message, "candidate_id", "")),
+        trade_horizon=str(getattr(message, "trade_horizon", "")),
+        content_role=str(getattr(message, "content_role", "")),
+        mime_bytes=0,
+        visible_text_bytes=0,
+        omitted=bool(getattr(message, "omitted", False)),
+        omit_reason=str(getattr(message, "omit_reason", "")),
+        supporting_spans=(),
+        receipt_id="UNAVAILABLE",
+        timing_resolution=str(getattr(message, "timing_resolution", "ABSENT")),
+        ambiguity=str(getattr(message, "ambiguity", "")),
+        mentioned_symbols=tuple(getattr(message, "mentioned_symbols", ()) or ()),
+        validated_instrument=str(getattr(message, "validated_instrument", "")),
+        trade_instrument=str(getattr(message, "trade_instrument", "")),
+        instrument_confidence=str(getattr(message, "instrument_confidence", "")),
+        instrument_evidence="",
+        article_access=str(getattr(message, "article_access", "")),
+        auth_trust_limitation=str(getattr(message, "auth_trust_limitation", "")),
+    )
+    eligibility = evaluate_signal_eligibility(
+        candidate,
+        digest if type(digest) is str else "",
+        received_date=received_date,
+    )
+    if bool(getattr(message, "duplicate", False)) and eligibility.replay == "NONE":
+        return replace(eligibility, replay="DUPLICATE")
+    return eligibility
+
+
+def render_forward_handoff(eligibility: SignalEligibility) -> str:
+    """Emit one privacy-minimized Test B inspection. It is not an order."""
+
+    missing = ",".join(eligibility.missing_fields) or "NONE"
+    campaign = "AAPL_CAMPAIGN"
+    if eligibility.campaign_instrument_authorized:
+        campaign = "AAPL_CAMPAIGN"
+    elif eligibility.instrument_supported:
+        campaign = "NON_AAPL_EXTENSION_REQUIRED"
+    else:
+        campaign = "UNSUPPORTED_INSTRUMENT"
+    lines = [
+        FORWARD_HANDOFF_BANNER,
+        "production_intake_enabled="
+        + str(production_forward_intake_enabled()),
+        "SOURCE",
+        f"authenticated={eligibility.source_authenticated}",
+        f"unauthenticated={not eligibility.source_authenticated}",
+        f"incomplete={not eligibility.instruction_complete}",
+        f"ambiguous={eligibility.proposed_state == ProposedHandoffState.REJECTED_AMBIGUOUS.value}",
+        f"historical={eligibility.inspection_outcome == InspectionOutcome.COMPLETE_STALE.value}",
+        f"current={eligibility.instruction_current}",
+        f"conditional={eligibility.actionable_language == 'CONDITIONAL'}",
+        "amended="
+        + str(eligibility.category == SignalCategory.AMENDMENT_OR_CANCELLATION.value),
+        "ECONOMIC",
+        f"instrument={eligibility.instrument or 'NONE'}",
+        f"side={eligibility.direction or 'NONE'}",
+        f"entry={eligibility.entry_text or 'NONE'}",
+        "quantity=NONE",
+        "order_type=NONE",
+        "time_in_force=NONE",
+        f"validity={eligibility.validity or 'NONE'}",
+        f"missing={missing}",
+        "CAMPAIGN",
+        f"status={campaign}",
+        f"authorized={eligibility.campaign_instrument_authorized}",
+        "PROVENANCE",
+        f"candidate_id={eligibility.candidate_id or 'NONE'}",
+        f"content_digest={eligibility.content_digest or 'UNAVAILABLE'}",
+        f"replay={eligibility.replay}",
+        f"receipt_key={eligibility.receipt_key}",
+        f"durable_receipt={eligibility.durable_receipt_confirmed}",
+        "EXECUTION",
+        f"economic_admission={eligibility.economic_admission_authorized}",
+        f"broker_submission={eligibility.broker_submission_authorized}",
+        "order_intent=NONE",
+        f"executable={eligibility.executable}",
+        FORWARD_HANDOFF_BANNER,
+    ]
     return "\n".join(lines)
 
 

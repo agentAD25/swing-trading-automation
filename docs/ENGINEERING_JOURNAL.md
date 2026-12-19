@@ -6712,3 +6712,28 @@ and the production checkout were not modified.
 
 Proposed ADR-0016 Decision stays blank. This entry does not embed its
 own hash.
+
+## 2026-12-19 — Lane 3 forward-only Test B intake adapter
+
+Adds an offline same-run adapter so a newly classified StatsEdge
+message can be inspected without changing certified Gmail acquisition.
+
+`eligibility_from_acquired` copies in-memory direction, entry, digest,
+authentication, and candidate identity. `render_forward_handoff` emits
+SOURCE, ECONOMIC, CAMPAIGN, PROVENANCE, and EXECUTION labels. Production
+intake stays disabled. Duplicate provider events are marked `DUPLICATE`.
+A complete unique non-AAPL instruction remains
+`COMPLETE_CURRENT_NON_CAMPAIGN` and `NON_AAPL_EXTENSION_REQUIRED`, not
+poor source evidence.
+
+HMAC persistence is unchanged. Digest is HMAC-input-only. Direction and
+entry are stripped before store write. After restart, retained research
+cannot reconstruct Test B economics. Wiring this adapter into the
+certified poll would change Gmail pilot blob
+`71ba1a3aad36f54d4585ec85341c64e1fc7a3ec1` and requires Dual S+A or a
+later named grant. Checkpoints, spent markers, OAuth, selector, and the
+production checkout were not modified. No mailbox reread, database
+write, or broker POST was performed.
+
+Proposed ADR-0016 Decision stays blank. This entry does not embed its
+own hash.

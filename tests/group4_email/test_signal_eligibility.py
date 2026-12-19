@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from email.message import EmailMessage
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,6 +21,7 @@ from swingtrade.group4_email.contract import (
     TradeAmendmentInstruction,
 )
 from swingtrade.group4_email.normalize import content_digest, inspect_visible_source
+from swingtrade.group4_email.research_delivery import ResearchCandidateStore
 from swingtrade.group4_email.signal_candidate import classify_signal, no_order_handoff
 from swingtrade.group4_email.signal_eligibility import (
     CAMPAIGN_EXTENSION_NONE,
@@ -26,6 +29,7 @@ from swingtrade.group4_email.signal_eligibility import (
     CONTRACT_GAPS,
     ECONOMIC_FIELD_GAPS,
     EXECUTABLE_AAPL_NONE,
+    FORWARD_HANDOFF_BANNER,
     HANDOFF_BANNER,
     LIFECYCLE_REPLAY,
     LIFECYCLE_RETAINED,
@@ -36,9 +40,12 @@ from swingtrade.group4_email.signal_eligibility import (
     admit_fixture_correlation,
     campaign_extension_code,
     economic_admission_accepted,
+    eligibility_from_acquired,
     evaluate_research_record,
     evaluate_signal_eligibility,
     inventory_executable_aapl,
+    production_forward_intake_enabled,
+    render_forward_handoff,
     render_two_order_handoff,
 )
 from swingtrade.group4_email.signal_taxonomy import Completeness, SignalCategory
@@ -55,11 +62,23 @@ DIGEST_A = content_digest(b"synthetic-receipt-a")
 DIGEST_B = content_digest(b"synthetic-receipt-b")
 
 
-def _mime(text: str, message_id: str, *, html: str | None = None) -> bytes:
+def _mime(
+    text: str,
+    message_id: str,
+    *,
+    html: str | None = None,
+    aligned: bool = False,
+) -> bytes:
     message = EmailMessage()
     message["Message-ID"] = message_id
     message["From"] = "Desk <signals@example.invalid>"
     message["Subject"] = "fixture"
+    if aligned:
+        message["Authentication-Results"] = (
+            "mx.google.com; dkim=pass header.d=example.invalid; "
+            "spf=pass smtp.mailfrom=example.invalid; "
+            "dmarc=pass header.from=example.invalid"
+        )
     if html is None:
         message.set_content(text)
     else:
@@ -68,8 +87,15 @@ def _mime(text: str, message_id: str, *, html: str | None = None) -> bytes:
     return message.as_bytes()
 
 
-def _classify(subject: str, text: str, provider: str, message_id: str) -> tuple[object, str]:
-    raw = _mime(text, message_id)
+def _classify(
+    subject: str,
+    text: str,
+    provider: str,
+    message_id: str,
+    *,
+    aligned: bool = False,
+) -> tuple[object, str]:
+    raw = _mime(text, message_id, aligned=aligned)
     visible = inspect_visible_source(raw)
     candidate = classify_signal(
         subject=subject,
@@ -79,6 +105,48 @@ def _classify(subject: str, text: str, provider: str, message_id: str) -> tuple[
     )
     digest = "" if visible is None else visible.content_digest
     return candidate, digest
+
+
+def _acquired(
+    candidate: object,
+    digest: str,
+    *,
+    received: str = "2026-12-19 09:00:00 EST",
+    provider: str = "provider-forward",
+    duplicate: bool = False,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        content_digest=digest,
+        received_at=received,
+        signal_category=candidate.category,
+        signal_relevant=candidate.relevant,
+        completeness=candidate.completeness,
+        evidence_basis=candidate.evidence_basis,
+        rfc_recognized=candidate.rfc_recognized,
+        source_authentication=candidate.source_authentication,
+        extracted_symbol=candidate.symbol,
+        extracted_direction=candidate.direction,
+        entry_text=candidate.entry_text,
+        stop_text=candidate.stop_text,
+        target_text=candidate.target_text,
+        timing_text=candidate.timing_text,
+        missing_fields=candidate.missing_fields,
+        candidate_id=candidate.candidate_id,
+        trade_horizon=candidate.trade_horizon,
+        content_role=candidate.content_role,
+        omitted=candidate.omitted,
+        omit_reason=candidate.omit_reason,
+        timing_resolution=candidate.timing_resolution,
+        ambiguity=candidate.ambiguity,
+        mentioned_symbols=candidate.mentioned_symbols,
+        validated_instrument=candidate.validated_instrument,
+        trade_instrument=candidate.trade_instrument,
+        instrument_confidence=candidate.instrument_confidence,
+        article_access=candidate.article_access,
+        auth_trust_limitation=candidate.auth_trust_limitation,
+        provider_message_id=provider,
+        duplicate=duplicate,
+    )
 
 
 def _instruction(digest: str) -> CanonicalInstructionEnvelope:
@@ -515,3 +583,186 @@ def test_quoted_price_is_not_an_entry() -> None:
     )
     assert eligibility.executable is False
     assert PAPER_CAMPAIGN_INSTRUMENT == "AAPL"
+
+
+def test_authenticated_aapl_forward_handoff_is_not_an_order() -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-aapl-auth",
+        "<aapl-auth@example.invalid>",
+        aligned=True,
+    )
+    message = _acquired(candidate, digest, provider="provider-aapl-auth")
+    eligibility = eligibility_from_acquired(message)
+    packet = render_forward_handoff(eligibility)
+
+    assert candidate.source_authentication == "HEADER_REPORTED_ALIGNMENT"
+    assert eligibility.source_authenticated is True
+    assert eligibility.instruction_complete is True
+    assert eligibility.instruction_current is True
+    assert eligibility.campaign_instrument_authorized is True
+    assert eligibility.inspection_outcome == (
+        InspectionOutcome.AUTHENTIC_LACKING_ECONOMIC_ADMISSION.value
+    )
+    assert eligibility.economic_admission_authorized is False
+    assert eligibility.broker_submission_authorized is False
+    assert eligibility.executable is False
+    assert eligibility.order_intent is None
+    assert production_forward_intake_enabled() is False
+    assert packet.splitlines()[0] == FORWARD_HANDOFF_BANNER
+    assert "status=AAPL_CAMPAIGN" in packet
+    assert "order_intent=NONE" in packet
+    assert "production_intake_enabled=False" in packet
+    assert "provider-aapl-auth" not in packet
+    assert "@example.invalid" not in packet
+    assert "quantity=NONE" in packet
+    assert "order_type=NONE" in packet
+    assert "time_in_force=NONE" in packet
+    assert "quantity_or_sizing_authority" in eligibility.missing_fields
+    assert "validity_or_expiration" in eligibility.missing_fields
+
+
+def test_authenticated_non_aapl_is_complete_not_poor_source() -> None:
+    candidate, digest = _classify(
+        "Rubrik exact buy",
+        "Here's my exact buy in $RBRK. Buy $12.00. Stop-loss $10.00.",
+        "provider-rbrk-auth",
+        "<rbrk-auth@example.invalid>",
+        aligned=True,
+    )
+    eligibility = eligibility_from_acquired(_acquired(candidate, digest))
+    packet = render_forward_handoff(eligibility)
+
+    assert eligibility.source_authenticated is True
+    assert eligibility.instruction_complete is True
+    assert eligibility.instrument_supported is True
+    assert eligibility.campaign_instrument_authorized is False
+    assert eligibility.inspection_outcome == (
+        InspectionOutcome.COMPLETE_CURRENT_NON_CAMPAIGN.value
+    )
+    assert eligibility.executable is False
+    assert "status=NON_AAPL_EXTENSION_REQUIRED" in packet
+    assert packet.count("NO_AUTHENTIC_INSTRUCTION") == 0
+    assert "AUTHENTIC_INCOMPLETE" not in packet
+
+
+def test_missing_economic_terms_stay_non_executable() -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-gaps",
+        "<gaps@example.invalid>",
+        aligned=True,
+    )
+    eligibility = eligibility_from_acquired(_acquired(candidate, digest))
+
+    assert "quantity_or_sizing_authority" in eligibility.missing_fields
+    assert "order_type" in eligibility.missing_fields
+    assert "time_in_force" in eligibility.missing_fields
+    assert "validity_or_expiration" in eligibility.missing_fields
+    assert eligibility.quantity == ""
+    assert eligibility.order_type == ""
+    assert eligibility.time_in_force == ""
+    assert eligibility.executable is False
+
+
+def test_amendment_and_unauthenticated_sender_are_not_orders() -> None:
+    amended, digest_a = _classify(
+        "Change",
+        "Cancel the buy in $AAPL. Replace the buy at $190.00.",
+        "provider-amend",
+        "<amend@example.invalid>",
+        aligned=True,
+    )
+    unknown, digest_b = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-unknown",
+        "<unknown@example.invalid>",
+    )
+    amend = eligibility_from_acquired(_acquired(amended, digest_a))
+    unauth = eligibility_from_acquired(_acquired(unknown, digest_b))
+    packet = render_forward_handoff(amend)
+
+    assert amended.category == SignalCategory.AMENDMENT_OR_CANCELLATION.value
+    assert "amended=True" in packet
+    assert amend.executable is False
+    assert unauth.source_authenticated is False
+    assert "unauthenticated=True" in render_forward_handoff(unauth)
+    assert unauth.executable is False
+
+
+def test_duplicate_provider_event_is_marked_without_admission() -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-dup-evt",
+        "<dup-evt@example.invalid>",
+        aligned=True,
+    )
+    first = eligibility_from_acquired(_acquired(candidate, digest))
+    again = eligibility_from_acquired(
+        _acquired(candidate, digest, duplicate=True)
+    )
+
+    assert first.replay == "NONE"
+    assert again.replay == "DUPLICATE"
+    assert again.executable is False
+    assert again.economic_admission_authorized is False
+
+
+def test_hmac_restart_cannot_reconstruct_digest_or_entry(tmp_path: Path) -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-hmac",
+        "<hmac@example.invalid>",
+        aligned=True,
+    )
+    same_run = eligibility_from_acquired(_acquired(candidate, digest))
+    store = ResearchCandidateStore(
+        tmp_path,
+        b"k" * 32,
+        now=lambda: 1_766_145_600,
+        protect=lambda _path: None,
+    )
+    delivered = store.deliver(_acquired(candidate, digest, provider="providerhmac"))
+    rows, _purged, _removed = store.maintain()
+    retained = evaluate_research_record(rows[0])
+    inspect = store.inspect()
+
+    assert delivered == "DELIVERED"
+    assert same_run.content_digest == digest
+    assert same_run.direction == "LONG"
+    assert same_run.entry_text
+    assert retained.content_digest == ""
+    assert retained.direction == ""
+    assert retained.entry_text == ""
+    assert retained.instruction_complete is False
+    assert retained.lifecycle == LIFECYCLE_RETAINED
+    assert "content_digest" not in inspect
+    assert "provider-hmac" not in inspect
+    assert "@example.invalid" not in inspect
+    assert "order_intent=NONE" in inspect
+
+
+def test_forward_handoff_never_submits_and_production_stays_disabled() -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-final",
+        "<final@example.invalid>",
+        aligned=True,
+    )
+    eligibility = eligibility_from_acquired(_acquired(candidate, digest))
+    packet = render_forward_handoff(eligibility)
+
+    assert production_forward_intake_enabled() is False
+    assert eligibility.broker_submission_authorized is False
+    assert eligibility.economic_dispatch is False
+    assert PAPER_ORDERS_SENT == 0
+    assert "EXECUTION" in packet
+    assert "economic_admission=False" in packet
+    assert "broker_submission=False" in packet
+    assert "executable=False" in packet
