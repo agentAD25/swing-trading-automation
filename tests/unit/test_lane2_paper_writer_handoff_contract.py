@@ -79,3 +79,5 @@ def test_handoff_does_not_repeat_superseded_false_claims() -> None:
     assert "not Operator-approved" in handoff
     assert "not an authenticated StatsEdge instruction" in handoff
     assert "Test B, synthetic independent identity" in handoff
+    assert "Fill fixture, synthetic quantity `Decimal(\"2\")`" in handoff
+    assert "intent_paper_f001" in handoff

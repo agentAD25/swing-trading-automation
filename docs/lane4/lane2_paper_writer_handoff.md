@@ -343,7 +343,9 @@ Open-order count and notional exposure are not provided by this writer.
 
 ## O. Negative tests Lane 2 must pass
 
-Use the fixtures in section P. Each assertion is required.
+Use the fixtures in section P. The cumulative-fill assertion uses the
+Fill fixture, whose authorized quantity is `Decimal("2")`. Each
+assertion is required.
 
 1. `OrderIntent` into `record_paper_intent` raises `LedgerRejected` and
    performs no SQL.
@@ -368,9 +370,12 @@ Use the fixtures in section P. Each assertion is required.
     intent row.
 14. `record_paper_outcome(..., "REJECTED")` stores `REJECTED`. Replay
     returns `inserted is False`. A later `FILL` raises `LedgerConflict`.
-15. Partial cumulative fill `Decimal("1")` then complete cumulative fill
-    `Decimal("2")` both insert. Replay of the complete fill returns
-    `inserted is False`. A later decrease conflicts. `fills` stays `1`.
+15. On the Fill fixture, partial cumulative fill `Decimal("1")` then
+    complete cumulative fill `Decimal("2")` both insert. Replay of the
+    complete fill returns `inserted is False`. A later decrease
+    conflicts. `fills` stays `1`. A fill of `Decimal("2")` against
+    Test A or Test B is `LedgerConflict` because those fixtures
+    authorize quantity `Decimal("1")`.
 16. After commit, `recover_paper_lifecycle` returns the stored outcome
     and `authorizes_submission is False`.
 17. `authorizes_submission` is false after admit, claim, submit, and
@@ -448,6 +453,33 @@ Required assertions after both admissions:
 - Test A and Test B counters stay isolated
 - replay of Test A does not change Test B
 - neither admission sets `authorizes_submission`
+
+Fill fixture, synthetic quantity `Decimal("2")` for cumulative-fill
+tests only:
+
+```python
+PaperIntent(
+    intent_id="intent_paper_f001",
+    decision_id="decision_paper_f001",
+    instrument_id="instrument_equity",
+    symbol="AAPL",
+    side="BUY",
+    quantity=Decimal("2"),
+    limit_price=Decimal("10"),
+    client_order_id="client_paper_f001",
+    campaign_id="campaign_paper_001",
+    campaign_binding="ab" * 32,
+    account_namespace="account_synthetic",
+    account_binding="cd" * 32,
+    session_id="session_paper_001",
+    daily_risk_id="risk_paper_000001",
+    correlation_id="corr_paper_f00001",
+    environment="alpaca_paper",
+    order_type="limit",
+    time_in_force="day",
+    source_fingerprint="",
+)
+```
 
 Lane 2 must keep a separate broker id for each test, for example a
 `lane2...` value that is never written into `PaperIntent.client_order_id`.
