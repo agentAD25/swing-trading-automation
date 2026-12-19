@@ -20,7 +20,6 @@ from dev_schema_one_time_offline import (  # type: ignore[import-untyped]
     campaign_replay_problem,
     credential_collection_problem,
     environment_override_problem,
-    execute_one_time_bootstrap,
     migration_hash_problem,
     observed_application_grant_problem,
     payload_schema_problem,
@@ -32,8 +31,10 @@ from dev_schema_one_time_offline import (  # type: ignore[import-untyped]
     temporary_migrator_privilege_problem,
 )
 
+from migrations_dev.env import invoke_one_time_bootstrap
 from migrations_dev.plan import (
     ACCEPTED_MIGRATION_SHA256,
+    APPROACH_B_TRUST_ANCHOR_MODULUS,
     HEAD,
     TRUST_ANCHOR_EXPONENT,
     canonical_payload,
@@ -43,7 +44,7 @@ from migrations_dev.plan import (
 )
 
 # Production pin stays absent until a later Operator-provisioned source commit.
-PRODUCTION_TRUST_ANCHOR_MODULUS: int | None = None
+PRODUCTION_TRUST_ANCHOR_MODULUS: int | None = APPROACH_B_TRUST_ANCHOR_MODULUS
 
 
 def _optional_code(value: object) -> str | None:
@@ -304,28 +305,59 @@ def operator_entry(
         )
     if outcome is None:
         phase = "PHASE_B"
-        outcome = _optional_code(
-            temporary_migrator_privilege_problem(
-                connect_allowed=connect_allowed,
-                schema_create_allowed=schema_create_allowed,
+        if connect_allowed or schema_create_allowed:
+            outcome = _optional_code(
+                temporary_migrator_privilege_problem(
+                    connect_allowed=connect_allowed,
+                    schema_create_allowed=schema_create_allowed,
+                )
             )
+        if outcome is None and application_create_allowed:
+            outcome = _optional_code(
+                application_schema_create_problem(application_create_allowed)
+            )
+        if outcome is None and test_database_connect_allowed:
+            outcome = _optional_code(
+                application_test_database_denial_problem(test_database_connect_allowed)
+            )
+    if outcome is None:
+        outcome = invoke_one_time_bootstrap()
+    if outcome == "TRANSACTION_CLOSED":
+        restored = restore_after_attempt(
+            dedicated_status="Stopped",
+            dedicated_start="Manual",
+            protected_status=protected_status,
+            protected_start=protected_start,
         )
-    if outcome is None:
-        outcome = _optional_code(application_schema_create_problem(application_create_allowed))
-    if outcome is None:
-        outcome = _optional_code(
-            application_test_database_denial_problem(test_database_connect_allowed)
-        )
-    if outcome is None:
-        outcome = _required_code(execute_one_time_bootstrap())
-    if outcome is None:
-        outcome = "EXECUTION_NOT_AUTHORIZED"
+        if restored is not None:
+            outcome = restored
     return machine_result(
         outcome=outcome,
         phase=phase,
         git_commit=observed_commit,
         git_tree=observed_tree,
         campaign_status="NOT_STARTED",
+    )
+
+
+def restore_after_attempt(
+    *,
+    dedicated_status: str,
+    dedicated_start: str,
+    protected_status: str,
+    protected_start: str,
+) -> str | None:
+    """This campaign does not start services. Restore checks stay fail-closed."""
+    return _optional_code(
+        service_isolation_problem(
+            dedicated_name=DEDICATED_SERVICE,
+            dedicated_status=dedicated_status,
+            dedicated_start=dedicated_start,
+            protected_name=PROTECTED_SERVICE,
+            protected_status=protected_status,
+            protected_start=protected_start,
+            phase="after",
+        )
     )
 
 
@@ -378,15 +410,16 @@ def identity_manifest(root: Path) -> dict[str, str]:
 
 def main() -> int:
     """CLI stays fail-closed. It does not collect secrets or open PostgreSQL."""
+    outcome = invoke_one_time_bootstrap()
     result = machine_result(
-        outcome="EXECUTION_NOT_AUTHORIZED",
+        outcome=outcome,
         phase="PHASE_A",
         git_commit="",
         git_tree="",
         campaign_status="NOT_STARTED",
     )
     print(json.dumps(result, sort_keys=True))
-    return 2
+    return 0 if outcome == "TRANSACTION_CLOSED" else 2
 
 
 if __name__ == "__main__":

@@ -313,6 +313,7 @@ def environment_override_problem(environ: Mapping[str, str]) -> str | None:
         "SWINGTRADE_DATABASE_EXECUTION_EFFECTIVE",
         "SWINGTRADE_STAGE_E_CERTIFIED",
         "SWINGTRADE_TRUST_ANCHOR_MODULUS",
+        "SWINGTRADE_APPROACH_B_TRUST_ANCHOR_MODULUS",
         "SWINGTRADE_DEV_SCHEMA_ONE_TIME_AUTHORIZED",
     )
     if any(name in environ for name in blocked):
