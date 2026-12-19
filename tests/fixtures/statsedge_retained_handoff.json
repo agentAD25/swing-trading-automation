@@ -1,0 +1,58 @@
+{
+  "source": "retained_local_research_store",
+  "live_gmail_read": "NOT_RUN",
+  "economic_dispatch": false,
+  "order_intent": "NONE",
+  "records": [
+    {
+      "record_id": "3223d9df90535d9a0eadfafc92a9a61441ca46a959b49a7ca51474fb224b626b",
+      "received_date": "2026-12-11",
+      "mentioned_symbols": ["MRNA", "PDF", "PYPL"],
+      "completeness": "INCOMPLETE",
+      "article_access": "PAYWALL_OR_PREVIEW",
+      "handoff": false,
+      "economic_dispatch": false,
+      "order_intent": "NONE"
+    },
+    {
+      "record_id": "69eb613fe135d8a03e9188d95c99ffb7ceb0539fb38352f58716bec799c80f79",
+      "received_date": "2026-12-10",
+      "mentioned_symbols": ["PYPL", "PDF"],
+      "completeness": "INCOMPLETE",
+      "article_access": "PAYWALL_OR_PREVIEW",
+      "handoff": false,
+      "economic_dispatch": false,
+      "order_intent": "NONE"
+    },
+    {
+      "record_id": "65a00f5e4f1e980644947fa2499e62e56e7934bfe4522c79884a4143ee46ac01",
+      "received_date": "2026-12-09",
+      "mentioned_symbols": ["NTRA"],
+      "completeness": "INCOMPLETE",
+      "article_access": "PAYWALL_OR_PREVIEW",
+      "handoff": false,
+      "economic_dispatch": false,
+      "order_intent": "NONE"
+    },
+    {
+      "record_id": "f56429aaffd1e3f622a0b648ecd44729db0584fda189e415b5b82c15c3a4a672",
+      "received_date": "2026-12-08",
+      "mentioned_symbols": ["SMMT"],
+      "completeness": "INCOMPLETE",
+      "article_access": "PAYWALL_OR_PREVIEW",
+      "handoff": false,
+      "economic_dispatch": false,
+      "order_intent": "NONE"
+    },
+    {
+      "record_id": "04e004e81fb4ff1092210190fe5b6620868770f8d59ae40404dcdc7d1ae07c88",
+      "received_date": "2026-12-03",
+      "mentioned_symbols": ["RXST"],
+      "completeness": "INCOMPLETE",
+      "article_access": "PAYWALL_OR_PREVIEW",
+      "handoff": false,
+      "economic_dispatch": false,
+      "order_intent": "NONE"
+    }
+  ]
+}

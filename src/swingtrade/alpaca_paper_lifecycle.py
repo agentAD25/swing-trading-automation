@@ -137,6 +137,8 @@ class ApprovedOrder:
     account_id: str
     session_id: str
     host: str
+    track: str = "DIRECT_AAPL"
+    provenance_id: str = "direct_aapl"
 
 
 @dataclass(frozen=True)
@@ -180,12 +182,107 @@ class LifecycleResult:
 def consume_research_candidate(record: Mapping[str, object]) -> None:
     """A Lane 3 research record is never an executable order."""
 
-    if record.get("economic_dispatch") is not False or record.get("order_intent") != "NONE":
-        raise GrantError("RESEARCH_CANDIDATE_REJECTED")
-    symbols = record.get("mentioned_symbols")
-    if symbols != ["AAPL"] and symbols != ("AAPL",):
-        raise GrantError("UNSUPPORTED_SYMBOL")
+    classify_statsedge_handoff(record)
     raise GrantError("RESEARCH_CANDIDATE_NOT_EXECUTABLE")
+
+
+def classify_statsedge_handoff(record: Mapping[str, object]) -> dict[str, object]:
+    """Classify one retained StatsEdge record. Missing terms are not invented."""
+
+    symbols = record.get("mentioned_symbols")
+    symbol_list = list(symbols) if isinstance(symbols, (list, tuple)) else []
+    reasons: list[str] = []
+    if record.get("economic_dispatch") is not False or record.get("order_intent") != "NONE":
+        reasons.append("RESEARCH_CANDIDATE_REJECTED")
+    if record.get("completeness") != "COMPLETE":
+        reasons.append("INSTRUCTION_INCOMPLETE")
+    if record.get("handoff") is not True:
+        reasons.append("HANDOFF_ABSENT")
+    if len(symbol_list) != 1:
+        reasons.append("SYMBOL_AMBIGUOUS")
+    symbol = symbol_list[0] if len(symbol_list) == 1 else None
+    if symbol is not None and symbol != SYMBOL:
+        reasons.append("CAMPAIGN_SYMBOL_UNAUTHORIZED")
+    if record.get("article_access") == "PAYWALL_OR_PREVIEW":
+        reasons.append("SOURCE_INCOMPLETE")
+    eligible = (
+        not reasons
+        and symbol == SYMBOL
+        and record.get("completeness") == "COMPLETE"
+        and record.get("handoff") is True
+    )
+    return {
+        "record_id": record.get("record_id"),
+        "received_date": record.get("received_date"),
+        "mentioned_symbols": symbol_list,
+        "eligible_for_paper_campaign": eligible,
+        "historical_replay": True,
+        "reasons": reasons or ["RESEARCH_CANDIDATE_NOT_EXECUTABLE"],
+        "required_terms": [
+            "authenticated_complete_instruction",
+            "single_symbol",
+            "side",
+            "limit_price",
+            "quantity",
+            "campaign_symbol_authority",
+        ],
+    }
+
+
+def statsedge_approved_order(
+    record: Mapping[str, object],
+    *,
+    limit_price: Decimal | None,
+    campaign_id: str,
+    account_id: str,
+    session_id: str,
+) -> ApprovedOrder:
+    """Admit a StatsEdge instruction only after the handoff is eligible."""
+
+    decision = classify_statsedge_handoff(record)
+    reasons = decision["reasons"]
+    if isinstance(reasons, list) and "CAMPAIGN_SYMBOL_UNAUTHORIZED" in reasons:
+        raise GrantError("CAMPAIGN_EXTENSION_REQUIRED")
+    if decision["eligible_for_paper_campaign"] is not True:
+        raise GrantError("STATSEDGE_NOT_ELIGIBLE")
+    if limit_price is None:
+        raise GrantError("LIMIT_PRICE_REQUIRED")
+    record_id = record.get("record_id")
+    if type(record_id) is not str or record_id == "":
+        raise GrantError("PROVENANCE_REJECTED")
+    order = ApprovedOrder(
+        symbol=SYMBOL,
+        side="BUY",
+        quantity=MAX_QTY,
+        limit_price=limit_price,
+        order_type="LIMIT",
+        time_in_force="DAY",
+        campaign_id=campaign_id,
+        account_id=account_id,
+        session_id=session_id,
+        host=PAPER_HOST,
+        track="STATSEDGE",
+        provenance_id=record_id[:32].lower(),
+    )
+    _require_terms(order)
+    return order
+
+
+def campaign_extension_proposal(symbol: str) -> dict[str, object]:
+    """Propose a bounded extension. This does not authorize another symbol."""
+
+    if symbol == SYMBOL:
+        return {"required": False, "symbol": symbol, "authorized": False}
+    return {
+        "required": True,
+        "symbol": symbol,
+        "authorized": False,
+        "current_campaign_symbol": SYMBOL,
+        "proposal": (
+            "A separate Operator campaign decision is required before any "
+            f"PAPER order in {symbol}. The accepted campaign remains AAPL-only."
+        ),
+    }
 
 
 def approved_test_order(
@@ -228,6 +325,8 @@ def economic_identity(order: ApprovedOrder) -> str:
     payload = "|".join(
         (
             AUTHORIZED_ENVIRONMENT,
+            order.track,
+            order.provenance_id,
             order.campaign_id,
             order.account_id,
             order.symbol,
@@ -516,6 +615,16 @@ def _classify(response: Mapping[str, object]) -> tuple[str, Decimal | None]:
 
 
 def _require_terms(order: ApprovedOrder) -> None:
+    if order.track not in {"DIRECT_AAPL", "STATSEDGE"}:
+        raise GrantError("TRACK_REJECTED")
+    if order.track == "DIRECT_AAPL" and order.provenance_id != "direct_aapl":
+        raise GrantError("PROVENANCE_REJECTED")
+    if order.track == "STATSEDGE" and (
+        order.provenance_id in {"", "direct_aapl"}
+        or not order.provenance_id.isalnum()
+        or order.provenance_id != order.provenance_id.lower()
+    ):
+        raise GrantError("PROVENANCE_REJECTED")
     if order.symbol != SYMBOL:
         raise GrantError("UNSUPPORTED_SYMBOL")
     if order.side != "BUY":

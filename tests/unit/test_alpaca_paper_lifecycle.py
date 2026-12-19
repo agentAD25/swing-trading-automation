@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -20,6 +21,8 @@ from swingtrade.alpaca_paper_lifecycle import (
     ObservationSet,
     SessionFacts,
     approved_test_order,
+    campaign_extension_proposal,
+    classify_statsedge_handoff,
     consume_research_candidate,
     economic_identity,
     identities,
@@ -27,6 +30,7 @@ from swingtrade.alpaca_paper_lifecycle import (
     rehearse_broker_outcome,
     require_prerequisites,
     run_lifecycle,
+    statsedge_approved_order,
 )
 from swingtrade.alpaca_paper_order_sim import broker_client_order_id
 from swingtrade.execution_ledger import LedgerConflict
@@ -172,6 +176,8 @@ def _digest(intent: PaperIntent) -> str:
             account_id="acct",
             session_id="sess",
             host="paper-api.alpaca.markets",
+            track="DIRECT_AAPL",
+            provenance_id="direct_aapl",
         )
     )
 
@@ -589,3 +595,102 @@ def test_lifecycle_module_uses_paper_writer_only() -> None:
     assert "swingtrade.execution_ledger" in imported
     adapter = IntegratedPaperLedger()
     assert adapter.record_intent.__func__ is IntegratedPaperLedger.record_intent
+
+
+def test_direct_and_statsedge_identities_differ_and_replay() -> None:
+    direct = _order()
+    stats = ApprovedOrder(
+        symbol="AAPL",
+        side="BUY",
+        quantity=Decimal("1"),
+        limit_price=_PRICE,
+        order_type="LIMIT",
+        time_in_force="DAY",
+        campaign_id="camp",
+        account_id="acct",
+        session_id="sess",
+        host="paper-api.alpaca.markets",
+        track="STATSEDGE",
+        provenance_id="abc123def456",
+    )
+    assert economic_identity(direct) != economic_identity(stats)
+    assert identities(direct)[2] != identities(stats)[2]
+    assert economic_identity(direct) == economic_identity(_order())
+
+
+def test_retained_statsedge_records_are_not_executable() -> None:
+    payload = json.loads(
+        (ROOT / "tests" / "fixtures" / "statsedge_retained_handoff.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert payload["live_gmail_read"] == "NOT_RUN"
+    for record in payload["records"]:
+        decision = classify_statsedge_handoff(record)
+        assert decision["eligible_for_paper_campaign"] is False
+        assert decision["historical_replay"] is True
+        with pytest.raises(GrantError) as caught:
+            statsedge_approved_order(
+                record,
+                limit_price=_PRICE,
+                campaign_id="camp",
+                account_id="acct",
+                session_id="sess",
+            )
+        assert caught.value.reason in {
+            "CAMPAIGN_EXTENSION_REQUIRED",
+            "STATSEDGE_NOT_ELIGIBLE",
+        }
+        symbols = record["mentioned_symbols"]
+        if symbols != ["AAPL"]:
+            proposal = campaign_extension_proposal(str(symbols[0]))
+            assert proposal["authorized"] is False
+            assert proposal["required"] is True
+
+
+def test_second_sequential_order_obeys_position_and_open_limits() -> None:
+    with pytest.raises(GrantError) as filled:
+        require_prerequisites(
+            _order(),
+            _session(),
+            _observed(position=Decimal("1"), campaign_count=1, day_count=1),
+            now=_NOW,
+        )
+    assert filled.value.reason == "POSITION_LIMIT"
+    with pytest.raises(GrantError) as opened:
+        require_prerequisites(
+            _order(),
+            _session(),
+            _observed(open_orders=1, campaign_count=1, day_count=1),
+            now=_NOW,
+        )
+    assert opened.value.reason == "OPEN_ORDER_LIMIT"
+
+
+def test_two_tracks_do_not_share_writer_identity() -> None:
+    ledger = MemoryLedger()
+    direct, direct_digest, _broker = identities(_order())
+    other = ApprovedOrder(
+        symbol="AAPL",
+        side="BUY",
+        quantity=Decimal("1"),
+        limit_price=_PRICE,
+        order_type="LIMIT",
+        time_in_force="DAY",
+        campaign_id="camp",
+        account_id="acct",
+        session_id="sess",
+        host="paper-api.alpaca.markets",
+        track="STATSEDGE",
+        provenance_id="abc123def456",
+    )
+    stats, stats_digest, _stats_broker = identities(other)
+    ledger.record_intent(object(), direct, event_id="event_direct_0001")
+    ledger.record_intent(object(), stats, event_id="event_stats_00001")
+    assert direct.intent_id != stats.intent_id
+    assert direct.client_order_id != stats.client_order_id
+    assert direct_digest != stats_digest
+    stored_direct = str(ledger.rows[direct.intent_id]["digest"])
+    stored_stats = str(ledger.rows[stats.intent_id]["digest"])
+    assert ledger.confirm(object(), direct.intent_id, stored_direct).intent_id == direct.intent_id
+    assert ledger.confirm(object(), stats.intent_id, stored_stats).intent_id == stats.intent_id
