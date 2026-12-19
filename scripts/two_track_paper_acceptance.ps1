@@ -1,22 +1,23 @@
-# Monday two-track PAPER acceptance procedure. Windows PowerShell 5.1.
+# Two-track PAPER acceptance procedure. Windows PowerShell 5.1.
 # Invoke with -File. This script performs no broker request and no database
 # connection. Provider-dispatch source remains operationally denied.
 # Test A and Test B are selected separately. This script never continues
 # from Test A to Test B.
 #
+# Offline fixture verification:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\two_track_paper_acceptance.ps1 `
-#     -Track A -ExpectedCommit <sha> -ExpectedTree <tree> -CanonicalCommit <sha> `
-#     -CanonicalTree <tree> -InstructionId <id> -LimitPrice <price> -AuditId <id> `
-#     -SessionId <id> -ObservedAt <utc> -PostgresEvidence NOT_RUN `
-#     -ApplicationRoleEvidence NOT_RUN -OperationalRelease DENIED
+#     -Mode Offline -Track A -ExpectedCommit <sha> -ExpectedTree <tree>
 #
-# Track A: direct AAPL BUY one share LIMIT DAY.
-# Track B: StatsEdge executable instruction. Blocked until Lane 3 delivers one.
-# Denial probe: only an exact ORDER_DURABILITY_UNAVAILABLE GrantError is accepted.
-# Unexpected Python exceptions are TWO_TRACK_DENIED, never durability refusals.
+# Operational sitting, only after canonical integration and later release:
+#   bind ExpectedCommit/ExpectedTree/CanonicalCommit/CanonicalTree to the
+#   integrated canonical identity. A specialist candidate SHA is not an
+#   executable canonical release command.
+#
+# Nonempty evidence strings are not authorization.
 
 [CmdletBinding()]
 param(
+    [string]$Mode = "Operational",
     [string]$Track = "",
     [string]$ExpectedCommit = "",
     [string]$ExpectedTree = "",
@@ -57,10 +58,6 @@ if ($commit -ne $ExpectedCommit -or $tree -ne $ExpectedTree) {
 }
 if ($dirty) {
     Write-Result "TWO_TRACK_DENIED WORKING_TREE_DIRTY"
-    exit 1
-}
-if ($CanonicalCommit -eq "" -or $CanonicalTree -eq "") {
-    Write-Result "TWO_TRACK_DENIED CANONICAL_INTEGRATION_REQUIRED"
     exit 1
 }
 
@@ -132,6 +129,41 @@ if ($Track -ne "A" -and $Track -ne "B") {
     Write-Result "TWO_TRACK_DENIED TRACK_SELECTION_REQUIRED"
     exit 1
 }
+
+if ($Mode -eq "Offline") {
+    Write-Result "AUDIT_ID=offline-$Track"
+    Write-Result "TRACK=$Track"
+    Write-Result "MODE=OFFLINE_FIXTURE"
+    Write-Result "SOURCE_COMMIT=$commit"
+    Write-Result "SOURCE_TREE=$tree"
+    Write-Result "PROVIDER_DISPATCH_SOURCE_IMPLEMENTED_OPERATIONAL_INVOCATION_DENIED"
+    Write-Result "ORDER_DURABILITY_UNAVAILABLE"
+    if ($Track -eq "B") {
+        Write-Result "TEST_B_TECHNICAL_READY_WAITING_AUTHENTIC_INSTRUCTION"
+    } else {
+        Write-Result "TEST_A_OFFLINE_SOURCE_READY"
+    }
+    exit 2
+}
+
+if ($Mode -ne "Operational") {
+    Write-Result "TWO_TRACK_DENIED MODE_REJECTED"
+    exit 1
+}
+if ($CanonicalCommit -eq "" -or $CanonicalTree -eq "") {
+    Write-Result "TWO_TRACK_DENIED CANONICAL_INTEGRATION_REQUIRED"
+    exit 1
+}
+$canonicalHead = (git -C $repo rev-parse origin/main).Trim()
+$canonicalTree = (git -C $repo rev-parse "origin/main^{tree}").Trim()
+if ($CanonicalCommit -ne $canonicalHead -or $CanonicalTree -ne $canonicalTree) {
+    Write-Result "TWO_TRACK_DENIED CANONICAL_IDENTITY_MISMATCH"
+    exit 1
+}
+if ($commit -ne $CanonicalCommit -or $tree -ne $CanonicalTree) {
+    Write-Result "TWO_TRACK_DENIED CANDIDATE_IS_NOT_CANONICAL_RELEASE"
+    exit 1
+}
 if ($AuditId -eq "") {
     Write-Result "TWO_TRACK_DENIED AUDIT_IDENTITY_REQUIRED"
     exit 1
@@ -140,12 +172,35 @@ if ($SessionId -eq "" -or $ObservedAt -eq "") {
     Write-Result "TWO_TRACK_DENIED ATTENDED_SESSION_AND_OBSERVATIONS_REQUIRED"
     exit 1
 }
-if ($PostgresEvidence -eq "" -or $ApplicationRoleEvidence -eq "") {
-    Write-Result "TWO_TRACK_DENIED POSTGRES_AND_APPLICATION_ROLE_EVIDENCE_REQUIRED"
+
+$auth = @"
+from swingtrade.alpaca_paper_lifecycle import evaluate_acceptance_authority
+print(evaluate_acceptance_authority(
+    postgres_evidence='$PostgresEvidence',
+    application_role_evidence='$ApplicationRoleEvidence',
+    operational_release='$OperationalRelease',
+    instruction_id='$InstructionId',
+    expected_instruction_id='direct_aapl_test_a' if '$Track' == 'A' else '$InstructionId',
+    session_fresh=True,
+))
+"@
+$authFile = Join-Path $env:TEMP "lane2-two-track-authority-probe.py"
+try {
+    Set-Content -Path $authFile -Value $auth -Encoding ascii
+    $authOut = & py -3 $authFile 2>&1
+    $authCode = $LASTEXITCODE
+}
+finally {
+    Remove-Item $authFile -ErrorAction SilentlyContinue
+}
+$authText = ($authOut | Out-String).Trim()
+if ($authCode -ne 0) {
+    Write-Result "TWO_TRACK_DENIED UNEXPECTED_PYTHON_EXCEPTION"
+    Write-Result $authText
     exit 1
 }
-if ($OperationalRelease -eq "") {
-    Write-Result "TWO_TRACK_DENIED OPERATIONAL_RELEASE_REQUIRED"
+if ($authText -ne "ORDER_DURABILITY_UNAVAILABLE" -and $authText -ne "RUNTIME_ROLE_UNCERTIFIED") {
+    Write-Result "TWO_TRACK_DENIED $authText"
     exit 1
 }
 
@@ -158,9 +213,9 @@ try {
     Write-Result "CANONICAL_TREE=$CanonicalTree"
     Write-Result "SESSION_ID=$SessionId"
     Write-Result "OBSERVED_AT=$ObservedAt"
-    Write-Result "POSTGRES_EVIDENCE=$PostgresEvidence"
-    Write-Result "APPLICATION_ROLE_EVIDENCE=$ApplicationRoleEvidence"
-    Write-Result "OPERATIONAL_RELEASE=$OperationalRelease"
+    Write-Result "POSTGRES_EVIDENCE_CLASSIFIED"
+    Write-Result "APPLICATION_ROLE_EVIDENCE_CLASSIFIED"
+    Write-Result "OPERATIONAL_RELEASE_CLASSIFIED"
     if ($Track -eq "B") {
         Write-Result "TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT"
         Write-Result "PROVIDER_DISPATCH_SOURCE_IMPLEMENTED_OPERATIONAL_INVOCATION_DENIED"

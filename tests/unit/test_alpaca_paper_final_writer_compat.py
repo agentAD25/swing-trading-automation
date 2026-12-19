@@ -403,6 +403,40 @@ def test_final_writer_counters_are_not_campaign_wide_across_days() -> None:
 
 
 @pytest.mark.skipif(_RECOVER is None, reason="FINAL_WRITER_RECOVERY_UNAVAILABLE")
+def test_final_writer_daily_ceiling_does_not_enforce_campaign_eight() -> None:
+    published = Published()
+    admitted = 0
+    last = None
+    for day, count in (
+        (_NOW, 3),
+        (datetime(2026, 12, 22, 15, 0, tzinfo=UTC), 3),
+        (datetime(2026, 12, 23, 15, 0, tzinfo=UTC), 3),
+    ):
+        for index in range(count):
+            intent, _identity, _broker = identities(
+                _order(f"direct_aapl_cap_{day.day}_{index}"),
+                observed_at=day,
+            )
+            writer = Connection(published)
+            record_paper_intent(
+                writer,
+                intent,
+                event_id=f"event_cap_{admitted:04d}",
+                admission_ceiling=3,
+            )
+            writer.commit()
+            admitted += 1
+            last = intent
+    assert last is not None
+    counts = paper_counters(
+        Connection(published), last.campaign_id, last.session_id, last.daily_risk_id
+    )
+    assert admitted == 9
+    assert counts["admissions"] == 3
+
+
+
+@pytest.mark.skipif(_RECOVER is None, reason="FINAL_WRITER_RECOVERY_UNAVAILABLE")
 def test_final_writer_lifecycle_stops_before_dispatch() -> None:
     published = Published()
 

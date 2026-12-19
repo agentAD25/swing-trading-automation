@@ -3,15 +3,25 @@
 Request construction and response validation are local. The production entry
 calls the existing durability stop and route classifier before any credential
 read or network connection. A caller boolean cannot open this path.
+Synthetic transport is an in-memory boundary and cannot open a network
+connection.
 """
 
 from __future__ import annotations
 
 import json
+import urllib.error
+import urllib.request
 from collections.abc import Callable, Mapping
 from decimal import Decimal
 
-from swingtrade.alpaca_paper_campaign import PAPER_HOST, classify_route
+from swingtrade.alpaca_paper_account_runtime import (
+    MAX_BODY,
+    TIMEOUT_SECONDS,
+    build_controlled_opener,
+    load_privileged_credentials,
+)
+from swingtrade.alpaca_paper_campaign import LIVE_HOST, PAPER_HOST, classify_route
 from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_lifecycle import (
     ApprovedOrder,
@@ -26,6 +36,70 @@ PAPER_ORDER_URL = f"https://{PAPER_HOST}/v2/orders"
 PAPER_LOOKUP_URL = f"https://{PAPER_HOST}/v2/orders:by_client_order_id"
 DISPATCH_SOURCE_IMPLEMENTED = True
 OPERATIONAL_INVOCATION = "DENIED"
+PROVIDER_TRANSPORT_IMPLEMENTED = True
+
+
+class SyntheticPaperTransport:
+    """In-memory PAPER provider boundary. This class has no network method."""
+
+    synthetic_boundary = True
+
+    def __init__(
+        self,
+        responder: Callable[[dict[str, str]], Mapping[str, object]],
+        *,
+        fault: str | None = None,
+    ) -> None:
+        self.calls: list[dict[str, str]] = []
+        self._responder = responder
+        self._fault = fault
+
+    def exchange(self, request: dict[str, str]) -> Mapping[str, object]:
+        self.calls.append(dict(request))
+        if self._fault == "timeout":
+            raise TimeoutError
+        return self._responder(request)
+
+    def __call__(self, method: str, url: str, payload: bytes) -> Mapping[str, object]:
+        if method != "POST" or url != PAPER_ORDER_URL:
+            raise GrantError("ROUTE_DENIED")
+        if PAPER_HOST not in url or LIVE_HOST in url:
+            raise GrantError("LIVE_HOST_DENIED" if LIVE_HOST in url else "HOST_DENIED")
+        body = json.loads(payload.decode("utf-8"))
+        if type(body) is not dict:
+            raise GrantError("REQUEST_REJECTED")
+        request = {str(key): str(value) for key, value in body.items()}
+        return self.exchange(request)
+
+
+def paper_https_order_transport(method: str, url: str, payload: bytes) -> Mapping[str, object]:
+    """Authenticated PAPER HTTPS transport. Production gates run before custody."""
+
+    operational_order_gate()
+    if not application_role_certified():
+        raise GrantError("RUNTIME_ROLE_UNCERTIFIED")
+    classify_route(method, url)
+    if method != "POST" or url != PAPER_ORDER_URL:
+        raise GrantError("ROUTE_DENIED")
+    key, secret = load_privileged_credentials()
+    request = urllib.request.Request(url, data=payload, method="POST")
+    request.add_header("APCA-API-KEY-ID", key.decode("ascii"))
+    request.add_header("APCA-API-SECRET-KEY", secret.decode("ascii"))
+    request.add_header("Content-Type", "application/json")
+    opener = build_controlled_opener()
+    try:
+        with opener.open(request, timeout=TIMEOUT_SECONDS) as response:
+            raw = response.read(MAX_BODY + 1)
+    except TimeoutError:
+        raise
+    except urllib.error.URLError:
+        raise GrantError("TRANSPORT_EXCEPTION") from None
+    if len(raw) > MAX_BODY:
+        raise GrantError("RESPONSE_TOO_LARGE")
+    parsed = json.loads(raw.decode("utf-8"))
+    if type(parsed) is not dict:
+        raise GrantError("BROKER_RESPONSE_REJECTED")
+    return parsed
 
 
 def build_paper_order_request(
@@ -89,7 +163,24 @@ def dispatch_paper_order(
         raise GrantError("RUNTIME_ROLE_UNCERTIFIED")
     classify_route("POST", PAPER_ORDER_URL)
     if transport is None:
-        raise GrantError("TRANSPORT_ABSENT")
+        transport = paper_https_order_transport
+    if type(transport) is SyntheticPaperTransport:
+        raise GrantError("SYNTHETIC_BOUNDARY_REQUIRED")
+    body = build_paper_order_request(order, broker_client_order_id=broker_client_order_id)
+    encoded = json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return transport("POST", PAPER_ORDER_URL, encoded)
+
+
+def dispatch_synthetic_paper_order(
+    order: ApprovedOrder,
+    *,
+    broker_client_order_id: str,
+    transport: SyntheticPaperTransport,
+) -> Mapping[str, object]:
+    """Synthetic provider exchange. This is not operational authorization."""
+
+    if type(transport) is not SyntheticPaperTransport:
+        raise GrantError("SYNTHETIC_BOUNDARY_REQUIRED")
     body = build_paper_order_request(order, broker_client_order_id=broker_client_order_id)
     encoded = json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8")
     return transport("POST", PAPER_ORDER_URL, encoded)

@@ -373,21 +373,41 @@ def consume_executable_statsedge(
     return order
 
 
-def campaign_extension_proposal(symbol: str) -> dict[str, object]:
+def campaign_extension_proposal(
+    symbol: str,
+    instruction: ExecutableStatsEdgeInstruction | None = None,
+) -> dict[str, object]:
     """Propose a bounded extension. This does not authorize another symbol."""
 
-    if symbol == SYMBOL:
+    if instruction is not None:
+        symbol = instruction.symbol
+    if symbol == SYMBOL and instruction is None:
         return {"required": False, "symbol": symbol, "authorized": False}
+    instruction_id = "UNESTABLISHED"
+    provenance_id = "UNESTABLISHED"
+    side = "UNESTABLISHED"
+    quantity = "UNESTABLISHED"
+    order_type = "UNESTABLISHED"
+    time_in_force = "UNESTABLISHED"
+    if instruction is not None:
+        instruction_id = instruction.instruction_id
+        provenance_id = instruction.provenance_id
+        side = instruction.side
+        quantity = format(instruction.quantity, "f")
+        order_type = instruction.order_type
+        time_in_force = instruction.time_in_force
     return {
         "required": True,
         "symbol": symbol,
         "authorized": False,
         "current_campaign_symbol": SYMBOL,
-        "instruction_identity": "UNESTABLISHED",
-        "required_side": "UNESTABLISHED",
-        "required_quantity": "UNESTABLISHED",
-        "required_order_type": "UNESTABLISHED",
-        "required_time_in_force": "UNESTABLISHED",
+        "instruction_identity": instruction_id,
+        "required_side": side,
+        "required_quantity": quantity,
+        "required_order_type": order_type,
+        "required_time_in_force": time_in_force,
+        "authentic_instruction_id": instruction_id,
+        "authentic_provenance_id": provenance_id,
         "proposed_notional_bounds": "OPERATOR_DECISION_REQUIRED",
         "aggregate_position": "OPERATOR_DECISION_REQUIRED",
         "open_order_limit": "OPERATOR_DECISION_REQUIRED",
@@ -648,8 +668,9 @@ def run_lifecycle(
     transport: Callable[[dict[str, str]], Mapping[str, object]] | None = None,
     prior_outcome: str | None = None,
     close: Callable[[object], None] | None = None,
+    synthetic: object | None = None,
 ) -> LifecycleResult:
-    """Persist, confirm, and stop before any broker POST while the gate is closed."""
+    """Persist, confirm, and dispatch only through an authorized or synthetic boundary."""
 
     intent, identity, broker_id = identities(order, observed_at=observed.observed_at)
     opened: list[object] = []
@@ -733,18 +754,27 @@ def run_lifecycle(
         )
         if claim_counts["exclusive_attempts"] < 1:
             raise GrantError("COMMIT_UNCONFIRMED")
+        modeled_synthetic = False
         try:
             operational_order_gate()
         except GrantError as error:
-            return LifecycleResult(
-                error.reason,
-                intent.intent_id,
-                writer_digest,
-                broker_id,
-                "NONE",
-                0,
-                False,
-            )
+            if synthetic is None:
+                return LifecycleResult(
+                    error.reason,
+                    intent.intent_id,
+                    writer_digest,
+                    broker_id,
+                    "NONE",
+                    0,
+                    False,
+                )
+            if getattr(synthetic, "synthetic_boundary", False) is not True:
+                raise GrantError("SYNTHETIC_BOUNDARY_REQUIRED") from None
+            modeled_synthetic = True
+            exchange = getattr(synthetic, "exchange", None)
+            if not callable(exchange):
+                raise GrantError("SYNTHETIC_BOUNDARY_REQUIRED") from None
+            transport = exchange
         if transport is None:
             raise GrantError("TRANSPORT_ABSENT")
         submission = _open(open_writer)
@@ -765,7 +795,8 @@ def run_lifecycle(
         )
         if submission_counts["submissions"] < 1:
             raise GrantError("COMMIT_UNCONFIRMED")
-        operational_order_gate()
+        if not modeled_synthetic:
+            operational_order_gate()
         calls = 0
         try:
             calls = 1
@@ -895,6 +926,85 @@ def classify_broker_response(
     if status in {"accepted", "new", "pending_new"}:
         return "ACKNOWLEDGED", None
     return "UNKNOWN", None
+
+
+def recover_after_restart(
+    ledger: PaperLedger,
+    connection: object,
+    intent_id: str,
+    digest: str,
+) -> LifecycleResult:
+    """Restart recovery. Unknown or submitted state requires reconciliation."""
+
+    recovered = recover_committed_lifecycle(ledger, connection, intent_id, digest)
+    outcome = str(getattr(recovered, "outcome", "NONE"))
+    attempt = str(getattr(recovered, "attempt_state", ""))
+    broker_id = str(getattr(recovered, "client_order_id", ""))
+    if outcome in {"UNKNOWN", "ACKNOWLEDGED"} or attempt == "SUBMISSION_NOTED":
+        return LifecycleResult(
+            "RECONCILE_REQUIRED",
+            intent_id,
+            digest,
+            broker_id,
+            outcome if outcome != "NONE" else "UNKNOWN",
+            0,
+            False,
+        )
+    if outcome in {"FILL", "REJECTED"}:
+        return LifecycleResult(
+            outcome,
+            intent_id,
+            digest,
+            broker_id,
+            outcome,
+            0,
+            False,
+        )
+    return LifecycleResult(
+        "RESTART_ADMITTED_NO_RESUBMIT" if attempt == "EXCLUSIVE" else "RESTART_LOCAL",
+        intent_id,
+        digest,
+        broker_id,
+        outcome,
+        0,
+        False,
+    )
+
+
+def evaluate_acceptance_authority(
+    *,
+    postgres_evidence: str,
+    application_role_evidence: str,
+    operational_release: str,
+    instruction_id: str,
+    expected_instruction_id: str,
+    session_fresh: bool,
+) -> str:
+    """Classify runner evidence. Nonempty strings are not authorization."""
+
+    if postgres_evidence == "":
+        return "POSTGRES_EVIDENCE_REQUIRED"
+    if application_role_evidence == "":
+        return "APPLICATION_ROLE_EVIDENCE_REQUIRED"
+    if operational_release == "":
+        return "OPERATIONAL_RELEASE_REQUIRED"
+    if instruction_id != expected_instruction_id:
+        return "INSTRUCTION_IDENTITY_MISMATCH"
+    if not session_fresh:
+        return "SESSION_EXPIRED"
+    if postgres_evidence not in {"NOT_RUN"}:
+        return "FABRICATED_POSTGRES_EVIDENCE"
+    if application_role_evidence not in {"NOT_RUN"}:
+        return "FABRICATED_APPLICATION_ROLE_EVIDENCE"
+    if operational_release not in {"DENIED"}:
+        return "FABRICATED_OPERATIONAL_RELEASE"
+    if not application_role_certified():
+        return "RUNTIME_ROLE_UNCERTIFIED"
+    try:
+        operational_order_gate()
+    except GrantError as error:
+        return error.reason
+    return "OPERATIONAL_RELEASE_UNVERIFIED"
 
 
 def recover_committed_lifecycle(

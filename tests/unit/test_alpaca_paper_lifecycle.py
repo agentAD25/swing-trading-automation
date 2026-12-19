@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -62,11 +63,13 @@ _PRICE = Decimal("10")
 class MemoryLedger:
     """In-memory stand-in for the PAPER writer contract. Not a second store."""
 
-    def __init__(self) -> None:
+    def __init__(self, campaign_ceiling: int | None = None) -> None:
         self.rows: dict[str, dict[str, object]] = {}
         self.clients: dict[str, str] = {}
         self.commits = 0
         self.closed = 0
+        self.campaign_ceiling = campaign_ceiling
+        self._lock = threading.Lock()
 
     def record_intent(
         self,
@@ -77,6 +80,12 @@ class MemoryLedger:
         admission_ceiling: int | None = None,
     ) -> PaperAdmission:
         del connection, event_id
+        with self._lock:
+            return self._record_intent_locked(intent, admission_ceiling)
+
+    def _record_intent_locked(
+        self, intent: PaperIntent, admission_ceiling: int | None
+    ) -> PaperAdmission:
         existing = self.rows.get(intent.intent_id)
         digest = _writer_digest(intent)
         if existing is not None:
@@ -93,7 +102,12 @@ class MemoryLedger:
             and row["session_id"] == intent.session_id
             and row["daily_risk_id"] == intent.daily_risk_id
         ]
+        campaign_rows = [
+            row for row in self.rows.values() if row["campaign_id"] == intent.campaign_id
+        ]
         if admission_ceiling is not None and len(scoped) >= admission_ceiling:
+            raise LedgerConflict()
+        if self.campaign_ceiling is not None and len(campaign_rows) >= self.campaign_ceiling:
             raise LedgerConflict()
         self.rows[intent.intent_id] = {
             "digest": digest,
@@ -101,6 +115,7 @@ class MemoryLedger:
             "outcome": "NONE",
             "client": intent.client_order_id,
             "campaign_id": intent.campaign_id,
+            "account_namespace": intent.account_namespace,
             "session_id": intent.session_id,
             "daily_risk_id": intent.daily_risk_id,
             "fill": None,
