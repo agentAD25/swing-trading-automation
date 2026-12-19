@@ -1,0 +1,116 @@
+# ADR-0016: StatsEdge signal eligibility handoff
+
+- Status: Proposed
+- Date: 2026-12-19
+- Sole Phase 1 decider: Human Operator
+- Scope: Broker-neutral, non-executable projection of StatsEdge
+  `SignalCandidate` and HMAC research records toward a future PAPER
+  admission contract
+- Supersedes: None
+- Superseded by: None
+
+## Context
+
+Accepted ADR-0014 persists privacy-minimized research records with
+`economic_dispatch=False` and `order_intent=NONE`. `NoOrderHandoff`
+exists only for complete unambiguous review and remains
+`executable=False`. The Group 4A economic parser admits fixture
+provenance only. The named Alpaca PAPER campaign instrument is AAPL.
+
+The Operator wants the first authorized PAPER order to originate from a
+legitimate StatsEdge trading email when possible. No accepted contract
+currently converts a Gmail-classified StatsEdge body into
+`OrderIntent`. Stored research inventory from 2026-12-03 through
+2026-12-11 contains MRNA, PYPL, NTRA, SMMT, and RXST rows, all
+`CONFLICTING_OR_AMBIGUOUS`, none AAPL, all `handoff=no`.
+
+Lane 3 may project eligibility and name missing fields. It may not
+treat proposed labels as execution authority.
+
+## Safety impact
+
+`DRY_RUN` stays the only authorized trading mode in this candidate.
+This ADR does not authorize Gmail writes, checkpoint reset, credential
+changes, PostgreSQL connections, PAPER orders, or `LIVE`. Proposed
+states never set `executable=True` or populate `order_intent`.
+
+## Options considered
+
+### Option A — Offline projector plus proposed states
+
+Add `signal_eligibility.py` that maps accepted operator research
+classes onto proposed states:
+
+- `RESEARCH_ONLY`
+- `COMPLETE_BUT_NOT_ECONOMICALLY_AUTHORIZED`
+- `ELIGIBLE_UNDER_ACCEPTED_CONTRACT`
+- `REJECTED_AMBIGUOUS`
+- `REJECTED_STALE`
+- `REJECTED_UNSUPPORTED`
+
+`ELIGIBLE_UNDER_ACCEPTED_CONTRACT` remains unreachable until this ADR
+is Accepted, independently verified, canonically integrated, and a
+separate Operator economic-admission decision names Gmail-derived
+StatsEdge instructions for the AAPL PAPER campaign. Quantity, order
+type, time-in-force, and civil expiration are not inferred from
+newsletter prose. Fixture receipt correlation uses the existing
+`admit_instruction_receipt` interface. Non-fixture provenance is
+rejected before insert.
+
+### Option B — Convert research records into OrderIntent
+
+Rejected: it would invent economic fields and bypass ADR-0003 fixture
+provenance.
+
+## Decision
+
+The Decision stays blank while the status is Proposed. The Operator has
+not selected Option A or Option B.
+
+## Consequences
+
+Until the three effectiveness facts below are true, specialists treat
+the proposed states as inspection labels only. A complete AAPL
+StatsEdge review record is at most
+`COMPLETE_BUT_NOT_ECONOMICALLY_AUTHORIZED`. Existing HMAC inventory
+with no AAPL instruction remains `STATSEDGE_EXECUTABLE_AAPL_CANDIDATE_NONE`.
+
+Option A becomes the operating inspection rule only when all three are
+true for the commit that contains this section:
+
+1. An independent verifier returns `INDEPENDENT_EXACT_TREE_PASS` for
+   that commit and tree.
+2. The Operator issues `OPERATOR_ADR0016_SIGNAL_ELIGIBILITY_OPTION_A_ACCEPTED`
+   for that same commit.
+3. That commit is an ancestor of canonical `main`.
+
+Those three facts do not authorize economic dispatch. A later named
+Operator decision is required before any StatsEdge candidate may become
+an `OrderIntent`.
+
+## Validation and rollback
+
+Acceptance evidence is the independent pass, the Option A decision, and
+canonical ancestry. Rollback is a later Operator decision that rejects
+or supersedes this ADR. Fabricating an AAPL instruction is outside this
+proposal.
+
+## Unresolved questions
+
+- Whether a later grant may admit Gmail-derived StatsEdge instructions
+  into the economic parser without fixture provenance.
+- Whether quantity, time-in-force, and order type may ever be derived
+  from StatsEdge newsletter grammar.
+- Shared read-only PostgreSQL reconciliation of candidate identity to
+  receipts after a separate Lane 1/Lane 4 contract.
+
+## Evidence
+
+- Repository reference: HMAC research-status on the production Windows
+  checkout, 2026-12-19. Supported claim: five active records, symbols
+  MRNA/PDF/PYPL, PYPL/PDF, NTRA, SMMT, RXST; none AAPL; all
+  `CONFLICTING_OR_AMBIGUOUS`; `handoff=no`. Limitation: content digests
+  are not stored in the research file.
+- Repository reference: accepted ADR-0014 and `NoOrderHandoff.executable=False`.
+  Supported claim: research delivery is non-executable. Limitation: this
+  ADR is Proposed.

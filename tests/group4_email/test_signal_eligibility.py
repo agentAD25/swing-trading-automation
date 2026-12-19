@@ -1,0 +1,390 @@
+"""Broker-neutral StatsEdge eligibility tests. No mailbox, broker, or database."""
+
+from __future__ import annotations
+
+from email.message import EmailMessage
+
+import pytest
+
+from swingtrade.group4_email.contract import (
+    EMAIL_RETENTION_POLICY,
+    PARSER_VERSION,
+    SCHEMA_VERSION,
+    CanonicalInstructionEnvelope,
+    Disposition,
+    FieldEvidence,
+    MessageType,
+    ParseOutcome,
+    ParseProvenance,
+    TradeAmendmentInstruction,
+)
+from swingtrade.group4_email.normalize import content_digest, inspect_visible_source
+from swingtrade.group4_email.signal_candidate import classify_signal, no_order_handoff
+from swingtrade.group4_email.signal_eligibility import (
+    ECONOMIC_FIELD_GAPS,
+    EXECUTABLE_AAPL_NONE,
+    PAPER_CAMPAIGN_INSTRUMENT,
+    ProposedHandoffState,
+    admit_fixture_correlation,
+    economic_admission_accepted,
+    evaluate_research_record,
+    evaluate_signal_eligibility,
+    inventory_executable_aapl,
+)
+from swingtrade.group4_email.signal_taxonomy import Completeness, SignalCategory
+from swingtrade.group4_email.source_authentication import assess_source_authentication
+from swingtrade.instruction_receipt import (
+    InMemoryReceiptStore,
+    ReceiptEvidenceRejected,
+    ReceiptKind,
+    ReceiptStoreUnavailable,
+    admit_instruction_receipt,
+)
+
+DIGEST_A = content_digest(b"synthetic-receipt-a")
+DIGEST_B = content_digest(b"synthetic-receipt-b")
+
+
+def _mime(text: str, message_id: str, *, html: str | None = None) -> bytes:
+    message = EmailMessage()
+    message["Message-ID"] = message_id
+    message["From"] = "Desk <signals@example.invalid>"
+    message["Subject"] = "fixture"
+    if html is None:
+        message.set_content(text)
+    else:
+        message.set_content(text)
+        message.add_alternative(html, subtype="html")
+    return message.as_bytes()
+
+
+def _classify(subject: str, text: str, provider: str, message_id: str) -> tuple[object, str]:
+    raw = _mime(text, message_id)
+    visible = inspect_visible_source(raw)
+    candidate = classify_signal(
+        subject=subject,
+        visible=visible,
+        authentication=assess_source_authentication(raw),
+        provider_message_id=provider,
+    )
+    digest = "" if visible is None else visible.content_digest
+    return candidate, digest
+
+
+def _instruction(digest: str) -> CanonicalInstructionEnvelope:
+    return CanonicalInstructionEnvelope(
+        instruction_id=f"v1:email_instruction:{digest}:0",
+        message_type=MessageType.NEW_TRADE,
+        payload=TradeAmendmentInstruction(
+            evidence=(FieldEvidence("quantity", "EXAMPLE_QUANTITY_77"),)
+        ),
+        evidence=(FieldEvidence("body", "RAW_MIME_BODY_TOKEN"),),
+    )
+
+
+def _outcome(
+    *,
+    digest: str = DIGEST_A,
+    message_id: str | None = "<tday@example.invalid>",
+    provider_type: str = "FIXTURE",
+) -> ParseOutcome:
+    return ParseOutcome(
+        disposition=Disposition.ACCEPT,
+        message_type=MessageType.NEW_TRADE,
+        reasons=(),
+        instructions=(_instruction(digest),),
+        evidence=(FieldEvidence("price", "PRICE_51.0000"),),
+        content_digest=digest,
+        message_id=message_id,
+        provenance=ParseProvenance(
+            retention_policy=EMAIL_RETENTION_POLICY,
+            provider_type=provider_type,
+            provider_message_ref=message_id,
+            raw_sha256=digest,
+            parser_version=PARSER_VERSION,
+            schema_version=SCHEMA_VERSION,
+            source_timestamp="2024-01-01T00:00:00Z",
+        ),
+    )
+
+
+def _record(**fields: object) -> dict[str, object]:
+    base: dict[str, object] = {
+        "record_id": "aa" * 32,
+        "operator_research_class": "CONFLICTING_OR_AMBIGUOUS",
+        "mentioned_symbols": ["MRNA", "PDF", "PYPL"],
+        "ambiguity": "MULTIPLE_SYMBOLS",
+        "completeness": "INCOMPLETE",
+        "signal_category": "UNSUPPORTED_OR_AMBIGUOUS",
+        "missing_fields": ["MULTIPLE_SYMBOLS", "ambiguous_selection"],
+        "received_date": "2026-12-11",
+        "economic_dispatch": False,
+        "order_intent": "NONE",
+    }
+    base.update(fields)
+    return base
+
+
+def test_complete_aapl_review_is_not_economically_authorized() -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-aapl",
+        "<aapl@example.invalid>",
+    )
+    eligibility = evaluate_signal_eligibility(candidate, digest, received_date="2026-12-19")
+    handoff = no_order_handoff(candidate, digest)
+
+    assert candidate.symbol == "AAPL"
+    assert candidate.completeness == Completeness.COMPLETE_FOR_REVIEW.value
+    assert eligibility.campaign_eligible is True
+    assert eligibility.proposed_state == (
+        ProposedHandoffState.COMPLETE_BUT_NOT_ECONOMICALLY_AUTHORIZED.value
+    )
+    assert eligibility.executable is False
+    assert eligibility.economic_dispatch is False
+    assert eligibility.order_intent is None
+    assert economic_admission_accepted() is False
+    assert eligibility.proposed_state != (
+        ProposedHandoffState.ELIGIBLE_UNDER_ACCEPTED_CONTRACT.value
+    )
+    assert "quantity_or_sizing_authority" in eligibility.missing_fields
+    assert "time_in_force" in eligibility.missing_fields
+    assert "economic_admission_grant" in eligibility.missing_fields
+    assert handoff is not None
+    assert handoff.executable is False
+    assert handoff.order_intent is None
+
+
+def test_non_aapl_complete_review_is_unsupported_for_the_campaign() -> None:
+    candidate, digest = _classify(
+        "Rubrik exact buy",
+        "Here's my exact buy in $RBRK. Buy $12.00. Stop-loss $10.00.",
+        "provider-rbrk",
+        "<rbrk@example.invalid>",
+    )
+    eligibility = evaluate_signal_eligibility(candidate, digest)
+
+    assert candidate.completeness == Completeness.COMPLETE_FOR_REVIEW.value
+    assert eligibility.campaign_eligible is False
+    assert eligibility.aapl_reason == "CAMPAIGN_INSTRUMENT_NOT_AAPL"
+    assert eligibility.proposed_state == ProposedHandoffState.REJECTED_UNSUPPORTED.value
+    assert eligibility.executable is False
+
+
+def test_existing_inventory_has_no_executable_aapl() -> None:
+    records = (
+        _record(),
+        _record(
+            record_id="bb" * 32,
+            mentioned_symbols=["PYPL", "PDF"],
+            received_date="2026-12-10",
+        ),
+        _record(
+            record_id="cc" * 32,
+            mentioned_symbols=["NTRA"],
+            ambiguity="CONFLICTING_ENTRY_PRICES",
+            missing_fields=["CONFLICTING_ENTRY_PRICES", "ambiguous_selection"],
+            received_date="2026-12-09",
+        ),
+        _record(
+            record_id="dd" * 32,
+            mentioned_symbols=["SMMT"],
+            ambiguity="MIXED_OR_CONFLICTING_STATEMENTS",
+            received_date="2026-12-08",
+        ),
+        _record(
+            record_id="ee" * 32,
+            mentioned_symbols=["RXST"],
+            ambiguity="MIXED_OR_CONFLICTING_STATEMENTS",
+            received_date="2026-12-03",
+        ),
+    )
+    rows = tuple(evaluate_research_record(item) for item in records)
+
+    assert inventory_executable_aapl(records) == EXECUTABLE_AAPL_NONE
+    assert all(row.proposed_state == ProposedHandoffState.REJECTED_AMBIGUOUS.value for row in rows)
+    assert all(row.campaign_eligible is False for row in rows)
+    assert all(row.executable is False for row in rows)
+    assert all(row.order_intent is None for row in rows)
+
+
+def test_pdf_label_and_historical_unfilled_are_not_new_aapl() -> None:
+    candidate, digest = _classify(
+        "Evening Note",
+        "Primary ticker (MRNA). trade sheet (PDF). PYPL did not fill. Members-only preview.",
+        "provider-mrna",
+        "<mrna@example.invalid>",
+    )
+    eligibility = evaluate_signal_eligibility(candidate, digest)
+
+    assert "PDF" not in candidate.mentioned_symbols
+    assert "AAPL" not in candidate.mentioned_symbols
+    assert eligibility.campaign_eligible is False
+    assert eligibility.executable is False
+
+
+def test_missing_direction_and_missing_entry_stay_research_only() -> None:
+    missing_entry, digest = _classify(
+        "Watchlist",
+        "Ticker: AAPL. No exact buy is given.",
+        "provider-watch",
+        "<watch@example.invalid>",
+    )
+    eligibility = evaluate_signal_eligibility(missing_entry, digest)
+
+    assert missing_entry.entry_text == ""
+    assert eligibility.proposed_state == ProposedHandoffState.RESEARCH_ONLY.value
+    assert "entry_price_or_trigger" in eligibility.missing_fields
+    assert eligibility.executable is False
+
+
+def test_conditional_monday_and_completed_historical_are_not_orders() -> None:
+    conditional, digest_a = _classify(
+        "Plan",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00. Good for Monday only.",
+        "provider-mon",
+        "<mon@example.invalid>",
+    )
+    historical, digest_b = _classify(
+        "Completed sell +36%",
+        "I sold $AAPL today and booked +36%. The trade is closed.",
+        "provider-sold",
+        "<sold@example.invalid>",
+    )
+    cond = evaluate_signal_eligibility(conditional, digest_a)
+    hist = evaluate_signal_eligibility(historical, digest_b)
+
+    assert conditional.category == SignalCategory.CONDITIONAL_ENTRY.value
+    assert cond.proposed_state == ProposedHandoffState.RESEARCH_ONLY.value
+    assert hist.proposed_state == ProposedHandoffState.REJECTED_STALE.value
+    assert hist.executable is False
+
+
+def test_paywall_forward_and_malformed_body_fail_closed() -> None:
+    paywall, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy. Subscribers only. Continue reading the full article.",
+        "provider-pay",
+        "<pay@example.invalid>",
+    )
+    quoted, digest_q = _classify(
+        "Fwd: note",
+        "On Mon, Desk wrote:\n> Here's my exact buy in $AAPL. Buy $185.00.",
+        "provider-fwd",
+        "<fwd@example.invalid>",
+    )
+    missing = classify_signal(
+        subject="empty",
+        visible=None,
+        authentication=assess_source_authentication(b""),
+        provider_message_id="provider-none",
+    )
+    pay = evaluate_signal_eligibility(paywall, digest)
+    fwd = evaluate_signal_eligibility(quoted, digest_q)
+    none = evaluate_signal_eligibility(missing, "")
+
+    assert paywall.article_access == "PAYWALL_OR_PREVIEW"
+    assert pay.proposed_state == ProposedHandoffState.RESEARCH_ONLY.value
+    assert fwd.executable is False
+    assert none.completeness != Completeness.COMPLETE_FOR_REVIEW.value
+    assert none.executable is False
+
+
+def test_duplicate_digest_and_conflicting_receipt_replay() -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-dup",
+        "<dup@example.invalid>",
+    )
+    first = evaluate_signal_eligibility(candidate, digest)
+    store = InMemoryReceiptStore()
+    new = admit_fixture_correlation(_outcome(digest=digest), store, first)
+    matching = admit_fixture_correlation(_outcome(digest=digest), store, first)
+    conflict_outcome = _outcome(digest=DIGEST_B)
+
+    assert new.replay == "NEW"
+    assert matching.replay == "MATCHING"
+    decision = admit_instruction_receipt(conflict_outcome, store)
+    assert decision.kind is ReceiptKind.CONFLICT
+    bound = admit_fixture_correlation(conflict_outcome, store, first)
+    assert bound.replay == "CONFLICTING"
+    assert bound.executable is False
+
+
+def test_non_fixture_provenance_is_rejected_before_sql() -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-mail",
+        "<mail@example.invalid>",
+    )
+    eligibility = evaluate_signal_eligibility(candidate, digest)
+    store = InMemoryReceiptStore()
+
+    with pytest.raises(ReceiptEvidenceRejected):
+        admit_fixture_correlation(
+            _outcome(digest=digest, provider_type="MAILBOX"), store, eligibility
+        )
+    assert len(store) == 0
+
+
+def test_unavailable_store_does_not_dispatch() -> None:
+    class Boom:
+        def compare_and_insert(self, key: str, receipt: object) -> object:
+            raise RuntimeError("disk")
+
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-boom",
+        "<boom@example.invalid>",
+    )
+    eligibility = evaluate_signal_eligibility(candidate, digest)
+
+    with pytest.raises(ReceiptStoreUnavailable):
+        admit_fixture_correlation(_outcome(digest=digest), Boom(), eligibility)
+    assert eligibility.economic_dispatch is False
+    assert eligibility.order_intent is None
+
+
+def test_different_provider_same_digest_keeps_one_identity() -> None:
+    first, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-one",
+        "<same@example.invalid>",
+    )
+    second, again = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-two",
+        "<same@example.invalid>",
+    )
+    a = evaluate_signal_eligibility(first, digest)
+    b = evaluate_signal_eligibility(second, again)
+
+    assert digest == again
+    assert a.content_digest == b.content_digest
+    assert a.candidate_id != b.candidate_id
+    assert a.executable is False
+    assert b.executable is False
+    assert all(gap in a.missing_fields for gap in ECONOMIC_FIELD_GAPS)
+
+
+def test_quoted_price_is_not_an_entry() -> None:
+    candidate, digest = _classify(
+        "Tape",
+        "Ticker: AAPL last traded at $185.00. No exact buy.",
+        "provider-quote",
+        "<quote@example.invalid>",
+    )
+    eligibility = evaluate_signal_eligibility(candidate, digest)
+
+    assert candidate.entry_text == ""
+    assert eligibility.proposed_state != (
+        ProposedHandoffState.COMPLETE_BUT_NOT_ECONOMICALLY_AUTHORIZED.value
+    )
+    assert eligibility.executable is False
+    assert PAPER_CAMPAIGN_INSTRUMENT == "AAPL"

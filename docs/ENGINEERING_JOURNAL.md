@@ -6651,3 +6651,22 @@ persistence does not authorize order submission.
 database connection, migration, privilege change, or broker activity
 was performed by this integration. This entry does not embed its own
 hash.
+## 2026-12-19 — Lane 3 StatsEdge signal eligibility projector
+
+Parent canonical main is `e7c1ad2f39e7d5da2d7001fe1d1a103a530cf3d5`, tree
+`07d59f12976139010e3a82c4780732e5392c98b7`. Certified Gmail source and public
+authorization blobs are unchanged. Draft PR #144 remains a separate fixture
+receipt-consumer candidate and is not restarted.
+
+`evaluate_signal_eligibility` projects accepted research classes onto proposed
+Lane 1 states. Matching AAPL complete-for-review evidence is
+`COMPLETE_BUT_NOT_ECONOMICALLY_AUTHORIZED`. Quantity, time-in-force, order type,
+and economic admission stay missing. `ELIGIBLE_UNDER_ACCEPTED_CONTRACT` cannot
+be reached. Stored HMAC inventory has no AAPL row.
+`STATSEDGE_EXECUTABLE_AAPL_CANDIDATE_NONE` is the live inventory result.
+Proposed ADR-0016 Decision stays blank.
+
+Focused offline tests `test_signal_eligibility.py`, `test_signal_candidate.py`,
+and `test_attacks.py` passed. Ruff returned 0 findings. This entry does not
+contact a provider, migrate a database, or enable `LIVE`. It does not embed
+its own hash.
