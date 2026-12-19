@@ -4,19 +4,32 @@
 # Test A and Test B are selected separately. This script never continues
 # from Test A to Test B.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\two_track_paper_acceptance.ps1 -Track A -ExpectedCommit <sha> -ExpectedTree <tree>
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\two_track_paper_acceptance.ps1 `
+#     -Track A -ExpectedCommit <sha> -ExpectedTree <tree> -CanonicalCommit <sha> `
+#     -CanonicalTree <tree> -InstructionId <id> -LimitPrice <price> -AuditId <id> `
+#     -SessionId <id> -ObservedAt <utc> -PostgresEvidence NOT_RUN `
+#     -ApplicationRoleEvidence NOT_RUN -OperationalRelease DENIED
 #
 # Track A: direct AAPL BUY one share LIMIT DAY.
 # Track B: StatsEdge executable instruction. Blocked until Lane 3 delivers one.
 # Denial probe: only an exact ORDER_DURABILITY_UNAVAILABLE GrantError is accepted.
+# Unexpected Python exceptions are TWO_TRACK_DENIED, never durability refusals.
 
 [CmdletBinding()]
 param(
     [string]$Track = "",
     [string]$ExpectedCommit = "",
     [string]$ExpectedTree = "",
+    [string]$CanonicalCommit = "",
+    [string]$CanonicalTree = "",
     [string]$InstructionId = "",
-    [string]$LimitPrice = ""
+    [string]$LimitPrice = "",
+    [string]$AuditId = "",
+    [string]$SessionId = "",
+    [string]$ObservedAt = "",
+    [string]$PostgresEvidence = "",
+    [string]$ApplicationRoleEvidence = "",
+    [string]$OperationalRelease = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -44,6 +57,10 @@ if ($commit -ne $ExpectedCommit -or $tree -ne $ExpectedTree) {
 }
 if ($dirty) {
     Write-Result "TWO_TRACK_DENIED WORKING_TREE_DIRTY"
+    exit 1
+}
+if ($CanonicalCommit -eq "" -or $CanonicalTree -eq "") {
+    Write-Result "TWO_TRACK_DENIED CANONICAL_INTEGRATION_REQUIRED"
     exit 1
 }
 
@@ -99,9 +116,15 @@ finally {
     $ErrorActionPreference = $previous
     Remove-Item $probeFile -ErrorAction SilentlyContinue
 }
-if ($probeCode -ne 0 -or ($probeOut | Out-String).Trim() -ne "ORDER_DURABILITY_UNAVAILABLE") {
+$probeText = ($probeOut | Out-String).Trim()
+if ($probeText -match "DENIAL_PROBE_UNEXPECTED_EXCEPTION") {
+    Write-Result "TWO_TRACK_DENIED UNEXPECTED_PYTHON_EXCEPTION"
+    Write-Result $probeText
+    exit 1
+}
+if ($probeCode -ne 0 -or $probeText -ne "ORDER_DURABILITY_UNAVAILABLE") {
     Write-Result "TWO_TRACK_DENIED DENIAL_PROBE_FAILED"
-    Write-Result ($probeOut | Out-String).Trim()
+    Write-Result $probeText
     exit 1
 }
 
@@ -109,8 +132,35 @@ if ($Track -ne "A" -and $Track -ne "B") {
     Write-Result "TWO_TRACK_DENIED TRACK_SELECTION_REQUIRED"
     exit 1
 }
+if ($AuditId -eq "") {
+    Write-Result "TWO_TRACK_DENIED AUDIT_IDENTITY_REQUIRED"
+    exit 1
+}
+if ($SessionId -eq "" -or $ObservedAt -eq "") {
+    Write-Result "TWO_TRACK_DENIED ATTENDED_SESSION_AND_OBSERVATIONS_REQUIRED"
+    exit 1
+}
+if ($PostgresEvidence -eq "" -or $ApplicationRoleEvidence -eq "") {
+    Write-Result "TWO_TRACK_DENIED POSTGRES_AND_APPLICATION_ROLE_EVIDENCE_REQUIRED"
+    exit 1
+}
+if ($OperationalRelease -eq "") {
+    Write-Result "TWO_TRACK_DENIED OPERATIONAL_RELEASE_REQUIRED"
+    exit 1
+}
 
 try {
+    Write-Result "AUDIT_ID=$AuditId"
+    Write-Result "TRACK=$Track"
+    Write-Result "SOURCE_COMMIT=$commit"
+    Write-Result "SOURCE_TREE=$tree"
+    Write-Result "CANONICAL_COMMIT=$CanonicalCommit"
+    Write-Result "CANONICAL_TREE=$CanonicalTree"
+    Write-Result "SESSION_ID=$SessionId"
+    Write-Result "OBSERVED_AT=$ObservedAt"
+    Write-Result "POSTGRES_EVIDENCE=$PostgresEvidence"
+    Write-Result "APPLICATION_ROLE_EVIDENCE=$ApplicationRoleEvidence"
+    Write-Result "OPERATIONAL_RELEASE=$OperationalRelease"
     if ($Track -eq "B") {
         Write-Result "TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT"
         Write-Result "PROVIDER_DISPATCH_SOURCE_IMPLEMENTED_OPERATIONAL_INVOCATION_DENIED"

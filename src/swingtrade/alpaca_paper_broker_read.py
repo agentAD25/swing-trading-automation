@@ -1,6 +1,6 @@
 """Allowlisted PAPER reads other than the completed account GET.
 
-Synthetic observation does not open a socket. The production functions are
+Synthetic observation does not open a network connection. The production functions are
 attended entries for the signed campaign. They do not submit, cancel, or
 replace an order, and they do not reserve the account-read ledger.
 """

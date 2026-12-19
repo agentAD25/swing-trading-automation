@@ -2,20 +2,22 @@
 
 The caller owns each connection and commit. This module consumes the
 integrated PAPER writer. It does not call ``record_dry_run_intent``, open a
-broker socket, or treat a research candidate as an executable order.
+broker connection, or treat a research candidate as an executable order.
 ``submit_paper_order`` remains the production stop.
 """
 
 from __future__ import annotations
 
 import hashlib
+import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Protocol
+from typing import Any, Protocol, cast
 from zoneinfo import ZoneInfo
 
+import swingtrade.execution_ledger_paper as paper_writer
 from swingtrade.alpaca_paper_attempt import submit_paper_order
 from swingtrade.alpaca_paper_campaign import LIVE_HOST, MAX_SESSION_HOURS, PAPER_HOST
 from swingtrade.alpaca_paper_grant import GrantError
@@ -50,7 +52,7 @@ TEST_DATABASE = "swingtrade_receipt_test"
 IDENTITY_ALGORITHM = "lane2.paper.instruction.v2"
 IDENTITY_ALGORITHM_V1 = "lane2.paper.economic.v1"
 _TRADING_ZONE = ZoneInfo("America/New_York")
-_WRITER_OUTCOMES = frozenset({"UNKNOWN", "ACKNOWLEDGED", "FILL"})
+_WRITER_OUTCOMES = frozenset({"UNKNOWN", "ACKNOWLEDGED", "REJECTED", "FILL"})
 
 
 class PaperLedger(Protocol):
@@ -83,7 +85,12 @@ class PaperLedger(Protocol):
         *,
         event_id: str,
         fill_quantity: Decimal | None = None,
+        broker_order_id: str | None = None,
+        broker_status: str | None = None,
+        observed_at: str | None = None,
     ) -> PaperAdmission: ...
+
+    def recover(self, connection: object, intent_id: str, digest: str) -> object: ...
 
     def counters(
         self, connection: object, campaign_id: str, session_id: str, daily_risk_id: str
@@ -129,7 +136,26 @@ class IntegratedPaperLedger:
         *,
         event_id: str,
         fill_quantity: Decimal | None = None,
+        broker_order_id: str | None = None,
+        broker_status: str | None = None,
+        observed_at: str | None = None,
     ) -> PaperAdmission:
+        parameters = inspect.signature(record_paper_outcome).parameters
+        writer = cast(Any, record_paper_outcome)
+        if "broker_order_id" in parameters:
+            return cast(
+                PaperAdmission,
+                writer(
+                    connection,
+                    intent_id,
+                    outcome,
+                    event_id=event_id,
+                    fill_quantity=fill_quantity,
+                    broker_order_id=broker_order_id,
+                    broker_status=broker_status,
+                    observed_at=observed_at,
+                ),
+            )
         return record_paper_outcome(
             connection,
             intent_id,
@@ -137,6 +163,12 @@ class IntegratedPaperLedger:
             event_id=event_id,
             fill_quantity=fill_quantity,
         )
+
+    def recover(self, connection: object, intent_id: str, digest: str) -> object:
+        recover = getattr(paper_writer, "recover_paper_lifecycle", None)
+        if recover is None:
+            raise GrantError("WRITER_RECOVERY_UNAVAILABLE")
+        return recover(connection, intent_id, digest)
 
     def counters(
         self, connection: object, campaign_id: str, session_id: str, daily_risk_id: str
@@ -663,6 +695,9 @@ def run_lifecycle(
         writer_digest = admission.digest
         reader = _open(open_reader)
         confirmed = _confirm_identity(ledger, reader, intent, writer_digest)
+        recovered = recover_committed_lifecycle(
+            ledger, reader, intent.intent_id, writer_digest
+        )
         counts = ledger.counters(
             reader, intent.campaign_id, intent.session_id, intent.daily_risk_id
         )
@@ -674,10 +709,15 @@ def run_lifecycle(
                 intent.intent_id,
                 writer_digest,
                 broker_id,
-                confirmed.outcome,
+                str(getattr(recovered, "outcome", confirmed.outcome)),
                 0,
                 False,
             )
+        recovered_state = getattr(recovered, "attempt_state", None)
+        if recovered_state == "EXCLUSIVE":
+            raise GrantError("EXCLUSIVE_ATTEMPT_COLLISION")
+        if recovered_state != "ADMITTED":
+            raise GrantError("COMMIT_UNCONFIRMED")
         attempt_writer = _open(open_writer)
         claimed = ledger.claim_attempt(
             attempt_writer, intent.intent_id, event_id=_token("claim", identity)
@@ -687,6 +727,7 @@ def run_lifecycle(
             raise GrantError("EXCLUSIVE_ATTEMPT_COLLISION")
         claim_reader = _open(open_reader)
         _confirm_identity(ledger, claim_reader, intent, writer_digest)
+        _confirm_attempt(ledger, claim_reader, intent.intent_id, writer_digest, "EXCLUSIVE")
         claim_counts = ledger.counters(
             claim_reader, intent.campaign_id, intent.session_id, intent.daily_risk_id
         )
@@ -713,6 +754,9 @@ def run_lifecycle(
         _commit(commit, submission)
         submission_reader = _open(open_reader)
         _confirm_identity(ledger, submission_reader, intent, writer_digest)
+        _confirm_attempt(
+            ledger, submission_reader, intent.intent_id, writer_digest, "SUBMISSION_NOTED"
+        )
         submission_counts = ledger.counters(
             submission_reader,
             intent.campaign_id,
@@ -761,8 +805,18 @@ def run_lifecycle(
             expected_quantity=order.quantity,
         )
         if outcome == "REJECTED":
+            persisted = _persist_outcome(
+                ledger,
+                open_writer,
+                commit,
+                intent.intent_id,
+                identity,
+                "REJECTED",
+                broker_order_id=_optional_text(response.get("id")),
+                broker_status=_optional_text(response.get("status")),
+            )
             return LifecycleResult(
-                "BROKER_REJECTED_UNPERSISTABLE",
+                "REJECTED" if persisted else "BROKER_REJECTED_UNPERSISTABLE",
                 intent.intent_id,
                 writer_digest,
                 broker_id,
@@ -796,6 +850,8 @@ def run_lifecycle(
             identity,
             outcome,
             fill,
+            broker_order_id=_optional_text(response.get("id")),
+            broker_status=_optional_text(response.get("status")),
         )
         return LifecycleResult(
             outcome,
@@ -841,6 +897,73 @@ def classify_broker_response(
     return "UNKNOWN", None
 
 
+def recover_committed_lifecycle(
+    ledger: PaperLedger, connection: object, intent_id: str, digest: str
+) -> object:
+    """Read exact committed per-intent state. Counters are not a substitute."""
+
+    try:
+        recovered = ledger.recover(connection, intent_id, digest)
+    except GrantError:
+        raise
+    except (LedgerConflict, LedgerRejected, LedgerUnavailable):
+        raise GrantError("COMMIT_UNCONFIRMED") from None
+    recovered_id = getattr(recovered, "intent_id", None)
+    recovered_digest = getattr(recovered, "digest", None)
+    if recovered_id != intent_id or recovered_digest != digest:
+        raise GrantError("COMMIT_UNCONFIRMED")
+    if getattr(recovered, "authorizes_submission", False):
+        raise GrantError("WRITER_AUTHORIZATION_REJECTED")
+    return recovered
+
+
+def _confirm_attempt(
+    ledger: PaperLedger,
+    connection: object,
+    intent_id: str,
+    digest: str,
+    expected_state: str,
+) -> None:
+    recovered = recover_committed_lifecycle(ledger, connection, intent_id, digest)
+    state = getattr(recovered, "attempt_state", None)
+    if state != expected_state:
+        raise GrantError("COMMIT_UNCONFIRMED")
+
+
+def _optional_text(value: object) -> str | None:
+    if type(value) is str and value != "":
+        return value
+    return None
+
+
+def _persist_outcome(
+    ledger: PaperLedger,
+    open_writer: Callable[[], object],
+    commit: Callable[[object], None],
+    intent_id: str,
+    identity: str,
+    outcome: str,
+    fill: Decimal | None = None,
+    broker_order_id: str | None = None,
+    broker_status: str | None = None,
+) -> bool:
+    try:
+        _record(
+            ledger,
+            open_writer,
+            commit,
+            intent_id,
+            identity,
+            outcome,
+            fill,
+            broker_order_id=broker_order_id,
+            broker_status=broker_status,
+        )
+    except (GrantError, LedgerRejected, LedgerConflict):
+        return False
+    return True
+
+
 def _confirm_identity(
     ledger: PaperLedger,
     connection: object,
@@ -875,17 +998,24 @@ def _record(
     identity: str,
     outcome: str,
     fill: Decimal | None = None,
+    broker_order_id: str | None = None,
+    broker_status: str | None = None,
 ) -> None:
     if outcome not in _WRITER_OUTCOMES:
         raise GrantError("OUTCOME_CONTRACT_MISSING")
     writer = open_writer()
     material = identity if fill is None else f"{identity}|{canonical_decimal(fill)}"
+    prefix = {"UNKNOWN": "unk", "ACKNOWLEDGED": "ack", "REJECTED": "rej", "FILL": "fil"}[
+        outcome
+    ]
     ledger.record_outcome(
         writer,
         intent_id,
         outcome,
-        event_id=_token(outcome[:3].lower(), material),
+        event_id=_token(prefix, material),
         fill_quantity=fill if outcome == "FILL" else None,
+        broker_order_id=broker_order_id,
+        broker_status=broker_status,
     )
     _commit(commit, writer)
 

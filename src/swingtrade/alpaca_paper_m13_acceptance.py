@@ -240,7 +240,10 @@ def requests_remaining(kind: str, spent: int) -> int:
 
 
 def activation() -> tuple[str, VerifiedCampaign | None]:
-    """Verify the published campaign. This does not reserve a ledger or open a socket."""
+    """Verify the published campaign.
+
+    This does not reserve a ledger or open a network connection.
+    """
 
     try:
         grant = authorize_campaign()

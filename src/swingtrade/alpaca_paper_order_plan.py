@@ -266,7 +266,7 @@ def classify_injected_outcome(
     *,
     transport_reason: str | None = None,
 ) -> str:
-    """Classify one already-injected result. This does not open a socket."""
+    """Classify one already-injected result. This does not open a network connection."""
 
     decision = classify_synthetic_response(body, transport_reason=transport_reason)
     if decision.resubmit_permitted or decision.submit_permitted:

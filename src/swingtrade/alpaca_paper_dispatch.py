@@ -84,15 +84,15 @@ def dispatch_paper_order(
 ) -> Mapping[str, object]:
     """Production POST. The durability gate and route classifier run first."""
 
-    del transport
     operational_order_gate()
     if not application_role_certified():
         raise GrantError("RUNTIME_ROLE_UNCERTIFIED")
     classify_route("POST", PAPER_ORDER_URL)
+    if transport is None:
+        raise GrantError("TRANSPORT_ABSENT")
     body = build_paper_order_request(order, broker_client_order_id=broker_client_order_id)
     encoded = json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    del encoded
-    raise GrantError("ORDER_DURABILITY_UNAVAILABLE")
+    return transport("POST", PAPER_ORDER_URL, encoded)
 
 
 def reconcile_paper_order(
@@ -102,7 +102,26 @@ def reconcile_paper_order(
 ) -> Mapping[str, object]:
     """Status lookup stays closed until the same operational gates pass."""
 
-    del transport
     operational_order_gate()
-    classify_route("GET", paper_order_lookup_url(broker_client_order_id))
-    raise GrantError("ORDER_DURABILITY_UNAVAILABLE")
+    url = paper_order_lookup_url(broker_client_order_id)
+    classify_route("GET", url)
+    if transport is None:
+        raise GrantError("TRANSPORT_ABSENT")
+    return transport("GET", url)
+
+
+def rehearse_fixture_exchange(
+    transport: Callable[[dict[str, str]], Mapping[str, object]],
+    order: ApprovedOrder,
+    *,
+    broker_client_order_id: str,
+) -> tuple[str, Decimal | None, str | None]:
+    """Offline fixture exchange. This is not an authenticated Alpaca request."""
+
+    request = build_paper_order_request(order, broker_client_order_id=broker_client_order_id)
+    response = transport(request)
+    return validate_paper_order_response(
+        response,
+        broker_client_order_id=broker_client_order_id,
+        quantity=order.quantity,
+    )

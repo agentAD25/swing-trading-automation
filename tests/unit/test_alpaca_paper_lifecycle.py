@@ -17,6 +17,7 @@ from swingtrade.alpaca_paper_dispatch import (
     build_paper_order_request,
     dispatch_paper_order,
     reconcile_paper_order,
+    rehearse_fixture_exchange,
     validate_paper_order_response,
 )
 from swingtrade.alpaca_paper_grant import GrantError
@@ -40,6 +41,7 @@ from swingtrade.alpaca_paper_lifecycle import (
     identities,
     instruction_identity,
     operational_order_gate,
+    recover_committed_lifecycle,
     rehearse_broker_outcome,
     require_prerequisites,
     run_lifecycle,
@@ -102,6 +104,8 @@ class MemoryLedger:
             "session_id": intent.session_id,
             "daily_risk_id": intent.daily_risk_id,
             "fill": None,
+            "broker_order_id": "",
+            "broker_status": "",
         }
         self.clients[intent.client_order_id] = intent.intent_id
         return _admission(intent, digest, inserted=True)
@@ -163,16 +167,49 @@ class MemoryLedger:
         *,
         event_id: str,
         fill_quantity: Decimal | None = None,
+        broker_order_id: str | None = None,
+        broker_status: str | None = None,
+        observed_at: str | None = None,
     ) -> PaperAdmission:
-        del connection, event_id
-        if outcome not in {"UNKNOWN", "ACKNOWLEDGED", "FILL"}:
+        del connection, event_id, observed_at
+        if outcome not in {"UNKNOWN", "ACKNOWLEDGED", "REJECTED", "FILL"}:
             raise LedgerConflict()
         row = self.rows[intent_id]
-        if outcome == "FILL" and row["fill"] not in {None, fill_quantity}:
+        if outcome == "FILL" and row["fill"] is not None and fill_quantity is not None:
+            if fill_quantity < row["fill"]:  # type: ignore[operator]
+                raise LedgerConflict()
+        if (
+            broker_order_id
+            and row.get("broker_order_id")
+            and row.get("broker_order_id") != broker_order_id
+        ):
             raise LedgerConflict()
         row["outcome"] = outcome
-        row["fill"] = fill_quantity
+        row["fill"] = fill_quantity if outcome == "FILL" else row["fill"]
+        if broker_order_id:
+            row["broker_order_id"] = broker_order_id
+        if broker_status:
+            row["broker_status"] = broker_status
         return self.confirm(object(), intent_id, str(row["digest"]))
+
+    def recover(self, connection: object, intent_id: str, digest: str) -> object:
+        confirmed = self.confirm(connection, intent_id, digest)
+        row = self.rows[intent_id]
+        return type(
+            "Recovered",
+            (),
+            {
+                "intent_id": confirmed.intent_id,
+                "digest": confirmed.digest,
+                "client_order_id": confirmed.client_order_id,
+                "attempt_state": str(row["attempt"]),
+                "outcome": str(row["outcome"]),
+                "fill_quantity": "" if row["fill"] is None else str(row["fill"]),
+                "broker_order_id": str(row.get("broker_order_id", "")),
+                "broker_status": str(row.get("broker_status", "")),
+                "authorizes_submission": False,
+            },
+        )()
 
     def counters(
         self, connection: object, campaign_id: str, session_id: str, daily_risk_id: str
@@ -908,3 +945,168 @@ def test_confirmed_rejection_is_not_stored_as_unknown() -> None:
     assert "BROKER_REJECTED_UNPERSISTABLE" in source
     mapped = 'stored = outcome if outcome in {"UNKNOWN", "ACKNOWLEDGED", "FILL"} else "UNKNOWN"'
     assert mapped not in source
+    canceled = rehearse_broker_outcome(
+        lambda request: {"status": "canceled", "client_order_id": request["client_order_id"]},
+        broker_client_order_id=identities(_order(), observed_at=_NOW)[2],
+    )
+    assert canceled.outcome == "REJECTED"
+
+
+def test_recover_reads_exact_committed_attempt_state() -> None:
+    ledger = MemoryLedger()
+    result, _links = _run(ledger)
+    intent, _identity, _broker = identities(_order(), observed_at=_NOW)
+    recovered = recover_committed_lifecycle(
+        ledger, object(), intent.intent_id, str(result.digest)
+    )
+    assert recovered.intent_id == intent.intent_id
+    assert recovered.digest == result.digest
+    assert recovered.attempt_state == "EXCLUSIVE"
+    assert recovered.authorizes_submission is False
+
+
+def test_integrated_writer_without_recover_fails_closed() -> None:
+    adapter = IntegratedPaperLedger()
+    recover = getattr(
+        __import__("swingtrade.execution_ledger_paper", fromlist=["recover_paper_lifecycle"]),
+        "recover_paper_lifecycle",
+        None,
+    )
+    if recover is not None:
+        pytest.skip("FINAL_WRITER_RECOVERY_PRESENT")
+    with pytest.raises(GrantError) as caught:
+        adapter.recover(object(), "i" + "a" * 20, "ab" * 32)
+    assert caught.value.reason == "WRITER_RECOVERY_UNAVAILABLE"
+
+
+def test_new_trading_day_changes_daily_risk_and_keeps_campaign_session() -> None:
+    first = identities(_order(), observed_at=_NOW)
+    later = identities(_order(), observed_at=_NOW + timedelta(days=1))
+    assert first[0].intent_id == later[0].intent_id
+    assert first[0].session_id == later[0].session_id
+    assert first[0].daily_risk_id != later[0].daily_risk_id
+    assert first[2] == later[2]
+
+
+def test_campaign_limit_blocks_ninth_observed_order() -> None:
+    with pytest.raises(GrantError) as caught:
+        require_prerequisites(
+            _order(),
+            _session(),
+            _observed(campaign_count=8, day_count=0),
+            now=_NOW,
+        )
+    assert caught.value.reason == "RISK_LIMIT_EXHAUSTED"
+
+
+def test_partial_fill_then_larger_fill_is_monotonic() -> None:
+    ledger = MemoryLedger()
+    intent, _identity, _broker = identities(_order(), observed_at=_NOW)
+    ledger.record_intent(object(), intent, event_id="event_fill_000001")
+    digest = str(ledger.rows[intent.intent_id]["digest"])
+    ledger.record_outcome(
+        object(),
+        intent.intent_id,
+        "FILL",
+        event_id="event_fill_000002",
+        fill_quantity=Decimal("0.5"),
+        broker_order_id="broker-1",
+        broker_status="partially_filled",
+    )
+    ledger.record_outcome(
+        object(),
+        intent.intent_id,
+        "FILL",
+        event_id="event_fill_000003",
+        fill_quantity=Decimal("1"),
+        broker_order_id="broker-1",
+        broker_status="filled",
+    )
+    recovered = recover_committed_lifecycle(ledger, object(), intent.intent_id, digest)
+    assert recovered.fill_quantity == "1"
+    with pytest.raises(LedgerConflict):
+        ledger.record_outcome(
+            object(),
+            intent.intent_id,
+            "FILL",
+            event_id="event_fill_000004",
+            fill_quantity=Decimal("0.25"),
+            broker_order_id="broker-1",
+        )
+
+
+def test_broker_outcome_cannot_be_reattributed() -> None:
+    ledger = MemoryLedger()
+    first, _links = _run(ledger, order=_order(instruction_id="direct_aapl_test_a"))
+    second, _links = _run(ledger, order=_order(instruction_id="direct_aapl_test_b"))
+    intent_a, _id_a, broker_a = identities(
+        _order(instruction_id="direct_aapl_test_a"), observed_at=_NOW
+    )
+    intent_b, _id_b, broker_b = identities(
+        _order(instruction_id="direct_aapl_test_b"), observed_at=_NOW
+    )
+    ledger.record_outcome(
+        object(),
+        intent_a.intent_id,
+        "ACKNOWLEDGED",
+        event_id="event_ack_0000001",
+        broker_order_id="broker-a",
+        broker_status="accepted",
+    )
+    recovered_a = recover_committed_lifecycle(
+        ledger, object(), intent_a.intent_id, str(first.digest)
+    )
+    recovered_b = recover_committed_lifecycle(
+        ledger, object(), intent_b.intent_id, str(second.digest)
+    )
+    assert recovered_a.broker_order_id == "broker-a"
+    assert recovered_b.broker_order_id == ""
+    assert broker_a != broker_b
+    with pytest.raises(LedgerConflict):
+        ledger.confirm(object(), intent_b.intent_id, str(first.digest))
+
+
+def test_fixture_exchange_validates_without_opening_dispatch() -> None:
+    order = _order()
+    broker_id = identities(order, observed_at=_NOW)[2]
+    calls = {"n": 0}
+
+    def transport(request: dict[str, str]) -> dict[str, object]:
+        calls["n"] += 1
+        return {
+            "status": "accepted",
+            "client_order_id": request["client_order_id"],
+            "symbol": "AAPL",
+            "id": "paper-order-1",
+        }
+
+    outcome, fill, provider_id = rehearse_fixture_exchange(
+        transport, order, broker_client_order_id=broker_id
+    )
+    assert outcome == "ACKNOWLEDGED"
+    assert fill is None
+    assert provider_id == "paper-order-1"
+    assert calls["n"] == 1
+    with pytest.raises(GrantError) as caught:
+        dispatch_paper_order(order, broker_client_order_id=broker_id)
+    assert caught.value.reason == "ORDER_DURABILITY_UNAVAILABLE"
+
+
+def test_concurrent_distinct_admissions_keep_separate_identities() -> None:
+    ledger = MemoryLedger()
+    first = identities(_order(instruction_id="direct_aapl_test_a"), observed_at=_NOW)[0]
+    second = identities(_order(instruction_id="direct_aapl_test_b"), observed_at=_NOW)[0]
+    ledger.record_intent(object(), first, event_id="event_conc_000001")
+    ledger.record_intent(object(), second, event_id="event_conc_000002")
+    assert first.intent_id != second.intent_id
+    assert ledger.rows[first.intent_id]["digest"] != ledger.rows[second.intent_id]["digest"]
+
+
+def test_second_claim_cannot_take_exclusive_ownership() -> None:
+    ledger = MemoryLedger()
+    intent, _identity, _broker = identities(_order(), observed_at=_NOW)
+    ledger.record_intent(object(), intent, event_id="event_own_0000001")
+    first = ledger.claim_attempt(object(), intent.intent_id, event_id="event_own_0000002")
+    second = ledger.claim_attempt(object(), intent.intent_id, event_id="event_own_0000003")
+    assert first.inserted is True
+    assert second.inserted is False
