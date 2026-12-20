@@ -7028,3 +7028,29 @@ verified PR #166 `ee3bf8e` into `8257bda` with a normal `--no-ff` merge
 transferred. This docs descendant cannot embed its own hash. No
 PostgreSQL, Gmail poll, credential print, or PAPER POST.
 This entry does not embed its own hash.
+
+## 2026-12-20 — Lane 1 PR #166 exact post-165 integration
+
+Operator decision `LANE1_PR166_POST165_RECONCILED_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`12ab577745f92d542586612555fb702b4268ff99`, tree
+`1a5c01bff3a56f03c7918dfb2627e01c313e95e6`, onto then-canonical main
+`8257bda5ff178f949e5079affe95d01e2a950cbd`. Focused verifier
+`51109078-0385-4448-a020-2489ed126c61` returned
+`INDEPENDENT_EXACT_TREE_PASS` (131 passed, 0 failed, 0 skipped).
+Over-scoped verifier `b6c3322e-5946-43bf-852f-58f05259147f` returned
+`INDEPENDENT_EXACT_TREE_FAIL` for 11 lifecycle
+`WRITER_IDENTITY_MISMATCH` nodes. Those failures share lifecycle blob
+`6efebfe8` with `8257bda` and remain Lane 2 PR #164 work. They are not
+passes and are not Gmail source defects. Protocol step 7 required-test
+recording is not an all-suite gate for this non-executable inspection
+authorization. `git push origin 12ab577:refs/heads/main` fast-forwarded
+`8257bda..12ab577`. GitHub-predicted `1a3ee166` was not used. Local
+`origin/main`, `git ls-remote`, GitHub `git/ref/heads/main`, and GitHub
+`commits/main` agree on `12ab577` / `1a5c01bf`. Original `ee3bf8e` is an
+ancestor. Writer `b84e9990`, pilot `4a193800`, standing JSON `5010ea6d`,
+and eligibility `ef233f36` are unchanged. Activation JSON on
+`origin/main` is `OPERATOR_LANE3_STATSEDGE_INSPECTION_ACTIVATION_AUTHORIZED`.
+That is not Windows polling success. `DEP-DB-005` remains ACCEPTED and
+was not rerun. No PostgreSQL, Gmail poll, credential print, or PAPER POST.
+This entry does not embed its own hash.

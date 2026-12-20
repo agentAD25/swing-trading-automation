@@ -5,6 +5,25 @@ Conversation claims are never authoritative by themselves. Resolve conflicts
 using `docs/INTEGRATION_PROTOCOL.md` and the operating hierarchy in
 `docs/WORKSTREAM_OWNERSHIP.md`.
 
+PR #166 exact post-165 integration record, 2026-12-20. Operator decision
+`LANE1_PR166_POST165_RECONCILED_EXACT_INTEGRATION_AUTHORIZED` authorized
+the non-forced fast-forward of
+`12ab577745f92d542586612555fb702b4268ff99`, tree
+`1a5c01bff3a56f03c7918dfb2627e01c313e95e6`, onto then-canonical main
+`8257bda5ff178f949e5079affe95d01e2a950cbd`. Focused independent verifier
+`51109078-0385-4448-a020-2489ed126c61` returned
+`INDEPENDENT_EXACT_TREE_PASS` (131 passed). Over-scoped verifier
+`b6c3322e-5946-43bf-852f-58f05259147f` remains `INDEPENDENT_EXACT_TREE_FAIL`
+for 11 Lane 2 writer-identity lifecycle nodes; those failures are not
+passes and are not PR #166 Gmail defects. GitHub `main` fast-forwarded
+`8257bda..12ab577`. GitHub-predicted `1a3ee166` was not used. Original
+PR #166 `ee3bf8e` is an ancestor of canonical `main`. Activation JSON on
+`origin/main` is `OPERATOR_LANE3_STATSEDGE_INSPECTION_ACTIVATION_AUTHORIZED`.
+Canonical-source effectiveness is not Windows fetch success and not
+scheduled Gmail polling success. Writer blob `b84e9990` is unchanged.
+`DEP-DB-005` remains ACCEPTED. Lane 2 PR #164 remains OPEN at `2f3e20c4`.
+This descendant cannot embed its own hash.
+
 PR #165 exact atomic-writer integration and PR #166 reconciliation
 record, 2026-12-20. Operator decision
 `LANE1_PR165_ATOMIC_WRITER_EXACT_INTEGRATION_AUTHORIZED` authorized the
