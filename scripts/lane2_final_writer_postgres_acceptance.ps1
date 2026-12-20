@@ -107,6 +107,29 @@ function Invoke-Acceptance {
         $script:FinalExit = 1
         return
     }
+    $writerProbe = @'
+from swingtrade.alpaca_paper_lifecycle import (
+    installed_writer_blob,
+    writer_supports_campaign_ceiling,
+)
+print(installed_writer_blob())
+print("CAMPAIGN_CEILING_PRESENT" if writer_supports_campaign_ceiling() else "CAMPAIGN_CEILING_ABSENT")
+'@
+    $env:PYTHONDONTWRITEBYTECODE = "1"
+    $env:PYTHONPATH = Join-Path $Root "src"
+    $probeFile = Join-Path $env:TEMP "lane2-final-writer-ceiling-probe.py"
+    Set-Content -Path $probeFile -Value $writerProbe -Encoding ascii
+    try {
+        $writerOut = & py -3 $probeFile
+    } finally {
+        Remove-Item $probeFile -ErrorAction SilentlyContinue
+    }
+    $writerLines = @($writerOut | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne "" })
+    if ($writerLines.Count -lt 2 -or $writerLines[1] -ne "CAMPAIGN_CEILING_PRESENT") {
+        Write-Output "LANE2_FINAL_WRITER_POSTGRES_NOT_RUN ATOMIC_WRITER_REQUIRED"
+        $script:FinalExit = 2
+        return
+    }
     $porcelain = @(& git -C $Root status --porcelain)
     if ($porcelain.Count -gt 0) {
         Write-Output "LANE2_FINAL_WRITER_POSTGRES_FAIL relevant worktree is not clean"

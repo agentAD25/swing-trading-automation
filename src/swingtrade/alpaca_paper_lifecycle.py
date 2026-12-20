@@ -790,14 +790,19 @@ def run_lifecycle(
             recovered = recover_committed_lifecycle(
                 ledger, reader, intent.intent_id, prior_digest
             )
+            replay = consume_durable_replay(
+                recovered,
+                intent_id=intent.intent_id,
+                digest=prior_digest,
+                writer_client_order_id=intent.client_order_id,
+            )
             outcome = str(getattr(recovered, "outcome", "NONE"))
-            attempt = str(getattr(recovered, "attempt_state", ""))
-            if outcome in {"UNKNOWN", "ACKNOWLEDGED"} or attempt == "SUBMISSION_NOTED":
-                reason = "RECONCILE_REQUIRED"
-            elif outcome in {"FILL", "REJECTED"}:
-                reason = outcome
-            else:
+            if replay == "DURABLE_REPLAY_CLEAR":
                 reason = "ECONOMIC_REPLAY"
+            elif replay == "EXCLUSIVE_ATTEMPT_COLLISION":
+                reason = "ECONOMIC_REPLAY"
+            else:
+                reason = replay
             return LifecycleResult(
                 reason,
                 intent.intent_id,
@@ -815,11 +820,11 @@ def run_lifecycle(
                 intent,
                 event_id=_token("admit", identity),
                 admission_ceiling=MAX_NEW_PER_DAY,
-                campaign_ceiling=(
-                    MAX_NEW_CAMPAIGN if writer_supports_campaign_ceiling() else None
-                ),
+                campaign_ceiling=MAX_NEW_CAMPAIGN,
             )
             _commit(commit, writer)
+        except GrantError:
+            raise
         except LedgerConflict:
             raise GrantError("ECONOMIC_IDENTITY_CONFLICT") from None
         except (LedgerRejected, LedgerUnavailable):
@@ -1067,8 +1072,9 @@ def invoke_operational_lifecycle(
     close: Callable[[object], None] | None = None,
     provider_transport: Callable[[str, str, bytes], Mapping[str, object]] | None = None,
     prior_digest: str | None = None,
+    synthetic: object | None = None,
 ) -> LifecycleResult:
-    """Operational CLI entry. This is the production lifecycle, not the synthetic path."""
+    """Operational CLI entry. Production callers never pass a synthetic boundary."""
 
     return run_lifecycle(
         order,
@@ -1082,6 +1088,7 @@ def invoke_operational_lifecycle(
         close=close,
         provider_transport=provider_transport,
         prior_digest=prior_digest,
+        synthetic=synthetic,
     )
 
 
@@ -1093,6 +1100,40 @@ def refuse_operational_connection() -> object:
     if not application_role_certified():
         raise GrantError("RUNTIME_ROLE_UNCERTIFIED")
     raise GrantError("POSTGRES_OPERATIONAL_CONNECTION_UNAVAILABLE")
+
+
+def consume_durable_replay(
+    recovered: object,
+    *,
+    intent_id: str,
+    digest: str,
+    writer_client_order_id: str,
+) -> str:
+    """Use durable writer state as replay authority. Recovery never restores dispatch."""
+
+    recovered_id = getattr(recovered, "intent_id", None)
+    recovered_digest = getattr(recovered, "digest", None)
+    recovered_client = str(getattr(recovered, "client_order_id", ""))
+    if recovered_id != intent_id or recovered_digest != digest:
+        return "BROKER_IDENTITY_MISMATCH"
+    if recovered_client and recovered_client != writer_client_order_id:
+        return "BROKER_IDENTITY_MISMATCH"
+    outcome = str(getattr(recovered, "outcome", "NONE"))
+    attempt = str(getattr(recovered, "attempt_state", ""))
+    if getattr(recovered, "authorizes_submission", False):
+        return "WRITER_AUTHORIZATION_REJECTED"
+    if outcome == "REJECTED":
+        return "REJECTED"
+    if outcome == "FILL":
+        fill = str(getattr(recovered, "fill_quantity", "") or "")
+        if fill in {"", "1", "1.0"}:
+            return "FILL"
+        return "RECONCILE_REQUIRED"
+    if outcome in {"UNKNOWN", "ACKNOWLEDGED"} or attempt == "SUBMISSION_NOTED":
+        return "RECONCILE_REQUIRED"
+    if attempt == "EXCLUSIVE":
+        return "EXCLUSIVE_ATTEMPT_COLLISION"
+    return "DURABLE_REPLAY_CLEAR"
 
 
 def recover_after_restart(
@@ -1107,6 +1148,14 @@ def recover_after_restart(
     outcome = str(getattr(recovered, "outcome", "NONE"))
     attempt = str(getattr(recovered, "attempt_state", ""))
     broker_id = str(getattr(recovered, "client_order_id", ""))
+    replay = consume_durable_replay(
+        recovered,
+        intent_id=intent_id,
+        digest=digest,
+        writer_client_order_id=broker_id,
+    )
+    if replay in {"BROKER_IDENTITY_MISMATCH", "WRITER_AUTHORIZATION_REJECTED"}:
+        return LifecycleResult(replay, intent_id, digest, broker_id, outcome, 0, False)
     restart_class = getattr(recovered, "restart_class", None)
     if restart_class == "TERMINAL":
         return LifecycleResult(
@@ -1138,6 +1187,37 @@ def recover_after_restart(
             0,
             False,
         )
+    if outcome == "REJECTED":
+        return LifecycleResult(
+            "REJECTED",
+            intent_id,
+            digest,
+            broker_id,
+            outcome,
+            0,
+            False,
+        )
+    if outcome == "FILL":
+        fill = str(getattr(recovered, "fill_quantity", "") or "")
+        if fill in {"", "1", "1.0"}:
+            return LifecycleResult(
+                "FILL",
+                intent_id,
+                digest,
+                broker_id,
+                outcome,
+                0,
+                False,
+            )
+        return LifecycleResult(
+            "RECONCILE_REQUIRED",
+            intent_id,
+            digest,
+            broker_id,
+            outcome,
+            0,
+            False,
+        )
     if outcome in {"UNKNOWN", "ACKNOWLEDGED"} or attempt == "SUBMISSION_NOTED":
         return LifecycleResult(
             "RECONCILE_REQUIRED",
@@ -1145,16 +1225,6 @@ def recover_after_restart(
             digest,
             broker_id,
             outcome if outcome != "NONE" else "UNKNOWN",
-            0,
-            False,
-        )
-    if outcome in {"FILL", "REJECTED"}:
-        return LifecycleResult(
-            outcome,
-            intent_id,
-            digest,
-            broker_id,
-            outcome,
             0,
             False,
         )
@@ -1192,6 +1262,10 @@ def classify_release_identity(
     account_id: str,
     release_campaign_id: str = "",
     release_account_id: str = "",
+    instruction_id: str = "",
+    release_instruction_id: str = "",
+    digest: str = "",
+    release_digest: str = "",
 ) -> str:
     """Classify one release identity. A process-local set is not durable replay."""
 
@@ -1203,6 +1277,10 @@ def classify_release_identity(
         return "RELEASE_ACCOUNT_MISMATCH"
     if release_id in _CONSUMED_RELEASES:
         return "OPERATIONAL_RELEASE_REPLAYED"
+    if release_instruction_id and release_instruction_id != instruction_id:
+        return "RELEASE_INSTRUCTION_MISMATCH"
+    if release_digest and release_digest != digest:
+        return "RELEASE_ECONOMICS_MISMATCH"
     _CONSUMED_RELEASES.add(release_id)
     return "UNTRUSTED_OPERATIONAL_ACTIVATION"
 
@@ -1278,6 +1356,9 @@ def verify_paper_release_readiness(
     release_id: str = "",
     release_campaign_id: str = "",
     release_account_id: str = "",
+    release_instruction_id: str = "",
+    digest: str = "",
+    release_digest: str = "",
 ) -> str:
     """Read-only release classification. This never authorizes a broker POST."""
 
@@ -1290,6 +1371,10 @@ def verify_paper_release_readiness(
             account_id=order.account_id,
             release_campaign_id=release_campaign_id,
             release_account_id=release_account_id,
+            instruction_id=order.instruction_id,
+            release_instruction_id=release_instruction_id,
+            digest=digest,
+            release_digest=release_digest,
         )
         if classified != "UNTRUSTED_OPERATIONAL_ACTIVATION":
             return classified

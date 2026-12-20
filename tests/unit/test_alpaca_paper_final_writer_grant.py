@@ -78,6 +78,44 @@ def test_final_writer_sitting_script_refuses_m11_grant_alone() -> None:
     assert "LANE2_FINAL_WRITER_POSTGRES_NOT_RUN" in result.stdout
 
 
+def test_final_writer_grant_without_atomic_writer_stays_not_run() -> None:
+    root = Path(__file__).resolve().parents[2]
+    script = root / "scripts" / "lane2_final_writer_postgres_acceptance.ps1"
+    commit = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+    ).strip()
+    tree = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD^{tree}"], text=True
+    ).strip()
+    env = os.environ.copy()
+    env["SWINGTRADE_LANE2_FINAL_WRITER_POSTGRES_GRANT"] = "1"
+    env.pop("SWINGTRADE_TEST_POSTGRES_URL", None)
+    result = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(script),
+            "-ExpectedCommit",
+            commit,
+            "-ExpectedTree",
+            tree,
+            "-AuthorizationName",
+            "OPERATOR_LANE2_FINAL_PAPER_WRITER_CONSUMER_TEST_ONLY_AUTHORIZED",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    assert result.returncode == 2
+    assert "ATOMIC_WRITER_REQUIRED" in result.stdout
+    assert "LANE2_FINAL_WRITER_POSTGRES_NOT_RUN" in result.stdout
+
+
 def test_final_writer_target_refuses_protected_and_production_shapes() -> None:
     refused = (
         "",

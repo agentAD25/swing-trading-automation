@@ -693,6 +693,24 @@ def test_final_writer_cross_day_recovery_and_unknown_commit(
         def close(connection: object) -> None:
             connection.close()  # type: ignore[attr-defined]
 
+        from swingtrade.alpaca_paper_grant import GrantError
+        from swingtrade.alpaca_paper_lifecycle import writer_supports_campaign_ceiling
+
+        if not writer_supports_campaign_ceiling():
+            with pytest.raises(GrantError) as blocked:
+                run_lifecycle(
+                    order,  # type: ignore[arg-type]
+                    session,
+                    observed,
+                    ledger,
+                    now=_NOW,
+                    open_writer=open_connection,
+                    open_reader=open_connection,
+                    commit=commit,
+                    close=close,
+                )
+            assert blocked.value.reason == "CAMPAIGN_ADMISSION_UNCERTIFIED"
+            return
         result = run_lifecycle(
             order,  # type: ignore[arg-type]
             session,

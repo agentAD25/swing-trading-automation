@@ -465,38 +465,44 @@ def test_final_writer_lifecycle_stops_before_dispatch(
 
     from swingtrade.alpaca_paper_lifecycle import ObservationSet, SessionFacts
 
-    result = run_lifecycle(
-        _order(),
-        SessionFacts(
-            attested=True,
-            windows_identity_ok=True,
-            signed_campaign_ok=True,
-            started_at=_NOW,
-            runtime_role_certified=True,
-        ),
-        ObservationSet(
-            account_id="acct",
-            clock_open=True,
-            asset_tradable=True,
-            position=Decimal("0"),
-            open_orders=0,
-            day_count=0,
-            campaign_count=0,
-            observed_at=_NOW,
-        ),
-        IntegratedPaperLedger(),
-        now=_NOW,
-        open_writer=open_connection,
-        open_reader=open_connection,
-        commit=commit,
+    with pytest.raises(GrantError) as blocked:
+        run_lifecycle(
+            _order(),
+            SessionFacts(
+                attested=True,
+                windows_identity_ok=True,
+                signed_campaign_ok=True,
+                started_at=_NOW,
+                runtime_role_certified=True,
+            ),
+            ObservationSet(
+                account_id="acct",
+                clock_open=True,
+                asset_tradable=True,
+                position=Decimal("0"),
+                open_orders=0,
+                day_count=0,
+                campaign_count=0,
+                observed_at=_NOW,
+            ),
+            IntegratedPaperLedger(),
+            now=_NOW,
+            open_writer=open_connection,
+            open_reader=open_connection,
+            commit=commit,
+        )
+    assert blocked.value.reason == "CAMPAIGN_ADMISSION_UNCERTIFIED"
+    intent, _identity, _broker = identities(_order(), observed_at=_NOW)
+    writer = Connection(published)
+    admission = record_paper_intent(
+        writer, intent, event_id="event_compat_life_01", admission_ceiling=3
     )
-    assert result.reason == "ORDER_DURABILITY_UNAVAILABLE"
-    assert result.submit_calls == 0
+    writer.commit()
     recovered = recover_committed_lifecycle(
         IntegratedPaperLedger(),
         Connection(published),
-        identities(_order(), observed_at=_NOW)[0].intent_id,
-        str(result.digest),
+        intent.intent_id,
+        admission.digest,
     )
-    assert recovered.attempt_state == "EXCLUSIVE"
+    assert recovered.attempt_state == "ADMITTED"
     assert recovered.authorizes_submission is False

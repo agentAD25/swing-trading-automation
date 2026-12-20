@@ -447,25 +447,31 @@ def test_combined_lifecycle_stops_without_operational_release(
     def commit(connection: object) -> None:
         connection.commit()  # type: ignore[attr-defined]
 
-    result = run_lifecycle(
-        _order(),
-        _session(),
-        _observed(),
-        IntegratedPaperLedger(),
-        now=_NOW,
-        open_writer=open_connection,
-        open_reader=open_connection,
-        commit=commit,
+    with pytest.raises(GrantError) as blocked:
+        run_lifecycle(
+            _order(),
+            _session(),
+            _observed(),
+            IntegratedPaperLedger(),
+            now=_NOW,
+            open_writer=open_connection,
+            open_reader=open_connection,
+            commit=commit,
+        )
+    assert blocked.value.reason == "CAMPAIGN_ADMISSION_UNCERTIFIED"
+    intent, _identity, _broker = identities(_order(), observed_at=_NOW)
+    writer = Connection(published)
+    admission = record_paper_intent(
+        writer, intent, event_id="event_comb_life_01", admission_ceiling=3
     )
-    assert result.reason == "ORDER_DURABILITY_UNAVAILABLE"
-    assert result.submit_calls == 0
+    writer.commit()
     recovered = recover_committed_lifecycle(
         IntegratedPaperLedger(),
         Connection(published),
-        identities(_order(), observed_at=_NOW)[0].intent_id,
-        str(result.digest),
+        intent.intent_id,
+        admission.digest,
     )
-    assert recovered.attempt_state == "EXCLUSIVE"
+    assert recovered.attempt_state == "ADMITTED"
     assert recovered.authorizes_submission is False
     with pytest.raises(GrantError) as caught:
         require_certified_campaign_admission()

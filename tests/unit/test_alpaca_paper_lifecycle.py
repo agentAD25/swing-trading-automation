@@ -87,8 +87,10 @@ class MemoryLedger:
         admission_ceiling: int | None = None,
         campaign_ceiling: int | None = None,
     ) -> PaperAdmission:
-        del connection, event_id, campaign_ceiling
+        del connection, event_id
         with self._lock:
+            if campaign_ceiling is not None:
+                self.campaign_ceiling = campaign_ceiling
             return self._record_intent_locked(intent, admission_ceiling)
 
     def _record_intent_locked(

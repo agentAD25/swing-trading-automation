@@ -46,7 +46,8 @@ param(
     [string]$Position = "",
     [string]$OpenOrders = "",
     [string]$DayCount = "",
-    [string]$CampaignCount = ""
+    [string]$CampaignCount = "",
+    [string]$ExpectedWriterBlob = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -74,6 +75,42 @@ if ($commit -ne $ExpectedCommit -or $tree -ne $ExpectedTree) {
 }
 if ($dirty) {
     Write-Result "TWO_TRACK_DENIED WORKING_TREE_DIRTY"
+    exit 1
+}
+
+$owned = @(
+    "src/swingtrade/alpaca_paper_lifecycle.py",
+    "src/swingtrade/alpaca_paper_acceptance_cli.py",
+    "src/swingtrade/alpaca_paper_dispatch.py",
+    "src/swingtrade/execution_ledger_paper.py",
+    "scripts/two_track_paper_acceptance.ps1"
+)
+foreach ($relative in $owned) {
+    $workBlob = (git -C $repo hash-object $relative).Trim()
+    $headBlob = (git -C $repo rev-parse "HEAD:$relative").Trim()
+    if ($workBlob -eq "" -or $workBlob -ne $headBlob) {
+        Write-Result "TWO_TRACK_DENIED SOURCE_CONTENT_MISMATCH"
+        exit 1
+    }
+}
+
+$writer = (git -C $repo hash-object "src/swingtrade/execution_ledger_paper.py").Trim()
+if ($writer -eq "") {
+    Write-Result "TWO_TRACK_DENIED WRITER_IDENTITY_UNAVAILABLE"
+    exit 1
+}
+if ($ExpectedWriterBlob -ne "" -and $writer -ne $ExpectedWriterBlob) {
+    Write-Result "TWO_TRACK_DENIED WRITER_IDENTITY_MISMATCH"
+    exit 1
+}
+$windowsIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+if ([string]::IsNullOrWhiteSpace($windowsIdentity)) {
+    Write-Result "TWO_TRACK_DENIED WINDOWS_IDENTITY_MISMATCH"
+    exit 1
+}
+$python = & py -3 -c "import sys; print(sys.version_info[0])"
+if ($LASTEXITCODE -ne 0 -or "$python".Trim() -ne "3") {
+    Write-Result "TWO_TRACK_DENIED PYTHON_RUNTIME_REJECTED"
     exit 1
 }
 
@@ -193,6 +230,7 @@ if ($Mode -eq "Offline") {
     Write-Result "MODE=OFFLINE_FIXTURE"
     Write-Result "SOURCE_COMMIT=$commit"
     Write-Result "SOURCE_TREE=$tree"
+    Write-Result "WRITER_BLOB=$writer"
     Write-Result "PROVIDER_DISPATCH_SOURCE_IMPLEMENTED_OPERATIONAL_INVOCATION_DENIED"
     Write-Result "ORDER_DURABILITY_UNAVAILABLE"
     $env:LANE2_OFFLINE_MATRIX = "1"
@@ -327,6 +365,10 @@ if ($authText -match "TWO_TRACK_DENIED UNEXPECTED_PYTHON_EXCEPTION" -or $authCod
     } else {
         Write-Result "TWO_TRACK_DENIED UNEXPECTED_PYTHON_EXCEPTION"
     }
+    if ($authText -match "RECONCILE_REQUIRED") {
+        Write-Result "TWO_TRACK_RECONCILE_REQUIRED"
+        exit 3
+    }
     exit 1
 }
 
@@ -336,6 +378,7 @@ Write-Result "SOURCE_COMMIT=$commit"
 Write-Result "SOURCE_TREE=$tree"
 Write-Result "CANONICAL_COMMIT=$CanonicalCommit"
 Write-Result "CANONICAL_TREE=$CanonicalTree"
+Write-Result "WRITER_BLOB=$writer"
 Write-Result "SESSION_ID=$SessionId"
 Write-Result "OBSERVED_AT=$ObservedAt"
 Write-Result $authText

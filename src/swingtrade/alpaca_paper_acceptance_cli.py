@@ -16,13 +16,16 @@ from swingtrade.alpaca_paper_campaign import MAX_SESSION_HOURS, authorize_campai
 from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_lifecycle import (
     APPLICATION_DATABASE,
+    ExecutableStatsEdgeInstruction,
     IntegratedPaperLedger,
     ObservationSet,
+    PaperLedger,
     SessionFacts,
     application_role_certified,
     approved_test_order,
     bind_release_source_identity,
     campaign_atomic_ceiling_certified,
+    consume_executable_statsedge,
     evaluate_acceptance_authority,
     installed_writer_blob,
     invoke_operational_lifecycle,
@@ -80,8 +83,18 @@ def session_is_fresh(session_id: str, observed_at: str, *, now: datetime) -> boo
     return True
 
 
-def classify_operational_sitting(*, now: datetime | None = None) -> tuple[int, list[str]]:
-    """Classify one operational sitting. This function never submits an order."""
+def classify_operational_sitting(
+    *,
+    now: datetime | None = None,
+    ledger: PaperLedger | None = None,
+    open_writer: object | None = None,
+    open_reader: object | None = None,
+    commit: object | None = None,
+    close: object | None = None,
+    synthetic: object | None = None,
+    statsedge: ExecutableStatsEdgeInstruction | None = None,
+) -> tuple[int, list[str]]:
+    """Classify one operational sitting. Production defaults never submit an order."""
 
     current = now or datetime.now(UTC)
     identity = checkout_identity()
@@ -140,12 +153,12 @@ def classify_operational_sitting(*, now: datetime | None = None) -> tuple[int, l
     else:
         lines.append("TWO_TRACK_DENIED ORDER_STOP_ABSENT")
         return 1, lines
-    if track == "B":
+    if track == "B" and statsedge is None:
         lines.append("TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
         lines.append("LIFECYCLE_ENTRY=NOT_INVOKED")
         lines.append("ORDER_DURABILITY_UNAVAILABLE")
         return 2, lines
-    if instruction_id == "" or _env("LANE2_LIMIT_PRICE") == "":
+    if track != "B" and (instruction_id == "" or _env("LANE2_LIMIT_PRICE") == ""):
         lines.append("TEST_A_DENIED INSTRUCTION_AND_PRICE_REQUIRED")
         return 1, lines
     campaign_id = _env("LANE2_CAMPAIGN_ID")
@@ -153,11 +166,13 @@ def classify_operational_sitting(*, now: datetime | None = None) -> tuple[int, l
     if campaign_id == "" or account_id == "":
         lines.append("TWO_TRACK_DENIED CAMPAIGN_AND_ACCOUNT_REQUIRED")
         return 1, lines
-    try:
-        limit_price = Decimal(_env("LANE2_LIMIT_PRICE"))
-    except (InvalidOperation, ValueError):
-        lines.append("TEST_A_DENIED LIMIT_PRICE_REJECTED")
-        return 1, lines
+    limit_price = Decimal("0")
+    if track != "B":
+        try:
+            limit_price = Decimal(_env("LANE2_LIMIT_PRICE"))
+        except (InvalidOperation, ValueError):
+            lines.append("TEST_A_DENIED LIMIT_PRICE_REJECTED")
+            return 1, lines
     started = _parse_moment(session_id)
     observed_moment = _parse_moment(observed_at)
     if started is None or observed_moment is None:
@@ -184,13 +199,29 @@ def classify_operational_sitting(*, now: datetime | None = None) -> tuple[int, l
     except (InvalidOperation, ValueError):
         lines.append("TWO_TRACK_DENIED FRESH_OBSERVATIONS_REQUIRED")
         return 1, lines
-    order = approved_test_order(
-        limit_price=limit_price,
-        campaign_id=campaign_id,
-        account_id=account_id,
-        session_id=session_id,
-        instruction_id=instruction_id,
-    )
+    if track == "B":
+        if statsedge is None:
+            lines.append("TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
+            return 2, lines
+        try:
+            order = consume_executable_statsedge(
+                statsedge,
+                campaign_id=campaign_id,
+                account_id=account_id,
+                session_id=session_id,
+            )
+        except GrantError as error:
+            lines.append(f"TEST_B_DENIED {error.reason}")
+            return 1, lines
+        lines.append("TEST_B_SYNTHETIC_INSTRUCTION_CONSUMED")
+    else:
+        order = approved_test_order(
+            limit_price=limit_price,
+            campaign_id=campaign_id,
+            account_id=account_id,
+            session_id=session_id,
+            instruction_id=instruction_id,
+        )
     session = SessionFacts(
         attested=True,
         windows_identity_ok=True,
@@ -244,6 +275,7 @@ def classify_operational_sitting(*, now: datetime | None = None) -> tuple[int, l
             source_tree=identity["tree"],
             expected_tree=identity["tree"],
             operational_release=_env("LANE2_OPERATIONAL_RELEASE"),
+            release_id=_env("LANE2_RELEASE_ID"),
         )
     )
     lines.append("LIFECYCLE_ENTRY=invoke_operational_lifecycle")
@@ -252,22 +284,29 @@ def classify_operational_sitting(*, now: datetime | None = None) -> tuple[int, l
             order,
             session,
             observed,
-            IntegratedPaperLedger(),
+            ledger or IntegratedPaperLedger(),
             now=current,
-            open_writer=refuse_operational_connection,
-            open_reader=refuse_operational_connection,
-            commit=lambda _connection: None,
+            open_writer=open_writer or refuse_operational_connection,  # type: ignore[arg-type]
+            open_reader=open_reader or refuse_operational_connection,  # type: ignore[arg-type]
+            commit=commit or (lambda _connection: None),  # type: ignore[arg-type]
+            close=close,  # type: ignore[arg-type]
+            synthetic=synthetic,
         )
         lines.append(f"LIFECYCLE={result.reason}")
         lines.append(f"SUBMIT_CALLS={result.submit_calls}")
     except GrantError as error:
         lines.append(f"LIFECYCLE={error.reason}")
         lines.append("SUBMIT_CALLS=0")
+    if track == "B":
+        lines.append("TEST_B_TECHNICAL_PATH")
+        lines.append(f"INSTRUCTION_ID={order.instruction_id}")
+        lines.append(f"LIMIT_PRICE={order.limit_price}")
+    else:
+        lines.append("TEST_A_PREPARATION_ONLY")
+        lines.append(f"INSTRUCTION_ID={instruction_id}")
+        lines.append(f"LIMIT_PRICE={_env('LANE2_LIMIT_PRICE')}")
     lines.extend(
         [
-            "TEST_A_PREPARATION_ONLY",
-            f"INSTRUCTION_ID={instruction_id}",
-            f"LIMIT_PRICE={_env('LANE2_LIMIT_PRICE')}",
             "CANONICAL_INTEGRATION_REQUIRED",
             "APPLICATION_ROLE_CERTIFICATION_NOT_RUN",
             "REAL_POSTGRESQL_CONSUMER_ACCEPTANCE_NOT_RUN",
