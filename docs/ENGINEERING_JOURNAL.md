@@ -6651,3 +6651,263 @@ persistence does not authorize order submission.
 database connection, migration, privilege change, or broker activity
 was performed by this integration. This entry does not embed its own
 hash.
+
+## 2026-12-19 — Lane 3 StatsEdge signal eligibility projector
+
+Parent canonical main is `e7c1ad2f39e7d5da2d7001fe1d1a103a530cf3d5`, tree
+`07d59f12976139010e3a82c4780732e5392c98b7`. Certified Gmail source and public
+authorization blobs are unchanged. Draft PR #144 remains a separate fixture
+receipt-consumer candidate and is not restarted.
+
+`evaluate_signal_eligibility` projects accepted research classes onto proposed
+Lane 1 states. Matching AAPL complete-for-review evidence is
+`COMPLETE_BUT_NOT_ECONOMICALLY_AUTHORIZED`. Quantity, time-in-force, order type,
+and economic admission stay missing. `ELIGIBLE_UNDER_ACCEPTED_CONTRACT` cannot
+be reached. Stored HMAC inventory has no AAPL row.
+`STATSEDGE_EXECUTABLE_AAPL_CANDIDATE_NONE` is the live inventory result.
+Proposed ADR-0016 Decision stays blank.
+
+Focused offline tests `test_signal_eligibility.py`, `test_signal_candidate.py`,
+and `test_attacks.py` passed. Ruff returned 0 findings. This entry does not
+contact a provider, migrate a database, or enable `LIVE`. It does not embed
+its own hash.
+
+## 2026-12-19 — Lane 3 two-order Monday PAPER acceptance amendment
+
+Operator scope correction requires two acceptance tracks: direct AAPL
+Test A (Lane 2 broker owner) and StatsEdge Test B (Lane 3 intake). This
+descendant adds `render_two_order_handoff`, lifecycle labels
+`RETAINED_RESEARCH` versus `PARSER_REPLAY`, and
+`CAMPAIGN_EXTENSION_NOT_PROPOSED` unless a complete unique non-AAPL
+instruction exists.
+
+Attended remaining-window inspection on the production checkout used
+standing read-only authority only. After 06:00 ET `Last Result=0`, one
+leftover window returned `GMAIL_READONLY_LIST_WINDOW_EXHAUSTED` with
+`skipped=50`, and the next poll returned `GMAIL_IDEMPOTENT_REPLAY_PASS`
+with `skipped=15`, `message_count=0`, checkpoint 55, resume cleared.
+HMAC store mtime stayed 2026-12-12. Five retained rows are unchanged.
+`recover-research` and `correct-mrna-research` remain spent, so
+checkpointed bodies were not reconstructed. No PAPER order was sent.
+
+`paper_orders_sent=0`. `REAL_POSTGRESQL_EXECUTION` remains `NOT_RUN`.
+Proposed ADR-0016 Decision stays blank. This entry does not embed its
+own hash.
+
+## 2026-12-19 — Lane 3 Test B gates and recovery feasibility
+
+Adds independent Test B inspection gates so a complete non-AAPL
+instruction is not treated as bad source evidence. Campaign matching
+stays AAPL-only. Economic admission and broker submission stay false.
+
+Historical recovery was inspected and not executed. HMAC research
+identity does not include provider message IDs. The local checkpoint
+holds 55 completed provider IDs with no symbol or date. Digest is
+HMAC-input-only and is not stored. Certified list GET skips completed
+IDs. The spent newest-ten recovery cannot target the five retained
+rows. Finding: `STATSEDGE_RECOVERY_IDENTITY_NOT_ESTABLISHED`. A later
+Operator grant would have to name exact IDs or an explicit checkpoint
+scan, a new one-shot spent marker, certified source if GET-by-ID of
+completed IDs is added, and budget bounds. Spent markers, checkpoints,
+and the production checkout were not modified.
+
+Proposed ADR-0016 Decision stays blank. This entry does not embed its
+own hash.
+
+## 2026-12-19 — Lane 3 forward-only Test B intake adapter
+
+Adds an offline same-run adapter so a newly classified StatsEdge
+message can be inspected without changing certified Gmail acquisition.
+
+`eligibility_from_acquired` copies in-memory direction, entry, digest,
+authentication, and candidate identity. `render_forward_handoff` emits
+SOURCE, ECONOMIC, CAMPAIGN, PROVENANCE, and EXECUTION labels. Production
+intake stays disabled. Duplicate provider events are marked `DUPLICATE`.
+A complete unique non-AAPL instruction remains
+`COMPLETE_CURRENT_NON_CAMPAIGN` and `NON_AAPL_EXTENSION_REQUIRED`, not
+poor source evidence.
+
+HMAC persistence is unchanged. Digest is HMAC-input-only. Direction and
+entry are stripped before store write. After restart, retained research
+cannot reconstruct Test B economics. Wiring this adapter into the
+certified poll would change Gmail pilot blob
+`71ba1a3aad36f54d4585ec85341c64e1fc7a3ec1` and requires Dual S+A or a
+later named grant. Checkpoints, spent markers, OAuth, selector, and the
+production checkout were not modified. No mailbox reread, database
+write, or broker POST was performed.
+
+Proposed ADR-0016 Decision stays blank. This entry does not embed its
+own hash.
+
+## 2026-12-19 — Lane 3 forward-intake integration, disabled by default
+
+Hooks same-run Test B inspection into the existing research-delivery
+path that certified acquisition already calls before checkpoint. The
+Gmail pilot blob is unchanged. `production_forward_intake_enabled()`
+stays False. Poll-once arms an ephemeral context; recovery CLIs do not.
+Inspection packets are ephemeral, have no provider IDs, and are not a
+ledger. HMAC identity match marks replay instead of a second economic
+admission. A crash before persist leaves the checkpoint untouched.
+
+Default disabled behavior does not add Gmail GETs, rewrite HMAC rows,
+or emit `FORWARD_TEST_B_HANDOFF`. Activation requires a later named
+Operator source/runtime grant and certification of that commit.
+Surfacing packets inside certified `RuntimeInspection` remains an
+unapplied Dual S+A source diff.
+
+Proposed ADR-0016 Decision stays blank. This entry does not embed its
+own hash.
+
+## 2026-12-19 — Lane 3 RuntimeInspection Test B reporting source
+
+Attaches sanitized ephemeral Test B packets to
+`RuntimeInspection.forward_handoff` after research delivery. A reporting
+fault returns an empty handoff and does not raise into checkpoint
+persistence. Health JSON stays count-only. `production_forward_intake_enabled()`
+stays False. The certified Gmail source blob changes. Live polling
+fail-closes until a matching public-authorization amendment names this
+source. HMAC schema, selector, scope, budgets, and `order_intent=NONE`
+are unchanged. This source was not installed into the production
+checkout and was not activated.
+
+Proposed ADR-0016 Decision stays blank. This entry does not embed its
+own hash.
+
+## 2026-12-19 — Lane 3 RuntimeInspection Test B reporting public authorization A
+
+Proposed Dual S+A binding for independently verified source
+`1b6dffbd2dca90369c3db5b50ebd752ef4db869a`, tree
+`b57aa1ca432b5c569f31504a03b3bc0739bf99a9`, Gmail pilot
+`4a193800011f69a96f943a51f75b4627fe8a443a`, verifier
+`bc-ea7a1231-b8ed-42b7-9981-73d3e8699a0a`. Public JSON names that
+source commit and tree only. Mailbox HMAC, `gmail.readonly`, selector
+`label:StatsEdgeSignals`, custody target, campaign, standing decision,
+window, and revocation are unchanged. The Gmail source blob at this
+descendant must remain `4a193800011f69a96f943a51f75b4627fe8a443a`.
+`production_forward_intake_enabled()` stays False. This amendment is
+not live-effective until it is an ancestor of canonical `origin/main`.
+Independent verification of this descendant is not claimed. Rollback
+remains production `80cd2dab318e1673e45f39fe304d01dd1d2f40ef`, prior
+pilot `71ba1a3aad36f54d4585ec85341c64e1fc7a3ec1`, prior public JSON
+`6f74ea3f45066c0958a0415e078b6514e7937301`.
+
+Proposed ADR-0016 Decision stays blank. This entry does not embed its
+own hash.
+
+## 2026-12-12 — Lane 3 offline fixture PostgreSQL receipt consumer
+
+Parent canonical main is `b9b2a8f7b493d30cc0723a8f0a8d56574ad87bd9`, tree
+`ae0bff1680d376f366f6a04cee98c69688514702`. Certified Gmail source and public
+authorization blobs are unchanged. `handoff_mime` still requires
+`InMemoryReceiptStore`. `project_receipt` and `PostgresReceiptStore` still
+require fixture provenance. This descendant does not relabel mailbox mail as
+fixtures and does not open a database socket.
+
+`admit_fixture_receipt` projects one `ParseOutcome` through
+`admit_instruction_receipt` onto a caller-owned connection. Commit evidence
+uses `evaluate_receipt_commit`. Lost acknowledgment prohibits resubmission
+until a later authoritative read. `PostgresReceiptStore` has no public
+read method; that read is a future Lane 1 contract. Fresh-connection
+durability remains `NOT_RUN — AUTHORIZATION_REQUIRED`.
+
+Focused offline tests `test_fixture_postgres_receipt_consumer.py`,
+`test_instruction_receipt.py`, `test_receipt_commit.py`, and
+`test_postgres_receipt_store.py` passed. Ruff returned 0 findings. This
+entry does not contact a provider, migrate a database, or enable `LIVE`.
+It does not embed its own hash.
+## 2026-12-15 — Lane 3 fixture PostgreSQL receipt-consumer transaction safety
+
+Canonical baseline is `e7c1ad2f39e7d5da2d7001fe1d1a103a530cf3d5`, tree
+`07d59f12976139010e3a82c4780732e5392c98b7`. Original PR #144 commit
+`ba98fe2f6e319347661384c8e74a8e859332e33d`, tree
+`3a165f54a3c24c1f43891e6d59c1940173da6e36`, remains an unmodified ancestor.
+Certified Gmail source and public authorization blobs are unchanged.
+
+`resubmission_permitted` now allowlists only `MISSING_ROW`. A matching
+synthetic `authoritative_read` after `lost_ack` is an already-existing
+receipt and must not open a second writer. Conflicting reads, commits,
+replays, lost acknowledgment, uncommitted inserts, empty returning, and
+storage uncertainty stay closed. `PostgresReceiptStore` still has no
+public read method. `evidence_after_authoritative_read` is a synthetic
+fold and is not PostgreSQL durability. Fresh-connection execution remains
+`NOT_RUN — AUTHORIZATION_REQUIRED`.
+
+Focused offline tests `test_fixture_postgres_receipt_consumer.py`,
+`test_instruction_receipt.py`, `test_receipt_commit.py`, and
+`test_postgres_receipt_store.py` passed. Ruff returned 0 findings. This
+entry does not contact a provider, migrate a database, or enable `LIVE`.
+It does not embed its own hash.
+
+## 2026-12-20 — Lane 1 PR #144 onto PR #155 S+A reconciliation
+
+History-preserving merge of certified fixture receipt-consumer PR #144
+`b126e115fc82bfa19a5f73edcc6cceee5cef50ad` onto authorization descendant
+A `3338c639571af828b62974bd4769a5364022c85e`. Independently verified
+Commit S `1b6dffbd2dca90369c3db5b50ebd752ef4db869a` remains an ancestor.
+Gmail pilot blob `4a193800011f69a96f943a51f75b4627fe8a443a` and public
+authorization blob `5010ea6d5269c234c2e83efc0e920c7a9e352321` are
+unchanged. A new Dual S+A descendant is not required. Independent
+verification of A is not transferred. Independent verification of this
+merge is not claimed. `production_forward_intake_enabled()` stays False.
+This is not canonical `main` and is not Windows deployment. This entry
+does not embed its own hash.
+
+## 2026-12-20 — Lane 1 PR #144/#155 exact canonical integration
+
+Operator decisions
+`LANE1_PR144_PR155_RECONCILED_INDEPENDENT_EXACT_TREE_VERIFICATION_AUTHORIZED`,
+`OPERATOR_ADR0016_SIGNAL_ELIGIBILITY_OPTION_A_ACCEPTED`, and
+`LANE1_PR144_PR155_RECONCILED_EXACT_INTEGRATION_AUTHORIZED` authorized
+one non-forced fast-forward of
+`c099909ab6dd4e72f6614c715e72ead48037108b`, tree
+`17963aff53782ca09f32bfa20abffa4d02df2892`, onto then-canonical main
+`e7c1ad2f39e7d5da2d7001fe1d1a103a530cf3d5`. Independent verifier
+`008514c4-7176-4bf0-8e53-4d4ccb2033a0` returned
+`INDEPENDENT_EXACT_TREE_PASS` with focused tests 85 passed. GitHub
+`main` fast-forwarded `e7c1ad2..c099909`. Dual S+A is live-effective for
+standing `gmail.readonly`. ADR-0016 Option A is the inspection-label
+rule. `production_forward_intake_enabled()` stays False. No economic
+admission, Windows Gmail deploy, PostgreSQL migration, or PAPER POST.
+This attestation descendant is not independently source-certified.
+This entry does not embed its own hash.
+
+## 2026-12-20 — Lane 1 PR #157 exact canonical integration
+
+Operator decisions
+`LANE1_PR157_RECONCILED_INDEPENDENT_EXACT_TREE_VERIFICATION_AUTHORIZED`,
+`LANE1_PR157_PYTHON_MODULE_PYTEST_REVERIFICATION_AUTHORIZED`, and
+`LANE1_PR157_RECONCILED_EXACT_INTEGRATION_AUTHORIZED` authorized
+independent re-verification and one non-forced fast-forward of
+`4d2cd4ca99fa447f268f03e6a8c9547314021fd8`, tree
+`d428b8626258bbb0e8b81131ee1fb019104ebb95`, onto then-canonical main
+`f0b84855f0b3a8cfd35af43c4741d5f13a012a99`. Independent verifier
+`9a7425d3-2a73-47d0-9c1e-39185852072d` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. Authorized
+command: from isolated checkout root,
+`$env:PYTHONPATH = Join-Path (Get-Location) "src"` then
+`py -3 -m pytest` on `test_execution_ledger_paper.py` (26),
+`test_fixture_postgres_receipt_consumer.py` (22),
+`test_signal_eligibility.py` (28), `test_paper_app_runtime_guard.py` (5),
+and `test_paper_app_readonly_inventory.py` (4); plus
+`test_paper_mode_contract.py` (5). Total 90 passed, 0 failed, 0 skipped.
+Imported `tests.integration` was
+`D:\SwingTrade\lane1-pr157-reverify-4d2cd4c\tests\integration\__init__.py`.
+Prior independent FAILs `909e7931-f353-45e3-b98d-83f869cf4f3a` and
+`58d7fc88-d2c8-4916-ab2f-17ac1852f3e5` remain FAILs. Root cause of those
+collection errors: `pytest.exe` launched from
+`Python313\Scripts` does not put the repository root on `sys.path` for
+unpackaged `tests/unit` modules, so the site-packages namespace package
+`tests` shadows the repository `tests` package and
+`tests.integration` is missing. That is not a writer functional failure.
+The accepted verification contract records `python -m pytest`, not
+`pytest.exe`. GitHub `main` fast-forwarded `f0b8485..4d2cd4c`. GitHub
+PR #157 is `MERGED` at `2026-12-20T16:50:11Z` with
+`merge_commit_sha` equal to that SHA. Writer blob
+`3f416c3945e72d12334bb8827e6a4f5a36a61b41` is unchanged. Gmail pilot
+`4a193800011f69a96f943a51f75b4627fe8a443a` and standing JSON
+`5010ea6d5269c234c2e83efc0e920c7a9e352321` are unchanged. Daily/session
+`admission_ceiling` is present; atomic campaign-wide `campaign_ceiling`
+is absent. `authorizes_submission` stays false. No PAPER POST, Gmail
+deploy, PostgreSQL mutation, or credential access. This attestation
+descendant is not independently source-certified.
+This entry does not embed its own hash.

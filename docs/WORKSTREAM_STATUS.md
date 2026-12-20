@@ -5,6 +5,41 @@ Conversation claims are never authoritative by themselves. Resolve conflicts
 using `docs/INTEGRATION_PROTOCOL.md` and the operating hierarchy in
 `docs/WORKSTREAM_OWNERSHIP.md`.
 
+PR #157 integration record, 2026-12-20. Commit
+`4d2cd4ca99fa447f268f03e6a8c9547314021fd8`, tree
+`d428b8626258bbb0e8b81131ee1fb019104ebb95`, is canonical `main` after a
+non-forced fast-forward from `f0b84855f0b3a8cfd35af43c4741d5f13a012a99`.
+Independent verifier `9a7425d3-2a73-47d0-9c1e-39185852072d` returned
+`INDEPENDENT_EXACT_TREE_PASS` under
+`LANE1_PR157_PYTHON_MODULE_PYTEST_REVERIFICATION_AUTHORIZED` using
+`py -3 -m pytest` with checkout `src` on `PYTHONPATH`. Operator decisions
+`LANE1_PR157_RECONCILED_INDEPENDENT_EXACT_TREE_VERIFICATION_AUTHORIZED`
+and `LANE1_PR157_RECONCILED_EXACT_INTEGRATION_AUTHORIZED` authorized that
+source only. Writer blob `3f416c3945e72d12334bb8827e6a4f5a36a61b41` has
+daily/session `admission_ceiling` and no atomic `campaign_ceiling`.
+`authorizes_submission` stays false. Application-role sitting is
+`NOT_RUN`. `CAMPAIGN_ADMISSION_UNCERTIFIED` remains. Dual S+A and
+ADR-0016 Option A are unchanged. `production_forward_intake_enabled()`
+stays False. Prior `pytest.exe` FAILs are not PASS. Lane 2 and Lane 4
+tables below are not re-certified. Lane 4 PR #162 was not interrupted.
+This descendant cannot embed its own hash.
+
+PR #144/#155 integration record, 2026-12-20. Commit
+`c099909ab6dd4e72f6614c715e72ead48037108b`, tree
+`17963aff53782ca09f32bfa20abffa4d02df2892`, is canonical `main` after a
+non-forced fast-forward from `e7c1ad2f39e7d5da2d7001fe1d1a103a530cf3d5`.
+Independent verifier `008514c4-7176-4bf0-8e53-4d4ccb2033a0` returned
+`INDEPENDENT_EXACT_TREE_PASS`. Operator decisions
+`LANE1_PR144_PR155_RECONCILED_INDEPENDENT_EXACT_TREE_VERIFICATION_AUTHORIZED`,
+`OPERATOR_ADR0016_SIGNAL_ELIGIBILITY_OPTION_A_ACCEPTED`, and
+`LANE1_PR144_PR155_RECONCILED_EXACT_INTEGRATION_AUTHORIZED` authorized
+that source only. ADR-0016 Option A is inspection-only.
+`production_forward_intake_enabled()` stays False. Dual S+A standing
+read is live-effective; inspection activation and Windows Gmail deploy
+are not. Lane 2 and Lane 4 tables below are not re-certified. `DEP-GMAIL-001`
+stays OPEN for economic dispatch. This descendant cannot embed its own
+hash.
+
 Last attestation date: 2026-10-11
 Canonical main baseline at the start of this TradeStation registry edit (attested): `8a17bec501df94238fe7588f84f7f1f51fee8baf`
 Canonical main tree at the start of this edit (attested): `03d48c9ae453bdfc6a1cdf9cdc43a359e76efb1b`
