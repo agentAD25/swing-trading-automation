@@ -88,6 +88,11 @@ def child_environment(invocation_id: str, *, real_acceptance: bool) -> dict[str,
     if real_acceptance:
         child["SWINGTRADE_APP_PASSWORD_STDIN"] = "1"
         child["SWINGTRADE_REAL_ACCEPTANCE_REQUIRED"] = "1"
+    root = Path(__file__).resolve().parents[1]
+    src = root / "src"
+    prefix = os.pathsep.join((str(root), str(src)))
+    existing = child.get("PYTHONPATH", "")
+    child["PYTHONPATH"] = prefix if existing == "" else prefix + os.pathsep + existing
     return child
 
 
@@ -240,6 +245,7 @@ def launch_allowlisted_suite(
                 input=(app_password + "\n") if needs_database else None,
                 text=True,
                 capture_output=True,
+                cwd=str(Path(__file__).resolve().parents[1]),
             )
             combined = (completed.stdout or "") + (completed.stderr or "")
             if combined:

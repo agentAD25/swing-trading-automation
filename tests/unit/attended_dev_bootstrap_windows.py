@@ -4,21 +4,51 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import sys
 from pathlib import Path
 
-from migrations_dev.attended_campaign import CampaignStore
-from migrations_dev.attended_env import (
+
+def bootstrap_source_root(script_path: Path | None = None) -> Path:
+    script = Path(__file__).resolve() if script_path is None else script_path.resolve()
+    root = script.parents[2]
+    required = (
+        root / "migrations_dev" / "__init__.py",
+        root / "src" / "swingtrade" / "__init__.py",
+        root / "tests" / "unit" / "attended_dev_bootstrap_windows.py",
+    )
+    if not all(path.is_file() for path in required):
+        print("SOURCE_ROOT_REJECTED")
+        raise SystemExit(2)
+    src = root / "src"
+    for entry in (str(src), str(root)):
+        while entry in sys.path:
+            sys.path.remove(entry)
+        sys.path.insert(0, entry)
+    existing = os.environ.get("PYTHONPATH", "")
+    parts = [str(root), str(src)]
+    if existing:
+        for item in existing.split(os.pathsep):
+            if item and item not in parts:
+                parts.append(item)
+    os.environ["PYTHONPATH"] = os.pathsep.join(parts)
+    return root
+
+
+ROOT = bootstrap_source_root()
+
+from migrations_dev.attended_campaign import CampaignStore  # noqa: E402
+from migrations_dev.attended_env import (  # noqa: E402
     cursor_environment,
     initialize_attended_deployment,
     read_bootstrap_state,
 )
-from migrations_dev.attended_launcher import (
+from migrations_dev.attended_launcher import (  # noqa: E402
     activate_test_campaign,
     launch_allowlisted_suite,
     prepare_test_service,
 )
-from migrations_dev.attended_plan import (
+from migrations_dev.attended_plan import (  # noqa: E402
     ALLOWED_TEST_ENTRIES,
     ATTENDED_POLICY,
     ATTENDED_SOURCE_UPDATE_DECISION,
@@ -31,14 +61,14 @@ from migrations_dev.attended_plan import (
     TEST_CAMPAIGN_DIR,
     attendance_confirmation,
 )
-from migrations_dev.attended_runtime import (
+from migrations_dev.attended_runtime import (  # noqa: E402
     WindowsServiceBoundary,
     execute_production_bootstrap,
     exit_code_for,
     outcome_class,
 )
-from migrations_dev.env import source_identity
-from migrations_dev.plan import (
+from migrations_dev.env import source_identity  # noqa: E402
+from migrations_dev.plan import (  # noqa: E402
     APPLICATION_ROLE,
     HEAD,
     REQUIRED_DATABASE,
@@ -48,8 +78,6 @@ from migrations_dev.plan import (
     REQUIRED_SYSTEM_IDENTIFIER,
     migration_content_problem,
 )
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 def _print_target(commit: str, tree: str) -> None:
@@ -101,6 +129,13 @@ def preflight(services: WindowsServiceBoundary | None = None) -> str:
     return "PREFLIGHT_DISPLAYED"
 
 
+def _attended_console() -> bool:
+    try:
+        return bool(sys.stdin.isatty() and sys.stdout.isatty())
+    except Exception:
+        return False
+
+
 def _prompt(label: str) -> str:
     return input(label).strip()
 
@@ -113,16 +148,19 @@ def run_bootstrap(
     identity = source_identity()
     if identity is None:
         return "SOURCE_NOT_IMMUTABLE"
-    if not sys.stdin.isatty() or cursor_environment():
+    if not _attended_console() or cursor_environment():
         return "UNATTENDED_BOOTSTRAP_REJECTED"
     _print_target(identity[0], identity[1])
     print("This sitting can authorize one schema bootstrap. It is not LIVE trading.")
     print(attendance_confirmation(identity[0], identity[1]))
-    typed_bootstrap = _prompt("Type the bootstrap decision: ")
-    typed_privilege = _prompt("Type the temporary privilege decision: ")
-    confirmation = _prompt("Type the attendance confirmation: ")
-    admin_password = getpass.getpass("Administrative password: ")
-    migrator_password = getpass.getpass("Migrator password: ")
+    try:
+        typed_bootstrap = _prompt("Type the bootstrap decision: ")
+        typed_privilege = _prompt("Type the temporary privilege decision: ")
+        confirmation = _prompt("Type the attendance confirmation: ")
+        admin_password = getpass.getpass("Administrative password: ")
+        migrator_password = getpass.getpass("Migrator password: ")
+    except EOFError:
+        return "UNATTENDED_BOOTSTRAP_REJECTED"
     try:
         return execute_production_bootstrap(
             root=ROOT,
@@ -149,9 +187,12 @@ def activate_tests() -> str:
     identity = source_identity()
     if identity is None:
         return "SOURCE_NOT_IMMUTABLE"
-    if not sys.stdin.isatty() or cursor_environment():
+    if not _attended_console() or cursor_environment():
         return "UNATTENDED_BOOTSTRAP_REJECTED"
-    typed = _prompt("Type the test campaign decision: ")
+    try:
+        typed = _prompt("Type the test campaign decision: ")
+    except EOFError:
+        return "UNATTENDED_BOOTSTRAP_REJECTED"
     state = read_bootstrap_state(Path(ATTENDED_STATE_DIR) / "bootstrap-state.txt") or ""
     status = "COMMITTED_VERIFIED" if "status=COMMITTED_VERIFIED" in state else "ABSENT"
     store = CampaignStore(Path(TEST_CAMPAIGN_DIR))
@@ -171,8 +212,15 @@ def run_suite(entry: str, invocation_id: str) -> str:
         return "SOURCE_NOT_IMMUTABLE"
     store = CampaignStore(Path(TEST_CAMPAIGN_DIR))
     app_password = ""
-    if sys.stdin.isatty() and not cursor_environment():
-        app_password = getpass.getpass("Application-role password: ")
+    needs_password = entry in {
+        "lane4_app_role_certification",
+        "lane2_lane4_combined_persistence",
+    }
+    if needs_password and _attended_console() and not cursor_environment():
+        try:
+            app_password = getpass.getpass("Application-role password: ")
+        except EOFError:
+            return "UNATTENDED_BOOTSTRAP_REJECTED"
     try:
         return launch_allowlisted_suite(
             store,
@@ -192,9 +240,12 @@ def update_source() -> str:
     identity = source_identity()
     if identity is None:
         return "SOURCE_NOT_IMMUTABLE"
-    if not sys.stdin.isatty() or cursor_environment():
+    if not _attended_console() or cursor_environment():
         return "UNATTENDED_BOOTSTRAP_REJECTED"
-    typed = _prompt("Type the source-update decision: ")
+    try:
+        typed = _prompt("Type the source-update decision: ")
+    except EOFError:
+        return "UNATTENDED_BOOTSTRAP_REJECTED"
     store = CampaignStore(Path(TEST_CAMPAIGN_DIR))
     problem = store.update_source(
         source_commit=identity[0],

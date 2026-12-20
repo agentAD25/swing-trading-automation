@@ -53,18 +53,47 @@ procedure from a Cursor agent session.
 
 ### A-C. Read-only preflight
 
+The launcher resolves the repository root from its own location. Do not
+set `PYTHONPATH`. The calling console may start in any directory,
+including `C:\WINDOWS\system32`. This block performs no database
+changes and does not initialize state, bootstrap, or activate tests.
+
 ```powershell
-Set-Location D:\SwingTrade\lane4-attended-bootstrap
-git rev-parse HEAD
-git rev-parse "HEAD^{tree}"
-powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 preflight
+$Checkout = "D:\SwingTrade\lane4-attended-bootstrap"
+$ExpectedCommit = "<verified-commit>"
+$ExpectedTree = "<verified-tree>"
+Set-Location $Checkout
+$Commit = git rev-parse HEAD
+$Tree = git rev-parse "HEAD^{tree}"
+$Dirty = git status --porcelain
+Write-Host "commit=$Commit"
+Write-Host "tree=$Tree"
+if ($Commit -ne $ExpectedCommit -or $Tree -ne $ExpectedTree) {
+    Write-Host "SOURCE_MISMATCH"
+    exit 2
+}
+if ($Dirty) {
+    Write-Host "SOURCE_DIRTY"
+    exit 2
+}
+powershell -NoProfile -File (Join-Path $Checkout "tests\unit\attended_bootstrap_operator.ps1") preflight
+Write-Host "preflight_exit=$LASTEXITCODE"
+exit $LASTEXITCODE
 ```
 
-Expected preflight includes `PREFLIGHT_DISPLAYED`, host `127.0.0.1`,
-port `5433`, database `swingtrade_receipt_dev`, system identifier
-`7707684291752896980`, revision ceiling `0004_instruction_receipts`,
-dedicated service `postgresql-swingtrade-16`, protected service
-`postgresql-x64-16`, and the current `git_commit` / `git_tree`.
+Replace the two expected identity values with the independently verified
+commit and tree for the sitting. Expected preflight includes
+`PREFLIGHT_DISPLAYED`, host `127.0.0.1`, port `5433`, database
+`swingtrade_receipt_dev`, system identifier `7707684291752896980`,
+revision ceiling `0004_instruction_receipts`, dedicated service
+`postgresql-swingtrade-16`, protected service `postgresql-x64-16`, and
+the current `git_commit` / `git_tree`.
+
+Read-only service-permission inspection:
+
+```powershell
+powershell -NoProfile -File D:\SwingTrade\lane4-attended-bootstrap\tests\unit\prepare_attended_test_service.ps1
+```
 
 ### D. Three bundled Operator decisions
 

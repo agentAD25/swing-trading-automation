@@ -6,22 +6,32 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$Dedicated = "postgresql-swingtrade-16"
-$Protected = "postgresql-x64-16"
+$DedicatedName = "postgresql-swingtrade-16"
+$ProtectedName = "postgresql-x64-16"
 
 function Show-Service([string]$Name) {
     $svc = Get-Service -Name $Name
     $cim = Get-CimInstance Win32_Service -Filter "Name='$Name'"
+    if ($null -eq $cim) {
+        Write-Host "SERVICE_QUERY_FAILED"
+        exit 2
+    }
     Write-Host ("{0} status={1} start={2}" -f $Name, $svc.Status, $cim.StartMode)
 }
 
 Write-Host "READ_ONLY dedicated and protected service observation"
-Show-Service $Dedicated
-Show-Service $Protected
+Show-Service $DedicatedName
+Show-Service $ProtectedName
 
-$protected = Get-Service -Name $Protected
-$protectedCim = Get-CimInstance Win32_Service -Filter "Name='$Protected'"
-if ($protected.Status -ne "Running" -or $protectedCim.StartMode -ne "Auto") {
+$protectedService = Get-Service -Name $ProtectedName
+$protectedCim = Get-CimInstance Win32_Service -Filter "Name='$ProtectedName'"
+if ($null -eq $protectedCim) {
+    Write-Host "SERVICE_QUERY_FAILED"
+    exit 2
+}
+$protectedStatus = [string]$protectedService.Status
+$protectedStart = [string]$protectedCim.StartMode
+if ($protectedStatus -ne "Running" -or ($protectedStart -ne "Auto" -and $protectedStart -ne "Automatic")) {
     Write-Host "PROTECTED_SERVICE_MODIFIED"
     exit 2
 }
@@ -44,7 +54,7 @@ if (-not $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Adm
     exit 2
 }
 
-$sd = sc.exe sdshow $Dedicated
+$sd = sc.exe sdshow $DedicatedName
 if ($LASTEXITCODE -ne 0) {
     Write-Host "SERVICE_QUERY_FAILED"
     exit 2
@@ -55,7 +65,7 @@ $ace = "(A;;RPWPLC;;;$sid)"
 $current = ($sd | Where-Object { $_ -match "^D:" }) -join ""
 if ($current -notmatch [regex]::Escape($sid)) {
     $updated = $current + $ace
-    sc.exe sdset $Dedicated $updated | Out-Host
+    sc.exe sdset $DedicatedName $updated | Out-Host
     if ($LASTEXITCODE -ne 0) {
         Write-Host "SERVICE_ACL_UPDATE_FAILED"
         exit 2
