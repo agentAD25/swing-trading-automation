@@ -349,3 +349,50 @@ def test_authentication_and_diagnostic_secret_redaction(
     )
     assert REQUIRED_SYSTEM_IDENTIFIER == 7707684291752896980
     assert ADMINISTRATIVE_ACTOR == "swingtrade_cluster_admin"
+
+
+def test_sqlalchemy_2_autobegin_blocks_begin_until_read_transaction_ends() -> None:
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.exc import InvalidRequestError
+
+    from migrations_dev.attended_env import release_read_transaction
+    from migrations_dev.env import begin_owned
+
+    engine = create_engine("sqlite://")
+    connection = engine.connect()
+    try:
+        connection.execute(text("SELECT 1"))
+        assert connection.in_transaction() is True
+        try:
+            connection.begin()
+            raise AssertionError("begin() succeeded after autobegin")
+        except InvalidRequestError:
+            pass
+        release_read_transaction(connection)
+        assert connection.in_transaction() is False
+        owned = begin_owned(connection)
+        connection.execute(text("SELECT 1"))
+        owned._transaction.rollback()
+    finally:
+        connection.close()
+        engine.dispose()
+
+
+def test_uncommitted_write_rolls_back_on_close_and_commit_is_visible() -> None:
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as setup:
+        setup.execute(text("CREATE TABLE t (id integer)"))
+    writer = engine.connect()
+    writer.execute(text("INSERT INTO t VALUES (1)"))
+    writer.close()
+    with engine.connect() as check:
+        assert check.execute(text("SELECT count(*) FROM t")).scalar() == 0
+    writer = engine.connect()
+    writer.execute(text("INSERT INTO t VALUES (2)"))
+    writer.commit()
+    writer.close()
+    with engine.connect() as check:
+        assert check.execute(text("SELECT count(*) FROM t")).scalar() == 1
+    engine.dispose()

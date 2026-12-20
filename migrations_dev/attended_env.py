@@ -7,7 +7,11 @@ import os
 import subprocess
 from pathlib import Path
 
-from migrations_dev.attended_diagnostics import classify_exception
+from migrations_dev.attended_diagnostics import (
+    classify_exception,
+    diagnostic_for,
+    exception_snapshot,
+)
 from migrations_dev.attended_plan import (
     BOOTSTRAP_CAMPAIGN_ID,
     BOOTSTRAP_EVIDENCE_PATH,
@@ -109,6 +113,41 @@ def close_attended_connection(connection: object | None) -> None:
     dispose = getattr(engine, "dispose", None)
     if callable(dispose):
         dispose()
+
+
+def release_read_transaction(connection: object) -> None:
+    """End a SQLAlchemy 2.x autobegin read transaction without committing writes."""
+    in_transaction = getattr(connection, "in_transaction", None)
+    active = bool(in_transaction()) if callable(in_transaction) else False
+    if not active:
+        return
+    rollback = getattr(connection, "rollback", None)
+    if callable(rollback):
+        rollback()
+
+
+def _record_stage_failure(stage: str, exc: BaseException) -> None:
+    exception_type, sqlstate = exception_snapshot(exc)
+    classification = classify_exception(exc, stage=stage)
+    if stage == "transaction_begin":
+        classification = "TRANSACTION_BEGIN_FAILED"
+    elif stage == "alembic_upgrade" and classification in {
+        "INSPECTION_FAILED",
+        "MIGRATION_FAILED",
+    }:
+        classification = "ALEMBIC_UPGRADE_FAILED"
+    elif stage == "application_grants" and classification == "INSPECTION_FAILED":
+        classification = "APPLICATION_GRANT_FAILED"
+    elif stage == "post_commit_verification" and classification == "INSPECTION_FAILED":
+        classification = "POST_COMMIT_VERIFICATION_FAILED"
+    elif stage == "commit":
+        classification = "FAILED_RECONCILIATION_REQUIRED"
+    diagnostic_for(
+        stage=stage,
+        classification=classification,
+        sqlstate=sqlstate,
+        exception_type=exception_type,
+    )
 
 
 def write_evidence(path: Path, record: dict[str, object]) -> str | None:
@@ -292,43 +331,85 @@ def _migrate(
         if fixture_label is None:
             return "DATABASE_CONNECTION_NOT_AUTHORIZED"
         return "CONNECTION_REQUIRED"
-    owned = begin_owned(connection)
     unrelated_before: frozenset[str] = frozenset()
+    owned = None
     try:
-        verify_identity(connection)
-        connect_allowed, create_allowed = read_temporary_privileges(connection)
+        release_read_transaction(connection)
+        try:
+            owned = begin_owned(connection)
+        except Exception as exc:
+            _record_stage_failure("transaction_begin", exc)
+            raise DevSchemaRejected("TRANSACTION_BEGIN_FAILED") from exc
+        try:
+            verify_identity(connection)
+        except DevSchemaRejected:
+            raise
+        except Exception as exc:
+            _record_stage_failure("identity_verification", exc)
+            raise DevSchemaRejected(classify_exception(exc, stage="identity_verification")) from exc
+        try:
+            connect_allowed, create_allowed = read_temporary_privileges(connection)
+        except DevSchemaRejected:
+            raise
+        except Exception as exc:
+            _record_stage_failure("privilege_inspection", exc)
+            raise DevSchemaRejected("PRIVILEGE_INSPECTION_FAILED") from exc
         privilege = temporary_migrator_privilege_problem(
             connect_allowed=connect_allowed,
             schema_create_allowed=create_allowed,
         )
         if privilege is not None:
             raise DevSchemaRejected(privilege)
-        inventory = read_inventory(connection)
+        try:
+            inventory = read_inventory(connection)
+        except DevSchemaRejected:
+            raise
+        except Exception as exc:
+            _record_stage_failure("schema_inventory", exc)
+            raise DevSchemaRejected("INVENTORY_QUERY_FAILED") from exc
         problems = inventory_problems(inventory)
         if problems:
             raise DevSchemaRejected(problems[0])
         unrelated_before = inventory.tables
         if grant_contract_problem(GRANT_SQL) is not None:
             raise DevSchemaRejected("PRIVILEGE_REJECTED")
-        if callable(upgrade):
-            upgrade(connection)
-        elif fixture_label is None:
-            from migrations_dev.env import _run_alembic_upgrade
+        try:
+            if callable(upgrade):
+                upgrade(connection)
+            elif fixture_label is None:
+                from migrations_dev.env import _run_alembic_upgrade
 
-            _run_alembic_upgrade(connection)
-        apply_grants(connection)
+                _run_alembic_upgrade(connection)
+        except DevSchemaRejected:
+            raise
+        except Exception as exc:
+            _record_stage_failure("alembic_upgrade", exc)
+            classified = classify_exception(exc, stage="alembic_upgrade")
+            if classified in {"INSPECTION_FAILED", "MIGRATION_FAILED"}:
+                classified = "ALEMBIC_UPGRADE_FAILED"
+            raise DevSchemaRejected(classified) from exc
+        try:
+            apply_grants(connection)
+        except DevSchemaRejected:
+            raise
+        except Exception as exc:
+            _record_stage_failure("application_grants", exc)
+            raise DevSchemaRejected("APPLICATION_GRANT_FAILED") from exc
         try:
             commit_owned(owned)
         except DevSchemaRejected:
             raise
         except Exception as exc:
+            _record_stage_failure("commit", exc)
             raise DevSchemaRejected("FAILED_RECONCILIATION_REQUIRED") from exc
     except Exception:
-        rollback_owned(owned)
+        if owned is not None:
+            rollback_owned(owned)
         raise
     finally:
         close_attended_connection(connection)
     try:
+        release_read_transaction(fresh_connection)
         verify_identity(fresh_connection)
         inventory = read_inventory(fresh_connection)
         grants = read_application_grants(fresh_connection)
@@ -366,6 +447,11 @@ def _migrate(
                 unrelated_before=unrelated_before,
                 unrelated_after=unrelated_after,
             )
+    except DevSchemaRejected:
+        raise
+    except Exception as exc:
+        _record_stage_failure("post_commit_verification", exc)
+        raise DevSchemaRejected("POST_COMMIT_VERIFICATION_FAILED") from exc
     finally:
         close_attended_connection(fresh_connection)
     if inventory.revision != HEAD:

@@ -92,7 +92,9 @@ not reported as commit uncertainty.
 On success the command applies revisions `0001`–`0004`, reconciles
 temporary privileges, restores the dedicated service, and initializes
 the test campaign in `NOT_STARTED`. The 72-hour window starts only on
-the first authorized test invocation.
+the first authorized test invocation. The command stops immediately on
+the first failure and prints `failure_stage`, `classification`,
+`sqlstate` when present, `exception_type`, and `next_action`.
 
 Expected success: `ATTENDED_EXECUTION_COMPLETE` and exit code `0`.
 

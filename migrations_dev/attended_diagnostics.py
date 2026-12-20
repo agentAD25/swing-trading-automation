@@ -19,6 +19,7 @@ SQLSTATE_CLASSIFICATION = {
     "57P03": "DATABASE_OFFLINE",
 }
 TYPE_CLASSIFICATION = {
+    "InvalidRequestError": "TRANSACTION_BEGIN_FAILED",
     "InvalidPassword": "AUTHENTICATION_FAILED",
     "InvalidAuthorizationSpecification": "ROLE_MISSING",
     "InvalidCatalogName": "DATABASE_REJECTED",
@@ -43,6 +44,7 @@ PRE_MUTATION_OUTCOMES = frozenset(
         "INVENTORY_QUERY_FAILED",
         "PRIVILEGE_INSPECTION_FAILED",
         "INSPECTION_FAILED",
+        "TRANSACTION_BEGIN_FAILED",
         "SERVICE_START_FAILED",
         "WINDOWS_IDENTITY_REJECTED",
         "SOURCE_DIRTY",
@@ -79,6 +81,14 @@ NEXT_ACTIONS = {
     "PRIVILEGE_SETUP_FAILED": "Stop. Temporary migrator privileges were not established.",
     "PRIVILEGE_CLEANUP_FAILED": "Stop. Temporary migrator privileges were not revoked.",
     "MIGRATION_FAILED": "Stop. Inspect schema state before any further recovery.",
+    "TRANSACTION_BEGIN_FAILED": (
+        "Stop. The migration transaction did not begin. Inspect schema state."
+    ),
+    "ALEMBIC_UPGRADE_FAILED": "Stop. Alembic upgrade failed before commit.",
+    "APPLICATION_GRANT_FAILED": "Stop. Application grants failed before commit.",
+    "POST_COMMIT_VERIFICATION_FAILED": (
+        "Stop. Post-commit verification failed. Inspect schema state."
+    ),
     "FAILED_RECONCILIATION_REQUIRED": (
         "Stop. Inspect schema and privileges before any further recovery."
     ),
@@ -102,9 +112,11 @@ class Diagnostic:
     campaign_state_changed: str
     safe_to_resume: str
     next_action: str
+    sqlstate: str = ""
+    exception_type: str = ""
 
     def as_evidence(self) -> dict[str, str]:
-        return {
+        payload = {
             "campaign_state_changed": self.campaign_state_changed,
             "classification": self.classification,
             "failure_stage": self.stage,
@@ -116,9 +128,14 @@ class Diagnostic:
             "service_restoration": self.service_restoration,
             "temporary_privileges_remain": self.temporary_privileges_remain,
         }
+        if self.sqlstate:
+            payload["sqlstate"] = self.sqlstate
+        if self.exception_type:
+            payload["exception_type"] = self.exception_type
+        return payload
 
     def lines(self) -> tuple[str, ...]:
-        return (
+        rows = [
             f"failure_stage={self.stage}",
             f"classification={self.classification}",
             f"postgresql_authentication={self.postgresql_authentication}",
@@ -129,7 +146,12 @@ class Diagnostic:
             f"campaign_state_changed={self.campaign_state_changed}",
             f"safe_to_resume={self.safe_to_resume}",
             f"next_action={self.next_action}",
-        )
+        ]
+        if self.sqlstate:
+            rows.append(f"sqlstate={self.sqlstate}")
+        if self.exception_type:
+            rows.append(f"exception_type={self.exception_type}")
+        return tuple(rows)
 
 
 _LAST: Diagnostic | None = None
@@ -165,6 +187,8 @@ def diagnostic_for(
     service_restoration: str = "unknown",
     campaign_state_changed: str = "unknown",
     safe_to_resume: str | None = None,
+    sqlstate: str = "",
+    exception_type: str = "",
 ) -> Diagnostic:
     resume = safe_to_resume
     if resume is None:
@@ -185,6 +209,8 @@ def diagnostic_for(
             campaign_state_changed=campaign_state_changed,
             safe_to_resume=resume,
             next_action=next_action_for(classification),
+            sqlstate=sqlstate,
+            exception_type=exception_type,
         )
     )
 
@@ -216,6 +242,15 @@ def _sqlstate(exc: BaseException) -> str | None:
     return None
 
 
+def exception_snapshot(exc: BaseException) -> tuple[str, str]:
+    sqlstate = _sqlstate(exc) or ""
+    names = [type(item).__name__ for item in _chain(exc)]
+    exception_type = names[-1] if names else type(exc).__name__
+    if exception_type == "DevSchemaRejected":
+        exception_type = type(exc).__name__
+    return exception_type, sqlstate
+
+
 def classify_exception(exc: BaseException, *, stage: str) -> str:
     if isinstance(exc, DevSchemaRejected):
         return exc.code
@@ -239,6 +274,14 @@ def classify_exception(exc: BaseException, *, stage: str) -> str:
         return "INVENTORY_QUERY_FAILED"
     if stage == "privilege_inspection":
         return "PRIVILEGE_INSPECTION_FAILED"
+    if stage == "transaction_begin":
+        return "TRANSACTION_BEGIN_FAILED"
+    if stage == "alembic_upgrade":
+        return "ALEMBIC_UPGRADE_FAILED"
+    if stage == "application_grants":
+        return "APPLICATION_GRANT_FAILED"
+    if stage == "post_commit_verification":
+        return "POST_COMMIT_VERIFICATION_FAILED"
     if stage == "migration":
         return "MIGRATION_FAILED"
     if stage == "commit":

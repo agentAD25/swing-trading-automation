@@ -16,6 +16,7 @@ from migrations_dev.attended_env import (
     dirty_source,
     invoke_attended_bootstrap,
     read_bootstrap_state,
+    release_read_transaction,
     write_bootstrap_state,
     write_evidence,
 )
@@ -118,6 +119,10 @@ def outcome_class(outcome: str) -> str:
         "REVISION_MISMATCH": "schema_failure",
         "UNEXPECTED_OBJECTS": "schema_failure",
         "SCHEMA_ALREADY_PRESENT": "schema_failure",
+        "TRANSACTION_BEGIN_FAILED": "schema_failure",
+        "ALEMBIC_UPGRADE_FAILED": "schema_failure",
+        "APPLICATION_GRANT_FAILED": "privilege_failure",
+        "POST_COMMIT_VERIFICATION_FAILED": "schema_failure",
         "FAILED_RECONCILIATION_REQUIRED": "commit_uncertainty",
         "SERVICE_START_FAILED": "service_restoration_failure",
         "SERVICE_RESTORATION_FAILED": "service_restoration_failure",
@@ -316,12 +321,14 @@ def _execute_sql(connection: object, statement: str) -> None:
 
 def grant_temporary_migrator_privileges(connection: object) -> None:
     verify_role_identity(connection, ADMINISTRATIVE_ACTOR)
+    release_read_transaction(connection)
     _execute_sql(connection, GRANT_CONNECT_SQL)
     _execute_sql(connection, GRANT_CREATE_SQL)
 
 
 def revoke_temporary_migrator_privileges(connection: object) -> None:
     verify_role_identity(connection, ADMINISTRATIVE_ACTOR)
+    release_read_transaction(connection)
     _execute_sql(connection, REVOKE_CREATE_SQL)
     _execute_sql(connection, REVOKE_CONNECT_SQL)
 
@@ -648,10 +655,20 @@ def execute_production_bootstrap(
                 )
             _close_opened()
             if outcome == "FAILED_RECONCILIATION_REQUIRED":
+                probe = _open(REQUIRED_ROLE, migrator_password)
+                verify_role_identity(probe, REQUIRED_ROLE)
+                release_read_transaction(probe)
+                connect_allowed, create_allowed = read_temporary_privileges(probe)
+                _close_opened()
+                if not connect_allowed or not create_allowed:
+                    outcome = "TEMPORARY_PRIVILEGE_ABSENT"
+            if outcome == "FAILED_RECONCILIATION_REQUIRED":
                 connection = _open(REQUIRED_ROLE, migrator_password)
                 fresh = _open(REQUIRED_ROLE, migrator_password)
                 verify_role_identity(connection, REQUIRED_ROLE)
                 verify_role_identity(fresh, REQUIRED_ROLE)
+                release_read_transaction(connection)
+                release_read_transaction(fresh)
                 outcome = invoke_attended_bootstrap(
                     root=root,
                     expected_commit=expected_commit,
@@ -717,16 +734,32 @@ def execute_production_bootstrap(
         authenticated = "true" if privileges_may_exist else "false"
         if final in {"AUTHENTICATION_FAILED", "ROLE_MISSING", "DATABASE_CONNECTION_FAILED"}:
             authenticated = "false"
+        prior = last_diagnostic()
+        stage = "bootstrap"
+        sqlstate = ""
+        exception_type = ""
+        identity_verified = "true" if final == "TRANSACTION_CLOSED" else "unknown"
+        inventory_completed = "true" if final == "TRANSACTION_CLOSED" else "unknown"
+        if prior is not None and prior.classification == final:
+            stage = prior.stage
+            sqlstate = prior.sqlstate
+            exception_type = prior.exception_type
+            if prior.identity_verified != "unknown":
+                identity_verified = prior.identity_verified
+            if prior.inventory_completed != "unknown":
+                inventory_completed = prior.inventory_completed
         diagnostic = diagnostic_for(
-            stage="bootstrap",
+            stage=stage,
             classification=final,
             postgresql_authentication=authenticated,
-            identity_verified="true" if final == "TRANSACTION_CLOSED" else "unknown",
-            inventory_completed="true" if final == "TRANSACTION_CLOSED" else "unknown",
+            identity_verified=identity_verified,
+            inventory_completed=inventory_completed,
             temporary_privileges_remain="false" if not cleanup_failed else "unknown",
             service_restoration="true" if restoration is None else "false",
             campaign_state_changed="true",
             safe_to_resume="false",
+            sqlstate=sqlstate,
+            exception_type=exception_type,
         )
         record: dict[str, object] = {
             "authorization": INVOCATION_AUTHORIZATION,

@@ -75,10 +75,13 @@ class FakeConnection:
         self.statements: list[str] = []
         self.transaction = _Transaction(fail_commit=fail_commit)
         self.closed = False
+        self._in_transaction = False
+        self._owned = False
 
     def execute(self, statement: object) -> _Result:
         sql = str(statement)
         self.statements.append(sql)
+        self._in_transaction = True
         matched = ""
         chosen: _Result | None = None
         for key, result in self.answers.items():
@@ -89,11 +92,32 @@ class FakeConnection:
             return chosen
         return _Result(rows=[])
 
+    def in_transaction(self) -> bool:
+        return self._in_transaction
+
     def begin(self) -> _Transaction:
+        if self._in_transaction and not self._owned:
+            from sqlalchemy.exc import InvalidRequestError
+
+            raise InvalidRequestError(
+                "This connection has already initialized a SQLAlchemy Transaction"
+            )
+        self._in_transaction = True
+        self._owned = True
         return self.transaction
+
+    def commit(self) -> None:
+        self._in_transaction = False
+        self._owned = False
+
+    def rollback(self) -> None:
+        self._in_transaction = False
+        self._owned = False
 
     def close(self) -> None:
         self.closed = True
+        self._in_transaction = False
+        self._owned = False
 
 
 def _grant_rows() -> list[tuple[object, ...]]:
@@ -155,7 +179,8 @@ def _migrated_answers() -> dict[str, _Result]:
 
 class _AdminConnection(FakeConnection):
     def commit(self) -> None:
-        return None
+        self._in_transaction = False
+        self._owned = False
 
 
 def _admin_answers(
@@ -249,7 +274,7 @@ class FakeFactory:
             connection.execute = execute  # type: ignore[method-assign, assignment]
             return connection
         self._migrator_opens += 1
-        if self._migrator_opens == 1:
+        if self._migrator_opens <= 2:
             answers = dict(_empty_answers())
             if self.wrong_identifier:
                 answers["system_identifier"] = _Result((1,))
@@ -686,7 +711,7 @@ def test_failed_migration_and_fresh_verification_revoke(
     class BoomFactory(FakeFactory):
         def __call__(self, role: str, password: str) -> FakeConnection:
             connection = super().__call__(role, password)
-            if role != ADMINISTRATIVE_ACTOR and self._migrator_opens == 1:
+            if role != ADMINISTRATIVE_ACTOR and self._migrator_opens == 2:
                 def begin() -> object:
                     raise RuntimeError("migration failed")
 
@@ -694,9 +719,33 @@ def test_failed_migration_and_fresh_verification_revoke(
             return connection
 
     outcome, services, factory = _run(tmp_path, monkeypatch, factory=BoomFactory())
-    assert outcome == "MIGRATION_FAILED"
+    assert outcome == "TRANSACTION_BEGIN_FAILED"
     assert services.stopped is True
     assert REVOKE_CONNECT_SQL in " ".join(factory.statements)
+    upgrade_dir = tmp_path / "upgrade-fail"
+    upgrade_dir.mkdir()
+    write_bootstrap_state(upgrade_dir / "bootstrap-state.txt", "NOT_STARTED")
+    (upgrade_dir / "bootstrap-evidence.jsonl").write_text("", encoding="utf-8", newline="\n")
+
+    def boom_upgrade(_connection: object) -> None:
+        raise RuntimeError("alembic failed")
+
+    outcome = execute_production_bootstrap(
+        root=ROOT,
+        expected_commit=COMMIT,
+        expected_tree=TREE,
+        attended=True,
+        tty=True,
+        invocation_authorized=True,
+        admin_password="admin-secret",
+        migrator_password="migrator-secret",
+        services=FakeServices(),  # type: ignore[arg-type]
+        connect=FakeFactory(),
+        state_path=upgrade_dir / "bootstrap-state.txt",
+        evidence_path=upgrade_dir / "bootstrap-evidence.jsonl",
+        upgrade=boom_upgrade,
+    )
+    assert outcome == "ALEMBIC_UPGRADE_FAILED"
     fresh = tmp_path / "fresh-fail"
     fresh.mkdir()
     bad = dict(_migrated_answers())
