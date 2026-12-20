@@ -6871,6 +6871,33 @@ admission, Windows Gmail deploy, PostgreSQL migration, or PAPER POST.
 This attestation descendant is not independently source-certified.
 This entry does not embed its own hash.
 
+## 2026-12-20 — Lane 1 PR #156 and coordinator-contract exact integration
+
+Operator decisions `LANE1_PR156_RECONCILED_EXACT_INTEGRATION_AUTHORIZED`
+and `LANE1_COORDINATOR_CONTRACTS_A5EE9BB_EXACT_INTEGRATION_AUTHORIZED`
+authorized two sequential non-forced fast-forwards. Independent
+verifier `8dcd11c8-4d25-4219-9228-503665e7662a` returned
+`INDEPENDENT_EXACT_TREE_PASS` for
+`831811655dbedeb3156486cca1ad1664c108ba4d`, tree
+`736948439ac752699bc02896f6cfd115563109e1`, only (45 passed, 3 skipped).
+GitHub `main` fast-forwarded `ad840bf..8318116`. GitHub PR #156 is
+`MERGED` at `2026-12-20T17:27:23Z` with `merge_commit_sha` equal to that
+SHA. Independent verifier `f4430514-8a7e-4087-9350-34be343cc9b2`
+returned `INDEPENDENT_EXACT_TREE_PASS` for docs-only
+`a5ee9bb6dbb73e80ed1eac59e7d75bc2edc3d994`, tree
+`0ffb9bcbef46488a8b89fe9a8d0c3fa50f45545e`, parent `8318116`. GitHub
+`main` then fast-forwarded `8318116..a5ee9bb`. The four `docs/lane1/`
+contracts remain design references, not operational grants. Writer blob
+`3f416c3945e72d12334bb8827e6a4f5a36a61b41` and Gmail blobs `4a193800` /
+`5010ea6d` are unchanged. Atomic `campaign_ceiling` is absent.
+`authorizes_submission` stays false. No PAPER POST. Protected checkout
+was not modified by this integration. Observed production HEAD `ad840bf`
+matches Lane 3 attended parity deploy
+`OPERATOR_LANE3_GMAIL_PARITY_ONLY_WINDOWS_DEPLOY_AUTHORIZED` at
+`2026-12-20 12:22:15 -0500` from `80cd2dab`. Intake stays False. This
+attestation descendant is not independently source-certified.
+This entry does not embed its own hash.
+
 ## 2026-12-20 — Lane 1 PR #157 exact canonical integration
 
 Operator decisions
