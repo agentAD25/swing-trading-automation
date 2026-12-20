@@ -1112,14 +1112,16 @@ def test_forged_decision_and_scope_fail_closed() -> None:
     assert _activation_ok(_activation_doc(scope="LIVE")) is False
 
 
-def test_public_inert_record_and_working_tree_copy_cannot_activate() -> None:
+def test_working_tree_activation_copy_cannot_bypass_origin_main() -> None:
     root = Path(__file__).resolve().parents[2]
     name = "g" + "mail-statsedge-inspection-activation.json"
     raw = (root / "docs" / "connectivity" / name).read_text(encoding="utf-8")
     document = json.loads(raw)
-    assert document["decision"] == "LANE3_STATSEDGE_INSPECTION_AUTHORIZATION_NOT_YET_EFFECTIVE"
+    assert document["decision"] == "OPERATOR_LANE3_STATSEDGE_INSPECTION_ACTIVATION_AUTHORIZED"
     assert document["verifier"] == "bc-c9185d11-221c-479c-8e7b-c88ed824c25d"
     assert document["integrated_commit"] == "ad57a808df56685b60e3978e636457888b119bb1"
+    assert document["scope"] == "same-run acquired-message inspection only"
+    assert document["revoked"] is False
     assert _activation_ok(document) is False
     assert production_forward_intake_enabled() is False
     assert economic_admission_accepted() is False

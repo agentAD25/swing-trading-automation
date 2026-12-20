@@ -6981,3 +6981,26 @@ against unchanged PR #163 blobs; immediate rerun of those nine passed
 in 6.50s. They are not a Lane 4 source defect. No real PostgreSQL,
 credential print, Gmail poll, or PAPER POST.
 This entry does not embed its own hash.
+
+## 2026-12-20 — Lane 3 non-executable StatsEdge inspection authorization descendant A
+
+Operator decision `OPERATOR_LANE3_STATSEDGE_INSPECTION_ACTIVATION_AUTHORIZED`
+authorizes same-run acquired-message inspection only. Parent is canonical
+main `29bc355d860fd833ee644ca06c4e007919f00994`, tree
+`2709ef8291d15e4a2b488bb1fcdc1a51245c39be`. Public JSON
+`docs/connectivity/gmail-statsedge-inspection-activation.json` changes
+one field: `decision` from
+`LANE3_STATSEDGE_INSPECTION_AUTHORIZATION_NOT_YET_EFFECTIVE` to
+`OPERATOR_LANE3_STATSEDGE_INSPECTION_ACTIVATION_AUTHORIZED`. Preserved:
+`integrated_commit` `ad57a808df56685b60e3978e636457888b119bb1`,
+`integrated_tree` `99ab935f0eaa3b05b266c487b8d55dc65a9f884f`,
+`verifier` `bc-c9185d11-221c-479c-8e7b-c88ed824c25d`, scope
+`same-run acquired-message inspection only`, `revoked=false`,
+`not_before=1796681911`, `expires_at=1804457911`. Gmail pilot
+`4a193800011f69a96f943a51f75b4627fe8a443a` and standing JSON
+`5010ea6d5269c234c2e83efc0e920c7a9e352321` are unchanged. Eligibility
+blob `ef233f366f9606296b24c49d8b4326b61a2a46e8` is unchanged.
+`economic_admission_accepted()` stays False. Intake remains False until
+this descendant is an ancestor of `origin/main`. No scheduler change,
+Gmail poll, PostgreSQL write, Alpaca request, PAPER, or LIVE.
+This entry does not embed its own hash.
