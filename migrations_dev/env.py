@@ -8,6 +8,7 @@ It does not load or modify migrations/env.py.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import subprocess
 import weakref
@@ -23,6 +24,7 @@ from sqlalchemy.engine import URL
 
 from migrations_dev import plan as dev_plan
 from migrations_dev.plan import (
+    EXPECTED_TABLES,
     GRANT_SQL,
     HEAD,
     LIBPQ_OVERRIDES,
@@ -31,12 +33,16 @@ from migrations_dev.plan import (
     REQUIRED_HOST,
     REQUIRED_PORT,
     REQUIRED_ROLE,
-    REQUIRED_SYSTEM_IDENTIFIER,
     RUNTIME_FILES,
     TARGET_ENV,
+    TRUST_ANCHOR_EXPONENT,
     DevSchemaRejected,
     Inventory,
     Target,
+    application_schema_create_problem,
+    application_test_database_denial_problem,
+    approach_b_authorization_problem,
+    approach_b_standing_problem,
     evaluate_manifest,
     execution_attestation_problem,
     grant_problems,
@@ -45,8 +51,13 @@ from migrations_dev.plan import (
     lower_level_execution_problem,
     migration_content_problem,
     parse_target,
+    post_migration_problem,
+    required_runtime_identifier,
+    required_runtime_port,
     sanitize,
+    service_isolation_problem,
     sql_problems,
+    temporary_migrator_privilege_problem,
 )
 
 CANONICAL_VERSIONS = Path(__file__).resolve().parents[1] / "migrations" / "versions"
@@ -54,8 +65,8 @@ IDENTITY_SQL = (
     "SELECT current_user, current_database(), inet_server_addr()::text, inet_server_port()"
 )
 IDENTIFIER_SQL = "SELECT system_identifier FROM pg_control_system()"
-REVISION_SQL = "SELECT to_regclass('alembic_version')"
-VERSION_SQL = "SELECT version_num FROM alembic_version"
+REVISION_SQL = "SELECT to_regclass('public.alembic_version')"
+VERSION_SQL = "SELECT version_num FROM public.alembic_version"
 RELATIONS_SQL = (
     "SELECT c.relname FROM pg_class c "
     "JOIN pg_namespace n ON n.oid = c.relnamespace "
@@ -169,13 +180,13 @@ def verify_identity(connection: object) -> None:
         or database != REQUIRED_DATABASE
         or address_text not in {REQUIRED_HOST, f"{REQUIRED_HOST}/32"}
         or type(server_port) is not int
-        or server_port != REQUIRED_PORT
+        or server_port != required_runtime_port()
     ):
         raise DevSchemaRejected("identity_check_failed")
     identifier = _one(connection, IDENTIFIER_SQL)
     if len(identifier) != 1 or type(identifier[0]) is not int:
         raise DevSchemaRejected("SYSTEM_IDENTIFIER_REJECTED")
-    if identifier[0] != REQUIRED_SYSTEM_IDENTIFIER:
+    if identifier[0] != required_runtime_identifier():
         raise DevSchemaRejected("SYSTEM_IDENTIFIER_REJECTED")
 
 
@@ -716,6 +727,585 @@ def _open_authorized_engine(target: Target, permit: object) -> str:
 def target_from_process() -> Target:
     raw = os.environ.get(TARGET_ENV, "")
     return parse_target(raw)
+
+
+GRANT_READ_SQL = (
+    "SELECT table_name, privilege_type FROM information_schema.role_table_grants "
+    "WHERE grantee = 'swingtrade_app' AND table_schema = 'public'"
+)
+TEMP_PRIVILEGE_SQL = (
+    "SELECT has_database_privilege('swingtrade_migrator', 'swingtrade_receipt_dev', 'CONNECT'), "
+    "has_schema_privilege('swingtrade_migrator', 'public', 'USAGE'), "
+    "has_schema_privilege('swingtrade_migrator', 'public', 'CREATE')"
+)
+PIN_SEARCH_PATH_SQL = "SET search_path TO public"
+APP_CREATE_SQL = "SELECT has_schema_privilege('swingtrade_app', 'public', 'CREATE')"
+APP_USAGE_SQL = "SELECT has_schema_privilege('swingtrade_app', 'public', 'USAGE')"
+TEST_DB_CONNECT_SQL = (
+    "SELECT has_database_privilege('swingtrade_app', 'swingtrade_receipt_test', 'CONNECT')"
+)
+APPROACH_B_AUTH_ENV = "SWINGTRADE_DEV_SCHEMA_ONE_TIME_AUTHORIZATION"
+APPROACH_B_OVERRIDE_ENV = (
+    "SWINGTRADE_DATABASE_EXECUTION_EFFECTIVE",
+    "SWINGTRADE_STAGE_E_CERTIFIED",
+    "SWINGTRADE_TRUST_ANCHOR_MODULUS",
+    "SWINGTRADE_APPROACH_B_TRUST_ANCHOR_MODULUS",
+    "SWINGTRADE_DEV_SCHEMA_ONE_TIME_AUTHORIZED",
+)
+
+
+def source_tree_problem() -> str | None:
+    """A dirty checkout is not the signed source identity."""
+    root = Path(__file__).resolve().parents[1]
+    try:
+        dirty = subprocess.check_output(
+            ["git", "-C", str(root), "status", "--porcelain"],
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return "SOURCE_NOT_IMMUTABLE"
+    if dirty.strip() != "":
+        return "SOURCE_DIRTY"
+    return None
+
+
+def _approach_b_campaign_path() -> Path | None:
+    raw = dev_plan.APPROACH_B_CAMPAIGN_STATE_PATH
+    if raw == "":
+        return None
+    return Path(raw)
+
+
+_APPROACH_B_LOCK_OWNED = False
+_APPROACH_B_PERMITS: weakref.WeakSet[_ExecutionPermit] = weakref.WeakSet()
+
+
+def _issue_approach_b_permit(digest: str) -> _ExecutionPermit:
+    permit = _ExecutionPermit(digest)
+    _APPROACH_B_PERMITS.add(permit)
+    return permit
+
+
+def _approach_b_permit_ok(permit: object) -> bool:
+    if type(permit) is not _ExecutionPermit:
+        return False
+    return permit in _APPROACH_B_PERMITS and len(permit.digest) == 64
+
+
+def approach_b_campaign_state_text() -> tuple[str | None, str | None]:
+    path_text = dev_plan.APPROACH_B_CAMPAIGN_STATE_PATH
+    if path_text == "":
+        return None, None
+    file_path = Path(path_text)
+    root = Path(__file__).resolve().parents[1]
+    current = file_path
+    try:
+        while True:
+            if current.exists() and os.path.samefile(current, root):
+                return None, "CAMPAIGN_STATE_INSIDE_SOURCE"
+            parent = current.parent
+            if parent == current:
+                break
+            current = parent
+    except OSError:
+        return None, "CAMPAIGN_STATE_INSIDE_SOURCE"
+    if not file_path.is_file():
+        journal = _journal_text(file_path)
+        if journal.strip():
+            return None, "CAMPAIGN_STATE_REJECTED"
+        return None, None
+    try:
+        status_text = file_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None, "CAMPAIGN_STATE_REJECTED"
+    reset = dev_plan.journal_reset_problem(_journal_text(file_path), _status_token(status_text))
+    if reset is not None:
+        return None, reset
+    return status_text, None
+
+
+def _release_approach_b_lock() -> None:
+    global _APPROACH_B_LOCK_OWNED
+    if not _APPROACH_B_LOCK_OWNED:
+        return
+    path = _approach_b_campaign_path()
+    _APPROACH_B_LOCK_OWNED = False
+    if path is None:
+        return
+    try:
+        _lock_path(path).unlink(missing_ok=True)
+    except OSError:
+        return
+
+
+def claim_approach_b_campaign(campaign_id: str) -> str | None:
+    """Persist STARTED before mutation. Never writes NOT_STARTED."""
+    global _APPROACH_B_LOCK_OWNED
+    path = _approach_b_campaign_path()
+    if path is None:
+        return "CAMPAIGN_STATE_ABSENT"
+    lock = _lock_path(path)
+    if lock.exists():
+        try:
+            current = path.read_text(encoding="utf-8") if path.is_file() else None
+        except (OSError, UnicodeError):
+            return "CAMPAIGN_STATE_REJECTED"
+        status = _status_token(current)
+        if status in {"", "NOT_STARTED"}:
+            return "CONCURRENT_CAMPAIGN_REJECTED"
+        return "CAMPAIGN_REPLAY_REJECTED"
+    try:
+        descriptor = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return "CONCURRENT_CAMPAIGN_REJECTED"
+    os.close(descriptor)
+    try:
+        status_text = path.read_text(encoding="utf-8") if path.is_file() else None
+        reset = dev_plan.journal_reset_problem(_journal_text(path), _status_token(status_text))
+        if reset is not None:
+            lock.unlink(missing_ok=True)
+            return reset
+        problem = dev_plan.campaign_status_problem(status_text, campaign_id)
+        if problem is not None:
+            lock.unlink(missing_ok=True)
+            return problem
+        _atomic_status(path, campaign_id, "STARTED")
+        _append_journal(path, "STARTED")
+    except OSError:
+        return "CAMPAIGN_INTERRUPTED"
+    _APPROACH_B_LOCK_OWNED = True
+    return None
+
+
+def finish_approach_b_campaign(campaign_id: str, event: str) -> str | None:
+    path = _approach_b_campaign_path()
+    if path is None or not path.is_file():
+        return "CAMPAIGN_STATE_ABSENT"
+    try:
+        current = _status_token(path.read_text(encoding="utf-8"))
+        status = dev_plan.next_campaign_status(current, event)
+        _atomic_status(path, campaign_id, status)
+        _append_journal(path, status)
+    except DevSchemaRejected as exc:
+        return exc.code
+    except (OSError, UnicodeError):
+        return "CAMPAIGN_INTERRUPTED"
+    _release_approach_b_lock()
+    return None
+
+
+def signed_approach_b_problem(text: str) -> str | None:
+    """Verify Approach B. None does not open a database."""
+    standing = approach_b_standing_problem()
+    if standing is not None:
+        return standing
+    if dev_plan.APPROACH_B_TRUST_ANCHOR_MODULUS is not None:
+        pin = dev_plan.approach_b_pin_problem(
+            dev_plan.APPROACH_B_TRUST_ANCHOR_MODULUS,
+            dev_plan.APPROACH_B_TRUST_ANCHOR_FINGERPRINT,
+        )
+        if pin is not None:
+            return pin
+    dirty = source_tree_problem()
+    if dirty is not None:
+        return dirty
+    state_text, state_error = approach_b_campaign_state_text()
+    if state_error is not None:
+        return state_error
+    root = Path(__file__).resolve().parents[1]
+    content = migration_content_problem(root)
+    return approach_b_authorization_problem(
+        text,
+        modulus=dev_plan.APPROACH_B_TRUST_ANCHOR_MODULUS,
+        exponent=TRUST_ANCHOR_EXPONENT,
+        identity=source_identity(),
+        windows_identity=current_windows_identity(),
+        now=dev_plan.current_time(),
+        campaign_text=state_text,
+        migration_ok=content is None,
+        runtime_hashes=runtime_hashes(),
+    )
+
+
+def read_temporary_privileges(connection: object) -> tuple[bool, bool, bool]:
+    row = _one(connection, TEMP_PRIVILEGE_SQL)
+    return bool(row[0]), bool(row[1]), bool(row[2])
+
+
+def pin_public_search_path(connection: object) -> None:
+    execute = getattr(connection, "execute", None)
+    if not callable(execute):
+        raise DevSchemaRejected("connection_failed")
+    execute(text(PIN_SEARCH_PATH_SQL))
+
+
+def read_application_create(connection: object) -> bool:
+    return bool(_one(connection, APP_CREATE_SQL)[0])
+
+
+def read_application_usage(connection: object) -> bool:
+    return bool(_one(connection, APP_USAGE_SQL)[0])
+
+
+def read_test_database_connect(connection: object) -> bool:
+    return bool(_one(connection, TEST_DB_CONNECT_SQL)[0])
+
+
+def read_application_grants(connection: object) -> dict[str, dict[str, bool]]:
+    execute = getattr(connection, "execute", None)
+    if not callable(execute):
+        raise DevSchemaRejected("identity_check_failed")
+    result = execute(text(GRANT_READ_SQL))
+    rows = result.fetchall()
+    grants: dict[str, dict[str, bool]] = {}
+    for row in rows:
+        table = str(row[0])
+        privilege = str(row[1]).upper()
+        held = grants.setdefault(table, {})
+        held[privilege] = True
+    return grants
+
+
+def verify_approach_b_privileges(connection: object) -> None:
+    connect_allowed, usage_allowed, create_allowed = read_temporary_privileges(connection)
+    problem = temporary_migrator_privilege_problem(
+        connect_allowed=connect_allowed,
+        schema_create_allowed=create_allowed,
+        schema_usage_allowed=usage_allowed,
+    )
+    if problem is not None:
+        raise DevSchemaRejected(problem)
+    create_problem = application_schema_create_problem(read_application_create(connection))
+    if create_problem is not None:
+        raise DevSchemaRejected(create_problem)
+    denial = application_test_database_denial_problem(read_test_database_connect(connection))
+    if denial is not None:
+        raise DevSchemaRejected(denial)
+
+
+def verify_fresh_schema(
+    connection: object,
+    *,
+    unrelated_before: frozenset[str],
+    unrelated_after: frozenset[str],
+) -> None:
+    """Independent post-commit verification on a connection that did not migrate."""
+    verify_identity(connection)
+    inventory = read_inventory(connection)
+    grants = read_application_grants(connection)
+    problem = post_migration_problem(
+        revision=inventory.revision,
+        tables=inventory.tables,
+        grants=grants,
+        unrelated_before=unrelated_before,
+        unrelated_after=unrelated_after,
+    )
+    if problem is not None:
+        raise DevSchemaRejected(problem)
+    denial = application_test_database_denial_problem(read_test_database_connect(connection))
+    if denial is not None:
+        raise DevSchemaRejected(denial)
+
+
+def apply_approach_b_upgrade(connection: object, permit: object = None) -> None:
+    if not _approach_b_permit_ok(permit):
+        raise DevSchemaRejected("FORGED_EXECUTION_CONTEXT")
+    if dev_plan.APPROACH_B_TRUST_ANCHOR_MODULUS is None:
+        raise DevSchemaRejected("TRUST_ANCHOR_ABSENT")
+    _run_alembic_upgrade(connection)
+
+
+def run_approach_b_migration(
+    connection: object,
+    *,
+    permit: object = None,
+    unrelated_before: frozenset[str] = frozenset(),
+) -> str:
+    """Transactional Approach B body. A forged permit cannot migrate."""
+    if dev_plan.APPROACH_B_TRUST_ANCHOR_MODULUS is None:
+        raise DevSchemaRejected("TRUST_ANCHOR_ABSENT")
+    if not _approach_b_permit_ok(permit):
+        raise DevSchemaRejected("FORGED_EXECUTION_CONTEXT")
+    global _APPROACH_B_UNRELATED_BEFORE
+    content = migration_content_problem(Path(__file__).resolve().parents[1])
+    if content is not None:
+        raise DevSchemaRejected(content)
+    owned = begin_owned(connection)
+    try:
+        verify_identity(connection)
+        verify_approach_b_privileges(connection)
+        inventory = read_inventory(connection)
+        problems = inventory_problems(inventory)
+        if problems:
+            raise DevSchemaRejected(problems[0])
+        _APPROACH_B_UNRELATED_BEFORE = inventory.tables - EXPECTED_TABLES - {"alembic_version"}
+        apply_approach_b_upgrade(connection, permit)
+        apply_grants(connection)
+        commit_owned(owned)
+    except Exception:
+        rollback_owned(owned)
+        raise
+    finally:
+        close_connection(connection)
+    return "TRANSACTION_CLOSED"
+
+
+_APPROACH_B_UNRELATED_BEFORE: frozenset[str] = frozenset()
+
+
+def read_unrelated_snapshot(connection: object) -> frozenset[str]:
+    inventory = read_inventory(connection)
+    return inventory.tables - EXPECTED_TABLES - {"alembic_version"}
+
+
+def write_approach_b_evidence(
+    *,
+    outcome: str,
+    campaign_id: str,
+    campaign_status: str,
+    database_connected: bool,
+    migration_executed: bool,
+    privileges_changed: bool,
+) -> str | None:
+    """Append a secret-free outcome record. An empty path writes nothing."""
+    raw = dev_plan.APPROACH_B_EVIDENCE_PATH
+    if raw == "":
+        return None
+    path = Path(raw)
+    root = Path(__file__).resolve().parents[1]
+    current = path
+    try:
+        while True:
+            if current.exists() and os.path.samefile(current, root):
+                return "EVIDENCE_INSIDE_SOURCE"
+            parent = current.parent
+            if parent == current:
+                break
+            current = parent
+    except OSError:
+        return "EVIDENCE_INSIDE_SOURCE"
+    identity = source_identity()
+    record = {
+        "campaign_id": campaign_id,
+        "campaign_status": campaign_status,
+        "database_connected": database_connected,
+        "database_execution_effective": False,
+        "git_commit": "" if identity is None else identity[0],
+        "git_tree": "" if identity is None else identity[1],
+        "migration_executed": migration_executed,
+        "outcome": outcome,
+        "privileges_changed": privileges_changed,
+        "stage_e_certified": False,
+    }
+    text = json.dumps(record, sort_keys=True, separators=(",", ":"))
+    lowered = text.lower()
+    if "://" in text or "password" in lowered or "private" in lowered:
+        return "REDACTED_DIAGNOSTIC"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(text + "\n")
+    except OSError:
+        return "EVIDENCE_WRITE_FAILED"
+    return None
+
+
+def restore_dedicated_service_problem(
+    dedicated_status: str,
+    dedicated_start: str,
+    protected_status: str,
+    protected_start: str,
+) -> str | None:
+    return service_isolation_problem(
+        dedicated_name="postgresql-swingtrade-16",
+        dedicated_status=dedicated_status,
+        dedicated_start=dedicated_start,
+        protected_name="postgresql-x64-16",
+        protected_status=protected_status,
+        protected_start=protected_start,
+        phase="after",
+    )
+
+
+def initialize_approach_b_deployment() -> str | None:
+    """Create empty deployment files. Existence is not execution authority."""
+    root = Path(__file__).resolve().parents[1]
+    campaign_problem = dev_plan.approach_b_path_problem(
+        dev_plan.APPROACH_B_CAMPAIGN_STATE_PATH,
+        source_root=root,
+    )
+    if campaign_problem is not None:
+        return campaign_problem
+    evidence_problem = dev_plan.approach_b_path_problem(
+        dev_plan.APPROACH_B_EVIDENCE_PATH,
+        source_root=root,
+    )
+    if evidence_problem is not None:
+        return (
+            "EVIDENCE_PATH_ABSENT"
+            if evidence_problem == "CAMPAIGN_STATE_ABSENT"
+            else evidence_problem
+        )
+    campaign = Path(dev_plan.APPROACH_B_CAMPAIGN_STATE_PATH)
+    evidence = Path(dev_plan.APPROACH_B_EVIDENCE_PATH)
+    problem = dev_plan.approach_b_initialize_problem(
+        campaign_exists=campaign.exists(),
+        journal_text=_journal_text(campaign),
+        lock_exists=_lock_path(campaign).exists(),
+        evidence_exists=evidence.exists(),
+    )
+    if problem is not None:
+        return problem
+    try:
+        campaign.parent.mkdir(parents=True, exist_ok=True)
+        evidence.parent.mkdir(parents=True, exist_ok=True)
+        campaign.write_text(
+            "campaign_id=LANE4ONEBOOT\nstatus=NOT_STARTED\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        evidence.write_text("", encoding="utf-8", newline="\n")
+    except OSError:
+        return "CAMPAIGN_STATE_REJECTED"
+    return None
+
+
+def invoke_one_time_bootstrap(argv: tuple[str, ...] = ()) -> str:
+    """Approach B attended entry. Production remains closed without a pinned key."""
+    outcome = _invoke_one_time_bootstrap_body(argv)
+    campaign_id = ""
+    manifest = os.environ.get(APPROACH_B_AUTH_ENV)
+    if manifest:
+        try:
+            campaign_id = dev_plan.authorization_campaign_id(
+                Path(manifest).read_text(encoding="utf-8")
+            ) or ""
+        except (OSError, UnicodeError):
+            campaign_id = ""
+    status_text, _error = approach_b_campaign_state_text()
+    campaign_status = _status_token(status_text) or "NOT_STARTED"
+    evidence = write_approach_b_evidence(
+        outcome=outcome,
+        campaign_id=campaign_id,
+        campaign_status=campaign_status,
+        database_connected=outcome == "TRANSACTION_CLOSED",
+        migration_executed=outcome == "TRANSACTION_CLOSED",
+        privileges_changed=outcome == "TRANSACTION_CLOSED",
+    )
+    if evidence is not None and outcome == "TRANSACTION_CLOSED":
+        return evidence
+    return outcome
+
+
+def _invoke_one_time_bootstrap_body(argv: tuple[str, ...] = ()) -> str:
+    invocation = invocation_problems(argv)
+    if invocation:
+        return invocation[0]
+    if os.environ.get("SWINGTRADE_DEV_SCHEMA_ATTEMPT") not in {None, "1"}:
+        return "RETRY_REJECTED"
+    for name in APPROACH_B_OVERRIDE_ENV:
+        if name in os.environ:
+            return "POLICY_OVERRIDE_REJECTED"
+    for name in LIBPQ_OVERRIDES:
+        if name in os.environ:
+            return "LIBPQ_OVERRIDE_REJECTED"
+    standing = approach_b_standing_problem()
+    if standing is not None:
+        return standing
+    manifest = os.environ.get(APPROACH_B_AUTH_ENV)
+    if manifest is None or manifest == "":
+        return "AUTHORIZATION_MISSING"
+    location = manifest_path_problem(manifest)
+    if location is not None:
+        return location
+    try:
+        manifest_text = Path(manifest).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return "AUTHORIZATION_MALFORMED"
+    refusal = signed_approach_b_problem(manifest_text)
+    if refusal is not None:
+        return refusal
+    root = Path(__file__).resolve().parents[1]
+    campaign_path = dev_plan.approach_b_path_problem(
+        dev_plan.APPROACH_B_CAMPAIGN_STATE_PATH,
+        source_root=root,
+    )
+    if campaign_path is not None:
+        return campaign_path
+    evidence_path = dev_plan.approach_b_path_problem(
+        dev_plan.APPROACH_B_EVIDENCE_PATH,
+        source_root=root,
+    )
+    if evidence_path is not None:
+        return "EVIDENCE_PATH_ABSENT" if evidence_path == "CAMPAIGN_STATE_ABSENT" else evidence_path
+    campaign_id = dev_plan.authorization_campaign_id(manifest_text)
+    if campaign_id is None:
+        return "AUTHORIZATION_MALFORMED"
+    claimed = claim_approach_b_campaign(campaign_id)
+    if claimed is not None:
+        return claimed
+    try:
+        return _migrate_approach_b_campaign(manifest_text, campaign_id)
+    finally:
+        _release_approach_b_lock()
+
+
+def _migrate_approach_b_campaign(manifest_text: str, campaign_id: str) -> str:
+    raw = os.environ.get(TARGET_ENV)
+    if raw is None:
+        finish_approach_b_campaign(campaign_id, "ambiguous")
+        return "missing_target"
+    try:
+        target = parse_target(raw)
+    except DevSchemaRejected as exc:
+        finish_approach_b_campaign(campaign_id, "ambiguous")
+        return sanitize(exc.code, "")
+    digest = dev_plan.authorization_digest(manifest_text) or ""
+    permit = _issue_approach_b_permit(digest)
+    try:
+        result = _open_approach_b_engine(target, permit)
+    except DevSchemaRejected as exc:
+        finish_approach_b_campaign(campaign_id, "ambiguous")
+        return exc.code
+    except Exception:
+        finish_approach_b_campaign(campaign_id, "ambiguous")
+        return "FAILED_RECONCILIATION_REQUIRED"
+    if result != "TRANSACTION_CLOSED":
+        finish_approach_b_campaign(campaign_id, "ambiguous")
+        return result
+    finished = finish_approach_b_campaign(campaign_id, "verified")
+    if finished is not None:
+        return finished
+    return result
+
+
+def _open_approach_b_engine(target: Target, permit: object) -> str:
+    if not _approach_b_permit_ok(permit):
+        return "FORGED_EXECUTION_CONTEXT"
+    if target.database != REQUIRED_DATABASE:
+        return "DATABASE_REJECTED"
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
+
+    raw = os.environ[TARGET_ENV]
+    engine = create_engine(raw, poolclass=NullPool, echo=False, hide_parameters=True)
+    try:
+        connection = engine.connect()
+        migrated = run_approach_b_migration(connection, permit=permit)
+        if migrated != "TRANSACTION_CLOSED":
+            return migrated
+        fresh = engine.connect()
+        try:
+            verify_fresh_schema(
+                fresh,
+                unrelated_before=_APPROACH_B_UNRELATED_BEFORE,
+                unrelated_after=read_unrelated_snapshot(fresh),
+            )
+        finally:
+            close_connection(fresh)
+    finally:
+        engine.dispose()
+    return "TRANSACTION_CLOSED"
 
 
 def _refuse_direct_alembic_entry() -> None:
