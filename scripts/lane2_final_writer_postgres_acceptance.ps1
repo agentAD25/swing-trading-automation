@@ -117,7 +117,7 @@ print("CAMPAIGN_CEILING_PRESENT" if writer_supports_campaign_ceiling() else "CAM
 '@
     $env:PYTHONDONTWRITEBYTECODE = "1"
     $env:PYTHONPATH = Join-Path $Root "src"
-    $probeFile = Join-Path $env:TEMP "lane2-final-writer-ceiling-probe.py"
+    $probeFile = Join-Path $env:TEMP ("lane2-final-writer-ceiling-probe-" + [guid]::NewGuid().ToString("N") + ".py")
     Set-Content -Path $probeFile -Value $writerProbe -Encoding ascii
     try {
         $writerOut = & py -3 $probeFile

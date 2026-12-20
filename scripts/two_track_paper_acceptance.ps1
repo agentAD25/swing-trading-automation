@@ -195,7 +195,7 @@ print("ORDER_DURABILITY_UNAVAILABLE")
 
 $env:PYTHONDONTWRITEBYTECODE = "1"
 $env:PYTHONPATH = Join-Path $repo "src"
-$probeFile = Join-Path $env:TEMP "lane2-two-track-denial-probe.py"
+$probeFile = Join-Path $env:TEMP ("lane2-two-track-denial-probe-" + [guid]::NewGuid().ToString("N") + ".py")
 $previous = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 try {
