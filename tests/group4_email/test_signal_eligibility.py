@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 from email.message import EmailMessage
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,8 +26,11 @@ from swingtrade.group4_email.normalize import content_digest, inspect_visible_so
 from swingtrade.group4_email.research_delivery import ResearchCandidateStore
 from swingtrade.group4_email.signal_candidate import classify_signal, no_order_handoff
 from swingtrade.group4_email.signal_eligibility import (
+    ACTIVATION_DECISION,
+    ACTIVATION_SCOPE,
     CAMPAIGN_EXTENSION_NONE,
     CAMPAIGN_EXTENSION_REQUIRED,
+    CERTIFIED_SOURCE_COMMIT,
     CONTRACT_GAPS,
     ECONOMIC_FIELD_GAPS,
     EXECUTABLE_AAPL_NONE,
@@ -45,6 +50,7 @@ from swingtrade.group4_email.signal_eligibility import (
     drain_forward_handoffs,
     economic_admission_accepted,
     eligibility_from_acquired,
+    evaluate_inspection_activation,
     evaluate_research_record,
     evaluate_signal_eligibility,
     forward_intake_poll_armed,
@@ -1036,3 +1042,185 @@ def test_incomplete_historical_conditional_conflict_and_unauth_when_enabled(
     assert "amended=True" in packets[5]
     assert all("executable=False" in item for item in packets)
     assert all("order_intent=NONE" in item for item in packets)
+
+
+def _activation_doc(**overrides: object) -> dict[str, object]:
+    document: dict[str, object] = {
+        "decision": ACTIVATION_DECISION,
+        "expires_at": 86_401,
+        "integrated_commit": "a" * 40,
+        "integrated_tree": "b" * 40,
+        "not_before": 1,
+        "revoked": False,
+        "scope": ACTIVATION_SCOPE,
+        "verifier": "bc-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    }
+    document.update(overrides)
+    return document
+
+
+def _activation_ok(document: object, **overrides: object) -> bool:
+    payload: dict[str, object] = {
+        "now": 100,
+        "ancestor": True,
+        "certified_ancestor": True,
+        "tree": "b" * 40,
+        "source_blob": "c" * 40,
+        "recorded_blob": "c" * 40,
+    }
+    payload.update(overrides)
+    return evaluate_inspection_activation(document, **payload)  # type: ignore[arg-type]
+
+
+def _head_blob(path: str) -> str:
+    return subprocess.check_output(
+        ["git", "rev-parse", f"HEAD:{path}"],
+        cwd=Path(__file__).resolve().parents[2],
+        text=True,
+    ).strip()
+
+
+def test_default_activation_gate_is_disabled() -> None:
+    assert production_forward_intake_enabled() is False
+    assert forward_intake_poll_armed() is False
+    assert economic_admission_accepted() is False
+
+
+def test_isolated_activation_shape_is_true_only_in_fixtures() -> None:
+    assert _activation_ok(_activation_doc()) is True
+    assert production_forward_intake_enabled() is False
+
+
+def test_missing_and_malformed_activation_fail_closed() -> None:
+    assert _activation_ok(None) is False
+    assert _activation_ok("not-json") is False
+    extra = _activation_doc()
+    extra["unexpected"] = "x"
+    assert _activation_ok(extra) is False
+    missing = _activation_doc()
+    del missing["verifier"]
+    assert _activation_ok(missing) is False
+
+
+def test_forged_decision_and_scope_fail_closed() -> None:
+    assert _activation_ok(_activation_doc(decision="OPERATOR_ACCEPTED")) is False
+    assert _activation_ok(_activation_doc(decision="")) is False
+    assert _activation_ok(_activation_doc(scope="economic admission")) is False
+    assert _activation_ok(_activation_doc(scope="LIVE")) is False
+
+
+def test_wrong_commit_tree_and_blob_fail_closed() -> None:
+    assert _activation_ok(_activation_doc(), tree="d" * 40) is False
+    assert _activation_ok(_activation_doc(), recorded_blob="d" * 40) is False
+    assert _activation_ok(_activation_doc(), source_blob="not-a-sha") is False
+    assert _activation_ok(_activation_doc(integrated_commit="zzzz")) is False
+    assert _activation_ok(_activation_doc(), ancestor=False) is False
+    assert _activation_ok(_activation_doc(), certified_ancestor=False) is False
+    assert CERTIFIED_SOURCE_COMMIT == "1b6dffbd2dca90369c3db5b50ebd752ef4db869a"
+
+
+def test_revocation_and_expiry_fail_closed() -> None:
+    assert _activation_ok(_activation_doc(revoked=True)) is False
+    assert _activation_ok(_activation_doc(revoked="false")) is False
+    assert _activation_ok(_activation_doc(), now=86_401) is False
+    assert _activation_ok(_activation_doc(), now=0) is False
+    assert _activation_ok(_activation_doc(not_before=50, expires_at=60), now=40) is False
+    assert _activation_ok(_activation_doc(not_before=1, expires_at=1), now=1) is False
+    assert _activation_ok(_activation_doc(expires_at=1 + 367 * 24 * 60 * 60)) is False
+    assert _activation_ok(_activation_doc(verifier="not-a-verifier")) is False
+
+
+def test_environment_and_caller_flags_cannot_activate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("STATSEDGE_INSPECTION", "1")
+    monkeypatch.setenv("FORWARD_INTAKE", "true")
+    monkeypatch.setenv("production_forward_intake_enabled", "True")
+    assert os.environ["STATSEDGE_INSPECTION"] == "1"
+    assert production_forward_intake_enabled() is False
+    assert production_forward_intake_enabled(True) is False
+    assert production_forward_intake_enabled(enabled=True) is False
+    assert production_forward_intake_enabled({"decision": ACTIVATION_DECISION}) is False
+
+
+def test_recovery_cli_path_does_not_arm_inspection() -> None:
+    assert production_forward_intake_enabled() is False
+    assert forward_intake_poll_armed() is False
+    arm_forward_intake_poll()
+    try:
+        assert forward_intake_poll_armed() is False
+    finally:
+        disarm_forward_intake_poll()
+    assert forward_intake_poll_armed() is False
+
+
+def test_poll_context_clears_after_success_and_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-cleanup",
+        "<cleanup@example.invalid>",
+        aligned=True,
+    )
+    _enable_poll(monkeypatch)
+    try:
+        inspect_acquired_if_enabled(_acquired(candidate, digest))
+        assert drain_forward_handoffs()
+    finally:
+        disarm_forward_intake_poll()
+        drain_forward_handoffs()
+    assert forward_intake_poll_armed() is False
+    assert drain_forward_handoffs() == ()
+
+    _enable_poll(monkeypatch)
+    try:
+        raise RuntimeError("poll-exception")
+    except RuntimeError:
+        disarm_forward_intake_poll()
+        drain_forward_handoffs()
+    assert forward_intake_poll_armed() is False
+
+
+def test_inspection_does_not_mutate_research_or_submit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-store",
+        "<store@example.invalid>",
+        aligned=True,
+    )
+    store = _store(tmp_path)
+    before, _purged, _removed = store.maintain()
+    _enable_poll(monkeypatch)
+    try:
+        inspect_acquired_if_enabled(_acquired(candidate, digest, provider="providerstore"))
+        packets = drain_forward_handoffs()
+        after, _purged_after, _removed_after = store.maintain()
+    finally:
+        disarm_forward_intake_poll()
+        drain_forward_handoffs()
+
+    assert before == []
+    assert after == []
+    assert packets
+    assert "executable=False" in packets[0]
+    assert "order_intent=NONE" in packets[0]
+    assert "@" not in packets[0]
+    assert "providerstore" not in packets[0]
+    assert economic_admission_accepted() is False
+    assert PAPER_ORDERS_SENT == 0
+
+
+def test_certified_pilot_and_standing_json_blobs_unchanged() -> None:
+    assert (
+        _head_blob("src/swingtrade/group4_email/gmail_readonly_pilot.py")
+        == "4a193800011f69a96f943a51f75b4627fe8a443a"
+    )
+    assert (
+        _head_blob("docs/connectivity/gmail-standing-authorization.json")
+        == "5010ea6d5269c234c2e83efc0e920c7a9e352321"
+    )

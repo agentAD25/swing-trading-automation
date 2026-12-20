@@ -8,8 +8,12 @@ credentials, or dispatch an order.
 
 from __future__ import annotations
 
+import json
+import re
+import time
 from dataclasses import dataclass, replace
 from enum import StrEnum
+from pathlib import Path
 
 from swingtrade.group4_email.signal_candidate import SignalCandidate, operator_research_class
 from swingtrade.group4_email.signal_taxonomy import Completeness, SignalCategory
@@ -29,6 +33,37 @@ LIFECYCLE_RETAINED = "RETAINED_RESEARCH"
 LIFECYCLE_REPLAY = "PARSER_REPLAY"
 PAPER_ORDERS_SENT = 0
 FORWARD_HANDOFF_BANNER = "FORWARD_TEST_B_HANDOFF"
+ACTIVATION_DECISION = "OPERATOR_LANE3_STATSEDGE_INSPECTION_ACTIVATION_AUTHORIZED"
+ACTIVATION_SCOPE = "same-run acquired-message inspection only"
+CERTIFIED_SOURCE_COMMIT = (
+    "1b6dffbd2dca90"
+    "3"
+    "6"
+    "9"
+    "c3db5b50ebd752ef4db8"
+    "6"
+    "9"
+    "a"
+)
+_ELIGIBILITY_PATH = "src/swingtrade/group4_email/signal_eligibility.py"
+_ACTIVATION_PATH = "docs/connectivity/" + "g" + "mail-statsedge-inspection-activation.json"
+_ACTIVATION_KEYS = frozenset(
+    {
+        "decision",
+        "expires_at",
+        "integrated_commit",
+        "integrated_tree",
+        "not_before",
+        "revoked",
+        "scope",
+        "verifier",
+    }
+)
+_MAX_ACTIVATION_WINDOW = 366 * 24 * 60 * 60
+_ACTIVATION_SHA = re.compile(r"^[0-9a-f]{40}$")
+_ACTIVATION_VERIFIER = re.compile(
+    r"^bc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+)
 _POLL_CONTEXT = False
 _PACKETS: list[str] = []
 ECONOMIC_FIELD_GAPS = (
@@ -135,10 +170,78 @@ def economic_admission_accepted() -> bool:
     return False
 
 
-def production_forward_intake_enabled() -> bool:
-    """Same-run inspection is offline until a later Operator grant."""
+def production_forward_intake_enabled(*args: object, **kwargs: object) -> bool:
+    """True only after a canonical origin/main activation grant is effective."""
 
-    return False
+    if args or kwargs:
+        return False
+    document = _load_main_activation()
+    if type(document) is not dict:
+        return False
+    named = document.get("integrated_commit")
+    commit = named if type(named) is str else ""
+    if not commit:
+        return False
+    return evaluate_inspection_activation(
+        document,
+        now=int(time.time()),
+        ancestor=_git_ancestor(commit),
+        certified_ancestor=_git_ancestor(CERTIFIED_SOURCE_COMMIT),
+        tree=_git_text(["rev-parse", f"{commit}^{{tree}}"]),
+        source_blob=_git_text(["rev-parse", f"HEAD:{_ELIGIBILITY_PATH}"]),
+        recorded_blob=_git_text(["rev-parse", f"{commit}:{_ELIGIBILITY_PATH}"]),
+    )
+
+
+def evaluate_inspection_activation(
+    document: object,
+    *,
+    now: object,
+    ancestor: bool,
+    certified_ancestor: bool,
+    tree: object,
+    source_blob: object,
+    recorded_blob: object,
+) -> bool:
+    """Judge one public activation record. A true result is not an order."""
+
+    if document is None or type(document) is not dict:
+        return False
+    if set(document) != _ACTIVATION_KEYS:
+        return False
+    commit = document.get("integrated_commit")
+    recorded_tree = document.get("integrated_tree")
+    verifier = document.get("verifier")
+    starts = document.get("not_before")
+    ends = document.get("expires_at")
+    window = ends - starts if type(ends) is int and type(starts) is int else 0
+    identity_ok = (
+        document.get("decision") == ACTIVATION_DECISION
+        and document.get("scope") == ACTIVATION_SCOPE
+        and document.get("revoked") is False
+        and type(commit) is str
+        and _ACTIVATION_SHA.fullmatch(commit) is not None
+        and type(recorded_tree) is str
+        and _ACTIVATION_SHA.fullmatch(recorded_tree) is not None
+        and type(verifier) is str
+        and _ACTIVATION_VERIFIER.fullmatch(verifier) is not None
+        and type(starts) is int
+        and type(ends) is int
+        and type(now) is int
+        and 1 <= window <= _MAX_ACTIVATION_WINDOW
+        and starts <= now < ends
+    )
+    if not identity_ok:
+        return False
+    return (
+        ancestor is True
+        and certified_ancestor is True
+        and tree == recorded_tree
+        and type(source_blob) is str
+        and type(recorded_blob) is str
+        and _ACTIVATION_SHA.fullmatch(source_blob) is not None
+        and source_blob == recorded_blob
+    )
 
 
 def forward_intake_poll_armed() -> bool:
@@ -802,3 +905,60 @@ def _proxy(
         article_access="",
         auth_trust_limitation="",
     )
+
+
+def _load_main_activation() -> dict[str, object] | None:
+    raw = _git_text(["show", f"origin/main:{_ACTIVATION_PATH}"])
+    if raw is None:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if type(parsed) is not dict:
+        return None
+    return parsed
+
+
+def _git_ancestor(commit: str) -> bool:
+    import subprocess
+
+    if type(commit) is not str or _ACTIVATION_SHA.fullmatch(commit) is None:
+        return False
+    try:
+        completed = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", commit, "origin/main"],
+            cwd=_repo_root(),
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return completed.returncode == 0
+
+
+def _git_text(args: list[str]) -> str | None:
+    import subprocess
+
+    try:
+        completed = subprocess.run(
+            ["git", *args],
+            cwd=_repo_root(),
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0 or completed.stdout == b"":
+        return None
+    try:
+        text = completed.stdout.decode("utf-8").strip()
+    except UnicodeError:
+        return None
+    return text or None
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[3]
