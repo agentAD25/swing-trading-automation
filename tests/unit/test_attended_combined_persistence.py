@@ -13,6 +13,7 @@ from migrations_dev.attended_app import (
     real_acceptance_required,
     real_certification_gate,
 )
+from migrations_dev.attended_env import release_read_transaction
 from migrations_dev.attended_plan import ATTENDED_TEST_CAMPAIGN_AUTHORIZED
 from migrations_dev.attended_runtime import close_role_connection
 from migrations_dev.plan import DATABASE_EXECUTION_EFFECTIVE
@@ -67,6 +68,7 @@ def test_combined_persistence_real_path() -> None:
             correlation_id=f"attndcombk{token}",
             environment="alpaca_paper",
         )
+        release_read_transaction(connection)
         transaction = connection.begin()  # type: ignore[attr-defined]
         recorded = record_paper_intent(connection, intent, event_id=f"attndcombe{token}")
         replay = record_paper_intent(connection, intent, event_id=f"attndcombr{token}")
@@ -74,6 +76,7 @@ def test_combined_persistence_real_path() -> None:
         assert recorded.inserted is True
         assert replay.inserted is False
         fresh = open_application_connection(password)
+        release_read_transaction(fresh)
         confirm = fresh.begin()  # type: ignore[attr-defined]
         durable = confirm_paper_intent(fresh, intent.intent_id, recorded.digest)
         confirm.rollback()

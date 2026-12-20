@@ -50,10 +50,12 @@ fixture gate. Port `5433` was not used.
   `SELECT` and schema `USAGE`
 - Temporary migrator privileges after cleanup: absent
 - Duplicate bootstrap: `CAMPAIGN_REPLAY_REJECTED`
+- Actual `test_real_application_role_certification` body on the
+  disposable schema: passed after releasing SQLAlchemy autobegin and
+  aligning fill replay with the accepted paper-ledger contract
+- Actual `test_combined_persistence_real_path` body: passed
 - Application-role writes, replay, durability, and prohibited
   `DELETE`/`CREATE`/`UPDATE alembic_version`: passed
-- Combined persistence insert, replay, and fresh-connection confirm:
-  passed
 - Duplicate invocation ID: `INVOCATION_REPLAY_REJECTED`
 - Repair after revoked `alembic_version` `SELECT`:
   `VERSION_SELECT_ABSENT` then `SCHEMA_REPAIRED`

@@ -13,6 +13,7 @@ from migrations_dev.attended_app import (
     real_acceptance_required,
     real_certification_gate,
 )
+from migrations_dev.attended_env import release_read_transaction
 from migrations_dev.attended_plan import (
     ATTENDED_TEST_CAMPAIGN_AUTHORIZED,
     CAMPAIGN_ID,
@@ -132,6 +133,7 @@ def test_real_application_role_certification() -> None:
         grants = read_application_grants(first)
         assert observed_application_grant_problem(grants) is None
         assert read_test_database_connect(first) is False
+        release_read_transaction(first)
         intent_a = _intent("aaaa")
         intent_b = _intent("bbbb", account="ef" * 32)
         transaction = first.begin()  # type: ignore[attr-defined]
@@ -142,31 +144,35 @@ def test_real_application_role_certification() -> None:
         record_paper_outcome(
             first, intent_a.intent_id, "UNKNOWN", event_id=f"attndevt05{token}"
         )
-        record_paper_outcome(
+        filled = record_paper_outcome(
             first,
             intent_a.intent_id,
             "FILL",
             event_id=f"attndevt06{token}",
             fill_quantity=Decimal("1"),
         )
-        record_paper_outcome(
+        replayed_fill = record_paper_outcome(
             first,
             intent_a.intent_id,
             "FILL",
             event_id=f"attndevt07{token}",
-            fill_quantity=Decimal("2"),
+            fill_quantity=Decimal("1"),
         )
+        assert filled.outcome == "FILL"
+        assert replayed_fill.inserted is False
         transaction.commit()
         assert recorded_a.inserted is True
         assert recorded_b.inserted is True
         assert recorded_a.client_order_id != recorded_b.client_order_id
         assert replay.inserted is False
         second = open_application_connection(password)
+        release_read_transaction(second)
         confirm = second.begin()  # type: ignore[attr-defined]
         durable = confirm_paper_intent(second, intent_a.intent_id, recorded_a.digest)
         confirm.rollback()
         assert durable.intent_id == intent_a.intent_id
         assert durable.authorizes_submission is False
+        release_read_transaction(second)
         replay_confirm = second.begin()  # type: ignore[attr-defined]
         replayed = confirm_paper_intent(second, intent_a.intent_id, recorded_a.digest)
         replay_confirm.rollback()

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from migrations_dev.attended_campaign import CampaignStore
+from migrations_dev.attended_env import release_read_transaction
 from migrations_dev.attended_plan import CAMPAIGN_ID, TEST_CAMPAIGN_DIR, parse_campaign
 from migrations_dev.attended_runtime import open_role_connection, verify_role_identity
 from migrations_dev.env import pin_public_search_path
@@ -70,6 +71,7 @@ def open_application_connection(password: str) -> object:
     try:
         verify_role_identity(connection, APPLICATION_ROLE)
         pin_public_search_path(connection)
+        release_read_transaction(connection)
     except Exception:
         from migrations_dev.attended_runtime import close_role_connection
 
