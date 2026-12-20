@@ -557,9 +557,6 @@ def main(argv: list[str] | None = None) -> int:
             expected_commit=args.expected_commit,
             expected_tree=args.expected_tree,
         )
-        if outcome == "CERTIFICATION_COMPLETE":
-            return _emit(outcome)
-        print("CERTIFICATION_FAILED")
         return _emit(outcome)
     if args.command == "reconcile":
         return _emit(run_reconcile())
