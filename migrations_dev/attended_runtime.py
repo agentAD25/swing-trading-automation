@@ -36,6 +36,7 @@ from migrations_dev.attended_plan import (
 )
 from migrations_dev.env import (
     current_windows_identity,
+    pin_public_search_path,
     read_inventory,
     read_temporary_privileges,
     source_identity,
@@ -68,8 +69,10 @@ SUCCESS_OUTCOMES = frozenset(
     }
 )
 GRANT_CONNECT_SQL = "GRANT CONNECT ON DATABASE swingtrade_receipt_dev TO swingtrade_migrator"
+GRANT_USAGE_SQL = "GRANT USAGE ON SCHEMA public TO swingtrade_migrator"
 GRANT_CREATE_SQL = "GRANT CREATE ON SCHEMA public TO swingtrade_migrator"
 REVOKE_CREATE_SQL = "REVOKE CREATE ON SCHEMA public FROM swingtrade_migrator"
+REVOKE_USAGE_SQL = "REVOKE USAGE ON SCHEMA public FROM swingtrade_migrator"
 REVOKE_CONNECT_SQL = "REVOKE CONNECT ON DATABASE swingtrade_receipt_dev FROM swingtrade_migrator"
 ADMIN_IDENTITY_SQL = (
     "SELECT current_user, current_database(), inet_server_addr()::text, inet_server_port()"
@@ -118,6 +121,7 @@ def outcome_class(outcome: str) -> str:
         "PRIVILEGE_EXCESS": "privilege_failure",
         "REVISION_MISMATCH": "schema_failure",
         "UNEXPECTED_OBJECTS": "schema_failure",
+        "SCHEMA_NOT_SELECTED": "schema_failure",
         "SCHEMA_ALREADY_PRESENT": "schema_failure",
         "TRANSACTION_BEGIN_FAILED": "schema_failure",
         "ALEMBIC_UPGRADE_FAILED": "schema_failure",
@@ -323,6 +327,7 @@ def grant_temporary_migrator_privileges(connection: object) -> None:
     verify_role_identity(connection, ADMINISTRATIVE_ACTOR)
     release_read_transaction(connection)
     _execute_sql(connection, GRANT_CONNECT_SQL)
+    _execute_sql(connection, GRANT_USAGE_SQL)
     _execute_sql(connection, GRANT_CREATE_SQL)
 
 
@@ -330,6 +335,7 @@ def revoke_temporary_migrator_privileges(connection: object) -> None:
     verify_role_identity(connection, ADMINISTRATIVE_ACTOR)
     release_read_transaction(connection)
     _execute_sql(connection, REVOKE_CREATE_SQL)
+    _execute_sql(connection, REVOKE_USAGE_SQL)
     _execute_sql(connection, REVOKE_CONNECT_SQL)
 
 
@@ -453,15 +459,19 @@ def inspect_failed_campaign(
             inventory_completed = "true"
             stage = "privilege_inspection"
             try:
-                connect_allowed, create_allowed = read_temporary_privileges(connection)
+                connect_allowed, usage_allowed, create_allowed = read_temporary_privileges(
+                    connection
+                )
             except DevSchemaRejected:
                 raise
             except Exception as exc:
                 raise DevSchemaRejected(
                     classify_exception(exc, stage="privilege_inspection")
                 ) from exc
-            privileges_remain = "true" if connect_allowed or create_allowed else "false"
-            if connect_allowed or create_allowed:
+            privileges_remain = (
+                "true" if connect_allowed or usage_allowed or create_allowed else "false"
+            )
+            if connect_allowed or usage_allowed or create_allowed:
                 outcome = "TEMPORARY_PRIVILEGES_REMAIN"
             elif problems == ["SCHEMA_ALREADY_PRESENT"]:
                 outcome = "SCHEMA_ALREADY_PRESENT"
@@ -657,16 +667,21 @@ def execute_production_bootstrap(
             if outcome == "FAILED_RECONCILIATION_REQUIRED":
                 probe = _open(REQUIRED_ROLE, migrator_password)
                 verify_role_identity(probe, REQUIRED_ROLE)
+                pin_public_search_path(probe)
                 release_read_transaction(probe)
-                connect_allowed, create_allowed = read_temporary_privileges(probe)
+                connect_allowed, usage_allowed, create_allowed = read_temporary_privileges(
+                    probe
+                )
                 _close_opened()
-                if not connect_allowed or not create_allowed:
+                if not connect_allowed or not usage_allowed or not create_allowed:
                     outcome = "TEMPORARY_PRIVILEGE_ABSENT"
             if outcome == "FAILED_RECONCILIATION_REQUIRED":
                 connection = _open(REQUIRED_ROLE, migrator_password)
                 fresh = _open(REQUIRED_ROLE, migrator_password)
                 verify_role_identity(connection, REQUIRED_ROLE)
                 verify_role_identity(fresh, REQUIRED_ROLE)
+                pin_public_search_path(connection)
+                pin_public_search_path(fresh)
                 release_read_transaction(connection)
                 release_read_transaction(fresh)
                 outcome = invoke_attended_bootstrap(

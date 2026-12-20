@@ -1,9 +1,10 @@
 # Attended failed-campaign reconciliation
 
 - Recorded: 2026-12-20
-- Status: file, service, and disposable-cluster evidence. Real
-  workstation PostgreSQL on `127.0.0.1:5433` remains `NOT_RUN` by this
-  assignment.
+- Status: file, service, Windows event-log, and disposable-cluster
+  evidence. Real workstation PostgreSQL catalog inspection after the
+  `ff8fbc0` sitting remains Operator-required. This assignment did not
+  start `postgresql-swingtrade-16`.
 - This note is not a recovery transition, migration, grant, or sitting
   authorization.
 
@@ -28,6 +29,10 @@ status=FAILED_RECONCILIATION_REQUIRED
 3. `272a200` sitting: `DATABASE_UNCHANGED`, `CAMPAIGN_RECOVERED`, then
    `MIGRATION_FAILED` with `postgresql_authentication=true`,
    `temporary_privileges_remain=false`, and `service_restoration=true`
+4. `ff8fbc0` sitting: `DATABASE_UNCHANGED`, `CAMPAIGN_RECOVERED`, then
+   `UNEXPECTED_OBJECTS` at `alembic_upgrade` with `sqlstate=3F000` and
+   `exception_type=InvalidSchemaName`. Application-role and combined
+   suites did not run.
 
 `test-campaign\` is absent. The 72-hour / 50-run window has not started.
 
@@ -70,6 +75,38 @@ database.
 
 - `postgresql-swingtrade-16`: Stopped / Manual
 - `postgresql-x64-16`: Running / Automatic
+
+## SQLSTATE 3F000 evidence
+
+Windows Application log, provider `PostgreSQL`, 2026-12-20 12:29:42 EST:
+
+```
+ERROR:  no schema has been selected to create in at character 15
+STATEMENT: CREATE TABLE alembic_version (...)
+```
+
+That is the first Alembic DDL. The statement failed. The dedicated
+service then shut down and aborted remaining transactions.
+
+The `ff8fbc0` runner granted temporary `CONNECT` and `CREATE` on
+`public`, and the privilege probe required only those two rights.
+Workstation Stage E evidence recorded that `PUBLIC` schema privileges
+were none. A disposable cluster reproduced the same error when
+`PUBLIC` usage was revoked and the migrator received `CREATE` without
+`USAGE`: `current_schema()` was null, `USAGE` was false, `CREATE` was
+true, and Alembic failed with SQLSTATE `3F000`. Granting `USAGE` and
+`CREATE` made `current_schema()` `public` and Alembic succeed.
+
+`3F000` was previously classified as `UNEXPECTED_OBJECTS`. That mapping
+was inaccurate. Missing schema selection is now `SCHEMA_NOT_SELECTED`.
+
+`identity_verified=unknown` and `inventory_completed=unknown` on the
+failure record were diagnostic defaults. The recovery inspection before
+that attempt had already recorded both fields as `true`. The Alembic
+failure path did not carry those completed checks forward.
+
+This disposable and log evidence does not replace a current catalog
+inspection of `127.0.0.1:5433`.
 
 ## Recovery rule
 

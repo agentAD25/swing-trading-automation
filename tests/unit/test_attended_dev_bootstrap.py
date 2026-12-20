@@ -133,7 +133,7 @@ def _empty_answers() -> dict[str, _Result]:
             ("swingtrade_migrator", "swingtrade_receipt_dev", "127.0.0.1/32", 5433)
         ),
         "system_identifier": _Result((REQUIRED_SYSTEM_IDENTIFIER,)),
-        "has_database_privilege('swingtrade_migrator'": _Result((True, True)),
+        "has_database_privilege('swingtrade_migrator'": _Result((True, True, True)),
         "has_schema_privilege('swingtrade_app'": _Result((False,)),
         "swingtrade_receipt_test": _Result((False,)),
         "to_regclass": _Result((None,)),
@@ -156,7 +156,7 @@ def _migrated_answers() -> dict[str, _Result]:
             ("swingtrade_migrator", "swingtrade_receipt_dev", "127.0.0.1/32", 5433)
         ),
         "system_identifier": _Result((REQUIRED_SYSTEM_IDENTIFIER,)),
-        "has_database_privilege('swingtrade_migrator'": _Result((True, True)),
+        "has_database_privilege('swingtrade_migrator'": _Result((True, True, True)),
         "has_schema_privilege('swingtrade_app'": _Result((False,)),
         "swingtrade_receipt_test": _Result((False,)),
         "to_regclass": _Result(("alembic_version",)),

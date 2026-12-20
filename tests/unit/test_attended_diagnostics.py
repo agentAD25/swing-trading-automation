@@ -396,3 +396,12 @@ def test_uncommitted_write_rolls_back_on_close_and_commit_is_visible() -> None:
     with engine.connect() as check:
         assert check.execute(text("SELECT count(*) FROM t")).scalar() == 1
     engine.dispose()
+
+
+def test_invalid_schema_name_is_not_classified_as_unexpected_objects() -> None:
+    error = SqlStateError("3F000")
+    named = type("InvalidSchemaName", (Exception,), {})("classified")
+    named.sqlstate = "3F000"  # type: ignore[attr-defined]
+    assert classify_exception(error, stage="alembic_upgrade") == "SCHEMA_NOT_SELECTED"
+    assert classify_exception(named, stage="alembic_upgrade") == "SCHEMA_NOT_SELECTED"
+    assert outcome_class("SCHEMA_NOT_SELECTED") == "schema_failure"

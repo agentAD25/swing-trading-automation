@@ -10,7 +10,7 @@ SQLSTATE_CLASSIFICATION = {
     "28P01": "AUTHENTICATION_FAILED",
     "28000": "ROLE_MISSING",
     "3D000": "DATABASE_REJECTED",
-    "3F000": "UNEXPECTED_OBJECTS",
+    "3F000": "SCHEMA_NOT_SELECTED",
     "42501": "PRIVILEGE_REJECTED",
     "08000": "DATABASE_OFFLINE",
     "08001": "DATABASE_OFFLINE",
@@ -23,6 +23,7 @@ TYPE_CLASSIFICATION = {
     "InvalidPassword": "AUTHENTICATION_FAILED",
     "InvalidAuthorizationSpecification": "ROLE_MISSING",
     "InvalidCatalogName": "DATABASE_REJECTED",
+    "InvalidSchemaName": "SCHEMA_NOT_SELECTED",
     "UndefinedObject": "ROLE_MISSING",
     "InsufficientPrivilege": "PRIVILEGE_REJECTED",
     "ConnectionRefusedError": "DATABASE_OFFLINE",
@@ -75,6 +76,9 @@ NEXT_ACTIONS = {
     ),
     "SCHEMA_ALREADY_PRESENT": "Stop. Do not remigrate an already installed schema.",
     "UNEXPECTED_OBJECTS": "Stop. Partial or unexpected schema objects are present.",
+    "SCHEMA_NOT_SELECTED": (
+        "Stop. The migrator session has no usable schema. Inspect public USAGE and search_path."
+    ),
     "REVISION_MISMATCH": "Stop. The committed revision is not the approved ceiling.",
     "SERVICE_START_FAILED": "Stop. Restore postgresql-swingtrade-16 to Stopped/Manual.",
     "SERVICE_RESTORATION_FAILED": "Stop. Restore postgresql-swingtrade-16 to Stopped/Manual.",

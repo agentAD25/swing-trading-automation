@@ -1021,8 +1021,9 @@ def temporary_migrator_privilege_problem(
     *,
     connect_allowed: bool,
     schema_create_allowed: bool,
+    schema_usage_allowed: bool = True,
 ) -> str | None:
-    if not connect_allowed or not schema_create_allowed:
+    if not connect_allowed or not schema_usage_allowed or not schema_create_allowed:
         return "TEMPORARY_PRIVILEGE_ABSENT"
     return None
 

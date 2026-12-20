@@ -64,8 +64,8 @@ IDENTITY_SQL = (
     "SELECT current_user, current_database(), inet_server_addr()::text, inet_server_port()"
 )
 IDENTIFIER_SQL = "SELECT system_identifier FROM pg_control_system()"
-REVISION_SQL = "SELECT to_regclass('alembic_version')"
-VERSION_SQL = "SELECT version_num FROM alembic_version"
+REVISION_SQL = "SELECT to_regclass('public.alembic_version')"
+VERSION_SQL = "SELECT version_num FROM public.alembic_version"
 RELATIONS_SQL = (
     "SELECT c.relname FROM pg_class c "
     "JOIN pg_namespace n ON n.oid = c.relnamespace "
@@ -734,8 +734,10 @@ GRANT_READ_SQL = (
 )
 TEMP_PRIVILEGE_SQL = (
     "SELECT has_database_privilege('swingtrade_migrator', 'swingtrade_receipt_dev', 'CONNECT'), "
+    "has_schema_privilege('swingtrade_migrator', 'public', 'USAGE'), "
     "has_schema_privilege('swingtrade_migrator', 'public', 'CREATE')"
 )
+PIN_SEARCH_PATH_SQL = "SET search_path TO public"
 APP_CREATE_SQL = "SELECT has_schema_privilege('swingtrade_app', 'public', 'CREATE')"
 TEST_DB_CONNECT_SQL = (
     "SELECT has_database_privilege('swingtrade_app', 'swingtrade_receipt_test', 'CONNECT')"
@@ -923,9 +925,16 @@ def signed_approach_b_problem(text: str) -> str | None:
     )
 
 
-def read_temporary_privileges(connection: object) -> tuple[bool, bool]:
+def read_temporary_privileges(connection: object) -> tuple[bool, bool, bool]:
     row = _one(connection, TEMP_PRIVILEGE_SQL)
-    return bool(row[0]), bool(row[1])
+    return bool(row[0]), bool(row[1]), bool(row[2])
+
+
+def pin_public_search_path(connection: object) -> None:
+    execute = getattr(connection, "execute", None)
+    if not callable(execute):
+        raise DevSchemaRejected("connection_failed")
+    execute(text(PIN_SEARCH_PATH_SQL))
 
 
 def read_application_create(connection: object) -> bool:
@@ -952,10 +961,11 @@ def read_application_grants(connection: object) -> dict[str, dict[str, bool]]:
 
 
 def verify_approach_b_privileges(connection: object) -> None:
-    connect_allowed, create_allowed = read_temporary_privileges(connection)
+    connect_allowed, usage_allowed, create_allowed = read_temporary_privileges(connection)
     problem = temporary_migrator_privilege_problem(
         connect_allowed=connect_allowed,
         schema_create_allowed=create_allowed,
+        schema_usage_allowed=usage_allowed,
     )
     if problem is not None:
         raise DevSchemaRejected(problem)

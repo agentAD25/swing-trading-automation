@@ -34,6 +34,7 @@ from migrations_dev.env import (
     close_connection,
     commit_owned,
     current_windows_identity,
+    pin_public_search_path,
     read_application_create,
     read_application_grants,
     read_inventory,
@@ -142,9 +143,29 @@ def _record_stage_failure(stage: str, exc: BaseException) -> None:
         classification = "POST_COMMIT_VERIFICATION_FAILED"
     elif stage == "commit":
         classification = "FAILED_RECONCILIATION_REQUIRED"
+    identity_verified = "unknown"
+    inventory_completed = "unknown"
+    if stage in {
+        "privilege_inspection",
+        "schema_inventory",
+        "alembic_upgrade",
+        "application_grants",
+        "commit",
+        "post_commit_verification",
+    }:
+        identity_verified = "true"
+    if stage in {
+        "alembic_upgrade",
+        "application_grants",
+        "commit",
+        "post_commit_verification",
+    }:
+        inventory_completed = "true"
     diagnostic_for(
         stage=stage,
         classification=classification,
+        identity_verified=identity_verified,
+        inventory_completed=inventory_completed,
         sqlstate=sqlstate,
         exception_type=exception_type,
     )
@@ -341,6 +362,14 @@ def _migrate(
             _record_stage_failure("transaction_begin", exc)
             raise DevSchemaRejected("TRANSACTION_BEGIN_FAILED") from exc
         try:
+            pin_public_search_path(connection)
+        except DevSchemaRejected:
+            raise
+        except Exception as exc:
+            _record_stage_failure("identity_verification", exc)
+            classified = classify_exception(exc, stage="identity_verification")
+            raise DevSchemaRejected(classified) from exc
+        try:
             verify_identity(connection)
         except DevSchemaRejected:
             raise
@@ -348,7 +377,9 @@ def _migrate(
             _record_stage_failure("identity_verification", exc)
             raise DevSchemaRejected(classify_exception(exc, stage="identity_verification")) from exc
         try:
-            connect_allowed, create_allowed = read_temporary_privileges(connection)
+            connect_allowed, usage_allowed, create_allowed = read_temporary_privileges(
+                connection
+            )
         except DevSchemaRejected:
             raise
         except Exception as exc:
@@ -357,6 +388,7 @@ def _migrate(
         privilege = temporary_migrator_privilege_problem(
             connect_allowed=connect_allowed,
             schema_create_allowed=create_allowed,
+            schema_usage_allowed=usage_allowed,
         )
         if privilege is not None:
             raise DevSchemaRejected(privilege)

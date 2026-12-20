@@ -18,8 +18,10 @@ from migrations_dev.attended_plan import (
 from migrations_dev.attended_runtime import (
     GRANT_CONNECT_SQL,
     GRANT_CREATE_SQL,
+    GRANT_USAGE_SQL,
     REVOKE_CONNECT_SQL,
     REVOKE_CREATE_SQL,
+    REVOKE_USAGE_SQL,
     WindowsServiceBoundary,
     credential_problem,
     execute_production_bootstrap,
@@ -143,7 +145,7 @@ def _empty_answers() -> dict[str, _Result]:
         ),
         "has_function_privilege": _Result((True,)),
         "system_identifier": _Result((REQUIRED_SYSTEM_IDENTIFIER,)),
-        "has_database_privilege('swingtrade_migrator'": _Result((True, True)),
+        "has_database_privilege('swingtrade_migrator'": _Result((True, True, True)),
         "has_schema_privilege('swingtrade_app'": _Result((False,)),
         "swingtrade_receipt_test": _Result((False,)),
         "to_regclass": _Result((None,)),
@@ -167,7 +169,7 @@ def _migrated_answers() -> dict[str, _Result]:
         ),
         "has_function_privilege": _Result((True,)),
         "system_identifier": _Result((REQUIRED_SYSTEM_IDENTIFIER,)),
-        "has_database_privilege('swingtrade_migrator'": _Result((True, True)),
+        "has_database_privilege('swingtrade_migrator'": _Result((True, True, True)),
         "has_schema_privilege('swingtrade_app'": _Result((False,)),
         "swingtrade_receipt_test": _Result((False,)),
         "to_regclass": _Result(("alembic_version",)),
@@ -197,7 +199,7 @@ def _admin_answers(
         "has_function_privilege": _Result((True,)),
         "system_identifier": _Result((REQUIRED_SYSTEM_IDENTIFIER,)),
         "has_database_privilege('swingtrade_migrator'": _Result(
-            (migrator_connect, migrator_create)
+            (migrator_connect, migrator_connect or migrator_create, migrator_create)
         ),
         "to_regclass": _Result(("alembic_version",) if revision_present else (None,)),
         "version_num": _Result((HEAD,) if revision_present else (None,)),
@@ -341,8 +343,10 @@ def test_production_path_uses_credentials_starts_service_and_migrates(
     assert factory.passwords_used >= 3
     joined = " ".join(factory.statements)
     assert GRANT_CONNECT_SQL in joined
+    assert GRANT_USAGE_SQL in joined
     assert GRANT_CREATE_SQL in joined
     assert REVOKE_CREATE_SQL in joined
+    assert REVOKE_USAGE_SQL in joined
     assert REVOKE_CONNECT_SQL in joined
     evidence = (tmp_path / "bootstrap-evidence.jsonl").read_text(encoding="utf-8")
     assert "admin-secret" not in evidence

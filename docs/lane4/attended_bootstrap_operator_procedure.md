@@ -63,8 +63,9 @@ powershell -NoProfile -File D:\SwingTrade\lane4-attended-bootstrap\tests\unit\pr
 
 ## One attended command
 
-Use Windows PowerShell 5.1. Do not run this procedure from a Cursor
-agent session. Do not set `PYTHONPATH`.
+Open Windows PowerShell 5.1 normally. Administrator elevation is not
+required. Do not run this procedure from a Cursor agent session. Do not
+set `PYTHONPATH`.
 
 ```powershell
 powershell -NoProfile -File D:\SwingTrade\lane4-attended-bootstrap\tests\unit\attended_bootstrap_operator.ps1 execute
@@ -145,6 +146,8 @@ campaign renewal or counter reset.
   is still present.
 - `SCHEMA_ALREADY_PRESENT`: stop. Do not remigrate.
 - `UNEXPECTED_OBJECTS` or `REVISION_MISMATCH`: stop and inspect.
+- `SCHEMA_NOT_SELECTED`: stop. The migrator session could not select
+  schema `public`. Inspect `USAGE` and `search_path`. Do not remigrate.
 - `PRIVILEGE_SETUP_FAILED` or `PRIVILEGE_CLEANUP_FAILED`: do not retry.
 - `SERVICE_START_FAILED` or `SERVICE_RESTORATION_FAILED`: restore
   `postgresql-swingtrade-16` to Stopped/Manual if it is still running.
