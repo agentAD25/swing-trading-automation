@@ -160,7 +160,22 @@ documentation or by the Operator preference
 | Severity | `BLOCKING` for claiming combined-persistence PAPER readiness |
 | Blocking/nonblocking | Blocking for that claim; nonblocking for remote-host selection, TokenStore certification, and atomic campaign admission |
 | Resolution authority | `SPECIALIST` evidence + coordinator certification review; Operator for acceptance of certification claims |
-| Current state | `ACCEPTED` — 2026-12-20 attended `certify` on exact source `27c3320a82fcdfe55a42ba1f6e564ce9283efda9` / `34ac2d432ed566e1f47f1f745ed9842288831153`, campaign `LANE4ATTND01`, invocation `certify-comb-20261220201150` PASSED. Service restoration recorded. This is not atomic campaign-wide eight-order certification and not operational PAPER release. |
+| Current state | `ACCEPTED` — 2026-12-20 attended `certify` on exact source `27c3320a82fcdfe55a42ba1f6e564ce9283efda9` / `34ac2d432ed566e1f47f1f745ed9842288831153`, campaign `LANE4ATTND01`, invocation `certify-comb-20261220201150` PASSED. Service restoration recorded. This is not atomic campaign-wide eight-order certification and not operational PAPER release. 2026-12-20: PR #165 atomic-writer acceptance is recorded separately as `DEP-DB-005` and does not replace this row. |
+
+### DEP-DB-005
+
+| Field | Value |
+| --- | --- |
+| Dependency ID | `DEP-DB-005` |
+| Requesting lane | `LANE-2` TradeStation / Broker and `LANE-4` Database / PostgreSQL Infrastructure |
+| Providing lane | `LANE-4` with coordinator certification review |
+| Required contract or artifact | Atomic campaign-wide PAPER writer (`campaign_ceiling=8`, daily `admission_ceiling=3`) on the intended development database |
+| Exact blocking question | Did the allowlisted 17-node real PostgreSQL suite prove eighth-permitted / ninth-refused campaign admission with isolation, replay, rollback, and `authorizes_submission=false`? |
+| Required evidence | Exact executed source SHA/tree, writer blob, campaign invocation ID, append-only test-history PASS, 17 allowlisted nodes, and fail-closed broker boundaries |
+| Severity | `BLOCKING` for claiming atomic campaign-admission PostgreSQL acceptance |
+| Blocking/nonblocking | Blocking for that claim; nonblocking for remote-host selection, TokenStore certification, and operational PAPER POST |
+| Resolution authority | `SPECIALIST` evidence + coordinator certification review; Operator for acceptance of certification claims |
+| Current state | `ACCEPTED` as `ATOMIC_CAMPAIGN_POSTGRESQL_ACCEPTANCE_ACCEPTED` — 2026-12-20 campaign `LANE4ATWR01` invocation `atomic-20261220225935` PASSED. Campaign JSON pinned `8257bda5ff178f949e5079affe95d01e2a950cbd` / `8791a68fdec4453a0726d42b61e6db2a0c7bf949`. Writer blob `b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48` is identical to original implementation `5595a5e5` / `e55c701b`. Target `127.0.0.1:5433` / `swingtrade_receipt_dev` / SID `7707684291752896980` / role `swingtrade_app` / revision `0004`. Service restored. Temporary privileges remain false on the inspect path. This is not `DEP-DB-001`, not `DEP-DB-002`, not operational PAPER release. Source constant `CAMPAIGN_ATOMIC_CEILING_CERTIFIED` stays False. |
 
 ### DEP-CORE-001
 

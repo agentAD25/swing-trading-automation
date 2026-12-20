@@ -5,6 +5,25 @@ Conversation claims are never authoritative by themselves. Resolve conflicts
 using `docs/INTEGRATION_PROTOCOL.md` and the operating hierarchy in
 `docs/WORKSTREAM_OWNERSHIP.md`.
 
+PR #165 exact atomic-writer integration and PR #166 reconciliation
+record, 2026-12-20. Operator decision
+`LANE1_PR165_ATOMIC_WRITER_EXACT_INTEGRATION_AUTHORIZED` authorized the
+non-forced fast-forward of
+`8257bda5ff178f949e5079affe95d01e2a950cbd`, tree
+`8791a68fdec4453a0726d42b61e6db2a0c7bf949`, onto then-canonical main
+`29bc355d860fd833ee644ca06c4e007919f00994`. Independent verifier
+`2b1d0ae8-5704-4c01-a239-9242962b1cec` returned
+`INDEPENDENT_EXACT_TREE_PASS`. GitHub `main` fast-forwarded
+`29bc355..8257bda`. Writer blob `b84e9990` is canonical. Campaign
+`LANE4ATWR01` is `ATOMIC_CAMPAIGN_POSTGRESQL_ACCEPTANCE_ACCEPTED`
+(`DEP-DB-005`). `CAMPAIGN_ATOMIC_CEILING_CERTIFIED` stays False. This
+branch is a coordinator-owned history-preserving merge of `8257bda` and
+PR #166 `ee3bf8e` and is not canonical `main`. Independent verification
+of `ee3bf8e` is not transferred. Activation JSON on this branch is
+`OPERATOR_LANE3_STATSEDGE_INSPECTION_ACTIVATION_AUTHORIZED` and is not
+live-effective until this SHA is an ancestor of `origin/main`. This
+descendant cannot embed its own hash.
+
 PR #163 exact integration and PR #162 reconciliation record, 2026-12-20.
 Operator decision `LANE1_PR163_RECONCILED_EXACT_INTEGRATION_AUTHORIZED`
 authorized the non-forced fast-forward of
