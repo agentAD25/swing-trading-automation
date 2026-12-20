@@ -25,7 +25,6 @@ from sqlalchemy.pool import NullPool
 from migrations_dev.attended_app import (
     application_password,
     atomic_writer_gate,
-    clear_application_password,
     real_acceptance_required,
 )
 from migrations_dev.plan import (
@@ -128,7 +127,6 @@ def engine() -> Iterator[Engine]:
         yield created
     finally:
         created.dispose()
-        clear_application_password()
 
 
 def _admit(connection: Connection, serial: int, **overrides: object) -> PaperAdmission:

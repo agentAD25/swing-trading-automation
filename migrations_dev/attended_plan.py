@@ -360,7 +360,7 @@ ACCEPTED_ATOMIC_ACCEPTANCE_SHA256 = {
         "ff34328e96fdc02f199f4b67bbd4f09fa2fc9aad2181e26cde33c47b36f01d6b"
     ),
     "tests/integration/test_paper_writer_campaign_postgres.py": (
-        "2fa046604f5061d33cf1eebe526694478f9111c6ab2146b57d94762a2f224a07"
+        "dc112b22e63915b8a847f5e23a15a307ab3fc4d4a74ec18fb2701828428bebb9"
     ),
 }
 
