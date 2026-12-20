@@ -7004,3 +7004,27 @@ blob `ef233f366f9606296b24c49d8b4326b61a2a46e8` is unchanged.
 this descendant is an ancestor of `origin/main`. No scheduler change,
 Gmail poll, PostgreSQL write, Alpaca request, PAPER, or LIVE.
 This entry does not embed its own hash.
+
+## 2026-12-20 — Lane 1 PR #165 exact integration and PR #166 reconciliation
+
+Operator decision `LANE1_PR165_ATOMIC_WRITER_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`8257bda5ff178f949e5079affe95d01e2a950cbd`, tree
+`8791a68fdec4453a0726d42b61e6db2a0c7bf949`, onto then-canonical main
+`29bc355d860fd833ee644ca06c4e007919f00994`. Independent verifier
+`2b1d0ae8-5704-4c01-a239-9242962b1cec` returned
+`INDEPENDENT_EXACT_TREE_PASS`. `git push origin 8257bda:refs/heads/main`
+fast-forwarded `29bc355..8257bda`. GitHub-predicted `a8984081` was not
+used. Writer blob `b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`. Campaign
+`LANE4ATWR01` / `atomic-20261220225935` PASSED 17 nodes.
+`ATOMIC_CAMPAIGN_POSTGRESQL_ACCEPTANCE_ACCEPTED` (`DEP-DB-005`).
+`CAMPAIGN_ATOMIC_CEILING_CERTIFIED` stays False.
+
+Coordinator branch `cursor/lane1-pr166-onto-8257bda` merged independently
+verified PR #166 `ee3bf8e` into `8257bda` with a normal `--no-ff` merge
+`8307fd10da5f39db265c83c69f23e3f1981829e3`, tree
+`4cb9a6240aaa06e95a1cdeb2858bbb84141b1fa5`. No conflicts. Lane 3 PR
+#166 remains `ee3bf8e`. Independent verification of `ee3bf8e` is not
+transferred. This docs descendant cannot embed its own hash. No
+PostgreSQL, Gmail poll, credential print, or PAPER POST.
+This entry does not embed its own hash.
