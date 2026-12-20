@@ -393,7 +393,11 @@ def test_combined_account_and_campaign_isolation() -> None:
     reason="ATOMIC_CAMPAIGN_CEILING_BLOCKED",
 )
 def test_combined_campaign_ceiling_refuses_ninth_admission() -> None:
-    raise AssertionError("ATOMIC_CAMPAIGN_CEILING_BLOCKED")
+    from tests.unit.test_alpaca_paper_atomic_campaign_consumer import (
+        test_writer_allows_three_then_three_then_two_and_refuses_ninth,
+    )
+
+    test_writer_allows_three_then_three_then_two_and_refuses_ninth()
 
 
 def test_combined_daily_ceiling_does_not_enforce_campaign_eight() -> None:

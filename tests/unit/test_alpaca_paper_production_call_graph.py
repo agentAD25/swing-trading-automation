@@ -298,6 +298,10 @@ def test_cli_invokes_lifecycle_and_stays_closed(
         lambda: {"commit": "a" * 40, "tree": "b" * 40, "status": "VERIFIED"},
     )
     monkeypatch.setattr(
+        "swingtrade.alpaca_paper_m13_acceptance.checkout_identity",
+        lambda: {"commit": "a" * 40, "tree": "b" * 40, "status": "VERIFIED"},
+    )
+    monkeypatch.setattr(
         "swingtrade.alpaca_paper_acceptance_cli.authorize_campaign", lambda: None
     )
     monkeypatch.setattr(

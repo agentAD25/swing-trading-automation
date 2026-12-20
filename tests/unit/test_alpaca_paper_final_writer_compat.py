@@ -407,7 +407,11 @@ def test_final_writer_counters_are_not_campaign_wide_across_days() -> None:
     reason="ATOMIC_CAMPAIGN_CEILING_BLOCKED",
 )
 def test_final_writer_campaign_ceiling_refuses_ninth_admission() -> None:
-    raise AssertionError("ATOMIC_CAMPAIGN_CEILING_BLOCKED")
+    from tests.unit.test_alpaca_paper_atomic_campaign_consumer import (
+        test_writer_allows_three_then_three_then_two_and_refuses_ninth,
+    )
+
+    test_writer_allows_three_then_three_then_two_and_refuses_ninth()
 
 
 @pytest.mark.skipif(_RECOVER is None, reason="FINAL_WRITER_RECOVERY_UNAVAILABLE")

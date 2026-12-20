@@ -21,11 +21,16 @@ from swingtrade.alpaca_paper_lifecycle import (
     SessionFacts,
     application_role_certified,
     approved_test_order,
+    bind_release_source_identity,
+    campaign_atomic_ceiling_certified,
     evaluate_acceptance_authority,
+    installed_writer_blob,
     invoke_operational_lifecycle,
     operational_order_gate,
     refuse_operational_connection,
+    release_replay_certified_status,
     verify_paper_release_readiness,
+    writer_supports_campaign_ceiling,
 )
 from swingtrade.alpaca_paper_m13_acceptance import checkout_identity
 
@@ -203,6 +208,30 @@ def classify_operational_sitting(*, now: datetime | None = None) -> tuple[int, l
         campaign_count=campaign_count,
         observed_at=observed_moment,
     )
+    source_binding = bind_release_source_identity(
+        identity["commit"],
+        identity["tree"],
+        claimed_commit=_env("LANE2_EVIDENCE_COMMIT"),
+        claimed_tree=_env("LANE2_EVIDENCE_TREE"),
+    )
+    lines.append(f"SOURCE_BINDING={source_binding}")
+    if source_binding != "SOURCE_IDENTITY_BOUND":
+        lines.append(f"TWO_TRACK_DENIED {source_binding}")
+        return 1, lines
+    lines.append(f"WRITER_BLOB={installed_writer_blob()}")
+    lines.append(
+        "CAMPAIGN_CEILING_PARAMETER="
+        + ("PRESENT" if writer_supports_campaign_ceiling() else "ABSENT")
+    )
+    lines.append(
+        "ATOMIC_CEILING="
+        + (
+            "CERTIFIED"
+            if campaign_atomic_ceiling_certified()
+            else "CAMPAIGN_ADMISSION_UNCERTIFIED"
+        )
+    )
+    lines.append(f"RELEASE_REPLAY={release_replay_certified_status()}")
     lines.append(
         "RELEASE_READINESS="
         + verify_paper_release_readiness(
@@ -249,8 +278,68 @@ def classify_operational_sitting(*, now: datetime | None = None) -> tuple[int, l
     return 2, lines
 
 
+def offline_readiness_matrix(track: str) -> list[str]:
+    """Operator-readable offline evidence. This function never submits an order."""
+
+    identity = checkout_identity()
+    lines = [
+        f"SOURCE_COMMIT={identity['commit']}",
+        f"SOURCE_TREE={identity['tree']}",
+        f"CHECKOUT_STATUS={identity['status']}",
+        f"TRACK={track}",
+        "MODE=OFFLINE_FIXTURE",
+    ]
+    if identity["status"] != "VERIFIED":
+        lines.append("TWO_TRACK_DENIED CHECKOUT_UNVERIFIED")
+        return lines
+    lines.append(
+        "SOURCE_BINDING="
+        + bind_release_source_identity(identity["commit"], identity["tree"])
+    )
+    try:
+        authorize_campaign()
+        lines.append("SIGNED_CAMPAIGN=VERIFIED")
+    except GrantError as error:
+        lines.append(f"SIGNED_CAMPAIGN={error.reason}")
+    lines.append(f"WRITER_BLOB={installed_writer_blob()}")
+    lines.append(
+        "RUNTIME_ROLE="
+        + ("CERTIFIED" if application_role_certified() else "RUNTIME_ROLE_UNCERTIFIED")
+    )
+    lines.append(
+        "ATOMIC_CEILING="
+        + (
+            "CERTIFIED"
+            if campaign_atomic_ceiling_certified()
+            else "CAMPAIGN_ADMISSION_UNCERTIFIED"
+        )
+    )
+    lines.append(f"RELEASE_REPLAY={release_replay_certified_status()}")
+    try:
+        operational_order_gate()
+        lines.append("PRODUCTION_ENTRY=ORDER_STOP_ABSENT")
+    except GrantError as error:
+        lines.append(f"PRODUCTION_ENTRY={error.reason}")
+    if track == "B":
+        lines.append("TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
+        lines.append("TEST_B_TECHNICAL_READY_WAITING_AUTHENTIC_INSTRUCTION")
+    else:
+        lines.append("TEST_A_PREPARATION_ONLY")
+        lines.append("TEST_A_OFFLINE_SOURCE_READY")
+    lines.append("ORDER_DURABILITY_UNAVAILABLE")
+    return lines
+
+
 def main() -> int:
     try:
+        if os.environ.get("LANE2_OFFLINE_MATRIX", "") == "1":
+            track = _env("LANE2_TRACK")
+            if track not in {"A", "B"}:
+                print("TWO_TRACK_DENIED TRACK_SELECTION_REQUIRED")
+                return 1
+            for line in offline_readiness_matrix(track):
+                print(line)
+            return 2
         code, lines = classify_operational_sitting()
     except Exception:
         print("TWO_TRACK_DENIED UNEXPECTED_PYTHON_EXCEPTION")

@@ -25,8 +25,11 @@ from swingtrade.alpaca_paper_campaign import (
     MAX_SESSION_HOURS,
     PAPER_HOST,
     authorize_campaign,
+    classify_route,
+    load_verified_campaign,
+    require_same_account,
 )
-from swingtrade.alpaca_paper_grant import GrantError
+from swingtrade.alpaca_paper_grant import PRODUCTION_PUBLIC_MODULUS, GrantError
 from swingtrade.alpaca_paper_observations import FRESHNESS
 from swingtrade.alpaca_paper_order_sim import (
     MAX_NEW_CAMPAIGN,
@@ -54,6 +57,7 @@ from swingtrade.persistence import canonical_decimal
 
 RUNTIME_ROLE_CERTIFIED = False
 CAMPAIGN_ATOMIC_CEILING_CERTIFIED = False
+RELEASE_REPLAY_CERTIFIED = False
 APPLICATION_DATABASE = "swingtrade_receipt_dev"
 TEST_DATABASE = "swingtrade_receipt_test"
 ACCEPTED_WRITER_BLOB = "3f416c3945e72d12334bb8827e6a4f5a36a61b41"
@@ -313,6 +317,12 @@ def campaign_atomic_ceiling_certified() -> bool:
     """Campaign-wide atomic admission cannot be fabricated by a caller flag."""
 
     return CAMPAIGN_ATOMIC_CEILING_CERTIFIED and writer_supports_campaign_ceiling()
+
+
+def release_replay_certified() -> bool:
+    """Process-local release memory is not durable exactly-once certification."""
+
+    return RELEASE_REPLAY_CERTIFIED
 
 
 def require_certified_campaign_admission() -> None:
@@ -1160,6 +1170,98 @@ def recover_after_restart(
 
 
 _CONSUMED_RELEASES: set[str] = set()
+_SHA40 = frozenset("0123456789abcdef")
+
+
+def _sha40(value: str) -> bool:
+    return len(value) == 40 and all(character in _SHA40 for character in value)
+
+
+def release_replay_certified_status() -> str:
+    """Durable release replay stays uncertified until a later ledger contract."""
+
+    if release_replay_certified():
+        return "OPERATIONAL_RELEASE_REPLAY_CERTIFIED"
+    return "OPERATIONAL_RELEASE_REPLAY_UNCERTIFIED"
+
+
+def classify_release_identity(
+    release_id: str,
+    *,
+    campaign_id: str,
+    account_id: str,
+    release_campaign_id: str = "",
+    release_account_id: str = "",
+) -> str:
+    """Classify one release identity. A process-local set is not durable replay."""
+
+    if release_id == "":
+        return "OPERATIONAL_RELEASE_ABSENT"
+    if release_campaign_id and release_campaign_id != campaign_id:
+        return "RELEASE_CAMPAIGN_MISMATCH"
+    if release_account_id and release_account_id != account_id:
+        return "RELEASE_ACCOUNT_MISMATCH"
+    if release_id in _CONSUMED_RELEASES:
+        return "OPERATIONAL_RELEASE_REPLAYED"
+    _CONSUMED_RELEASES.add(release_id)
+    return "UNTRUSTED_OPERATIONAL_ACTIVATION"
+
+
+def classify_offline_campaign_fixture(
+    campaign_blob: bytes,
+    revocation_blob: bytes,
+    *,
+    modulus: int,
+    exponent: int,
+    observed_sid: str,
+    now: datetime,
+    account_id: str,
+    campaign_path: str = "",
+) -> str:
+    """Classify isolated signed fixture bytes. This is not production authority."""
+
+    if campaign_path:
+        return "ARBITRARY_CAMPAIGN_PATH_REJECTED"
+    if PRODUCTION_PUBLIC_MODULUS is not None and modulus == PRODUCTION_PUBLIC_MODULUS:
+        return "FIXTURE_PRODUCTION_MODULUS_REJECTED"
+    try:
+        grant = load_verified_campaign(
+            campaign_blob,
+            revocation_blob,
+            modulus,
+            exponent,
+            observed_sid=observed_sid,
+            now=now,
+        )
+        require_same_account(grant.account_id, account_id)
+    except GrantError as error:
+        return error.reason
+    return "OFFLINE_CAMPAIGN_FIXTURE_VERIFIED"
+
+
+def bind_release_source_identity(
+    source_commit: str,
+    source_tree: str,
+    *,
+    claimed_commit: str = "",
+    claimed_tree: str = "",
+) -> str:
+    """Bind release evidence to the verified checkout. Caller SHAs are not trust."""
+
+    from swingtrade.alpaca_paper_m13_acceptance import checkout_identity
+
+    identity = checkout_identity()
+    if identity["status"] != "VERIFIED":
+        return "CHECKOUT_UNVERIFIED"
+    if not _sha40(source_commit) or not _sha40(source_tree):
+        return "SOURCE_INTEGRITY_MISMATCH"
+    if source_commit != identity["commit"] or source_tree != identity["tree"]:
+        return "SOURCE_INTEGRITY_MISMATCH"
+    if claimed_commit and claimed_commit != identity["commit"]:
+        return "SOURCE_INTEGRITY_MISMATCH"
+    if claimed_tree and claimed_tree != identity["tree"]:
+        return "SOURCE_INTEGRITY_MISMATCH"
+    return "SOURCE_IDENTITY_BOUND"
 
 
 def verify_paper_release_readiness(
@@ -1174,16 +1276,26 @@ def verify_paper_release_readiness(
     expected_tree: str,
     operational_release: str = "",
     release_id: str = "",
+    release_campaign_id: str = "",
+    release_account_id: str = "",
 ) -> str:
     """Read-only release classification. This never authorizes a broker POST."""
 
     if operational_release not in {"", "DENIED"}:
         return "FABRICATED_OPERATIONAL_RELEASE"
     if release_id:
-        if release_id in _CONSUMED_RELEASES:
-            return "OPERATIONAL_RELEASE_REPLAYED"
-        _CONSUMED_RELEASES.add(release_id)
+        classified = classify_release_identity(
+            release_id,
+            campaign_id=order.campaign_id,
+            account_id=order.account_id,
+            release_campaign_id=release_campaign_id,
+            release_account_id=release_account_id,
+        )
+        if classified != "UNTRUSTED_OPERATIONAL_ACTIVATION":
+            return classified
         return "UNTRUSTED_OPERATIONAL_ACTIVATION"
+    if not _sha40(source_commit) or not _sha40(source_tree):
+        return "SOURCE_INTEGRITY_MISMATCH"
     if expected_commit and source_commit != expected_commit:
         return "SOURCE_INTEGRITY_MISMATCH"
     if expected_tree and source_tree != expected_tree:
@@ -1194,12 +1306,18 @@ def verify_paper_release_readiness(
         authorize_campaign()
     except GrantError as error:
         return error.reason
-    if order.host == LIVE_HOST or order.host != PAPER_HOST:
+    if order.host != PAPER_HOST:
         return "LIVE_HOST_DENIED" if order.host == LIVE_HOST else "HOST_DENIED"
+    try:
+        classify_route("GET", f"https://{PAPER_HOST}/v2/clock")
+    except GrantError as error:
+        return error.reason
     if not application_role_certified():
         return "RUNTIME_ROLE_UNCERTIFIED"
     if not campaign_atomic_ceiling_certified():
         return "CAMPAIGN_ADMISSION_UNCERTIFIED"
+    if not release_replay_certified():
+        return "OPERATIONAL_RELEASE_REPLAY_UNCERTIFIED"
     try:
         operational_order_gate()
     except GrantError as error:
@@ -1260,9 +1378,13 @@ def evaluate_acceptance_authority(
     if operational_release not in {"DENIED"}:
         return "FABRICATED_OPERATIONAL_RELEASE"
     if release_id:
-        if release_id in _CONSUMED_RELEASES:
-            return "OPERATIONAL_RELEASE_REPLAYED"
-        _CONSUMED_RELEASES.add(release_id)
+        classified = classify_release_identity(
+            release_id,
+            campaign_id=campaign_id,
+            account_id=account_id,
+        )
+        if classified != "UNTRUSTED_OPERATIONAL_ACTIVATION":
+            return classified
         return "UNTRUSTED_OPERATIONAL_ACTIVATION"
     if not application_role_certified():
         return "RUNTIME_ROLE_UNCERTIFIED"

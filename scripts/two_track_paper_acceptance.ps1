@@ -195,6 +195,28 @@ if ($Mode -eq "Offline") {
     Write-Result "SOURCE_TREE=$tree"
     Write-Result "PROVIDER_DISPATCH_SOURCE_IMPLEMENTED_OPERATIONAL_INVOCATION_DENIED"
     Write-Result "ORDER_DURABILITY_UNAVAILABLE"
+    $env:LANE2_OFFLINE_MATRIX = "1"
+    $env:LANE2_TRACK = $Track
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $matrixOut = & py -3 -m swingtrade.alpaca_paper_acceptance_cli 2>&1
+        $matrixCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previous
+        Remove-Item Env:LANE2_OFFLINE_MATRIX -ErrorAction SilentlyContinue
+        Remove-Item Env:LANE2_TRACK -ErrorAction SilentlyContinue
+        Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
+    }
+    $matrixText = ($matrixOut | Out-String).Trim()
+    if ($matrixText -ne "") {
+        Write-Result $matrixText
+    }
+    if ($matrixCode -ne 2) {
+        Write-Result "TWO_TRACK_DENIED OFFLINE_MATRIX_FAILED"
+        exit 1
+    }
     if ($Track -eq "B") {
         Write-Result "TEST_B_TECHNICAL_READY_WAITING_AUTHENTIC_INSTRUCTION"
     } else {
