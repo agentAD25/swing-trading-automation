@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from email.message import EmailMessage
@@ -1105,8 +1106,55 @@ def test_missing_and_malformed_activation_fail_closed() -> None:
 def test_forged_decision_and_scope_fail_closed() -> None:
     assert _activation_ok(_activation_doc(decision="OPERATOR_ACCEPTED")) is False
     assert _activation_ok(_activation_doc(decision="")) is False
+    inert = "LANE3_STATSEDGE_INSPECTION_AUTHORIZATION_NOT_YET_EFFECTIVE"
+    assert _activation_ok(_activation_doc(decision=inert)) is False
     assert _activation_ok(_activation_doc(scope="economic admission")) is False
     assert _activation_ok(_activation_doc(scope="LIVE")) is False
+
+
+def test_public_inert_record_and_working_tree_copy_cannot_activate() -> None:
+    root = Path(__file__).resolve().parents[2]
+    name = "g" + "mail-statsedge-inspection-activation.json"
+    raw = (root / "docs" / "connectivity" / name).read_text(encoding="utf-8")
+    document = json.loads(raw)
+    assert document["decision"] == "LANE3_STATSEDGE_INSPECTION_AUTHORIZATION_NOT_YET_EFFECTIVE"
+    assert document["verifier"] == "bc-c9185d11-221c-479c-8e7b-c88ed824c25d"
+    assert document["integrated_commit"] == "ad57a808df56685b60e3978e636457888b119bb1"
+    assert _activation_ok(document) is False
+    assert production_forward_intake_enabled() is False
+    assert economic_admission_accepted() is False
+
+
+def test_fixture_enablement_rolls_back_without_mutating_research(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    candidate, digest = _classify(
+        "AAPL exact buy",
+        "Here's my exact buy in $AAPL. Buy $185.00. Stop-loss $180.00.",
+        "provider-rollback",
+        "<rollback@example.invalid>",
+        aligned=True,
+    )
+    store = _store(tmp_path)
+    before, _purged, _removed = store.maintain()
+    _enable_poll(monkeypatch)
+    try:
+        enabled_packet = inspect_acquired_if_enabled(_acquired(candidate, digest))
+        assert enabled_packet is not None
+        assert "executable=False" in enabled_packet
+        assert "order_intent=NONE" in enabled_packet
+    finally:
+        monkeypatch.undo()
+        disarm_forward_intake_poll()
+        drain_forward_handoffs()
+    after, _purged_after, _removed_after = store.maintain()
+    assert before == []
+    assert after == []
+    assert production_forward_intake_enabled() is False
+    assert forward_intake_poll_armed() is False
+    assert inspect_acquired_if_enabled(_acquired(candidate, digest)) is None
+    assert economic_admission_accepted() is False
+    assert PAPER_ORDERS_SENT == 0
 
 
 def test_wrong_commit_tree_and_blob_fail_closed() -> None:
