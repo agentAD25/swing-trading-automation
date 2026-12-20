@@ -36,6 +36,9 @@ No schema change. Revision remains `0004_instruction_receipts`.
 - Later Operator decision
   `OPERATOR_LANE4_ATOMIC_CAMPAIGN_WRITER_TEST_ONLY_AUTHORIZED`
   naming the exact SHA/tree before any `5433` writer sitting
+- After that decision, a later source recording of the decision against
+  a new exact SHA/tree, independently verified, before the attended
+  command can leave `AUTHORIZATION_MISSING`
 - Lane 2 must pin writer blob
   `b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48` after this successor is
   accepted. Until then `require_accepted_writer()` fail-closes with

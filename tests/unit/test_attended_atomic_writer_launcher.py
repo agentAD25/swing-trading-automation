@@ -15,8 +15,10 @@ from migrations_dev.attended_launcher import child_environment, launch_allowlist
 from migrations_dev.attended_plan import (
     ATOMIC_CAMPAIGN_ID,
     ATOMIC_MAX_TEST_RUNS,
+    ATTENDED_ATOMIC_WRITER_AUTHORIZED,
     CAMPAIGN_ID,
     atomic_acceptance_content_problem,
+    atomic_writer_decision_recorded,
 )
 from migrations_dev.plan import APPLICATION_ROLE
 from tests.unit.attended_dev_bootstrap_windows import run_atomic_writer
@@ -68,6 +70,7 @@ def test_production_atomic_writer_command_requires_authorization() -> None:
         expected_tree=identity_tree,
     )
     assert outcome in {
+        "AUTHORIZATION_MISSING",
         "UNATTENDED_BOOTSTRAP_REJECTED",
         "SOURCE_DIRTY",
         "WINDOWS_IDENTITY_REJECTED",
@@ -76,6 +79,8 @@ def test_production_atomic_writer_command_requires_authorization() -> None:
 
 def test_acceptance_hashes_match_pinned_writer_and_suite() -> None:
     assert atomic_acceptance_content_problem(ROOT) is None
+    assert ATTENDED_ATOMIC_WRITER_AUTHORIZED is False
+    assert atomic_writer_decision_recorded() is False
 
 
 def test_source_mismatch_and_missing_identity_are_refused() -> None:

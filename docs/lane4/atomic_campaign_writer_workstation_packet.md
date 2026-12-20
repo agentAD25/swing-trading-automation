@@ -108,8 +108,11 @@ required.
 
 This command is not authorized until the Operator issues
 `OPERATOR_LANE4_ATOMIC_CAMPAIGN_WRITER_TEST_ONLY_AUTHORIZED` naming the
-exact independently verified SHA/tree. After that decision, replace the
-hashes with that identity:
+exact independently verified SHA/tree. Publication of this source does
+not record that decision. Until the decision is recorded against a later
+exact SHA/tree, the command fail-closes with `AUTHORIZATION_MISSING`.
+After that later recording is independently verified, replace the hashes
+with that identity:
 
 ```powershell
 powershell -NoProfile -File D:\SwingTrade\lane4-atomic-writer\tests\unit\attended_bootstrap_operator.ps1 atomic-writer --expected-commit EXPECTED_COMMIT --expected-tree EXPECTED_TREE
