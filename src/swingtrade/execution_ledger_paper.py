@@ -46,6 +46,21 @@ AGGREGATE_TYPE = "paper_admission"
 _TOKEN = re.compile(r"^[a-z][a-z0-9_]{7,63}$")
 _SYMBOL = re.compile(r"^[A-Z][A-Z0-9.]{0,8}$")
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
+_BROKER_ORDER_ID = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+_OBSERVED_AT = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
+_BROKER_STATUSES = frozenset(
+    {
+        "new",
+        "accepted",
+        "pending_new",
+        "partially_filled",
+        "filled",
+        "rejected",
+        "canceled",
+        "expired",
+        "unknown",
+    }
+)
 _REJECTED_ENVIRONMENTS = frozenset(
     {"paper", "dry_run", "live", "sim", "live_shadow", "production", "DRY_RUN", "LIVE", "SIM"}
 )
@@ -71,6 +86,9 @@ class PaperIntent:
     daily_risk_id: str
     correlation_id: str
     environment: str
+    order_type: str = "limit"
+    time_in_force: str = "day"
+    source_fingerprint: str = ""
 
 
 @dataclass(frozen=True)
@@ -84,6 +102,23 @@ class PaperAdmission:
     outcome: str
     admissions: int
     exclusive_attempts: int
+    authorizes_submission: bool
+
+
+@dataclass(frozen=True)
+class PaperLifecycle:
+    """Committed PAPER recovery snapshot. This is not submission authority."""
+
+    intent_id: str
+    digest: str
+    client_order_id: str
+    attempt_state: str
+    outcome: str
+    fill_quantity: str
+    broker_order_id: str
+    broker_status: str
+    observed_at: str
+    restart_class: str
     authorizes_submission: bool
 
 
@@ -234,13 +269,19 @@ def record_paper_outcome(
     *,
     event_id: str,
     fill_quantity: Decimal | None = None,
+    broker_order_id: str | None = None,
+    broker_status: str | None = None,
+    observed_at: str | None = None,
 ) -> PaperAdmission:
     """Append a supplied observation. Unknown stays unresolved and is not resent."""
 
-    if outcome not in {"UNKNOWN", "ACKNOWLEDGED", "FILL"}:
+    if outcome not in {"UNKNOWN", "ACKNOWLEDGED", "REJECTED", "FILL"}:
         raise LedgerRejected()
     if not _TOKEN.fullmatch(event_id):
         raise LedgerRejected()
+    broker_id = _optional_broker_order_id(broker_order_id)
+    status = _optional_broker_status(broker_status)
+    observed = _optional_observed_at(observed_at)
     _require_transaction(connection)
     savepoint = _begin_savepoint(connection)
     try:
@@ -250,19 +291,27 @@ def record_paper_outcome(
         fill = _fill_quantity(found, outcome, fill_quantity)
         current = _current_outcome(connection, intent_id)
         allowed = {
-            "NONE": {"UNKNOWN", "ACKNOWLEDGED", "FILL"},
-            "UNKNOWN": {"UNKNOWN", "ACKNOWLEDGED", "FILL"},
+            "NONE": {"UNKNOWN", "ACKNOWLEDGED", "REJECTED", "FILL"},
+            "UNKNOWN": {"UNKNOWN", "ACKNOWLEDGED", "REJECTED", "FILL"},
             "ACKNOWLEDGED": {"ACKNOWLEDGED", "FILL"},
             "FILL": {"FILL"},
+            "REJECTED": {"REJECTED"},
         }
         if outcome not in allowed.get(current, set()):
             raise LedgerConflict()
+        _require_same_broker(connection, intent_id, broker_id)
         observation = _state_document(found, outcome)
         observation["fill_quantity"] = fill
-        inserted = _insert_once(connection, _state_key(intent_id, outcome), observation)
+        observation["broker_order_id"] = broker_id
+        observation["broker_status"] = status
+        observation["observed_at"] = observed
+        if outcome == "FILL":
+            inserted = _record_fill(connection, found, observation)
+        else:
+            inserted = _insert_once(connection, _state_key(intent_id, outcome), observation)
         if inserted:
             _insert_event(connection, found, event_id)
-            if outcome == "FILL":
+            if outcome == "FILL" and _fill_tick_absent(connection, found):
                 _insert_tick(connection, found, "fill")
         stored = _admission(found, inserted=inserted, outcome=outcome)
         commit = getattr(savepoint, "commit", None)
@@ -278,6 +327,32 @@ def record_paper_outcome(
     if stored.authorizes_submission:
         raise LedgerRejected()
     return _counted(connection, found, stored)
+
+
+def recover_paper_lifecycle(connection: object, intent_id: str, digest: str) -> PaperLifecycle:
+    """Read committed PAPER state after restart. This does not write or resubmit."""
+
+    confirmed = confirm_paper_intent(connection, intent_id, digest)
+    latest = _latest_observation(connection, intent_id)
+    fill = _current_fill_quantity(connection, intent_id)
+    attempt = "ADMITTED"
+    if _load(connection, _state_key(intent_id, "exclusive_attempt")) is not None:
+        attempt = "EXCLUSIVE"
+    if _load(connection, _state_key(intent_id, "submission")) is not None:
+        attempt = "SUBMISSION_NOTED"
+    return PaperLifecycle(
+        intent_id=confirmed.intent_id,
+        digest=confirmed.digest,
+        client_order_id=confirmed.client_order_id,
+        attempt_state=attempt,
+        outcome=confirmed.outcome,
+        fill_quantity=fill,
+        broker_order_id=str(latest.get("broker_order_id", "")),
+        broker_status=str(latest.get("broker_status", "")),
+        observed_at=str(latest.get("observed_at", "")),
+        restart_class=_restart_class(confirmed.outcome, fill, confirmed.intent_id, connection),
+        authorizes_submission=False,
+    )
 
 
 def paper_counters(
@@ -303,6 +378,10 @@ def _document(intent: PaperIntent, event_id: str) -> dict[str, Any]:
     if intent.environment in _REJECTED_ENVIRONMENTS or intent.environment != AUTHORIZED_ENVIRONMENT:
         raise LedgerRejected()
     if intent.side not in {"BUY", "SELL"} or not _SYMBOL.fullmatch(intent.symbol):
+        raise LedgerRejected()
+    if intent.order_type != "limit" or intent.time_in_force != "day":
+        raise LedgerRejected()
+    if intent.source_fingerprint != "" and not _DIGEST.fullmatch(intent.source_fingerprint):
         raise LedgerRejected()
     labels = (
         intent.intent_id,
@@ -343,10 +422,13 @@ def _document(intent: PaperIntent, event_id: str) -> dict[str, Any]:
         "intent_id": intent.intent_id,
         "limit_price": limit,
         "mode": PAPER_MODE,
+        "order_type": intent.order_type,
         "quantity": quantity,
         "session_id": intent.session_id,
         "side": intent.side,
+        "source_fingerprint": intent.source_fingerprint,
         "symbol": intent.symbol,
+        "time_in_force": intent.time_in_force,
     }
     digest = input_digest(economic)
     admission_key = idempotency_key("paper_admit", intent.intent_id, economic)
@@ -479,7 +561,9 @@ def _insert_tick(connection: object, document: Mapping[str, Any], kind: str) -> 
 
 def _fill_quantity(found: Mapping[str, Any], outcome: str, fill_quantity: Decimal | None) -> str:
     if outcome != "FILL":
-        return "" if fill_quantity is None else canonical_decimal(fill_quantity)
+        if fill_quantity is not None:
+            raise LedgerRejected()
+        return ""
     if type(fill_quantity) is not Decimal:
         raise LedgerRejected()
     try:
@@ -491,6 +575,129 @@ def _fill_quantity(found: Mapping[str, Any], outcome: str, fill_quantity: Decima
     if fill_quantity > Decimal(str(found["quantity"])):
         raise LedgerConflict()
     return fill
+
+
+def _optional_broker_order_id(value: str | None) -> str:
+    if value is None or value == "":
+        return ""
+    if not _BROKER_ORDER_ID.fullmatch(value):
+        raise LedgerRejected()
+    return value
+
+
+def _optional_broker_status(value: str | None) -> str:
+    if value is None or value == "":
+        return ""
+    if value not in _BROKER_STATUSES:
+        raise LedgerRejected()
+    return value
+
+
+def _optional_observed_at(value: str | None) -> str:
+    if value is None or value == "":
+        return ""
+    if not _OBSERVED_AT.fullmatch(value):
+        raise LedgerRejected()
+    return value
+
+
+def _fill_key(intent_id: str, fill_quantity: str) -> str:
+    return idempotency_key("paper_fill", intent_id, {"fill_quantity": fill_quantity})
+
+
+def _fill_bounds(intent_id: str) -> tuple[str, str]:
+    prefix = f"v1:paper_fill:{intent_id}:"
+    return prefix, prefix[:-1] + chr(ord(prefix[-1]) + 1)
+
+
+def _select_fills(connection: object, intent_id: str) -> list[dict[str, Any]]:
+    lower, upper = _fill_bounds(intent_id)
+    statement = select(IdempotencyRow).where(
+        IdempotencyRow.key >= lower,
+        IdempotencyRow.key < upper,
+    )
+    rows = _execute(connection, statement).all()
+    found: list[dict[str, Any]] = []
+    for row in rows:
+        mapping = _mapping(row)
+        if mapping is None:
+            continue
+        stored = mapping.get("canonical_result")
+        if isinstance(stored, dict) and stored.get("kind") == "FILL":
+            found.append(stored)
+    return found
+
+
+def _current_fill_quantity(connection: object, intent_id: str) -> str:
+    quantities = [
+        Decimal(str(item["fill_quantity"]))
+        for item in _select_fills(connection, intent_id)
+        if item.get("fill_quantity")
+    ]
+    if not quantities:
+        return ""
+    return canonical_decimal(max(quantities))
+
+
+def _fill_tick_absent(connection: object, found: Mapping[str, Any]) -> bool:
+    key = _tick_key(str(found["campaign_id"]), str(found["intent_id"]), "fill")
+    return _load(connection, key) is None
+
+
+def _record_fill(connection: object, found: Mapping[str, Any], observation: dict[str, Any]) -> bool:
+    current = _current_fill_quantity(connection, str(found["intent_id"]))
+    proposed = Decimal(str(observation["fill_quantity"]))
+    if current != "" and proposed < Decimal(current):
+        raise LedgerConflict()
+    if current != "" and proposed == Decimal(current):
+        existing = _load(
+            connection, _fill_key(str(found["intent_id"]), str(observation["fill_quantity"]))
+        )
+        if existing is None or canonical_json(existing) != canonical_json(observation):
+            raise LedgerConflict()
+        return False
+    return _insert_once(
+        connection,
+        _fill_key(str(found["intent_id"]), str(observation["fill_quantity"])),
+        observation,
+    )
+
+
+def _require_same_broker(connection: object, intent_id: str, broker_order_id: str) -> None:
+    if broker_order_id == "":
+        return
+    latest = _latest_observation(connection, intent_id)
+    stored = str(latest.get("broker_order_id", ""))
+    if stored not in {"", broker_order_id}:
+        raise LedgerConflict()
+
+
+def _latest_observation(connection: object, intent_id: str) -> dict[str, Any]:
+    fills = _select_fills(connection, intent_id)
+    if fills:
+        return max(fills, key=lambda item: Decimal(str(item.get("fill_quantity", "0"))))
+    for name in ("REJECTED", "ACKNOWLEDGED", "UNKNOWN"):
+        stored = _load(connection, _state_key(intent_id, name))
+        if stored is not None:
+            return stored
+    return {}
+
+
+def _restart_class(
+    outcome: str, fill_quantity: str, intent_id: str, connection: object
+) -> str:
+    if outcome in {"REJECTED"}:
+        return "TERMINAL"
+    if outcome == "FILL":
+        found = _find_intent(connection, intent_id)
+        if found is not None and fill_quantity == str(found.get("quantity", "")):
+            return "TERMINAL"
+        return "RECONCILE"
+    if outcome in {"UNKNOWN", "ACKNOWLEDGED"}:
+        return "RECONCILE"
+    if _load(connection, _state_key(intent_id, "exclusive_attempt")) is not None:
+        return "RECONCILE"
+    return "LOCAL_REPLAY"
 
 
 def _select_ticks(connection: object, campaign_id: str) -> list[dict[str, Any]]:
@@ -525,7 +732,9 @@ def _matching(
 
 
 def _current_outcome(connection: object, intent_id: str) -> str:
-    for name in ("FILL", "ACKNOWLEDGED", "UNKNOWN"):
+    if _select_fills(connection, intent_id):
+        return "FILL"
+    for name in ("REJECTED", "ACKNOWLEDGED", "UNKNOWN"):
         if _load(connection, _state_key(intent_id, name)) is not None:
             return name
     return "NONE"
@@ -608,10 +817,13 @@ def _economic_keys() -> tuple[str, ...]:
         "intent_id",
         "limit_price",
         "mode",
+        "order_type",
         "quantity",
         "session_id",
         "side",
+        "source_fingerprint",
         "symbol",
+        "time_in_force",
     )
 
 
