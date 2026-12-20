@@ -60,7 +60,7 @@ CAMPAIGN_ATOMIC_CEILING_CERTIFIED = False
 RELEASE_REPLAY_CERTIFIED = False
 APPLICATION_DATABASE = "swingtrade_receipt_dev"
 TEST_DATABASE = "swingtrade_receipt_test"
-ACCEPTED_WRITER_BLOB = "3f416c3945e72d12334bb8827e6a4f5a36a61b41"
+ACCEPTED_WRITER_BLOB = "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48"
 IDENTITY_ALGORITHM = "lane2.paper.instruction.v2"
 IDENTITY_ALGORITHM_V1 = "lane2.paper.economic.v1"
 _TRADING_ZONE = ZoneInfo("America/New_York")
@@ -298,13 +298,13 @@ def writer_supports_campaign_ceiling() -> bool:
 def installed_writer_blob() -> str:
     """Return the git blob identity of the installed PAPER writer."""
 
-    payload = Path(paper_writer.__file__).read_bytes()
+    payload = Path(paper_writer.__file__).read_bytes().replace(b"\r\n", b"\n")
     header = f"blob {len(payload)}\0".encode("ascii")
     return hashlib.sha1(header + payload).hexdigest()
 
 
 def require_accepted_writer() -> None:
-    """Refuse a writer other than the integrated PR #157 blob or a certified successor."""
+    """Refuse a writer other than the accepted atomic campaign writer blob."""
 
     if installed_writer_blob() == ACCEPTED_WRITER_BLOB:
         return

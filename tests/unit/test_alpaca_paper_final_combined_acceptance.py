@@ -34,6 +34,7 @@ from swingtrade.alpaca_paper_lifecycle import (
     writer_supports_campaign_ceiling,
 )
 from swingtrade.execution_ledger_paper import record_paper_intent
+from tests.unit.test_alpaca_paper_final_writer_compat import Connection, Published
 from tests.unit.test_alpaca_paper_lifecycle import Connections, MemoryLedger
 
 _NOW = datetime(2026, 12, 21, 15, 0, tzinfo=UTC)
@@ -175,21 +176,47 @@ def _cli_env(monkeypatch: pytest.MonkeyPatch, *, track: str = "A") -> None:
     monkeypatch.setenv("LANE2_CAMPAIGN_COUNT", "0")
 
 
-def test_integrated_adapter_refuses_silent_campaign_downgrade() -> None:
-    assert writer_supports_campaign_ceiling() is False
-    assert "campaign_ceiling" not in inspect.signature(record_paper_intent).parameters
+def test_integrated_adapter_refuses_silent_campaign_downgrade(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert writer_supports_campaign_ceiling() is True
+    assert "campaign_ceiling" in inspect.signature(record_paper_intent).parameters
     assert campaign_atomic_ceiling_certified() is False
     ledger = IntegratedPaperLedger()
     intent, _identity, _broker = identities(_order(), observed_at=_NOW)
-    with pytest.raises(GrantError) as caught:
+    published = Published()
+    writer = Connection(published)
+    admission = ledger.record_intent(
+        writer,
+        intent,
+        event_id="event_final_0001",
+        admission_ceiling=3,
+        campaign_ceiling=8,
+    )
+    writer.commit()
+    assert admission.inserted is True
+    assert admission.authorizes_submission is False
+
+    def legacy(
+        connection: object,
+        stored: object,
+        *,
+        event_id: str,
+        admission_ceiling: int | None = None,
+    ) -> object:
+        del connection, stored, event_id, admission_ceiling
+        raise AssertionError("legacy writer must not be called")
+
+    monkeypatch.setattr("swingtrade.alpaca_paper_lifecycle.record_paper_intent", legacy)
+    with pytest.raises(GrantError) as blocked:
         ledger.record_intent(
             object(),
             intent,
-            event_id="event_final_0001",
+            event_id="event_final_0002",
             admission_ceiling=3,
             campaign_ceiling=8,
         )
-    assert caught.value.reason == "CAMPAIGN_ADMISSION_UNCERTIFIED"
+    assert blocked.value.reason == "CAMPAIGN_ADMISSION_UNCERTIFIED"
 
 
 def test_lifecycle_requests_campaign_ceiling_and_does_not_downgrade(

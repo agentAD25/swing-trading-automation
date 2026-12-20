@@ -151,8 +151,8 @@ def test_integrated_writer_blob_and_intent_fields() -> None:
     assert "order_type" in PaperIntent.__dataclass_fields__
     assert "time_in_force" in PaperIntent.__dataclass_fields__
     assert "source_fingerprint" in PaperIntent.__dataclass_fields__
-    assert writer_supports_campaign_ceiling() is False
-    assert "campaign_ceiling" not in inspect.signature(record_paper_intent).parameters
+    assert writer_supports_campaign_ceiling() is True
+    assert "campaign_ceiling" in inspect.signature(record_paper_intent).parameters
     assert campaign_atomic_ceiling_certified() is False
     assert release_replay_certified() is False
     with pytest.raises(GrantError) as caught:

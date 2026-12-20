@@ -286,9 +286,7 @@ def test_lane2_consumer_can_pass_daily_and_campaign_ceilings() -> None:
     )
     assert admitted.inserted is True
     assert admitted.authorizes_submission is False
-    with pytest.raises(GrantError) as writer_gate:
-        require_accepted_writer()
-    assert writer_gate.value.reason == "WRITER_IDENTITY_MISMATCH"
+    require_accepted_writer()
     with pytest.raises(GrantError) as campaign_gate:
         require_certified_campaign_admission()
     assert campaign_gate.value.reason == "CAMPAIGN_ADMISSION_UNCERTIFIED"

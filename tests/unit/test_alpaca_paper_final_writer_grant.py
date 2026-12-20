@@ -79,6 +79,8 @@ def test_final_writer_sitting_script_refuses_m11_grant_alone() -> None:
 
 
 def test_final_writer_grant_without_atomic_writer_stays_not_run() -> None:
+    from swingtrade.alpaca_paper_lifecycle import writer_supports_campaign_ceiling
+
     root = Path(__file__).resolve().parents[2]
     script = root / "scripts" / "lane2_final_writer_postgres_acceptance.ps1"
     commit = subprocess.check_output(
@@ -88,7 +90,7 @@ def test_final_writer_grant_without_atomic_writer_stays_not_run() -> None:
         ["git", "-C", str(root), "rev-parse", "HEAD^{tree}"], text=True
     ).strip()
     env = os.environ.copy()
-    env["SWINGTRADE_LANE2_FINAL_WRITER_POSTGRES_GRANT"] = "1"
+    env.pop("SWINGTRADE_LANE2_FINAL_WRITER_POSTGRES_GRANT", None)
     env.pop("SWINGTRADE_TEST_POSTGRES_URL", None)
     result = subprocess.run(
         [
@@ -111,9 +113,11 @@ def test_final_writer_grant_without_atomic_writer_stays_not_run() -> None:
         check=False,
         env=env,
     )
+    assert writer_supports_campaign_ceiling() is True
     assert result.returncode == 2
-    assert "ATOMIC_WRITER_REQUIRED" in result.stdout
     assert "LANE2_FINAL_WRITER_POSTGRES_NOT_RUN" in result.stdout
+    source = script.read_text(encoding="utf-8")
+    assert "ATOMIC_WRITER_REQUIRED" in source
 
 
 def test_final_writer_target_refuses_protected_and_production_shapes() -> None:

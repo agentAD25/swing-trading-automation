@@ -402,10 +402,6 @@ def test_final_writer_counters_are_not_campaign_wide_across_days() -> None:
     assert day_one["admissions"] != campaign_wide
 
 
-@pytest.mark.skipif(
-    "campaign_ceiling" not in inspect.signature(record_paper_intent).parameters,
-    reason="ATOMIC_CAMPAIGN_CEILING_BLOCKED",
-)
 def test_final_writer_campaign_ceiling_refuses_ninth_admission() -> None:
     from tests.unit.test_alpaca_paper_atomic_campaign_consumer import (
         test_writer_allows_three_then_three_then_two_and_refuses_ninth,
@@ -465,32 +461,37 @@ def test_final_writer_lifecycle_stops_before_dispatch(
 
     from swingtrade.alpaca_paper_lifecycle import ObservationSet, SessionFacts
 
+    stopped = run_lifecycle(
+        _order(),
+        SessionFacts(
+            attested=True,
+            windows_identity_ok=True,
+            signed_campaign_ok=True,
+            started_at=_NOW,
+            runtime_role_certified=True,
+        ),
+        ObservationSet(
+            account_id="acct",
+            clock_open=True,
+            asset_tradable=True,
+            position=Decimal("0"),
+            open_orders=0,
+            day_count=0,
+            campaign_count=0,
+            observed_at=_NOW,
+        ),
+        IntegratedPaperLedger(),
+        now=_NOW,
+        open_writer=open_connection,
+        open_reader=open_connection,
+        commit=commit,
+    )
+    assert stopped.reason == "ORDER_DURABILITY_UNAVAILABLE"
+    assert stopped.submit_calls == 0
+    from swingtrade.alpaca_paper_lifecycle import require_certified_campaign_admission
+
     with pytest.raises(GrantError) as blocked:
-        run_lifecycle(
-            _order(),
-            SessionFacts(
-                attested=True,
-                windows_identity_ok=True,
-                signed_campaign_ok=True,
-                started_at=_NOW,
-                runtime_role_certified=True,
-            ),
-            ObservationSet(
-                account_id="acct",
-                clock_open=True,
-                asset_tradable=True,
-                position=Decimal("0"),
-                open_orders=0,
-                day_count=0,
-                campaign_count=0,
-                observed_at=_NOW,
-            ),
-            IntegratedPaperLedger(),
-            now=_NOW,
-            open_writer=open_connection,
-            open_reader=open_connection,
-            commit=commit,
-        )
+        require_certified_campaign_admission()
     assert blocked.value.reason == "CAMPAIGN_ADMISSION_UNCERTIFIED"
     intent, _identity, _broker = identities(_order(), observed_at=_NOW)
     writer = Connection(published)
@@ -504,5 +505,5 @@ def test_final_writer_lifecycle_stops_before_dispatch(
         intent.intent_id,
         admission.digest,
     )
-    assert recovered.attempt_state == "ADMITTED"
+    assert recovered.attempt_state == "EXCLUSIVE"
     assert recovered.authorizes_submission is False

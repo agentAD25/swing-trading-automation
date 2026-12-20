@@ -8,7 +8,6 @@ StatsEdge instruction.
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -388,10 +387,6 @@ def test_combined_account_and_campaign_isolation() -> None:
     assert other_counts["admissions"] == 1
 
 
-@pytest.mark.skipif(
-    "campaign_ceiling" not in inspect.signature(record_paper_intent).parameters,
-    reason="ATOMIC_CAMPAIGN_CEILING_BLOCKED",
-)
 def test_combined_campaign_ceiling_refuses_ninth_admission() -> None:
     from tests.unit.test_alpaca_paper_atomic_campaign_consumer import (
         test_writer_allows_three_then_three_then_two_and_refuses_ninth,
@@ -447,18 +442,18 @@ def test_combined_lifecycle_stops_without_operational_release(
     def commit(connection: object) -> None:
         connection.commit()  # type: ignore[attr-defined]
 
-    with pytest.raises(GrantError) as blocked:
-        run_lifecycle(
-            _order(),
-            _session(),
-            _observed(),
-            IntegratedPaperLedger(),
-            now=_NOW,
-            open_writer=open_connection,
-            open_reader=open_connection,
-            commit=commit,
-        )
-    assert blocked.value.reason == "CAMPAIGN_ADMISSION_UNCERTIFIED"
+    stopped = run_lifecycle(
+        _order(),
+        _session(),
+        _observed(),
+        IntegratedPaperLedger(),
+        now=_NOW,
+        open_writer=open_connection,
+        open_reader=open_connection,
+        commit=commit,
+    )
+    assert stopped.reason == "ORDER_DURABILITY_UNAVAILABLE"
+    assert stopped.submit_calls == 0
     intent, _identity, _broker = identities(_order(), observed_at=_NOW)
     writer = Connection(published)
     admission = record_paper_intent(
@@ -471,7 +466,7 @@ def test_combined_lifecycle_stops_without_operational_release(
         intent.intent_id,
         admission.digest,
     )
-    assert recovered.attempt_state == "ADMITTED"
+    assert recovered.attempt_state == "EXCLUSIVE"
     assert recovered.authorizes_submission is False
     with pytest.raises(GrantError) as caught:
         require_certified_campaign_admission()
