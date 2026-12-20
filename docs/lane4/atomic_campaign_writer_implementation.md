@@ -67,15 +67,19 @@ Commands were run from this worktree with
 
 - `tests/unit/test_execution_ledger_paper.py`,
   `tests/unit/test_execution_ledger_paper_campaign.py`,
-  `tests/unit/test_paper_mode_contract.py`, and
+  `tests/unit/test_paper_mode_contract.py`,
   `tests/integration/test_paper_writer_campaign_postgres.py` with the
-  disposable grant: 57 passed, 0 failed, 0 skipped
-- Disposable cluster: PostgreSQL 16 on `127.0.0.1:55433`, database
-  `swingtrade_atomic_writer`, role `swingtrade_app`
+  disposable grant, attended launcher unit tests, the disposable
+  attended-launcher run, and Windows entry tests: 82 passed, 0 failed,
+  0 skipped
+- Disposable cluster: PostgreSQL 16 on `127.0.0.1:55433`. Direct suite
+  used `swingtrade_atomic_writer`. The attended launcher run used
+  `swingtrade_receipt_dev` on the same disposable cluster.
 - Operational `127.0.0.1:5433` was not opened
-- Ruff on the writer and new tests: PASS
-- `mypy --strict src/swingtrade/execution_ledger_paper.py`: PASS
+- Ruff on the writer and acceptance files: PASS
+- `mypy --strict` on the writer and acceptance files: PASS
 - `tests/validate_phase1_contracts.py`: PASS
+- Full attended TTY password sitting against `5433`: NOT_RUN
 
 Lane 2 files were not edited. After this writer blob changes,
 `require_accepted_writer()` fail-closes with `WRITER_IDENTITY_MISMATCH`
