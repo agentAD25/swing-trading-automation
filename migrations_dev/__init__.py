@@ -1,1 +1,1 @@
-"""Inert development-schema candidate. Not a canonical repository package."""
+"""Development-schema package. Importing it does not migrate or connect."""

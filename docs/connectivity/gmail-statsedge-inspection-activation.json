@@ -1,0 +1,10 @@
+{
+  "decision": "LANE3_STATSEDGE_INSPECTION_AUTHORIZATION_NOT_YET_EFFECTIVE",
+  "expires_at": 1804457911,
+  "integrated_commit": "ad57a808df56685b60e3978e636457888b119bb1",
+  "integrated_tree": "99ab935f0eaa3b05b266c487b8d55dc65a9f884f",
+  "not_before": 1796681911,
+  "revoked": false,
+  "scope": "same-run acquired-message inspection only",
+  "verifier": "bc-c9185d11-221c-479c-8e7b-c88ed824c25d"
+}

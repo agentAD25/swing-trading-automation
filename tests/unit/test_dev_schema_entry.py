@@ -1199,13 +1199,13 @@ def test_undersized_modulus_is_not_a_trust_anchor(
 
 
 def test_postgres_verifier_does_not_import_alpaca() -> None:
-    import sys
-
     root = Path(__file__).resolve().parents[2]
     source = (root / "migrations_dev" / "plan.py").read_text(encoding="utf-8")
+    env_source = (root / "migrations_dev" / "env.py").read_text(encoding="utf-8")
     assert "alpaca_paper_grant" not in source
     assert "PRODUCTION_PUBLIC_MODULUS" not in source
-    assert "swingtrade.alpaca_paper_grant" not in sys.modules
+    assert "alpaca_paper_grant" not in env_source
+    assert "PRODUCTION_PUBLIC_MODULUS" not in env_source
 
 
 class _OpenConnection(FakeConnection):
@@ -1272,16 +1272,26 @@ def _clear_operational_env() -> None:
 
 def test_source_gates_stay_closed() -> None:
     from migrations_dev.plan import (
+        APPROACH_B_CAMPAIGN_STATE_PATH,
+        APPROACH_B_EVIDENCE_PATH,
+        APPROACH_B_TRUST_ANCHOR_MODULUS,
         CAMPAIGN_STATE_PATH,
         DATABASE_EXECUTION_EFFECTIVE,
         STAGE_E_CERTIFIED,
         TRUST_ANCHOR_MODULUS,
+        execution_attestation_problem,
     )
 
     assert TRUST_ANCHOR_MODULUS is None
     assert STAGE_E_CERTIFIED is False
     assert DATABASE_EXECUTION_EFFECTIVE is False
     assert CAMPAIGN_STATE_PATH == ""
+    assert APPROACH_B_TRUST_ANCHOR_MODULUS is None
+    assert APPROACH_B_CAMPAIGN_STATE_PATH.endswith("campaign-state.txt")
+    assert APPROACH_B_EVIDENCE_PATH.endswith("evidence.jsonl")
+    assert "swing-trading-automation" not in APPROACH_B_CAMPAIGN_STATE_PATH
+    assert "swing-trading-automation" not in APPROACH_B_EVIDENCE_PATH
+    assert execution_attestation_problem("status=BOUND") == "TRUST_ANCHOR_ABSENT"
 
 
 def test_synthetic_authorization_can_reach_a_fake_migration(
@@ -1484,3 +1494,38 @@ def test_missing_campaign_state_and_protected_database_are_rejected(
         _envelope(signing_key, protected),
         "DATABASE_REJECTED",
     )
+
+
+def test_approach_b_production_entry_stays_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from migrations_dev.env import invoke_one_time_bootstrap
+    from migrations_dev.plan import (
+        APPROACH_B_TRUST_ANCHOR_MODULUS,
+        STAGE_E_CERTIFIED,
+        TRUST_ANCHOR_MODULUS,
+    )
+
+    _block_engine(monkeypatch)
+    monkeypatch.setattr("migrations_dev.env.source_tree_problem", lambda: None)
+    monkeypatch.setattr(
+        "migrations_dev.plan.APPROACH_B_EVIDENCE_PATH",
+        str(tmp_path / "approach-b-evidence.jsonl"),
+    )
+    assert APPROACH_B_TRUST_ANCHOR_MODULUS is None
+    assert TRUST_ANCHOR_MODULUS is None
+    assert STAGE_E_CERTIFIED is False
+    assert invoke_one_time_bootstrap() == "AUTHORIZATION_MISSING"
+    document = tmp_path / "one-time.json"
+    document.write_text("{}", encoding="utf-8")
+    os.environ["SWINGTRADE_DEV_SCHEMA_ONE_TIME_AUTHORIZATION"] = str(document)
+    try:
+        assert invoke_one_time_bootstrap() == "AUTHORIZATION_MALFORMED"
+    finally:
+        os.environ.pop("SWINGTRADE_DEV_SCHEMA_ONE_TIME_AUTHORIZATION", None)
+    os.environ["SWINGTRADE_STAGE_E_CERTIFIED"] = "true"
+    try:
+        assert invoke_one_time_bootstrap() == "POLICY_OVERRIDE_REJECTED"
+    finally:
+        os.environ.pop("SWINGTRADE_STAGE_E_CERTIFIED", None)

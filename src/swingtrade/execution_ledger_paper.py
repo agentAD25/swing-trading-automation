@@ -128,6 +128,7 @@ def record_paper_intent(
     *,
     event_id: str,
     admission_ceiling: int | None = None,
+    campaign_ceiling: int | None = None,
 ) -> PaperAdmission:
     """Insert one PAPER unit, or replay the identical economics."""
 
@@ -147,7 +148,7 @@ def record_paper_intent(
         else:
             if binding is not None:
                 raise LedgerConflict()
-            _require_ceiling(connection, document, admission_ceiling)
+            _require_ceilings(connection, document, admission_ceiling, campaign_ceiling)
             _insert_unit(connection, document)
             stored = _admission(
                 _load_required(connection, document["admission_key"]), inserted=True
@@ -474,8 +475,7 @@ def _require_binding(binding: Mapping[str, Any] | None, document: Mapping[str, A
 def _require_ceiling(connection: object, document: Mapping[str, Any], ceiling: int | None) -> None:
     if ceiling is None:
         return
-    if type(ceiling) is not int or ceiling < 1:
-        raise LedgerRejected()
+    _require_positive_ceiling(ceiling)
     current = paper_counters(
         connection,
         str(document["campaign_id"]),
@@ -484,6 +484,64 @@ def _require_ceiling(connection: object, document: Mapping[str, Any], ceiling: i
     )
     if current["admissions"] >= ceiling:
         raise LedgerConflict()
+
+
+def _require_positive_ceiling(ceiling: int) -> None:
+    if type(ceiling) is not int or ceiling < 1:
+        raise LedgerRejected()
+
+
+def _require_ceilings(
+    connection: object,
+    document: Mapping[str, Any],
+    admission_ceiling: int | None,
+    campaign_ceiling: int | None,
+) -> None:
+    if campaign_ceiling is None:
+        _require_ceiling(connection, document, admission_ceiling)
+        return
+    _require_positive_ceiling(campaign_ceiling)
+    if admission_ceiling is not None:
+        _require_positive_ceiling(admission_ceiling)
+    daily, campaign = _scoped_admission_counts(connection, document)
+    if admission_ceiling is not None and daily >= admission_ceiling:
+        raise LedgerConflict()
+    if campaign >= campaign_ceiling:
+        raise LedgerConflict()
+
+
+def _scoped_admission_counts(connection: object, document: Mapping[str, Any]) -> tuple[int, int]:
+    """Count durable admissions for one account, environment, and campaign.
+
+    Daily capacity uses ``daily_risk_id`` across sessions. Campaign capacity
+    uses every trading day. Session identity does not reset either count.
+    """
+
+    campaign_id = str(document["campaign_id"])
+    account_namespace = str(document["account_namespace"])
+    environment = str(document["environment"])
+    daily_risk_id = str(document["daily_risk_id"])
+    daily = 0
+    campaign = 0
+    for tick in _select_ticks(connection, campaign_id):
+        if tick.get("kind") != "tick_admission":
+            continue
+        intent_id = tick.get("intent_id")
+        if type(intent_id) is not str:
+            raise LedgerConflict()
+        found = _find_intent(connection, intent_id)
+        if found is None:
+            raise LedgerConflict()
+        if (
+            found.get("campaign_id") != campaign_id
+            or found.get("account_namespace") != account_namespace
+            or found.get("environment") != environment
+        ):
+            continue
+        campaign += 1
+        if found.get("daily_risk_id") == daily_risk_id:
+            daily += 1
+    return daily, campaign
 
 
 def _insert_unit(connection: object, document: dict[str, Any]) -> None:
@@ -544,8 +602,10 @@ def _insert_once(connection: object, key: str, document: dict[str, Any]) -> bool
 
 def _insert_tick(connection: object, document: Mapping[str, Any], kind: str) -> None:
     tick = {
+        "account_namespace": document["account_namespace"],
         "campaign_id": document["campaign_id"],
         "daily_risk_id": document["daily_risk_id"],
+        "environment": document["environment"],
         "intent_id": document["intent_id"],
         "kind": f"tick_{kind}",
         "mode": PAPER_MODE,

@@ -1117,3 +1117,60 @@ def test_forward_handoff_fault_does_not_block_checkpoint(
     assert result.message_count == 1
     assert result.economic_dispatch is False
     assert "rbrkmsg0001" in PersistentCheckpoint(paths.budget_dir, b"k" * 32).load()
+
+
+def test_environment_does_not_attach_forward_handoff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STATSEDGE_INSPECTION", "1")
+    monkeypatch.setenv("FORWARD_INTAKE", "true")
+    paths = _prepare(tmp_path / "env-report")
+    _seal(paths)
+    result = execute_trusted_runtime(
+        paths,
+        now=FIXED,
+        transport=Scripted(
+            [
+                _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                _profile(),
+                _labels(),
+                _listed("rbrkmsg0001"),
+                _rfc822("rbrkmsg0001", _exact_buy_raw()),
+            ]
+        ),
+        custody_factory=lambda: _Port(),
+    )
+    rendered = format_runtime_inspection(result)
+
+    assert os.environ["STATSEDGE_INSPECTION"] == "1"
+    assert result.forward_handoff == ""
+    assert FORWARD_HANDOFF_BANNER not in rendered
+    assert result.economic_dispatch is False
+    assert "order_intent=NONE" in rendered
+    assert "rbrkmsg0001" in PersistentCheckpoint(paths.budget_dir, b"k" * 32).load()
+
+
+def test_disabled_inspection_uses_existing_injected_gets_only(tmp_path: Path) -> None:
+    paths = _prepare(tmp_path / "no-extra-get")
+    _seal(paths)
+    transport = Scripted(
+        [
+            _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+            _profile(),
+            _labels(),
+            _listed("rbrkmsg0001"),
+            _rfc822("rbrkmsg0001", _exact_buy_raw()),
+        ]
+    )
+    result = execute_trusted_runtime(
+        paths,
+        now=FIXED,
+        transport=transport,
+        custody_factory=lambda: _Port(),
+    )
+
+    assert result.forward_handoff == ""
+    assert result.read_gets == 4
+    assert result.economic_dispatch is False
+    assert transport.responses == []
+    assert len(transport.calls) == 5
