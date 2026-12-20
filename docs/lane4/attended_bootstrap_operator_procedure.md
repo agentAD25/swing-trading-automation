@@ -32,6 +32,12 @@ Protected service `postgresql-x64-16` stays Running/Automatic.
 Dedicated service `postgresql-swingtrade-16` is restored to Stopped/Manual
 after bootstrap and after each real database suite.
 
+Campaign evidence files:
+
+- `D:\SwingTrade\stage-f-session\dev-schema-bootstrap\attended\bootstrap-state.txt`
+- `D:\SwingTrade\stage-f-session\dev-schema-bootstrap\attended\bootstrap-evidence.jsonl`
+- `D:\SwingTrade\stage-f-session\dev-schema-bootstrap\attended\test-campaign\`
+
 ## One reviewed Operator sitting
 
 The next sitting, after independent exact-tree verification, covers three
@@ -78,7 +84,10 @@ if ($Dirty) {
 }
 powershell -NoProfile -File (Join-Path $Checkout "tests\unit\attended_bootstrap_operator.ps1") preflight
 Write-Host "preflight_exit=$LASTEXITCODE"
-exit $LASTEXITCODE
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "PREFLIGHT_FAILED_STOP"
+    exit $LASTEXITCODE
+}
 ```
 
 Replace the two expected identity values with the independently verified
@@ -94,6 +103,32 @@ Read-only service-permission inspection:
 ```powershell
 powershell -NoProfile -File D:\SwingTrade\lane4-attended-bootstrap\tests\unit\prepare_attended_test_service.ps1
 ```
+
+Expected: `operator_sid` equals
+`S-1-5-21-3743536133-2908991368-2530198406-1001`. Stop if the script
+prints `OPERATOR_IDENTITY_ABSENT`, `OPERATOR_IDENTITY_AMBIGUOUS`,
+`OPERATOR_IDENTITY_CHANGED`, or `OPERATOR_IDENTITY_UNEXPECTED`.
+
+If `operator_ace_present=False`, run the same script once from an
+elevated PowerShell with `-Apply`. The grant targets the verified
+AlphaDrip Operator SID even if elevation uses another administrator
+account. That grant is limited to start, stop, and query on
+`postgresql-swingtrade-16`. It is not per-run approval and it does not
+create a new campaign. Do this before bootstrap, because bootstrap
+starts the dedicated service.
+
+```powershell
+powershell -NoProfile -File D:\SwingTrade\lane4-attended-bootstrap\tests\unit\prepare_attended_test_service.ps1 -Apply
+```
+
+Then, from the non-elevated Operator console:
+
+```powershell
+powershell -NoProfile -File D:\SwingTrade\lane4-attended-bootstrap\tests\unit\prepare_attended_test_service.ps1 -Validate
+```
+
+Expected: `OPERATOR_SERVICE_RIGHTS_PRESENT`. This check does not start
+or stop either PostgreSQL service.
 
 ### D. Three bundled Operator decisions
 
@@ -133,28 +168,23 @@ restoration are performed by the bootstrap path. After success, confirm:
 Get-Service -Name postgresql-swingtrade-16
 Get-Service -Name postgresql-x64-16
 Get-Content D:\SwingTrade\stage-f-session\dev-schema-bootstrap\attended\bootstrap-state.txt
+Get-Content D:\SwingTrade\stage-f-session\dev-schema-bootstrap\attended\bootstrap-evidence.jsonl
 ```
 
-Expected: dedicated Stopped, protected Running, `status=COMMITTED_VERIFIED`.
+Expected: dedicated Stopped, protected Running, `status=COMMITTED_VERIFIED`,
+and a final evidence record whose `outcome` is `TRANSACTION_CLOSED`.
 
-### M. Test-campaign activation and one-time service setup
+### M. Test-campaign activation
 
 ```powershell
 powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 activate-tests
-powershell -NoProfile -File tests\unit\prepare_attended_test_service.ps1
-```
-
-If the read-only setup script reports that start/stop is not available
-to the current user, run the same script once from an elevated
-PowerShell with `-Apply`. That grant is limited to
-`postgresql-swingtrade-16`. It is not per-run approval and it does not
-create a new campaign.
-
-```powershell
 powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 prepare-test-service
 ```
 
 Expected: `TEST_CAMPAIGN_ACTIVATED` then `TEST_SERVICE_READY`.
+After activation, allowlisted suite runs use the existing 72-hour /
+50-run allowance. They do not need a new Operator decision, a new
+administrative password, or a bootstrap retry.
 
 ### N-P. First real suites and recorded usage
 
@@ -201,6 +231,12 @@ create a new campaign.
   console.
 - `PROTECTED_SERVICE_MODIFIED`: stop. Do not start, stop, or reconfigure
   `postgresql-x64-16`.
+- `OPERATOR_IDENTITY_CHANGED` or `OPERATOR_IDENTITY_UNEXPECTED`: stop.
+  Do not grant dedicated-service rights to a different SID.
+- `ELEVATION_REQUIRED`: rerun `-Apply` from an elevated PowerShell, then
+  return to the non-elevated Operator console.
+- `OPERATOR_SERVICE_RIGHTS_ABSENT`: do not start bootstrap. Complete the
+  one-time elevated `-Apply` first.
 
 Same-Windows-identity limitation: the Operator account can modify
 campaign files. This controller is crash-safe and fail-closed against
