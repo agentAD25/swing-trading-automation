@@ -25,6 +25,12 @@ check. The disposable probe after committed administrative grants
 returned `CONNECT=true`, `USAGE=true`, `CREATE=true`,
 `current_schema()=public`.
 
+A later independent review of `1a08f3a` /
+`dcb7e7ad383b6cda847da82e254dab2d70cfd9e3` showed that
+`open_application_connection()` pinned `search_path` and then rolled
+back, which undoes `SET search_path TO public`. The application
+connection now commits that pin.
+
 ## Correction
 
 - `GRANT_SQL` now includes
@@ -32,7 +38,7 @@ returned `CONNECT=true`, `USAGE=true`, `CREATE=true`,
 - Administrative setup now also issues
   `GRANT USAGE ON SCHEMA public TO swingtrade_app`
 - Post-commit verification requires application schema `USAGE`
-- Application connections pin `search_path` to `public`
+- Application connections pin `search_path` to `public` and commit
 - A committed `0004` schema missing only those application rights is
   repaired without remigration
 - The Operator entry is `sit`, which stops on the first failure
@@ -50,9 +56,10 @@ fixture gate. Port `5433` was not used.
   `SELECT` and schema `USAGE`
 - Temporary migrator privileges after cleanup: absent
 - Duplicate bootstrap: `CAMPAIGN_REPLAY_REJECTED`
+- Application `search_path` after open and after a later read
+  rollback: `public`
 - Actual `test_real_application_role_certification` body on the
-  disposable schema: passed after releasing SQLAlchemy autobegin and
-  aligning fill replay with the accepted paper-ledger contract
+  disposable schema: passed
 - Actual `test_combined_persistence_real_path` body: passed
 - Application-role writes, replay, durability, and prohibited
   `DELETE`/`CREATE`/`UPDATE alembic_version`: passed

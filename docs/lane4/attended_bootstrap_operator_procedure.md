@@ -144,9 +144,9 @@ campaign renewal or counter reset.
 
 ## Recovery
 
-- `FAILED_RECONCILIATION_REQUIRED`: do not retry blindly. Run `execute`
-  or `reconcile`. Read `classification` and `next_action`. Do not edit
-  or delete campaign files.
+- `FAILED_RECONCILIATION_REQUIRED`: do not retry blindly. Launch only
+  the reviewed `sit` command. Read `classification` and `next_action`.
+  Do not edit or delete campaign files.
 - `AUTHENTICATION_FAILED` or `ROLE_MISSING`: stop. Re-enter credentials
   only after confirming the printed role.
 - `DATABASE_OFFLINE` or `DATABASE_CONNECTION_FAILED`: stop. Confirm the

@@ -129,16 +129,19 @@ reproduced the same classification on `c7fe547`: Alembic reached
 null and unqualified table access failed.
 
 The real `127.0.0.1:5433` catalog after the third sitting remains
-uninspected by this agent.
+uninspected by this agent. Windows Application log evidence is not a
+catalog inspection.
 
 ## Recovery rule
 
 Do not reset state or retry blindly. Do not edit or delete campaign
 files.
 
-The Operator `execute` command first inspects schema inventory and
-temporary migrator CONNECT/CREATE. Recovery from
-`FAILED_RECONCILIATION_REQUIRED` to `NOT_STARTED` is allowed only when
-that inspection returns `DATABASE_UNCHANGED`. Original failure evidence
-is preserved by append. The command stops immediately on any later
-failure.
+The Operator `sit` command first inspects schema inventory, temporary
+migrator CONNECT/USAGE/CREATE, and the committed application grant
+matrix. Recovery from `FAILED_RECONCILIATION_REQUIRED` to `NOT_STARTED`
+and a new migration occur only when that inspection returns
+`DATABASE_UNCHANGED`. If revision `0004` is already present, `sit`
+repairs only `VERSION_SELECT_ABSENT`, `APP_USAGE_ABSENT`, or a complete
+grant matrix, and does not remigrate. Any other inspection result stops
+the sitting. Original failure evidence is preserved by append.
