@@ -154,11 +154,15 @@ def inspect_installation(
 
 
 def _closed() -> bool:
+    """Stay fail-closed while the order route is shut.
+
+    A currently authorized read campaign is not an open order route.
+    """
     try:
         authorize_campaign()
     except GrantError:
-        return not _route_open()
-    return False
+        pass
+    return not _route_open()
 
 
 def _route_open() -> bool:

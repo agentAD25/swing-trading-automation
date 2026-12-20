@@ -5,6 +5,26 @@ Conversation claims are never authoritative by themselves. Resolve conflicts
 using `docs/INTEGRATION_PROTOCOL.md` and the operating hierarchy in
 `docs/WORKSTREAM_OWNERSHIP.md`.
 
+PR #156 and coordinator-contract integration record, 2026-12-20.
+Independently certified executable source
+`831811655dbedeb3156486cca1ad1664c108ba4d`, tree
+`736948439ac752699bc02896f6cfd115563109e1`, is an ancestor of canonical
+`main` after a non-forced fast-forward from
+`ad840bfbfcab1d8754b913acb4a4870bb2080041`. Independent verifier
+`8dcd11c8-4d25-4219-9228-503665e7662a` returned
+`INDEPENDENT_EXACT_TREE_PASS`. Operator decision
+`LANE1_PR156_RECONCILED_EXACT_INTEGRATION_AUTHORIZED` authorized that
+source only. Docs descendant
+`a5ee9bb6dbb73e80ed1eac59e7d75bc2edc3d994`, tree
+`0ffb9bcbef46488a8b89fe9a8d0c3fa50f45545e`, then fast-forwarded under
+`LANE1_COORDINATOR_CONTRACTS_A5EE9BB_EXACT_INTEGRATION_AUTHORIZED`.
+Verifier `f4430514-8a7e-4087-9350-34be343cc9b2` certified that docs tree
+only. Contracts remain non-operational. Writer blob `3f416c39` is
+unchanged. Atomic campaign ceiling is not implemented.
+`RUNTIME_ROLE_CERTIFIED` stays False. Lane 2 and Lane 4 tables below are
+not re-certified. Lane 4 PR #162 was not interrupted. This descendant
+cannot embed its own hash.
+
 PR #157 integration record, 2026-12-20. Commit
 `4d2cd4ca99fa447f268f03e6a8c9547314021fd8`, tree
 `d428b8626258bbb0e8b81131ee1fb019104ebb95`, is canonical `main` after a

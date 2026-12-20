@@ -13,9 +13,21 @@ from swingtrade.alpaca_paper_campaign import (
     CAMPAIGN_NAME,
     PAPER_HOST,
 )
+from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_preflight import inspect_installation, run_preflight
 
 _WHEN = datetime(2026, 12, 6, 15, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_campaign_authorization(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _denied() -> None:
+        raise GrantError("CAMPAIGN_UNAUTHORIZED")
+
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_preflight.authorize_campaign",
+        _denied,
+    )
 
 
 def test_missing_anchor_fails_closed(tmp_path: Path) -> None:
@@ -81,6 +93,22 @@ def test_inconsistent_terms_and_expired_window(tmp_path: Path) -> None:
     assert "WINDOW_EXPIRED" in report.reasons
     assert "LEDGER_UNBOUND" in report.reasons
     assert report.order_route_available is False
+
+
+def test_authorized_read_campaign_does_not_open_the_order_route(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_preflight.authorize_campaign",
+        lambda: object(),
+    )
+    report = inspect_installation(tmp_path, identity_observed=True, now=_WHEN)
+    assert report.fails_closed is True
+    assert report.order_route_available is False
+    assert report.order_execution_ready is False
+    assert "ORDER_ROUTE_CLOSED" in report.reasons
+    assert "ORDER_DURABILITY_UNAVAILABLE" in report.reasons
 
 
 def test_run_preflight_accepts_no_caller_identity(

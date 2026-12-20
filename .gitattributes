@@ -1,0 +1,2 @@
+src/swingtrade/alpaca_paper.py text eol=lf
+tests/unit/test_alpaca_paper.py text eol=lf

@@ -1,13 +1,15 @@
-"""One unsent AAPL PAPER order plan. This module does not submit or persist it.
+"""One unsent AAPL PAPER order plan. This module does not submit it.
 
 The broker body contains only Alpaca order fields. Internal flags stay on the
-plan object. ``ORDER_DURABILITY_UNAVAILABLE`` remains unconditional, and a
-PAPER plan is not stored through the DRY_RUN intent writer.
+plan object. ``ORDER_DURABILITY_UNAVAILABLE`` remains unconditional. Persistence
+uses the PAPER writer and is not submission authority. A PAPER plan is not
+stored through the DRY_RUN intent writer.
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime
 from decimal import Decimal
 
 from swingtrade.alpaca_paper_attempt import (
@@ -141,7 +143,7 @@ class PaperOrderPlan:
 
     @property
     def persistence_mode(self) -> str:
-        return "REFUSED"
+        return "PAPER_WRITER"
 
     @property
     def sendable(self) -> bool:
@@ -159,11 +161,49 @@ class PaperOrderPlan:
     def submit_permitted(self) -> bool:
         return False
 
-    def persist(self, connection: object) -> None:
-        """Refuse DRY_RUN storage of this PAPER plan. The connection is unused."""
+    def persist(
+        self,
+        connection: object,
+        *,
+        campaign_id: str = "",
+        account_id: str = "",
+        session_id: str = "",
+        event_id: str = "",
+        observed_at: object | None = None,
+    ) -> object:
+        """Admit one PAPER intent. A successful insert is not submission authority."""
 
-        del connection
-        raise GrantError("PAPER_PERSISTENCE_UNAVAILABLE")
+        from swingtrade.alpaca_paper_lifecycle import (
+            IntegratedPaperLedger,
+            approved_test_order,
+            identities,
+        )
+
+        if campaign_id == "" or account_id == "" or session_id == "" or event_id == "":
+            raise GrantError("PAPER_PERSISTENCE_CONTEXT_REQUIRED")
+        if observed_at is not None and type(observed_at) is not datetime:
+            raise GrantError("OBSERVATION_STALE")
+        order = approved_test_order(
+            limit_price=self.limit_price,
+            campaign_id=campaign_id,
+            account_id=account_id,
+            session_id=session_id,
+        )
+        intent, _identity, broker_id = identities(
+            order, observed_at=observed_at if type(observed_at) is datetime else None
+        )
+        if (
+            intent.client_order_id == self.broker_client_order_id
+            or intent.client_order_id == broker_id
+            or not self.broker_client_order_id.startswith("lane2")
+        ):
+            raise GrantError("CLIENT_ORDER_ID_REJECTED")
+        admission = IntegratedPaperLedger().record_intent(
+            connection, intent, event_id=event_id, admission_ceiling=3
+        )
+        if admission.authorizes_submission:
+            raise GrantError("WRITER_AUTHORIZATION_REJECTED")
+        return admission
 
     def __repr__(self) -> str:
         return "PaperOrderPlan()"
@@ -266,7 +306,7 @@ def classify_injected_outcome(
     *,
     transport_reason: str | None = None,
 ) -> str:
-    """Classify one already-injected result. This does not open a socket."""
+    """Classify one already-injected result. This does not open a network connection."""
 
     decision = classify_synthetic_response(body, transport_reason=transport_reason)
     if decision.resubmit_permitted or decision.submit_permitted:

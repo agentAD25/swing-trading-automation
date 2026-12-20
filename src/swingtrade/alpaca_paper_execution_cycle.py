@@ -27,7 +27,7 @@ _ACTIONS = frozenset({"submit", "cancel", "replace", "reconcile"})
 
 
 class CycleDecision:
-    """One rehearsed transition. No flag opens a broker socket."""
+    """One rehearsed transition. No flag opens a broker network connection."""
 
     __slots__ = ("client_order_id", "reason")
 
