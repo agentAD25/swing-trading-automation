@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -11,7 +12,12 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from swingtrade.alpaca_paper_campaign import require_published
+from swingtrade.alpaca_paper_campaign import (
+    authorize_campaign,
+    require_attended_session,
+    require_published,
+    verify_campaign,
+)
 from swingtrade.alpaca_paper_campaign_sign import (
     SignError,
     install_verified_bundles,
@@ -23,10 +29,32 @@ from swingtrade.alpaca_paper_grant import (
     PRODUCTION_PUBLIC_EXPONENT,
     PRODUCTION_PUBLIC_MODULUS,
     GrantError,
+    split_bundle,
 )
 
 _PASSPHRASE = "synthetic-passphrase"
 _START = datetime(2026, 12, 6, 15, 0, tzinfo=UTC)
+_EXPIRES = _START + timedelta(days=14)
+_CLOCK = {"now": _START + timedelta(days=1)}
+
+
+class _FixtureDateTime(datetime):
+    """Test-scoped signer clock. Production authorization does not read this."""
+
+    @classmethod
+    def now(cls, tz: object = None) -> datetime:
+        current = _CLOCK["now"]
+        if tz is None:
+            return current.replace(tzinfo=None)
+        return current.astimezone(tz)  # type: ignore[arg-type]
+
+
+@pytest.fixture(autouse=True)
+def _deterministic_signer_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    _CLOCK["now"] = _START + timedelta(days=1)
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign_sign.datetime", _FixtureDateTime
+    )
 
 
 def test_encrypted_key_signs_and_a_wrong_modulus_is_rejected(tmp_path: Path) -> None:
@@ -129,6 +157,9 @@ def test_interrupted_publish_can_be_retried(
     def fail(source_path: Path, target: Path) -> None:
         raise OSError(source_path.name or target.name)
 
+    import swingtrade.alpaca_paper_campaign_sign as campaign_sign
+
+    original_commit = campaign_sign._commit_second
     monkeypatch.setattr("swingtrade.alpaca_paper_campaign_sign._commit_second", fail)
     with pytest.raises(SignError) as interrupted:
         install_verified_bundles(source, destination, modulus=modulus, exponent=65537)
@@ -136,7 +167,9 @@ def test_interrupted_publish_can_be_retried(
     assert not (destination / "authorization.seal").exists()
     with pytest.raises(GrantError):
         require_published(destination)
-    monkeypatch.undo()
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign_sign._commit_second", original_commit
+    )
     assert install_verified_bundles(source, destination, modulus=modulus, exponent=65537) == (
         "INSTALL_COMPLETE"
     )
@@ -213,6 +246,134 @@ def test_campaign_window_over_fourteen_days_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(SignError) as caught:
         write_signed_campaign(_private(), _PASSPHRASE, fields, tmp_path / "wide")
     assert caught.value.reason == "CAMPAIGN_WINDOW_REJECTED"
+
+
+def test_signer_accepts_the_last_valid_second_and_rejects_expiry(
+    tmp_path: Path,
+) -> None:
+    private = _private()
+    _CLOCK["now"] = _EXPIRES - timedelta(seconds=1)
+    destination = tmp_path / "valid"
+    write_signed_campaign(private, _PASSPHRASE, _fields(), destination)
+    payload, signature = split_bundle((destination / "campaign.bundle").read_bytes())
+    revocation_payload, revocation_signature = split_bundle(
+        (destination / "campaign-revocation.bundle").read_bytes()
+    )
+    verify_campaign(
+        payload,
+        signature,
+        _public_modulus(private),
+        65537,
+        observed_sid="S-1-5-21-100-200-300-400",
+        now=_CLOCK["now"],
+        revocation_payload=revocation_payload,
+        revocation_signature=revocation_signature,
+    )
+    with pytest.raises(GrantError) as production_expired:
+        verify_campaign(
+            payload,
+            signature,
+            _public_modulus(private),
+            65537,
+            observed_sid="S-1-5-21-100-200-300-400",
+            now=_EXPIRES,
+            revocation_payload=revocation_payload,
+            revocation_signature=revocation_signature,
+        )
+    assert production_expired.value.reason == "GRANT_EXPIRED"
+    _CLOCK["now"] = _EXPIRES
+    with pytest.raises(SignError) as expired:
+        write_signed_campaign(private, _PASSPHRASE, _fields(), tmp_path / "expired")
+    assert expired.value.reason == "CAMPAIGN_WINDOW_REJECTED"
+    _CLOCK["now"] = _EXPIRES + timedelta(days=30)
+    with pytest.raises(SignError) as later:
+        write_signed_campaign(private, _PASSPHRASE, _fields(), tmp_path / "later")
+    assert later.value.reason == "CAMPAIGN_WINDOW_REJECTED"
+
+
+def test_future_dated_fixture_can_be_signed_but_is_not_yet_active(
+    tmp_path: Path,
+) -> None:
+    private = _private()
+    fields = _fields()
+    fields["activated_at"] = (_START + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    fields["expires_at"] = (_START + timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    destination = tmp_path / "future"
+    write_signed_campaign(private, _PASSPHRASE, fields, destination)
+    payload, signature = split_bundle((destination / "campaign.bundle").read_bytes())
+    revocation_payload, revocation_signature = split_bundle(
+        (destination / "campaign-revocation.bundle").read_bytes()
+    )
+    with pytest.raises(GrantError) as inactive:
+        verify_campaign(
+            payload,
+            signature,
+            _public_modulus(private),
+            65537,
+            observed_sid="S-1-5-21-100-200-300-400",
+            now=_CLOCK["now"],
+            revocation_payload=revocation_payload,
+            revocation_signature=revocation_signature,
+        )
+    assert inactive.value.reason == "GRANT_NOT_ACTIVE"
+
+
+def test_revoked_fixture_cannot_authorize_after_publication(tmp_path: Path) -> None:
+    private = _private()
+    modulus = _public_modulus(private)
+    fields = _fields()
+    fields["revoked_grant_ids"] = ["campaign0001"]
+    source = tmp_path / "revoked"
+    destination = tmp_path / "installed"
+    write_signed_campaign(private, _PASSPHRASE, fields, source)
+    install_verified_bundles(source, destination, modulus=modulus, exponent=65537)
+    payload, signature = split_bundle((destination / "campaign.bundle").read_bytes())
+    revocation_payload, revocation_signature = split_bundle(
+        (destination / "campaign-revocation.bundle").read_bytes()
+    )
+    with pytest.raises(GrantError) as revoked:
+        verify_campaign(
+            payload,
+            signature,
+            modulus,
+            65537,
+            observed_sid="S-1-5-21-100-200-300-400",
+            now=_CLOCK["now"],
+            revocation_payload=revocation_payload,
+            revocation_signature=revocation_signature,
+        )
+    assert revoked.value.reason == "GRANT_REVOKED"
+
+
+def test_attended_session_expiry_is_independent_of_the_signer_clock() -> None:
+    start = _CLOCK["now"]
+    require_attended_session(start, start + timedelta(hours=2))
+    with pytest.raises(GrantError) as expired:
+        require_attended_session(start, start + timedelta(hours=2, seconds=1))
+    assert expired.value.reason == "SESSION_EXPIRED"
+
+
+def test_production_authorization_does_not_read_the_fixture_clock() -> None:
+    source = inspect.getsource(authorize_campaign)
+    assert "datetime.now(UTC)" in source
+    assert "_FixtureDateTime" not in source
+    sign_source = Path(__file__).resolve().parents[2] / "src" / "swingtrade"
+    campaign_sign = (sign_source / "alpaca_paper_campaign_sign.py").read_text(
+        encoding="utf-8"
+    )
+    campaign = (sign_source / "alpaca_paper_campaign.py").read_text(encoding="utf-8")
+    assert "datetime.now(UTC)" in campaign_sign
+    assert "now=datetime.now(UTC)" in campaign
+    with pytest.raises(GrantError) as caught:
+        authorize_campaign()
+    assert caught.value.reason in {
+        "SESSION_EXPIRED",
+        "CAMPAIGN_NOT_INSTALLED",
+        "CAMPAIGN_ANCHOR_ABSENT",
+        "RUNTIME_PLATFORM_DENIED",
+        "AUTHORIZATION_NOT_COMMITTED",
+        "CAMPAIGN_INACTIVE",
+    }
 
 
 def _fields(generation: int = 1) -> dict[str, object]:

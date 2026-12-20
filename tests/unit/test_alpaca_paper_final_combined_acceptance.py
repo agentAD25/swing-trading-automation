@@ -13,7 +13,7 @@ from decimal import Decimal
 
 import pytest
 
-from swingtrade.alpaca_paper_acceptance_cli import classify_operational_sitting
+from swingtrade.alpaca_paper_acceptance_cli import classify_operational_sitting, main
 from swingtrade.alpaca_paper_dispatch import SyntheticPaperTransport
 from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_lifecycle import (
@@ -613,3 +613,195 @@ def test_partial_then_full_fill_and_foreign_observation() -> None:
     )
     assert restart.reason == "RECONCILE_REQUIRED"
     assert restart.submit_calls == 0
+
+
+def _fresh_cli_env(monkeypatch: pytest.MonkeyPatch, *, track: str = "A") -> None:
+    _cli_env(monkeypatch, track=track)
+    now = datetime.now(UTC)
+    monkeypatch.setenv(
+        "LANE2_SESSION_ID", (now - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
+    monkeypatch.setenv("LANE2_OBSERVED_AT", now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    monkeypatch.delenv("LANE2_OFFLINE_MATRIX", raising=False)
+    monkeypatch.delenv("LANE2_SYNTHETIC", raising=False)
+
+
+def test_public_cli_main_requires_explicit_track_selection(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LANE2_OFFLINE_MATRIX", "1")
+    monkeypatch.delenv("LANE2_TRACK", raising=False)
+    assert main() == 1
+    assert "TRACK_SELECTION_REQUIRED" in capsys.readouterr().out
+
+
+def test_public_cli_main_track_a_stays_closed_without_synthetic_flag(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fresh_cli_env(monkeypatch, track="A")
+    monkeypatch.setenv("LANE2_SYNTHETIC", "1")
+    source = inspect.getsource(main)
+    assert "LANE2_SYNTHETIC" not in source
+    code = main()
+    text = capsys.readouterr().out
+    assert code == 2
+    assert "LIFECYCLE_ENTRY=invoke_operational_lifecycle" in text
+    assert "LIFECYCLE=RUNTIME_ROLE_UNCERTIFIED" in text
+    assert "SUBMIT_CALLS=0" in text
+    assert "ORDER_DURABILITY_UNAVAILABLE" in text
+    assert "TEST_A_PREPARATION_ONLY" in text
+
+
+def test_public_cli_main_track_b_requires_authentic_instruction(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fresh_cli_env(monkeypatch, track="B")
+    monkeypatch.setenv("LANE2_INSTRUCTION_ID", "statsedge_instruction_01")
+    code = main()
+    text = capsys.readouterr().out
+    assert code == 2
+    assert "TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT" in text
+    assert "LIFECYCLE_ENTRY=NOT_INVOKED" in text
+    assert "ORDER_DURABILITY_UNAVAILABLE" in text
+
+
+def test_public_cli_main_substituted_writer_stops_before_transport(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fresh_cli_env(monkeypatch, track="A")
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_acceptance_cli.application_role_certified",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.application_role_certified",
+        lambda: True,
+    )
+    ledger = MemoryLedger()
+    links = Connections(ledger)
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_acceptance_cli.IntegratedPaperLedger", lambda: ledger
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_acceptance_cli.refuse_operational_connection",
+        links.open,
+    )
+    code = main()
+    text = capsys.readouterr().out
+    assert code == 2
+    assert "LIFECYCLE_ENTRY=invoke_operational_lifecycle" in text
+    assert "LIFECYCLE=ORDER_DURABILITY_UNAVAILABLE" in text
+    assert "SUBMIT_CALLS=0" in text
+    assert ledger.rows
+    replay = main()
+    replay_text = capsys.readouterr().out
+    assert replay == 2
+    assert "LIFECYCLE=ECONOMIC_REPLAY" in replay_text
+    assert "SUBMIT_CALLS=0" in replay_text
+
+
+def test_durable_intent_replay_is_not_durable_release_consumption() -> None:
+    from swingtrade.alpaca_paper_lifecycle import _CONSUMED_RELEASES
+
+    ledger = MemoryLedger()
+    first, _links = _run(ledger, synthetic=SyntheticPaperTransport(_ack))
+    assert first.reason == "ACKNOWLEDGED"
+    intent, _identity, _broker_id = identities(_order(), observed_at=_NOW)
+    recovered = recover_committed_lifecycle(
+        ledger, object(), intent.intent_id, str(first.digest)
+    )
+    assert (
+        consume_durable_replay(
+            recovered,
+            intent_id=intent.intent_id,
+            digest=str(first.digest),
+            writer_client_order_id=intent.client_order_id,
+        )
+        == "RECONCILE_REQUIRED"
+    )
+    other = _order("direct_aapl_other")
+    other_intent, other_digest, _other_broker = identities(other, observed_at=_NOW)
+    assert other_intent.intent_id != intent.intent_id
+    assert (
+        consume_durable_replay(
+            recovered,
+            intent_id=other_intent.intent_id,
+            digest=str(other_digest),
+            writer_client_order_id=other_intent.client_order_id,
+        )
+        == "BROKER_IDENTITY_MISMATCH"
+    )
+    changed = _order(price=Decimal("11"))
+    changed_intent, changed_digest, _changed_broker = identities(
+        changed, observed_at=_NOW
+    )
+    assert (
+        consume_durable_replay(
+            recovered,
+            intent_id=changed_intent.intent_id,
+            digest=str(changed_digest),
+            writer_client_order_id=changed_intent.client_order_id,
+        )
+        == "BROKER_IDENTITY_MISMATCH"
+    )
+    first_release = classify_release_identity(
+        "release-durable-1",
+        campaign_id="camp",
+        account_id="acct",
+        instruction_id="direct_aapl_test_a",
+        release_instruction_id="direct_aapl_test_a",
+        digest=str(first.digest),
+        release_digest=str(first.digest),
+    )
+    assert first_release == "UNTRUSTED_OPERATIONAL_ACTIVATION"
+    assert (
+        classify_release_identity(
+            "release-durable-1",
+            campaign_id="other-camp",
+            account_id="acct",
+            release_campaign_id="camp",
+        )
+        == "RELEASE_CAMPAIGN_MISMATCH"
+    )
+    _CONSUMED_RELEASES.clear()
+    restarted = classify_release_identity(
+        "release-durable-1", campaign_id="camp", account_id="acct"
+    )
+    assert restarted == "UNTRUSTED_OPERATIONAL_ACTIVATION"
+    assert release_replay_certified() is False
+    restart = recover_after_restart(
+        ledger, object(), intent.intent_id, str(first.digest)
+    )
+    assert restart.reason == "RECONCILE_REQUIRED"
+    assert restart.submit_calls == 0
+    replay, _links = _run(ledger, synthetic=SyntheticPaperTransport(_ack))
+    assert replay.reason == "ECONOMIC_REPLAY"
+    assert replay.submit_calls == 0
+
+
+def test_unknown_commit_and_exclusive_attempt_do_not_redispatch() -> None:
+    ledger = MemoryLedger()
+    timeout = SyntheticPaperTransport(_ack, fault="timeout")
+    timed, _links = _run(ledger, synthetic=timeout)
+    assert timed.reason == "BROKER_OUTCOME_UNKNOWN"
+    intent, _identity, _broker_id = identities(_order(), observed_at=_NOW)
+    recovered = recover_committed_lifecycle(
+        ledger, object(), intent.intent_id, str(timed.digest)
+    )
+    assert (
+        consume_durable_replay(
+            recovered,
+            intent_id=intent.intent_id,
+            digest=str(timed.digest),
+            writer_client_order_id=intent.client_order_id,
+        )
+        == "RECONCILE_REQUIRED"
+    )
+    restart = recover_after_restart(
+        ledger, object(), intent.intent_id, str(timed.digest)
+    )
+    assert restart.reason == "RECONCILE_REQUIRED"
+    assert restart.submit_calls == 0
+    retry, _links = _run(ledger, synthetic=SyntheticPaperTransport(_ack))
+    assert retry.reason == "ECONOMIC_REPLAY"
+    assert retry.submit_calls == 0
