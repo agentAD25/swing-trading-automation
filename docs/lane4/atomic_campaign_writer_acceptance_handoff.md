@@ -4,9 +4,14 @@
 - Owner: LANE-4
 - PR: `#165`
 - Branch: `cursor/lane4-atomic-campaign-writer`
-- Parent implementation: `dfd756d634359c1e308df42b93aa9d1cbbda8d51` /
-  `b7f3cace3bcef791a605c35811f8b67b50872269`
+- Original authorized implementation:
+  `5595a5e5cf2d8b53054f0bcde5e8ed71346e0d95` /
+  `e55c701b9a1befc0be51cfa8fe2b06cbc51b970b`
 - Writer blob remains `b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`
+- Operator decision recorded:
+  `OPERATOR_LANE4_ATOMIC_CAMPAIGN_WRITER_TEST_ONLY_AUTHORIZED`
+- Campaign: `LANE4ATWR01`, one attempt, 72 hours from first reserved
+  invocation
 - This handoff cannot embed its own commit hash. Lane 1 must use the
   independently verified SHA/tree from the final candidate.
 - Lane 1 retains merge authority. This is not integration approval.
@@ -26,19 +31,16 @@ No schema change. Revision remains `0004_instruction_receipts`.
 ## Acceptance status
 
 - Atomic writer implementation: present on this branch
+- Operator test-only decision: recorded against the original authorized
+  implementation and bound to campaign `LANE4ATWR01`
 - Disposable PostgreSQL acceptance: source-complete
 - Real workstation `127.0.0.1:5433` writer sitting: not executed
 - `CAMPAIGN_ATOMIC_CEILING_CERTIFIED=False`
 
 ## Integration dependencies
 
-- Lane 1 merge of PR `#165` after independent exact-tree PASS
-- Later Operator decision
-  `OPERATOR_LANE4_ATOMIC_CAMPAIGN_WRITER_TEST_ONLY_AUTHORIZED`
-  naming the exact SHA/tree before any `5433` writer sitting
-- After that decision, a later source recording of the decision against
-  a new exact SHA/tree, independently verified, before the attended
-  command can leave `AUTHORIZATION_MISSING`
+- Lane 1 merge of PR `#165` after independent exact-tree PASS of the
+  authorization-recording candidate
 - Lane 2 must pin writer blob
   `b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48` after this successor is
   accepted. Until then `require_accepted_writer()` fail-closes with
@@ -48,6 +50,7 @@ No schema change. Revision remains `0004_instruction_receipts`.
 ## Remaining denials
 
 - `ORDER_DURABILITY_UNAVAILABLE`
+- `CAMPAIGN_ADMISSION_UNCERTIFIED`
 - `trading_ready=false`
 - Gate C2 denied
 - Stage E `NOT_CERTIFIED`

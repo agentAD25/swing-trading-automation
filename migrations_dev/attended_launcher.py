@@ -12,10 +12,13 @@ from migrations_dev.attended_campaign import CampaignStore
 from migrations_dev.attended_env import dirty_source
 from migrations_dev.attended_plan import (
     ALLOWED_TEST_ENTRIES,
+    ATOMIC_WRITER_TEST_MODULE,
+    ATOMIC_WRITER_TEST_NODES,
     ATTENDED_TEST_CAMPAIGN_AUTHORIZED,
     DEDICATED_SERVICE,
     PROTECTED_SERVICE,
     allowlist_problem,
+    atomic_test_nodes_problem,
     sql_attempt_problem,
     standing_deny_problem,
     test_role_problem,
@@ -184,6 +187,12 @@ def launch_allowlisted_suite(
         return sql_problem
     if extra_args:
         return "UNAUTHORIZED_TEST_MODULE"
+    if entry == "lane4_atomic_campaign_writer":
+        nodes = atomic_test_nodes_problem(Path(__file__).resolve().parents[1])
+        if nodes is not None:
+            return nodes
+        if ALLOWED_TEST_ENTRIES[entry] != ATOMIC_WRITER_TEST_MODULE:
+            return "UNAUTHORIZED_TEST_MODULE"
     identity = source_identity()
     if identity is None or identity != (source_commit, source_tree):
         return "SOURCE_MISMATCH"
@@ -241,7 +250,12 @@ def launch_allowlisted_suite(
                 # Parent still captures stdout/stderr. Pytest capture must be
                 # off so the child can read the password from stdin.
                 pytest_args.append("--capture=no")
-            pytest_args.append(module)
+            if entry == "lane4_atomic_campaign_writer":
+                pytest_args.extend(
+                    f"{module}::{node}" for node in ATOMIC_WRITER_TEST_NODES
+                )
+            else:
+                pytest_args.append(module)
             completed = subprocess.run(
                 pytest_args,
                 check=False,

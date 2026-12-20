@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,9 +20,11 @@ from migrations_dev.plan import (
     REQUIRED_DATABASE,
     REQUIRED_HOST,
     REQUIRED_ROLE,
+    REQUIRED_SYSTEM_IDENTIFIER,
     STAGE_E_CERTIFIED,
     TRUST_ANCHOR_MODULUS,
     DevSchemaRejected,
+    disposable_fixture_active,
     migration_content_problem,
     observed_application_grant_problem,
     parse_target,
@@ -48,7 +51,11 @@ ATTENDED_PRIVILEGE_AUTHORIZED = False
 ATTENDED_TEST_CAMPAIGN_AUTHORIZED = False
 ATTENDED_ATOMIC_WRITER_AUTHORIZED = False
 ATOMIC_WRITER_DECISION = "OPERATOR_LANE4_ATOMIC_CAMPAIGN_WRITER_TEST_ONLY_AUTHORIZED"
-ATOMIC_WRITER_DECISION_RECORDED = False
+ATOMIC_WRITER_DECISION_RECORDED = True
+ATOMIC_WRITER_AUTHORIZED_COMMIT = "5595a5e5cf2d8b53054f0bcde5e8ed71346e0d95"
+ATOMIC_WRITER_AUTHORIZED_TREE = "e55c701b9a1befc0be51cfa8fe2b06cbc51b970b"
+ATOMIC_WRITER_AUTHORIZED_BLOB = "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48"
+ATOMIC_WRITER_AUTHORIZED_VERIFIER = "5b89fb6f-13a8-4b87-81cb-c34204878344"
 CAMPAIGN_ID = "LANE4ATTND01"
 ATOMIC_CAMPAIGN_ID = "LANE4ATWR01"
 BOOTSTRAP_CAMPAIGN_ID = "LANE4ATTBOOT"
@@ -84,8 +91,8 @@ FORBIDDEN_TEST_TOKENS = (
     "DELETE FROM",
     "GRANT ",
     "REVOKE ",
-    "ALTER ROLE",
-    "CREATE ROLE",
+    "ALTER ",
+    "CREATE ",
     "PASSWORD",
     "SWINGTRADE_MIGRATOR",
     "SWINGTRADE_CLUSTER_ADMIN",
@@ -377,8 +384,184 @@ def atomic_acceptance_content_problem(root: Path) -> str | None:
     return None
 
 
+ATOMIC_WRITER_TEST_MODULE = "tests/integration/test_paper_writer_campaign_postgres.py"
+ATOMIC_WRITER_TEST_NODES = (
+    "test_target_identity_matches_the_authorized_cluster",
+    "test_eight_admissions_commit_and_ninth_is_refused",
+    "test_same_day_session_change_cannot_bypass_on_postgres",
+    "test_rollback_does_not_consume_capacity",
+    "test_unknown_and_rejected_keep_capacity_on_postgres",
+    "test_account_isolation_on_postgres",
+    "test_concurrent_final_slot_has_one_winner",
+    "test_multiple_contenders_cannot_exceed_campaign_limit",
+    "test_unrelated_campaign_lock_does_not_block_admission",
+    "test_concurrent_exact_replay_stays_idempotent",
+    "test_application_role_cannot_delete_or_create",
+    "test_unrelated_row_survives_campaign_admission",
+    "test_fourth_same_day_admission_is_refused",
+    "test_restart_cannot_reset_campaign_capacity",
+    "test_separate_campaign_identities_remain_isolated",
+    "test_uncertain_commit_requires_fresh_connection_reconciliation",
+    "test_writer_has_no_broker_paper_or_live_route",
+)
+ATOMIC_WRITER_PERMITTED_SQL = (
+    "SELECT_INSERT_LEDGER",
+    "UPDATE_OUTBOX_ITEMS_ONLY",
+    "SELECT_ALEMBIC_VERSION",
+)
+ATOMIC_WRITER_DENIED_SQL = (
+    "DELETE",
+    "TRUNCATE",
+    "DDL",
+    "CREATE",
+    "SUPERUSER",
+    "PORT_5432",
+)
+UNCERTAIN_ATTEMPT_OUTCOMES = frozenset(
+    {
+        "INTERRUPTED",
+        "TEST_INVOCATION_INTERRUPTED",
+        "TEST_INVOCATION_TIMEOUT",
+        "FAILED_RECONCILIATION_REQUIRED",
+    }
+)
+
+
 def atomic_writer_decision_recorded() -> bool:
-    return ATOMIC_WRITER_DECISION_RECORDED is True
+    return (
+        ATOMIC_WRITER_DECISION_RECORDED is True
+        and ATOMIC_WRITER_DECISION
+        == "OPERATOR_LANE4_ATOMIC_CAMPAIGN_WRITER_TEST_ONLY_AUTHORIZED"
+        and ATOMIC_WRITER_AUTHORIZED_COMMIT
+        == "5595a5e5cf2d8b53054f0bcde5e8ed71346e0d95"
+        and ATOMIC_WRITER_AUTHORIZED_TREE
+        == "e55c701b9a1befc0be51cfa8fe2b06cbc51b970b"
+    )
+
+
+def _git_output(root: Path, *args: str) -> str | None:
+    try:
+        return subprocess.check_output(
+            ["git", "-C", str(root), *args],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def atomic_writer_binding_problem() -> str | None:
+    if not atomic_writer_decision_recorded():
+        return "AUTHORIZATION_MISSING"
+    if ATTENDED_ATOMIC_WRITER_AUTHORIZED is not False:
+        return "PUBLICATION_EXECUTION_REJECTED"
+    if ATOMIC_CAMPAIGN_ID != "LANE4ATWR01":
+        return "CAMPAIGN_MISMATCH"
+    if ATOMIC_MAX_TEST_RUNS != 1 or MAX_TEST_HOURS != 72:
+        return "CAMPAIGN_STATE_REJECTED"
+    if REQUIRED_HOST != "127.0.0.1" or required_runtime_port() not in {5433, 55433}:
+        return "HOST_REJECTED"
+    if REQUIRED_DATABASE != "swingtrade_receipt_dev":
+        return "DATABASE_REJECTED"
+    if (
+        not disposable_fixture_active()
+        and required_runtime_identifier() != REQUIRED_SYSTEM_IDENTIFIER
+    ):
+        return "SYSTEM_IDENTIFIER_REJECTED"
+    if APPLICATION_ROLE != "swingtrade_app":
+        return "TEST_ROLE_REJECTED"
+    if HEAD != "0004_instruction_receipts":
+        return "REVISION_REJECTED"
+    if ALLOWED_TEST_ENTRIES.get("lane4_atomic_campaign_writer") != ATOMIC_WRITER_TEST_MODULE:
+        return "UNAUTHORIZED_TEST_MODULE"
+    if ATOMIC_WRITER_PERMITTED_SQL != (
+        "SELECT_INSERT_LEDGER",
+        "UPDATE_OUTBOX_ITEMS_ONLY",
+        "SELECT_ALEMBIC_VERSION",
+    ):
+        return "PRIVILEGE_REJECTED"
+    if ATOMIC_WRITER_DENIED_SQL != (
+        "DELETE",
+        "TRUNCATE",
+        "DDL",
+        "CREATE",
+        "SUPERUSER",
+        "PORT_5432",
+    ):
+        return "PRIVILEGE_REJECTED"
+    return None
+
+
+def atomic_test_nodes_problem(root: Path) -> str | None:
+    path = root / ATOMIC_WRITER_TEST_MODULE
+    if not path.is_file():
+        return "UNAUTHORIZED_TEST_MODULE"
+    found: list[str] = []
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("def test_"):
+                name = stripped[4:].split("(", 1)[0]
+                found.append(name)
+    except (OSError, UnicodeError):
+        return "UNAUTHORIZED_TEST_MODULE"
+    if tuple(found) != ATOMIC_WRITER_TEST_NODES:
+        return "UNAUTHORIZED_TEST_MODULE"
+    return None
+
+
+def atomic_writer_authorization_problem(
+    root: Path,
+    *,
+    observed_commit: str,
+    observed_tree: str,
+) -> str | None:
+    binding = atomic_writer_binding_problem()
+    if binding is not None:
+        return binding
+    if (
+        len(observed_commit) != 40
+        or len(observed_tree) != 40
+        or len(ATOMIC_WRITER_AUTHORIZED_COMMIT) != 40
+        or len(ATOMIC_WRITER_AUTHORIZED_TREE) != 40
+    ):
+        return "SOURCE_MISMATCH"
+    authorized_tree = _git_output(root, "rev-parse", f"{ATOMIC_WRITER_AUTHORIZED_COMMIT}^{{tree}}")
+    if authorized_tree != ATOMIC_WRITER_AUTHORIZED_TREE:
+        return "SOURCE_MISMATCH"
+    observed_git_tree = _git_output(root, "rev-parse", f"{observed_commit}^{{tree}}")
+    if observed_git_tree != observed_tree:
+        return "SOURCE_MISMATCH"
+    head = _git_output(root, "rev-parse", "HEAD")
+    if head != observed_commit:
+        return "SOURCE_MISMATCH"
+    ancestor = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "merge-base",
+            "--is-ancestor",
+            ATOMIC_WRITER_AUTHORIZED_COMMIT,
+            observed_commit,
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if ancestor.returncode != 0:
+        return "SOURCE_MISMATCH"
+    blob = _git_output(
+        root,
+        "rev-parse",
+        f"{observed_commit}:src/swingtrade/execution_ledger_paper.py",
+    )
+    if blob != ATOMIC_WRITER_AUTHORIZED_BLOB:
+        return "TEST_HASH_MISMATCH"
+    hashes = atomic_acceptance_content_problem(root)
+    if hashes is not None:
+        return hashes
+    return atomic_test_nodes_problem(root)
 
 
 def _fields(text: str) -> dict[str, str] | None:

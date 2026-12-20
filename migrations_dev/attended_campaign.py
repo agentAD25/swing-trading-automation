@@ -194,6 +194,28 @@ class CampaignStore:
             return 0
         return min(MAX_INVOCATION_SECONDS, remaining)
 
+    def last_finished_outcome(self) -> str | None:
+        if not self.history_path.is_file():
+            return None
+        last: str | None = None
+        try:
+            lines = self.history_path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError):
+            return None
+        for line in lines:
+            if line.strip() == "":
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                return None
+            if type(item) is not dict:
+                return None
+            status = item.get("status")
+            if type(status) is str and status != "RESERVED":
+                last = status
+        return last
+
     def snapshot(self) -> dict[str, object] | None:
         return self._read_state()
 

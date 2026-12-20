@@ -80,7 +80,7 @@ def test_production_atomic_writer_command_requires_authorization() -> None:
 def test_acceptance_hashes_match_pinned_writer_and_suite() -> None:
     assert atomic_acceptance_content_problem(ROOT) is None
     assert ATTENDED_ATOMIC_WRITER_AUTHORIZED is False
-    assert atomic_writer_decision_recorded() is False
+    assert atomic_writer_decision_recorded() is True
 
 
 def test_source_mismatch_and_missing_identity_are_refused() -> None:

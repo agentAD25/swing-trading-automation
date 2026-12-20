@@ -57,6 +57,7 @@ from migrations_dev.attended_launcher import (  # noqa: E402
 from migrations_dev.attended_plan import (  # noqa: E402
     ALLOWED_TEST_ENTRIES,
     ATOMIC_CAMPAIGN_ID,
+    ATOMIC_MAX_TEST_RUNS,
     ATTENDED_POLICY,
     ATTENDED_STATE_DIR,
     BOOTSTRAP_CAMPAIGN_ID,
@@ -67,8 +68,9 @@ from migrations_dev.attended_plan import (  # noqa: E402
     PROTECTED_SERVICE,
     REDUCED_ASSURANCE,
     TEST_CAMPAIGN_DIR,
+    UNCERTAIN_ATTEMPT_OUTCOMES,
     atomic_acceptance_content_problem,
-    atomic_writer_decision_recorded,
+    atomic_writer_authorization_problem,
     standing_deny_problem,
 )
 from migrations_dev.attended_runtime import (  # noqa: E402
@@ -510,8 +512,13 @@ def run_atomic_writer(
             return windows
         if disposable_fixture_active():
             return "DISPOSABLE_FIXTURE_REJECTED"
-        if not atomic_writer_decision_recorded():
-            return "AUTHORIZATION_MISSING"
+        authorization = atomic_writer_authorization_problem(
+            ROOT,
+            observed_commit=identity[0],
+            observed_tree=identity[1],
+        )
+        if authorization is not None:
+            return authorization
     state = read_bootstrap_state(Path(ATTENDED_STATE_DIR) / "bootstrap-state.txt") or ""
     if not fixture_authorized and "status=COMMITTED_VERIFIED" not in state:
         return "BOOTSTRAP_NOT_VERIFIED"
@@ -525,6 +532,13 @@ def run_atomic_writer(
         if initialized is not None:
             return initialized
         snapshot = campaign.snapshot()
+    if snapshot is not None:
+        allocated = snapshot.get("allocated_runs")
+        if type(allocated) is int and allocated >= ATOMIC_MAX_TEST_RUNS:
+            last = campaign.last_finished_outcome()
+            if last in UNCERTAIN_ATTEMPT_OUTCOMES:
+                return "UNCERTAIN_ATTEMPT_REPLAY_REJECTED"
+            return "TEST_RUN_LIMIT_REJECTED"
     if snapshot is None or snapshot.get("campaign_id") != ATOMIC_CAMPAIGN_ID:
         return "CAMPAIGN_STATE_REJECTED"
     if (

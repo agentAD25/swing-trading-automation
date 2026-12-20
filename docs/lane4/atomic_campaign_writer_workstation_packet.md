@@ -2,9 +2,17 @@
 
 - Recorded: 2026-12-20
 - Owner: LANE-4
-- Status: prepared. Not authorized. Not executed.
+- Status: Operator decision recorded. Sitting not executed.
 - This packet cannot embed its own commit hash. Use the independently
   verified SHA/tree printed in the Lane 4 handoff.
+- Original authorized implementation:
+  `5595a5e5cf2d8b53054f0bcde5e8ed71346e0d95` /
+  `e55c701b9a1befc0be51cfa8fe2b06cbc51b970b`
+- Writer blob: `b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`
+- Prior independent verifier of that implementation:
+  `5b89fb6f-13a8-4b87-81cb-c34204878344`
+- Operator decision:
+  `OPERATOR_LANE4_ATOMIC_CAMPAIGN_WRITER_TEST_ONLY_AUTHORIZED`
 - Existing campaign `LANE4ATTND01` is pinned to
   `27c3320a82fcdfe55a42ba1f6e564ce9283efda9` /
   `34ac2d432ed566e1f47f1f745ed9842288831153` and does not cover this
@@ -12,8 +20,10 @@
 - New campaign identity: `LANE4ATWR01`
 - New campaign directory:
   `D:\SwingTrade\stage-f-session\dev-schema-bootstrap\attended\atomic-writer-campaign`
-- `docs/lane1/postgres_test_grant_boundaries.md` requires a later
-  Operator decision naming the exact successor SHA/tree.
+- The sitting pins the independently verified authorization-recording
+  commit/tree. That recording commit must descend from the original
+  authorized implementation, keep the writer blob and 17-node suite
+  unchanged, and refuse a dirty worktree.
 - Do not remigrate `0004`. Do not reuse a prior invocation ID.
 - Do not reset, rewrite, or bypass `LANE4ATTND01`.
 - Prior application-role certification does not authorize this sitting.
@@ -45,8 +55,9 @@
 
 ## Exact test nodes
 
-The attended command runs the whole allowlisted module
-`tests/integration/test_paper_writer_campaign_postgres.py`.
+The attended command runs only these 17 nodes from
+`tests/integration/test_paper_writer_campaign_postgres.py`. Extra
+modules or nodes are refused.
 
 - `test_target_identity_matches_the_authorized_cluster`
 - `test_eight_admissions_commit_and_ninth_is_refused`
@@ -79,7 +90,9 @@ The attended command runs the whole allowlisted module
 
 - Maximum attempts: 1
 - Campaign window: 72 hours from first reserved invocation
+- Initialize, preflight, and inspection do not consume the attempt
 - Duplicate invocation IDs are refused
+- A completed, failed, or uncertain attempt cannot rerun
 - Uncertain retries are refused
 - Stop on the first failure
 - Preserve unrelated rows
@@ -106,20 +119,19 @@ The attended command runs the whole allowlisted module
 Open Windows PowerShell 5.1 normally. Administrator elevation is not
 required.
 
-This command is not authorized until the Operator issues
-`OPERATOR_LANE4_ATOMIC_CAMPAIGN_WRITER_TEST_ONLY_AUTHORIZED` naming the
-exact independently verified SHA/tree. Publication of this source does
-not record that decision. Until the decision is recorded against a later
-exact SHA/tree, the command fail-closes with `AUTHORIZATION_MISSING`.
-After that later recording is independently verified, replace the hashes
-with that identity:
+The Operator has issued
+`OPERATOR_LANE4_ATOMIC_CAMPAIGN_WRITER_TEST_ONLY_AUTHORIZED` for the
+original authorized implementation above. This recording does not
+authorize trading, PAPER submission, or LIVE. Replace the hashes with
+the independently verified authorization-recording identity:
 
 ```powershell
 powershell -NoProfile -File D:\SwingTrade\lane4-atomic-writer\tests\unit\attended_bootstrap_operator.ps1 atomic-writer --expected-commit EXPECTED_COMMIT --expected-tree EXPECTED_TREE
 ```
 
 The command pins source identity, checks migration and acceptance
-hashes, verifies Windows identity, inspects revision `0004` and
+hashes, verifies the recorded Operator decision and original authorized
+source, verifies Windows identity, inspects revision `0004` and
 application grants, initializes only `LANE4ATWR01`, runs the allowlisted
 suite, and restores the dedicated service. It does not remigrate, reset
 `LANE4ATTND01`, or enable broker submission.
@@ -127,14 +139,11 @@ suite, and restores the dedicated service. It does not remigrate, reset
 The parent console stays open. Passwords are prompted and are not
 placed in argv, environment variables, or evidence files.
 
-Required later decision name, not issued here:
-
-`OPERATOR_LANE4_ATOMIC_CAMPAIGN_WRITER_TEST_ONLY_AUTHORIZED`
-
 ## Preserved denials
 
 - `CAMPAIGN_ATOMIC_CEILING_CERTIFIED=False`
 - `ORDER_DURABILITY_UNAVAILABLE`
+- `CAMPAIGN_ADMISSION_UNCERTIFIED`
 - `trading_ready=false`
 - Gate C2 denied
 - Stage E `NOT_CERTIFIED`

@@ -102,6 +102,8 @@ def outcome_class(outcome: str) -> str:
         "SOURCE_NOT_IMMUTABLE": "source_failure",
         "MIGRATION_CONTENT_MISMATCH": "source_failure",
         "TEST_HASH_MISMATCH": "source_failure",
+        "AUTHORIZATION_MISSING": "refusal",
+        "UNCERTAIN_ATTEMPT_REPLAY_REJECTED": "test_campaign_refusal",
         "CREDENTIAL_MISSING": "credential_failure",
         "CREDENTIAL_UNUSED": "credential_failure",
         "CREDENTIAL_REJECTED": "credential_failure",
