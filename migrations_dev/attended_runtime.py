@@ -6,6 +6,11 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
+from migrations_dev.attended_diagnostics import (
+    classify_exception,
+    diagnostic_for,
+    last_diagnostic,
+)
 from migrations_dev.attended_env import (
     close_attended_connection,
     dirty_source,
@@ -89,6 +94,8 @@ def outcome_class(outcome: str) -> str:
         "CREDENTIAL_MISSING": "credential_failure",
         "CREDENTIAL_UNUSED": "credential_failure",
         "CREDENTIAL_REJECTED": "credential_failure",
+        "AUTHENTICATION_FAILED": "credential_failure",
+        "ROLE_MISSING": "credential_failure",
         "SECRET_ENVIRONMENT_REJECTED": "credential_failure",
         "DATABASE_REJECTED": "target_failure",
         "wrong_port": "target_failure",
@@ -98,6 +105,11 @@ def outcome_class(outcome: str) -> str:
         "HOST_REJECTED": "target_failure",
         "identity_check_failed": "target_failure",
         "DATABASE_OFFLINE": "target_failure",
+        "DATABASE_CONNECTION_FAILED": "target_failure",
+        "INVENTORY_QUERY_FAILED": "schema_failure",
+        "PRIVILEGE_INSPECTION_FAILED": "privilege_failure",
+        "INSPECTION_FAILED": "refusal",
+        "MIGRATION_FAILED": "schema_failure",
         "TEMPORARY_PRIVILEGE_ABSENT": "privilege_failure",
         "PRIVILEGE_SETUP_FAILED": "privilege_failure",
         "PRIVILEGE_CLEANUP_FAILED": "privilege_failure",
@@ -145,10 +157,8 @@ def credential_problem(admin_password: str, migrator_password: str) -> str | Non
     return None
 
 
-def sanitize_exception(exc: BaseException) -> str:
-    if isinstance(exc, DevSchemaRejected):
-        return exc.code
-    return "FAILED_RECONCILIATION_REQUIRED"
+def sanitize_exception(exc: BaseException, *, stage: str = "bootstrap") -> str:
+    return classify_exception(exc, stage=stage)
 
 
 class WindowsServiceBoundary:
@@ -234,6 +244,21 @@ def open_role_connection(role: str, password: str) -> object:
         raise
     connection._attended_engine = engine  # type: ignore[attr-defined]
     return connection
+
+
+def open_classified_connection(
+    factory: ConnectionFactory,
+    role: str,
+    password: str,
+    *,
+    stage: str,
+) -> object:
+    try:
+        return factory(role, password)
+    except DevSchemaRejected:
+        raise
+    except Exception as exc:
+        raise DevSchemaRejected(classify_exception(exc, stage=stage)) from exc
 
 
 def close_role_connection(connection: object | None) -> None:
@@ -359,9 +384,11 @@ def inspect_failed_campaign(
     connect: ConnectionFactory | None = None,
 ) -> str:
     if admin_password == "":
+        diagnostic_for(stage="credential", classification="CREDENTIAL_MISSING")
         return "CREDENTIAL_MISSING"
     identity = observed_windows_identity_problem()
     if identity is not None:
+        diagnostic_for(stage="windows_identity", classification=identity)
         return identity
     boundary = WindowsServiceBoundary() if services is None else services
     factory = open_role_connection if connect is None else connect
@@ -374,21 +401,59 @@ def inspect_failed_campaign(
         protected_start,
     )
     if before is not None:
+        diagnostic_for(stage="service_precheck", classification=before)
         return before
     connection: object | None = None
-    outcome = "FAILED_RECONCILIATION_REQUIRED"
+    outcome = "INSPECTION_FAILED"
+    stage = "service_start"
+    authenticated = "false"
+    identity_verified = "false"
+    inventory_completed = "false"
+    privileges_remain = "unknown"
+    started_here = dedicated_status != "Running"
     try:
-        if dedicated_status != "Running":
-            boundary.start_dedicated()
+        if started_here:
+            try:
+                boundary.start_dedicated()
+            except Exception as exc:
+                outcome = classify_exception(exc, stage="service_start")
+                raise DevSchemaRejected(outcome) from exc
         dedicated_status, dedicated_start = boundary.query(DEDICATED_SERVICE)
         if dedicated_status != "Running":
             outcome = "SERVICE_START_FAILED"
         else:
-            connection = factory(ADMINISTRATIVE_ACTOR, admin_password)
+            stage = "admin_authentication"
+            connection = open_classified_connection(
+                factory,
+                ADMINISTRATIVE_ACTOR,
+                admin_password,
+                stage=stage,
+            )
+            authenticated = "true"
+            stage = "identity_verification"
             verify_role_identity(connection, ADMINISTRATIVE_ACTOR)
-            inventory = read_inventory(connection)
-            problems = inventory_problems(inventory)
-            connect_allowed, create_allowed = read_temporary_privileges(connection)
+            identity_verified = "true"
+            stage = "schema_inventory"
+            try:
+                inventory = read_inventory(connection)
+                problems = inventory_problems(inventory)
+            except DevSchemaRejected:
+                raise
+            except Exception as exc:
+                raise DevSchemaRejected(
+                    classify_exception(exc, stage="schema_inventory")
+                ) from exc
+            inventory_completed = "true"
+            stage = "privilege_inspection"
+            try:
+                connect_allowed, create_allowed = read_temporary_privileges(connection)
+            except DevSchemaRejected:
+                raise
+            except Exception as exc:
+                raise DevSchemaRejected(
+                    classify_exception(exc, stage="privilege_inspection")
+                ) from exc
+            privileges_remain = "true" if connect_allowed or create_allowed else "false"
             if connect_allowed or create_allowed:
                 outcome = "TEMPORARY_PRIVILEGES_REMAIN"
             elif problems == ["SCHEMA_ALREADY_PRESENT"]:
@@ -399,13 +464,25 @@ def inspect_failed_campaign(
                 outcome = "DATABASE_UNCHANGED"
     except DevSchemaRejected as exc:
         outcome = exc.code
-    except Exception:
-        outcome = "FAILED_RECONCILIATION_REQUIRED"
+    except Exception as exc:
+        outcome = classify_exception(exc, stage=stage)
     finally:
         close_role_connection(connection)
         restoration = restore_dedicated_service(boundary)
+        restoration_text = "true" if restoration is None else "false"
         if restoration is not None:
             outcome = restoration
+        diagnostic_for(
+            stage=stage if outcome != "DATABASE_UNCHANGED" else "inspection_complete",
+            classification=outcome,
+            postgresql_authentication=authenticated,
+            identity_verified=identity_verified,
+            inventory_completed=inventory_completed,
+            temporary_privileges_remain=privileges_remain,
+            service_restoration=restoration_text,
+            campaign_state_changed="false",
+            safe_to_resume="true" if outcome == "DATABASE_UNCHANGED" else None,
+        )
     return outcome
 
 
@@ -429,34 +506,45 @@ def recover_unchanged_campaign(
         connect=connect,
     )
     evidence = Path(BOOTSTRAP_EVIDENCE_PATH) if evidence_path is None else evidence_path
-    write_evidence(
-        evidence,
-        {
-            "campaign_id": BOOTSTRAP_CAMPAIGN_ID,
-            "git_commit": expected_commit,
-            "git_tree": expected_tree,
-            "inspection": inspection,
-            "outcome": "RECONCILIATION_DISPLAYED",
-            "reduced_assurance": REDUCED_ASSURANCE,
-            "windows_identity": current_windows_identity(),
-        },
-    )
+    diagnostic = last_diagnostic()
+    record: dict[str, object] = {
+        "campaign_id": BOOTSTRAP_CAMPAIGN_ID,
+        "git_commit": expected_commit,
+        "git_tree": expected_tree,
+        "inspection": inspection,
+        "outcome": "RECONCILIATION_DISPLAYED",
+        "reduced_assurance": REDUCED_ASSURANCE,
+        "windows_identity": current_windows_identity(),
+    }
+    if diagnostic is not None:
+        record.update(diagnostic.as_evidence())
+    write_evidence(evidence, record)
     if inspection != "DATABASE_UNCHANGED":
         return inspection
     write_bootstrap_state(campaign, "NOT_STARTED")
-    write_evidence(
-        evidence,
-        {
-            "authorization": INVOCATION_AUTHORIZATION,
-            "campaign_id": BOOTSTRAP_CAMPAIGN_ID,
-            "git_commit": expected_commit,
-            "git_tree": expected_tree,
-            "outcome": "CAMPAIGN_RECOVERED",
-            "prior_status": "FAILED_RECONCILIATION_REQUIRED",
-            "reduced_assurance": REDUCED_ASSURANCE,
-            "windows_identity": current_windows_identity(),
-        },
+    recovered = diagnostic_for(
+        stage="recovery_transition",
+        classification="CAMPAIGN_RECOVERED",
+        postgresql_authentication="true",
+        identity_verified="true",
+        inventory_completed="true",
+        temporary_privileges_remain="false",
+        service_restoration="true",
+        campaign_state_changed="true",
+        safe_to_resume="true",
     )
+    recovered_record: dict[str, object] = {
+        "authorization": INVOCATION_AUTHORIZATION,
+        "campaign_id": BOOTSTRAP_CAMPAIGN_ID,
+        "git_commit": expected_commit,
+        "git_tree": expected_tree,
+        "outcome": "CAMPAIGN_RECOVERED",
+        "prior_status": "FAILED_RECONCILIATION_REQUIRED",
+        "reduced_assurance": REDUCED_ASSURANCE,
+        "windows_identity": current_windows_identity(),
+    }
+    recovered_record.update(recovered.as_evidence())
+    write_evidence(evidence, recovered_record)
     return "CAMPAIGN_RECOVERED"
 
 
@@ -522,7 +610,12 @@ def execute_production_bootstrap(
     cleanup_failed = False
 
     def _open(role: str, password: str) -> object:
-        connection = factory(role, password)
+        stage = (
+            "admin_authentication"
+            if role == ADMINISTRATIVE_ACTOR
+            else "migrator_authentication"
+        )
+        connection = open_classified_connection(factory, role, password, stage=stage)
         opened.append(connection)
         return connection
 
@@ -546,8 +639,13 @@ def execute_production_bootstrap(
                 grant_temporary_migrator_privileges(admin_connection)
             except DevSchemaRejected as exc:
                 outcome = exc.code
-            except Exception:
-                outcome = "PRIVILEGE_SETUP_FAILED"
+            except Exception as exc:
+                classified = classify_exception(exc, stage="privilege_setup")
+                outcome = (
+                    classified
+                    if classified != "INSPECTION_FAILED"
+                    else "PRIVILEGE_SETUP_FAILED"
+                )
             _close_opened()
             if outcome == "FAILED_RECONCILIATION_REQUIRED":
                 connection = _open(REQUIRED_ROLE, migrator_password)
@@ -581,13 +679,20 @@ def execute_production_bootstrap(
                 )
                 opened.clear()
     except Exception as exc:
-        outcome = sanitize_exception(exc)
+        outcome = sanitize_exception(exc, stage="bootstrap")
+        if outcome == "INSPECTION_FAILED":
+            outcome = "FAILED_RECONCILIATION_REQUIRED"
     finally:
         _close_opened()
         if privileges_may_exist:
             admin_connection = None
             try:
-                admin_connection = factory(ADMINISTRATIVE_ACTOR, admin_password)
+                admin_connection = open_classified_connection(
+                    factory,
+                    ADMINISTRATIVE_ACTOR,
+                    admin_password,
+                    stage="admin_authentication",
+                )
                 revoke_temporary_migrator_privileges(admin_connection)
             except Exception:
                 cleanup_failed = True
@@ -597,7 +702,10 @@ def execute_production_bootstrap(
         final = outcome
         if cleanup_failed and final == "TRANSACTION_CLOSED":
             final = "PRIVILEGE_CLEANUP_FAILED"
-        elif cleanup_failed and final == "FAILED_RECONCILIATION_REQUIRED":
+        elif cleanup_failed and final in {
+            "FAILED_RECONCILIATION_REQUIRED",
+            "MIGRATION_FAILED",
+        }:
             final = "PRIVILEGE_CLEANUP_FAILED"
         if restoration is not None:
             final = restoration
@@ -606,18 +714,31 @@ def execute_production_bootstrap(
         else:
             write_bootstrap_state(campaign, "FAILED_RECONCILIATION_REQUIRED")
         evidence = Path(BOOTSTRAP_EVIDENCE_PATH) if evidence_path is None else evidence_path
-        write_evidence(
-            evidence,
-            {
-                "authorization": INVOCATION_AUTHORIZATION,
-                "campaign_id": BOOTSTRAP_CAMPAIGN_ID,
-                "git_commit": expected_commit,
-                "git_tree": expected_tree,
-                "outcome": final,
-                "outcome_class": outcome_class(final),
-                "reduced_assurance": REDUCED_ASSURANCE,
-                "windows_identity": current_windows_identity(),
-            },
+        authenticated = "true" if privileges_may_exist else "false"
+        if final in {"AUTHENTICATION_FAILED", "ROLE_MISSING", "DATABASE_CONNECTION_FAILED"}:
+            authenticated = "false"
+        diagnostic = diagnostic_for(
+            stage="bootstrap",
+            classification=final,
+            postgresql_authentication=authenticated,
+            identity_verified="true" if final == "TRANSACTION_CLOSED" else "unknown",
+            inventory_completed="true" if final == "TRANSACTION_CLOSED" else "unknown",
+            temporary_privileges_remain="false" if not cleanup_failed else "unknown",
+            service_restoration="true" if restoration is None else "false",
+            campaign_state_changed="true",
+            safe_to_resume="false",
         )
+        record: dict[str, object] = {
+            "authorization": INVOCATION_AUTHORIZATION,
+            "campaign_id": BOOTSTRAP_CAMPAIGN_ID,
+            "git_commit": expected_commit,
+            "git_tree": expected_tree,
+            "outcome": final,
+            "outcome_class": outcome_class(final),
+            "reduced_assurance": REDUCED_ASSURANCE,
+            "windows_identity": current_windows_identity(),
+        }
+        record.update(diagnostic.as_evidence())
+        write_evidence(evidence, record)
         outcome = final
     return outcome

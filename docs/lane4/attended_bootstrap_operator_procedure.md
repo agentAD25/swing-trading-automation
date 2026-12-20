@@ -81,10 +81,13 @@ database target before any mutation. It then prompts only for:
 - Migrator password for `swingtrade_migrator`
 
 If the durable state is `FAILED_RECONCILIATION_REQUIRED`, the same
-command first performs read-only reconciliation. Recovery to
+command first performs read-only reconciliation. It prints
+`failure_stage`, `classification`, authentication, identity, inventory,
+temporary-privilege, restoration, and `next_action` fields. Recovery to
 `NOT_STARTED` occurs only when the development schema is unchanged and
 temporary migrator privileges are absent. Original failure evidence is
-preserved. Partial effects stop the command.
+preserved. Partial effects stop the command. Authentication failure is
+not reported as commit uncertainty.
 
 On success the command applies revisions `0001`–`0004`, reconciles
 temporary privileges, restores the dedicated service, and initializes
@@ -128,7 +131,14 @@ campaign renewal or counter reset.
 ## Recovery
 
 - `FAILED_RECONCILIATION_REQUIRED`: do not retry blindly. Run `execute`
-  or `reconcile`. Do not edit or delete campaign files.
+  or `reconcile`. Read `classification` and `next_action`. Do not edit
+  or delete campaign files.
+- `AUTHENTICATION_FAILED` or `ROLE_MISSING`: stop. Re-enter credentials
+  only after confirming the printed role.
+- `DATABASE_OFFLINE` or `DATABASE_CONNECTION_FAILED`: stop. Confirm the
+  dedicated service and local target.
+- `INVENTORY_QUERY_FAILED` or `PRIVILEGE_INSPECTION_FAILED`: stop.
+- `MIGRATION_FAILED`: stop. Inspect schema state before any recovery.
 - `TEMPORARY_PRIVILEGES_REMAIN`: stop. Temporary migrator CONNECT/CREATE
   is still present.
 - `SCHEMA_ALREADY_PRESENT`: stop. Do not remigrate.

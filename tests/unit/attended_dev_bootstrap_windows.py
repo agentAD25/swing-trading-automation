@@ -38,6 +38,10 @@ def bootstrap_source_root(script_path: Path | None = None) -> Path:
 ROOT = bootstrap_source_root()
 
 from migrations_dev.attended_campaign import CampaignStore  # noqa: E402
+from migrations_dev.attended_diagnostics import (  # noqa: E402
+    clear_diagnostic,
+    last_diagnostic,
+)
 from migrations_dev.attended_env import (  # noqa: E402
     cursor_environment,
     dirty_source,
@@ -105,6 +109,10 @@ def _print_target(commit: str, tree: str) -> None:
 
 
 def _emit(outcome: str) -> int:
+    diagnostic = last_diagnostic()
+    if diagnostic is not None:
+        for line in diagnostic.lines():
+            print(line)
     print(outcome)
     print(f"outcome_class={outcome_class(outcome)}")
     return exit_code_for(outcome)
@@ -216,6 +224,7 @@ def run_execute(
             )
             if recovered != "CAMPAIGN_RECOVERED":
                 return recovered
+            print("recovery=CAMPAIGN_RECOVERED")
             state = read_bootstrap_state(Path(ATTENDED_STATE_DIR) / "bootstrap-state.txt")
         if state is not None and "status=COMMITTED_VERIFIED" in state:
             return _activate_after_bootstrap(identity[0], identity[1])
@@ -370,6 +379,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--entry", default="")
     parser.add_argument("--invocation-id", default="")
     args = parser.parse_args(argv)
+    clear_diagnostic()
     if args.command == "preflight":
         return _emit(preflight())
     if args.command == "initialize-state":

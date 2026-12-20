@@ -694,7 +694,7 @@ def test_failed_migration_and_fresh_verification_revoke(
             return connection
 
     outcome, services, factory = _run(tmp_path, monkeypatch, factory=BoomFactory())
-    assert outcome == "FAILED_RECONCILIATION_REQUIRED"
+    assert outcome == "MIGRATION_FAILED"
     assert services.stopped is True
     assert REVOKE_CONNECT_SQL in " ".join(factory.statements)
     fresh = tmp_path / "fresh-fail"

@@ -7,6 +7,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from migrations_dev.attended_diagnostics import classify_exception
 from migrations_dev.attended_plan import (
     BOOTSTRAP_CAMPAIGN_ID,
     BOOTSTRAP_EVIDENCE_PATH,
@@ -242,9 +243,12 @@ def invoke_attended_bootstrap(
     except DevSchemaRejected as exc:
         write_bootstrap_state(campaign, "FAILED_RECONCILIATION_REQUIRED")
         return exc.code
-    except Exception:
+    except Exception as exc:
         write_bootstrap_state(campaign, "FAILED_RECONCILIATION_REQUIRED")
-        return "FAILED_RECONCILIATION_REQUIRED"
+        classified = classify_exception(exc, stage="migration")
+        if classified == "INSPECTION_FAILED":
+            return "MIGRATION_FAILED"
+        return classified
     if outcome != "TRANSACTION_CLOSED":
         write_bootstrap_state(campaign, "FAILED_RECONCILIATION_REQUIRED")
         return outcome
@@ -313,7 +317,12 @@ def _migrate(
 
             _run_alembic_upgrade(connection)
         apply_grants(connection)
-        commit_owned(owned)
+        try:
+            commit_owned(owned)
+        except DevSchemaRejected:
+            raise
+        except Exception as exc:
+            raise DevSchemaRejected("FAILED_RECONCILIATION_REQUIRED") from exc
     except Exception:
         rollback_owned(owned)
         raise
