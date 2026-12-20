@@ -6938,3 +6938,46 @@ is absent. `authorizes_submission` stays false. No PAPER POST, Gmail
 deploy, PostgreSQL mutation, or credential access. This attestation
 descendant is not independently source-certified.
 This entry does not embed its own hash.
+
+## 2026-12-20 — Lane 1 PR #163 exact integration and PR #162 reconciliation
+
+Operator decision `LANE1_PR163_RECONCILED_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`5a5007f1c54b56854113c3556cfd5fb136388cd0`, tree
+`37238e7510aef18822dd2e8556c18e74f94d8d95`, onto then-canonical main
+`cb983e9a30081f111c2f7fa402f8379341423884`, tree
+`b3caa343b8dbb8f79c38757a323b85c95bf3ffaf`. Independent verifier
+`cba8b435-bb60-4156-a517-4d5d45436f02` returned
+`INDEPENDENT_EXACT_TREE_PASS` (333 passed, 0 failed, 0 skipped).
+`git push origin 5a5007f:refs/heads/main` fast-forwarded
+`cb983e9..5a5007f`. GitHub PR #163 `MERGED` with `merge_commit_sha`
+equal to that SHA. Activation remains
+`LANE3_STATSEDGE_INSPECTION_AUTHORIZATION_NOT_YET_EFFECTIVE`. Intake
+stays False. Assignment-supplied pilot identifier
+`4a193800011f69a96f943a51f75a4d02df2892` is not a repository blob; the
+canonical pilot `4a193800011f69a96f943a51f75b4627fe8a443a` and JSON
+`5010ea6d5269c234c2e83efc0e920c7a9e352321` are unchanged.
+
+Lane 4 attended certify receipts on campaign `LANE4ATTND01` executed
+exact source `27c3320a82fcdfe55a42ba1f6e564ce9283efda9` /
+`34ac2d432ed566e1f47f1f745ed9842288831153`. Invocations
+`certify-app-20261220201150` and `certify-comb-20261220201150` PASSED.
+Schema, application-role (`DEP-DB-003`), and combined persistence
+(`DEP-DB-004`) are accepted. `DEP-DB-001` and `DEP-DB-002` stay OPEN.
+Atomic campaign admission remains `NOT_RUN`.
+
+Coordinator-owned branch `cursor/lane1-pr162-onto-5a5007f` merged
+`27c3320` into `5a5007f` with a normal `--no-ff` merge
+`8b94d4d1c329146362cfe491a6a2515df5af501f`, tree
+`874f8d52163d749d0b8541fdf50f32a2954123d3`. No conflicts. Active Lane 4
+branch remains `27c3320`. Writer blob `3f416c39` is preserved. This
+docs descendant cannot embed its own hash. Independent verification of
+`27c3320` is not transferred. Coordinator focused offline checks used
+`python -m pytest` with checkout root and `src` on `PYTHONPATH`: ruff
+pass, mypy `--strict` pass on attended modules, focused first run 342
+passed / 9 failed / 3 skipped. The nine failures were
+`RESEARCH_ACL_REJECTED` in `tests/group4_email/test_research_delivery.py`
+against unchanged PR #163 blobs; immediate rerun of those nine passed
+in 6.50s. They are not a Lane 4 source defect. No real PostgreSQL,
+credential print, Gmail poll, or PAPER POST.
+This entry does not embed its own hash.

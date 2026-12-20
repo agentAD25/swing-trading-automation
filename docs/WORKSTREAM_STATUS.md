@@ -5,6 +5,27 @@ Conversation claims are never authoritative by themselves. Resolve conflicts
 using `docs/INTEGRATION_PROTOCOL.md` and the operating hierarchy in
 `docs/WORKSTREAM_OWNERSHIP.md`.
 
+PR #163 exact integration and PR #162 reconciliation record, 2026-12-20.
+Operator decision `LANE1_PR163_RECONCILED_EXACT_INTEGRATION_AUTHORIZED`
+authorized the non-forced fast-forward of
+`5a5007f1c54b56854113c3556cfd5fb136388cd0`, tree
+`37238e7510aef18822dd2e8556c18e74f94d8d95`, onto then-canonical main
+`cb983e9a30081f111c2f7fa402f8379341423884`. Independent verifier
+`cba8b435-bb60-4156-a517-4d5d45436f02` returned
+`INDEPENDENT_EXACT_TREE_PASS` (333 passed). GitHub `main` fast-forwarded
+`cb983e9..5a5007f`. GitHub PR #163 is `MERGED` at that SHA. Activation
+decision remains `LANE3_STATSEDGE_INSPECTION_AUTHORIZATION_NOT_YET_EFFECTIVE`.
+Intake stays False. Lane 4 attended certify on exact source `27c3320` /
+`34ac2d43` is accepted for schema installation, application-role
+certification (`DEP-DB-003`), and combined persistence (`DEP-DB-004`).
+`DEP-DB-001` and `DEP-DB-002` stay `OPEN`. Atomic campaign ceiling remains
+unimplemented. This branch is a coordinator-owned history-preserving
+merge of `5a5007f` and `27c3320` and is not canonical `main`. Independent
+verification of `27c3320` is not transferred to this tree. Writer blob
+`3f416c39` is unchanged. `RUNTIME_ROLE_CERTIFIED` stays False. Lane 3
+tables below are not a new inspection grant. This descendant cannot
+embed its own hash.
+
 PR #156 and coordinator-contract integration record, 2026-12-20.
 Independently certified executable source
 `831811655dbedeb3156486cca1ad1664c108ba4d`, tree
