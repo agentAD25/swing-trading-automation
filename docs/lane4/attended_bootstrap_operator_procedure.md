@@ -1,6 +1,6 @@
 # Attended development bootstrap and bounded testing procedure
 
-- Recorded: 2026-12-19
+- Recorded: 2026-12-20
 - Status: source prepared. Not execution authority.
 - Policy: `OPERATOR_LANE4_ATTENDED_BOOTSTRAP_AND_BOUNDED_TEST_POLICY_ACCEPTED`
 
@@ -11,7 +11,11 @@ one Windows identity. Attendance is an interactive checkpoint, not a
 simulated agent confirmation.
 
 Publication of this source does not authorize a PostgreSQL connection,
-migration, grant, revoke, synthetic write, or broker submission.
+migration, grant, revoke, synthetic write, service mutation, or broker
+submission.
+
+Bind every typed decision to the commit and tree printed by preflight.
+Do not approve a source version that is no longer current.
 
 ## Fixed target
 
@@ -25,7 +29,8 @@ migration, grant, revoke, synthetic write, or broker submission.
 - Revision ceiling `0004_instruction_receipts`
 
 Protected service `postgresql-x64-16` stays Running/Automatic.
-Dedicated service `postgresql-swingtrade-16` is restored to Stopped/Manual.
+Dedicated service `postgresql-swingtrade-16` is restored to Stopped/Manual
+after bootstrap and after each real database suite.
 
 ## One reviewed Operator sitting
 
@@ -46,21 +51,95 @@ allowlist.
 Use Windows PowerShell 5.1 from the verified checkout. Do not run this
 procedure from a Cursor agent session.
 
+### A-C. Read-only preflight
+
 ```powershell
+Set-Location D:\SwingTrade\lane4-attended-bootstrap
+git rev-parse HEAD
+git rev-parse "HEAD^{tree}"
 powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 preflight
-powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 initialize-state
-powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 bootstrap
-powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 activate-tests
-powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 run-suite --entry paper_writer_regression --invocation-id run-0001
 ```
 
-The bootstrap command displays the fixed target and source identity,
-requires typed decisions and the attendance confirmation, prompts for
-the administrative and migrator passwords without echoing or storing
-them, starts only `postgresql-swingtrade-16`, grants temporary migrator
-CONNECT/CREATE, migrates once, verifies on a fresh connection, revokes
-the temporary privileges, and restores the dedicated service to
-Stopped/Manual. A failed command returns a nonzero exit code.
+Expected preflight includes `PREFLIGHT_DISPLAYED`, host `127.0.0.1`,
+port `5433`, database `swingtrade_receipt_dev`, system identifier
+`7707684291752896980`, revision ceiling `0004_instruction_receipts`,
+dedicated service `postgresql-swingtrade-16`, protected service
+`postgresql-x64-16`, and the current `git_commit` / `git_tree`.
+
+### D. Three bundled Operator decisions
+
+Type these only after confirming the printed commit and tree:
+
+1. `OPERATOR_LANE4_ATTENDED_DEV_SCHEMA_BOOTSTRAP_AUTHORIZED`
+2. `OPERATOR_LANE4_TEMPORARY_MIGRATOR_PRIVILEGE_AUTHORIZED`
+3. `OPERATOR_LANE4_BOUNDED_DEV_TEST_CAMPAIGN_AUTHORIZED`
+
+### E. Safe state initialization
+
+```powershell
+powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 initialize-state
+```
+
+Expected: `STATE_INITIALIZED`.
+
+### F-H. Privileged attended bootstrap
+
+```powershell
+powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 bootstrap
+```
+
+The command prompts for the two typed decisions, the attendance
+confirmation printed from the current commit and tree, the
+administrative password for `swingtrade_cluster_admin`, and the migrator
+password for `swingtrade_migrator`. Passwords are not echoed or stored.
+Expected success: `TRANSACTION_CLOSED` and exit code `0`.
+
+### I-L. Read-only post-bootstrap verification
+
+Independent schema/grant verification, temporary privilege
+reconciliation, protected-service verification, and dedicated-service
+restoration are performed by the bootstrap path. After success, confirm:
+
+```powershell
+Get-Service -Name postgresql-swingtrade-16
+Get-Service -Name postgresql-x64-16
+Get-Content D:\SwingTrade\stage-f-session\dev-schema-bootstrap\attended\bootstrap-state.txt
+```
+
+Expected: dedicated Stopped, protected Running, `status=COMMITTED_VERIFIED`.
+
+### M. Test-campaign activation and one-time service setup
+
+```powershell
+powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 activate-tests
+powershell -NoProfile -File tests\unit\prepare_attended_test_service.ps1
+```
+
+If the read-only setup script reports that start/stop is not available
+to the current user, run the same script once from an elevated
+PowerShell with `-Apply`. That grant is limited to
+`postgresql-swingtrade-16`. It is not per-run approval and it does not
+create a new campaign.
+
+```powershell
+powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 prepare-test-service
+```
+
+Expected: `TEST_CAMPAIGN_ACTIVATED` then `TEST_SERVICE_READY`.
+
+### N-P. First real suites and recorded usage
+
+```powershell
+powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 run-suite --entry lane4_app_role_certification --invocation-id run-0001
+powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 run-suite --entry lane2_lane4_combined_persistence --invocation-id run-0002
+powershell -NoProfile -File tests\unit\attended_bootstrap_operator.ps1 status
+```
+
+Each real suite starts only the dedicated service if needed, checks
+application-role identity and system identifier, reads the application
+password from a prompt, passes that password to the child on stdin,
+restores the dedicated service to Stopped/Manual, and records the
+invocation. Expected success: `PASSED`.
 
 Allowlisted suites:
 
@@ -70,17 +149,29 @@ Allowlisted suites:
 
 Each suite invocation consumes one run, including failure, interruption,
 or a crash after reservation. The launcher refuses a new invocation after
-72 hours or 50 reserved runs.
+72 hours or 50 reserved runs. Restarting the dedicated service does not
+create a new campaign.
 
-## Recovery
+## Q. Recovery
 
 - `FAILED_RECONCILIATION_REQUIRED`: do not retry automatically. Inspect
   the dedicated database and campaign state.
+- `PRIVILEGE_SETUP_FAILED` or `PRIVILEGE_CLEANUP_FAILED`: do not retry.
+  Inspect temporary migrator CONNECT/CREATE and campaign state.
+- `SERVICE_START_FAILED` or `SERVICE_RESTORATION_FAILED`: do not retry
+  bootstrap. Restore `postgresql-swingtrade-16` to Stopped/Manual if it
+  is still running. Do not touch `postgresql-x64-16`.
+- `SYSTEM_IDENTIFIER_UNAVAILABLE` or `SYSTEM_IDENTIFIER_REJECTED`: stop.
+  Do not grant function `EXECUTE` in this sitting.
+- `DATABASE_OFFLINE` or `NOT_RUN`: the real suite did not certify.
+  Inspect service state and campaign history. A reserved run is consumed.
 - `CAMPAIGN_STATE_REJECTED`: stop. Do not recreate or reset the counter.
 - `TEST_CAMPAIGN_EXPIRED` or `TEST_RUN_LIMIT_REJECTED`: stop. There is no
   renewal.
 - `UNATTENDED_BOOTSTRAP_REJECTED`: rerun only in an attended Operator
   console.
+- `PROTECTED_SERVICE_MODIFIED`: stop. Do not start, stop, or reconfigure
+  `postgresql-x64-16`.
 
 Same-Windows-identity limitation: the Operator account can modify
 campaign files. This controller is crash-safe and fail-closed against

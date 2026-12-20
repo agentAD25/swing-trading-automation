@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import getpass
+import hashlib
 import os
+import sys
 from pathlib import Path
 
 from migrations_dev.attended_campaign import CampaignStore
@@ -12,6 +14,10 @@ from migrations_dev.attended_runtime import open_role_connection, verify_role_id
 from migrations_dev.plan import APPLICATION_ROLE, DATABASE_EXECUTION_EFFECTIVE
 
 APP_PASSWORD_ENV = "SWINGTRADE_APP_PASSWORD"
+APP_PASSWORD_STDIN_FLAG = "SWINGTRADE_APP_PASSWORD_STDIN"
+INVOCATION_ENV = "SWINGTRADE_TEST_INVOCATION_ID"
+REAL_ACCEPTANCE_ENV = "SWINGTRADE_REAL_ACCEPTANCE_REQUIRED"
+_CACHED_APP_PASSWORD = ""
 
 
 def campaign_active(directory: Path | None = None) -> bool:
@@ -33,19 +39,40 @@ def campaign_active(directory: Path | None = None) -> bool:
 
 
 def application_password() -> str:
-    env_value = os.environ.get(APP_PASSWORD_ENV, "")
-    if env_value:
-        return env_value
+    global _CACHED_APP_PASSWORD
+    if _CACHED_APP_PASSWORD:
+        return _CACHED_APP_PASSWORD
+    if os.environ.get(APP_PASSWORD_STDIN_FLAG) == "1":
+        line = sys.stdin.readline()
+        _CACHED_APP_PASSWORD = line.rstrip("\r\n")
+        return _CACHED_APP_PASSWORD
     if os.isatty(0):
-        return getpass.getpass("Application-role password: ")
+        _CACHED_APP_PASSWORD = getpass.getpass("Application-role password: ")
+        return _CACHED_APP_PASSWORD
     return ""
+
+
+def clear_application_password() -> None:
+    global _CACHED_APP_PASSWORD
+    _CACHED_APP_PASSWORD = ""
+
+
+def invocation_suffix() -> str:
+    raw = os.environ.get(INVOCATION_ENV, "offline01")
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:10]
 
 
 def open_application_connection(password: str) -> object:
     if password == "":
         raise RuntimeError("CREDENTIAL_MISSING")
     connection = open_role_connection(APPLICATION_ROLE, password)
-    verify_role_identity(connection, APPLICATION_ROLE)
+    try:
+        verify_role_identity(connection, APPLICATION_ROLE)
+    except Exception:
+        from migrations_dev.attended_runtime import close_role_connection
+
+        close_role_connection(connection)
+        raise
     return connection
 
 
@@ -55,3 +82,7 @@ def real_certification_gate() -> str:
     if not campaign_active():
         return "REAL_POSTGRESQL_NOT_AUTHORIZED"
     return "CAMPAIGN_ACTIVE"
+
+
+def real_acceptance_required() -> bool:
+    return os.environ.get(REAL_ACCEPTANCE_ENV) == "1"

@@ -100,6 +100,16 @@ def write_bootstrap_state(path: Path, status: str) -> None:
     )
 
 
+def close_attended_connection(connection: object | None) -> None:
+    if connection is None:
+        return
+    close_connection(connection)
+    engine = getattr(connection, "_attended_engine", None)
+    dispose = getattr(engine, "dispose", None)
+    if callable(dispose):
+        dispose()
+
+
 def write_evidence(path: Path, record: dict[str, object]) -> str | None:
     text = json.dumps(record, sort_keys=True, separators=(",", ":"))
     lowered = text.lower()
@@ -158,6 +168,7 @@ def invoke_attended_bootstrap(
     dirty: bool | None = None,
     campaign_claimed: bool = False,
     upgrade: object | None = None,
+    defer_success_publication: bool = False,
 ) -> str:
     standing = standing_deny_problem()
     if standing is not None:
@@ -243,6 +254,8 @@ def invoke_attended_bootstrap(
     if outcome != "TRANSACTION_CLOSED":
         write_bootstrap_state(campaign, "FAILED_RECONCILIATION_REQUIRED")
         return outcome
+    if defer_success_publication:
+        return outcome
     write_bootstrap_state(campaign, "COMMITTED_VERIFIED")
     evidence = Path(BOOTSTRAP_EVIDENCE_PATH) if evidence_path is None else evidence_path
     written = write_evidence(
@@ -311,7 +324,7 @@ def _migrate(
         rollback_owned(owned)
         raise
     finally:
-        close_connection(connection)
+        close_attended_connection(connection)
     try:
         verify_identity(fresh_connection)
         inventory = read_inventory(fresh_connection)
@@ -351,7 +364,7 @@ def _migrate(
                 unrelated_after=unrelated_after,
             )
     finally:
-        close_connection(fresh_connection)
+        close_attended_connection(fresh_connection)
     if inventory.revision != HEAD:
         return "REVISION_MISMATCH"
     identity = identity_problem(

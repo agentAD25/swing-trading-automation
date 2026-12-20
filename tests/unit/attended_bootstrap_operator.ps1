@@ -20,7 +20,7 @@ function Show-Target {
 
 Show-Target
 if ($args.Count -lt 1) {
-    Write-Host "Commands: preflight initialize-state bootstrap activate-tests run-suite update-source status"
+    Write-Host "Commands: preflight initialize-state bootstrap activate-tests prepare-test-service run-suite update-source status"
     exit 2
 }
 

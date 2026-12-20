@@ -13,7 +13,11 @@ from migrations_dev.attended_env import (
     initialize_attended_deployment,
     read_bootstrap_state,
 )
-from migrations_dev.attended_launcher import activate_test_campaign, launch_allowlisted_suite
+from migrations_dev.attended_launcher import (
+    activate_test_campaign,
+    launch_allowlisted_suite,
+    prepare_test_service,
+)
 from migrations_dev.attended_plan import (
     ALLOWED_TEST_ENTRIES,
     ATTENDED_POLICY,
@@ -211,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
             "activate-tests",
             "run-suite",
             "update-source",
+            "prepare-test-service",
             "status",
         ),
     )
@@ -232,6 +237,8 @@ def main(argv: list[str] | None = None) -> int:
         return _emit(run_suite(args.entry, args.invocation_id))
     if args.command == "update-source":
         return _emit(update_source())
+    if args.command == "prepare-test-service":
+        return _emit(prepare_test_service())
     store = CampaignStore(Path(TEST_CAMPAIGN_DIR))
     snapshot = store.snapshot()
     if snapshot is None:

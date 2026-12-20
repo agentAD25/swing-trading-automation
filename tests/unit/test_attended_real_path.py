@@ -81,9 +81,14 @@ class FakeConnection:
     def execute(self, statement: object) -> _Result:
         sql = str(statement)
         self.statements.append(sql)
+        matched = ""
+        chosen: _Result | None = None
         for key, result in self.answers.items():
-            if key in sql:
-                return result
+            if key in sql and len(key) > len(matched):
+                matched = key
+                chosen = result
+        if chosen is not None:
+            return chosen
         return _Result(rows=[])
 
     def begin(self) -> _Transaction:
@@ -114,6 +119,7 @@ def _empty_answers() -> dict[str, _Result]:
         "current_user": _Result(
             ("swingtrade_migrator", "swingtrade_receipt_dev", "127.0.0.1/32", 5433)
         ),
+        "has_function_privilege": _Result((True,)),
         "system_identifier": _Result((REQUIRED_SYSTEM_IDENTIFIER,)),
         "has_database_privilege('swingtrade_migrator'": _Result((True, True)),
         "has_schema_privilege('swingtrade_app'": _Result((False,)),
@@ -137,6 +143,7 @@ def _migrated_answers() -> dict[str, _Result]:
         "current_user": _Result(
             ("swingtrade_migrator", "swingtrade_receipt_dev", "127.0.0.1/32", 5433)
         ),
+        "has_function_privilege": _Result((True,)),
         "system_identifier": _Result((REQUIRED_SYSTEM_IDENTIFIER,)),
         "has_database_privilege('swingtrade_migrator'": _Result((True, True)),
         "has_schema_privilege('swingtrade_app'": _Result((False,)),
@@ -158,6 +165,7 @@ def _admin_answers() -> dict[str, _Result]:
         "current_user": _Result(
             (ADMINISTRATIVE_ACTOR, "swingtrade_receipt_dev", "127.0.0.1/32", 5433)
         ),
+        "has_function_privilege": _Result((True,)),
         "system_identifier": _Result((REQUIRED_SYSTEM_IDENTIFIER,)),
     }
 
@@ -465,10 +473,192 @@ def test_production_call_graph_is_wired() -> None:
     assert "_run_alembic_upgrade" in env
     assert "campaign_claimed" in env
     assert "create_engine" in runtime
-    assert "SWINGTRADE_APP_PASSWORD" in launcher
+    assert "SWINGTRADE_APP_PASSWORD_STDIN" in launcher
+    assert "STRIP_ENV_NAMES" in launcher
+    assert "start_dedicated" in launcher
+    assert "restore_dedicated_service" in launcher
+    assert "defer_success_publication" in env
+    assert "return outcome" not in runtime.split("SERVICE_START_FAILED")[1][:200]
     source = (ROOT / "src/swingtrade/execution_ledger_paper.py").read_text(encoding="utf-8")
     assert "authorizes_submission" in source
     assert "urlopen" not in source
     boundary = WindowsServiceBoundary()
     assert hasattr(boundary, "start_dedicated")
     assert hasattr(boundary, "stop_dedicated")
+    bootstrap = runtime.split("def execute_production_bootstrap")[1]
+    started = bootstrap.split('write_bootstrap_state(campaign, "STARTED")')[1]
+    entered = started.split("finally:")[0]
+    assert "return outcome" not in entered
+
+
+def test_privilege_setup_failure_still_revokes_and_cannot_succeed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class PartialGrant(FakeFactory):
+        def __call__(self, role: str, password: str) -> FakeConnection:
+            connection = super().__call__(role, password)
+            if role == ADMINISTRATIVE_ACTOR and self.roles.count(ADMINISTRATIVE_ACTOR) == 1:
+                original = connection.execute
+
+                def execute(statement: object) -> object:
+                    sql = str(statement)
+                    if GRANT_CREATE_SQL in sql:
+                        raise RuntimeError("partial grant")
+                    return original(statement)
+
+                connection.execute = execute  # type: ignore[method-assign, assignment]
+            return connection
+
+    outcome, services, factory = _run(tmp_path, monkeypatch, factory=PartialGrant())
+    assert outcome == "PRIVILEGE_SETUP_FAILED"
+    assert services.stopped is True
+    joined = " ".join(factory.statements)
+    assert GRANT_CONNECT_SQL in joined
+    assert REVOKE_CONNECT_SQL in joined
+    state = (tmp_path / "bootstrap-state.txt").read_text(encoding="utf-8")
+    assert "FAILED_RECONCILIATION_REQUIRED" in state
+    evidence = (tmp_path / "bootstrap-evidence.jsonl").read_text(encoding="utf-8")
+    assert "TRANSACTION_CLOSED" not in evidence
+    replay, _services, replay_factory = _run(tmp_path, monkeypatch)
+    assert replay == "CAMPAIGN_REPLAY_REJECTED"
+    assert replay_factory.roles == []
+
+
+def test_failed_revoke_and_cleanup_after_success_are_not_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class BrokenRevoke(FakeFactory):
+        def __call__(self, role: str, password: str) -> FakeConnection:
+            connection = super().__call__(role, password)
+            if role == ADMINISTRATIVE_ACTOR and self.roles.count(ADMINISTRATIVE_ACTOR) > 1:
+                def execute(statement: object) -> object:
+                    raise RuntimeError("revoke failed")
+
+                connection.execute = execute  # type: ignore[method-assign, assignment]
+            return connection
+
+    outcome, services, _factory = _run(tmp_path, monkeypatch, factory=BrokenRevoke())
+    assert outcome == "PRIVILEGE_CLEANUP_FAILED"
+    assert outcome != "TRANSACTION_CLOSED"
+    assert services.stopped is True
+    state = (tmp_path / "bootstrap-state.txt").read_text(encoding="utf-8")
+    assert "COMMITTED_VERIFIED" not in state
+    assert "FAILED_RECONCILIATION_REQUIRED" in state
+    evidence = (tmp_path / "bootstrap-evidence.jsonl").read_text(encoding="utf-8")
+    assert '"outcome":"TRANSACTION_CLOSED"' not in evidence.replace(" ", "")
+
+
+def test_restoration_failure_overrides_success(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    outcome, _services, factory = _run(
+        tmp_path,
+        monkeypatch,
+        services=FakeServices(restore_ok=False),
+    )
+    assert outcome == "SERVICE_RESTORATION_FAILED"
+    joined = " ".join(factory.statements)
+    assert REVOKE_CONNECT_SQL in joined
+    state = (tmp_path / "bootstrap-state.txt").read_text(encoding="utf-8")
+    assert "COMMITTED_VERIFIED" not in state
+
+
+def test_service_start_failure_reconciles_without_success(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    outcome, services, factory = _run(
+        tmp_path,
+        monkeypatch,
+        services=FakeServices(start_ok=False),
+    )
+    assert outcome == "SERVICE_START_FAILED"
+    assert services.stopped is True
+    assert factory.roles == []
+    state = (tmp_path / "bootstrap-state.txt").read_text(encoding="utf-8")
+    assert "FAILED_RECONCILIATION_REQUIRED" in state
+
+
+def test_failed_migration_and_fresh_verification_revoke(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class BoomFactory(FakeFactory):
+        def __call__(self, role: str, password: str) -> FakeConnection:
+            connection = super().__call__(role, password)
+            if role != ADMINISTRATIVE_ACTOR and self._migrator_opens == 1:
+                def begin() -> object:
+                    raise RuntimeError("migration failed")
+
+                connection.begin = begin  # type: ignore[method-assign]
+            return connection
+
+    outcome, services, factory = _run(tmp_path, monkeypatch, factory=BoomFactory())
+    assert outcome == "FAILED_RECONCILIATION_REQUIRED"
+    assert services.stopped is True
+    assert REVOKE_CONNECT_SQL in " ".join(factory.statements)
+    fresh = tmp_path / "fresh-fail"
+    fresh.mkdir()
+    bad = dict(_migrated_answers())
+    bad["has_function_privilege"] = _Result((False,))
+    outcome, _services, factory = _run(
+        fresh,
+        monkeypatch,
+        factory=FakeFactory(migrator_answers=bad),
+    )
+    assert outcome == "SYSTEM_IDENTIFIER_UNAVAILABLE"
+    assert REVOKE_CONNECT_SQL in " ".join(factory.statements)
+
+
+def test_connection_open_failure_closes_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    disposed = {"value": False}
+
+    class _Engine:
+        def connect(self) -> object:
+            raise RuntimeError("connect failed")
+
+        def dispose(self) -> None:
+            disposed["value"] = True
+
+    monkeypatch.setattr(
+        "sqlalchemy.create_engine",
+        lambda *args, **kwargs: _Engine(),
+    )
+    from migrations_dev.attended_runtime import open_role_connection
+
+    with pytest.raises(RuntimeError):
+        open_role_connection("swingtrade_app", "app-secret")
+    assert disposed["value"] is True
+
+
+def test_insufficient_role_privilege_fails_closed() -> None:
+    from migrations_dev.attended_runtime import verify_role_identity
+    from migrations_dev.plan import DevSchemaRejected
+
+    answers = {
+        "current_user": _Result(
+            ("swingtrade_app", "swingtrade_receipt_dev", "127.0.0.1/32", 5433)
+        ),
+        "has_function_privilege": _Result((False,)),
+        "system_identifier": _Result((REQUIRED_SYSTEM_IDENTIFIER,)),
+    }
+    with pytest.raises(DevSchemaRejected) as raised:
+        verify_role_identity(FakeConnection(answers), "swingtrade_app")
+    assert raised.value.code == "SYSTEM_IDENTIFIER_UNAVAILABLE"
+
+
+def test_unauthorized_account_fails_closed() -> None:
+    from migrations_dev.attended_runtime import verify_role_identity
+    from migrations_dev.plan import DevSchemaRejected
+
+    answers = {
+        "current_user": _Result(("postgres", "swingtrade_receipt_dev", "127.0.0.1/32", 5433)),
+        "has_function_privilege": _Result((True,)),
+        "system_identifier": _Result((REQUIRED_SYSTEM_IDENTIFIER,)),
+    }
+    with pytest.raises(DevSchemaRejected) as raised:
+        verify_role_identity(FakeConnection(answers), "swingtrade_app")
+    assert raised.value.code == "identity_check_failed"

@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+import pytest
+
 from migrations_dev.attended_app import (
     campaign_active,
+    invocation_suffix,
     open_application_connection,
+    real_acceptance_required,
     real_certification_gate,
 )
 from migrations_dev.attended_plan import (
@@ -64,23 +68,34 @@ def certification_status() -> str:
     return real_certification_gate()
 
 
+def _require_real_acceptance() -> None:
+    status = certification_status()
+    if status == "CAMPAIGN_ACTIVE":
+        return
+    classification = f"NOT_RUN:{status}"
+    if real_acceptance_required():
+        pytest.fail(classification)
+    pytest.skip(classification)
+
+
 def _intent(suffix: str, account: str = ACCOUNT) -> PaperIntent:
+    token = invocation_suffix()
     return PaperIntent(
-        intent_id=f"attndcert{suffix}",
-        decision_id=f"attnddec{suffix}",
-        instrument_id=f"attndins{suffix}",
+        intent_id=f"attndcert{suffix}{token}",
+        decision_id=f"attnddec{suffix}{token}",
+        instrument_id=f"attndins{suffix}{token}",
         symbol="AAPL",
         side="BUY",
         quantity=Decimal("2"),
         limit_price=Decimal("10.50"),
-        client_order_id=f"attndcli{suffix}",
+        client_order_id=f"attndcli{suffix}{token}",
         campaign_id="lane4attnd01",
         campaign_binding=BINDING,
         account_namespace="paperacct",
         account_binding=account,
         session_id="attndsess01",
         daily_risk_id="attndrisk01",
-        correlation_id=f"attndcor{suffix}",
+        correlation_id=f"attndcor{suffix}{token}",
         environment="alpaca_paper",
     )
 
@@ -98,9 +113,7 @@ def test_certification_harness_stays_closed_without_real_execution() -> None:
 
 
 def test_real_application_role_certification() -> None:
-    if not campaign_active():
-        assert certification_status() == "REAL_POSTGRESQL_NOT_AUTHORIZED"
-        return
+    _require_real_acceptance()
     from migrations_dev.attended_app import application_password
     from migrations_dev.env import (
         read_application_grants,
@@ -112,6 +125,7 @@ def test_real_application_role_certification() -> None:
     password = application_password()
     first = open_application_connection(password)
     second = None
+    token = invocation_suffix()
     try:
         inventory = read_inventory(first)
         assert inventory.revision == HEAD
@@ -121,26 +135,30 @@ def test_real_application_role_certification() -> None:
         intent_a = _intent("aaaa")
         intent_b = _intent("bbbb", account="ef" * 32)
         transaction = first.begin()  # type: ignore[attr-defined]
-        recorded_a = record_paper_intent(first, intent_a, event_id="attndevt01")
-        recorded_b = record_paper_intent(first, intent_b, event_id="attndevt02")
-        replay = record_paper_intent(first, intent_a, event_id="attndevt03")
-        claim_paper_attempt(first, intent_a.intent_id, event_id="attndevt04")
-        record_paper_outcome(first, intent_a.intent_id, "UNKNOWN", event_id="attndevt05")
+        recorded_a = record_paper_intent(first, intent_a, event_id=f"attndevt01{token}")
+        recorded_b = record_paper_intent(first, intent_b, event_id=f"attndevt02{token}")
+        replay = record_paper_intent(first, intent_a, event_id=f"attndevt03{token}")
+        claim_paper_attempt(first, intent_a.intent_id, event_id=f"attndevt04{token}")
+        record_paper_outcome(
+            first, intent_a.intent_id, "UNKNOWN", event_id=f"attndevt05{token}"
+        )
         record_paper_outcome(
             first,
             intent_a.intent_id,
             "FILL",
-            event_id="attndevt06",
+            event_id=f"attndevt06{token}",
             fill_quantity=Decimal("1"),
         )
         record_paper_outcome(
             first,
             intent_a.intent_id,
             "FILL",
-            event_id="attndevt07",
+            event_id=f"attndevt07{token}",
             fill_quantity=Decimal("2"),
         )
         transaction.commit()
+        assert recorded_a.inserted is True
+        assert recorded_b.inserted is True
         assert recorded_a.client_order_id != recorded_b.client_order_id
         assert replay.inserted is False
         second = open_application_connection(password)
@@ -149,6 +167,10 @@ def test_real_application_role_certification() -> None:
         confirm.rollback()
         assert durable.intent_id == intent_a.intent_id
         assert durable.authorizes_submission is False
+        replay_confirm = second.begin()  # type: ignore[attr-defined]
+        replayed = confirm_paper_intent(second, intent_a.intent_id, recorded_a.digest)
+        replay_confirm.rollback()
+        assert replayed.intent_id == intent_a.intent_id
     finally:
         close_role_connection(first)
         close_role_connection(second)

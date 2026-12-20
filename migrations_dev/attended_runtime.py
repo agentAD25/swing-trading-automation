@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from migrations_dev.attended_env import (
+    close_attended_connection,
     dirty_source,
     invoke_attended_bootstrap,
     read_bootstrap_state,
@@ -25,7 +26,7 @@ from migrations_dev.attended_plan import (
     standing_deny_problem,
     typed_decision_problem,
 )
-from migrations_dev.env import close_connection, current_windows_identity, source_identity
+from migrations_dev.env import current_windows_identity, source_identity
 from migrations_dev.plan import (
     APPLICATION_ROLE,
     REQUIRED_DATABASE,
@@ -45,6 +46,7 @@ SUCCESS_OUTCOMES = frozenset(
         "PASSED",
         "SOURCE_UPDATED",
         "STATUS_DISPLAYED",
+        "TEST_SERVICE_READY",
     }
 )
 GRANT_CONNECT_SQL = "GRANT CONNECT ON DATABASE swingtrade_receipt_dev TO swingtrade_migrator"
@@ -53,6 +55,10 @@ REVOKE_CREATE_SQL = "REVOKE CREATE ON SCHEMA public FROM swingtrade_migrator"
 REVOKE_CONNECT_SQL = "REVOKE CONNECT ON DATABASE swingtrade_receipt_dev FROM swingtrade_migrator"
 ADMIN_IDENTITY_SQL = (
     "SELECT current_user, current_database(), inet_server_addr()::text, inet_server_port()"
+)
+PRIVILEGE_SQL = (
+    "SELECT has_function_privilege(current_user, "
+    "'pg_catalog.pg_control_system()', 'EXECUTE')"
 )
 IDENTIFIER_SQL = "SELECT system_identifier FROM pg_control_system()"
 APP_IDENTITY_SQL = ADMIN_IDENTITY_SQL
@@ -76,8 +82,10 @@ def outcome_class(outcome: str) -> str:
         "wrong_port": "target_failure",
         "PORT_5432_REJECTED": "target_failure",
         "SYSTEM_IDENTIFIER_REJECTED": "target_failure",
+        "SYSTEM_IDENTIFIER_UNAVAILABLE": "target_failure",
         "HOST_REJECTED": "target_failure",
         "identity_check_failed": "target_failure",
+        "DATABASE_OFFLINE": "target_failure",
         "TEMPORARY_PRIVILEGE_ABSENT": "privilege_failure",
         "PRIVILEGE_SETUP_FAILED": "privilege_failure",
         "PRIVILEGE_CLEANUP_FAILED": "privilege_failure",
@@ -95,6 +103,7 @@ def outcome_class(outcome: str) -> str:
         "TEST_RUN_LIMIT_REJECTED": "test_campaign_refusal",
         "UNAUTHORIZED_TEST_MODULE": "test_campaign_refusal",
         "BOOTSTRAP_NOT_VERIFIED": "test_campaign_refusal",
+        "NOT_RUN": "test_campaign_refusal",
         "FAILED": "test_assertion_failure",
         "TEST_INVOCATION_TIMEOUT": "test_assertion_failure",
         "TEST_INVOCATION_INTERRUPTED": "test_assertion_failure",
@@ -111,6 +120,8 @@ def exit_code_for(outcome: str) -> int:
         return 3
     if outcome in {"SERVICE_RESTORATION_FAILED", "SERVICE_START_FAILED"}:
         return 4
+    if outcome == "NOT_RUN":
+        return 5
     return 2
 
 
@@ -204,19 +215,17 @@ def open_role_connection(role: str, password: str) -> object:
         database=REQUIRED_DATABASE,
     )
     engine = create_engine(url, poolclass=NullPool, echo=False, hide_parameters=True)
-    connection = engine.connect()
+    try:
+        connection = engine.connect()
+    except Exception:
+        engine.dispose()
+        raise
     connection._attended_engine = engine  # type: ignore[attr-defined]
     return connection
 
 
 def close_role_connection(connection: object | None) -> None:
-    if connection is None:
-        return
-    close_connection(connection)
-    engine = getattr(connection, "_attended_engine", None)
-    dispose = getattr(engine, "dispose", None)
-    if callable(dispose):
-        dispose()
+    close_attended_connection(connection)
 
 
 def _one(connection: object, sql: str) -> tuple[object, ...]:
@@ -242,7 +251,16 @@ def verify_role_identity(connection: object, role: str) -> None:
         or server_port != REQUIRED_PORT
     ):
         raise DevSchemaRejected("identity_check_failed")
-    identifier = _one(connection, IDENTIFIER_SQL)
+    try:
+        allowed = _one(connection, PRIVILEGE_SQL)
+    except Exception as exc:
+        raise DevSchemaRejected("SYSTEM_IDENTIFIER_UNAVAILABLE") from exc
+    if len(allowed) != 1 or allowed[0] is not True:
+        raise DevSchemaRejected("SYSTEM_IDENTIFIER_UNAVAILABLE")
+    try:
+        identifier = _one(connection, IDENTIFIER_SQL)
+    except Exception as exc:
+        raise DevSchemaRejected("SYSTEM_IDENTIFIER_UNAVAILABLE") from exc
     if len(identifier) != 1 or identifier[0] != REQUIRED_SYSTEM_IDENTIFIER:
         raise DevSchemaRejected("SYSTEM_IDENTIFIER_REJECTED")
 
@@ -283,6 +301,20 @@ def attended_before_service_problem(
         return "DEDICATED_SERVICE_STATE_REJECTED"
     if dedicated_status not in {"Stopped", "Running"}:
         return "DEDICATED_SERVICE_STATE_REJECTED"
+    return None
+
+
+def restore_dedicated_service(boundary: WindowsServiceBoundary) -> str | None:
+    try:
+        boundary.stop_dedicated()
+        dedicated_status, dedicated_start = boundary.query(DEDICATED_SERVICE)
+        protected_status, protected_start = boundary.query(PROTECTED_SERVICE)
+        if dedicated_status != "Stopped" or dedicated_start != "Manual":
+            return "SERVICE_RESTORATION_FAILED"
+        if protected_status != "Running" or protected_start != "Automatic":
+            return "PROTECTED_SERVICE_MODIFIED"
+    except Exception:
+        return "SERVICE_RESTORATION_FAILED"
     return None
 
 
@@ -338,83 +370,98 @@ def execute_production_bootstrap(
     if status is not None:
         return status
     write_bootstrap_state(campaign, "STARTED")
-    used_admin = False
-    used_migrator = False
-    admin_connection: object | None = None
+    opened: list[object] = []
+    privileges_may_exist = False
     outcome = "FAILED_RECONCILIATION_REQUIRED"
-    restoration = None
+    restoration: str | None = None
+    cleanup_failed = False
+
+    def _open(role: str, password: str) -> object:
+        connection = factory(role, password)
+        opened.append(connection)
+        return connection
+
+    def _close_opened() -> None:
+        while opened:
+            close_role_connection(opened.pop())
+
     try:
         if dedicated_status != "Running":
-            boundary.start_dedicated()
+            try:
+                boundary.start_dedicated()
+            except Exception:
+                outcome = "SERVICE_START_FAILED"
         dedicated_status, dedicated_start = boundary.query(DEDICATED_SERVICE)
         if dedicated_status != "Running":
             outcome = "SERVICE_START_FAILED"
-            return outcome
-        admin_connection = factory(ADMINISTRATIVE_ACTOR, admin_password)
-        used_admin = True
-        try:
-            grant_temporary_migrator_privileges(admin_connection)
-        except Exception:
-            close_role_connection(admin_connection)
-            admin_connection = None
-            outcome = "PRIVILEGE_SETUP_FAILED"
-            return outcome
-        close_role_connection(admin_connection)
-        admin_connection = None
-        connection = factory(REQUIRED_ROLE, migrator_password)
-        used_migrator = True
-        fresh = factory(REQUIRED_ROLE, migrator_password)
-        outcome = invoke_attended_bootstrap(
-            root=root,
-            expected_commit=expected_commit,
-            expected_tree=expected_tree,
-            target_url=(
-                f"postgresql+psycopg://{REQUIRED_ROLE}@{REQUIRED_HOST}:"
-                f"{REQUIRED_PORT}/{REQUIRED_DATABASE}"
-            ),
-            confirmation=confirmation,
-            attended=attended,
-            tty=tty,
-            connect_allowed=True,
-            schema_create_allowed=True,
-            dedicated_status="Running",
-            dedicated_start="Manual",
-            protected_status=protected_status,
-            protected_start=protected_start,
-            typed_bootstrap=typed_bootstrap,
-            typed_privilege=typed_privilege,
-            connection=connection,
-            fresh_connection=fresh,
-            state_path=campaign,
-            evidence_path=evidence_path,
-            campaign_claimed=True,
-            upgrade=upgrade,
-        )
-        if not used_admin or not used_migrator:
-            outcome = "CREDENTIAL_UNUSED"
-        admin_connection = factory(ADMINISTRATIVE_ACTOR, admin_password)
-        try:
-            revoke_temporary_migrator_privileges(admin_connection)
-        except Exception:
-            outcome = "PRIVILEGE_CLEANUP_FAILED"
-        finally:
-            close_role_connection(admin_connection)
-            admin_connection = None
+        else:
+            try:
+                admin_connection = _open(ADMINISTRATIVE_ACTOR, admin_password)
+                privileges_may_exist = True
+                grant_temporary_migrator_privileges(admin_connection)
+            except DevSchemaRejected as exc:
+                outcome = exc.code
+            except Exception:
+                outcome = "PRIVILEGE_SETUP_FAILED"
+            _close_opened()
+            if outcome == "FAILED_RECONCILIATION_REQUIRED":
+                connection = _open(REQUIRED_ROLE, migrator_password)
+                fresh = _open(REQUIRED_ROLE, migrator_password)
+                verify_role_identity(connection, REQUIRED_ROLE)
+                verify_role_identity(fresh, REQUIRED_ROLE)
+                outcome = invoke_attended_bootstrap(
+                    root=root,
+                    expected_commit=expected_commit,
+                    expected_tree=expected_tree,
+                    target_url=(
+                        f"postgresql+psycopg://{REQUIRED_ROLE}@{REQUIRED_HOST}:"
+                        f"{REQUIRED_PORT}/{REQUIRED_DATABASE}"
+                    ),
+                    confirmation=confirmation,
+                    attended=attended,
+                    tty=tty,
+                    connect_allowed=True,
+                    schema_create_allowed=True,
+                    dedicated_status="Running",
+                    dedicated_start="Manual",
+                    protected_status=protected_status,
+                    protected_start=protected_start,
+                    typed_bootstrap=typed_bootstrap,
+                    typed_privilege=typed_privilege,
+                    connection=connection,
+                    fresh_connection=fresh,
+                    state_path=campaign,
+                    evidence_path=evidence_path,
+                    campaign_claimed=True,
+                    upgrade=upgrade,
+                    defer_success_publication=True,
+                )
+                opened.clear()
     except Exception as exc:
         outcome = sanitize_exception(exc)
-        write_bootstrap_state(campaign, "FAILED_RECONCILIATION_REQUIRED")
     finally:
-        close_role_connection(admin_connection)
-        try:
-            boundary.stop_dedicated()
-            dedicated_status, dedicated_start = boundary.query(DEDICATED_SERVICE)
-            protected_status, protected_start = boundary.query(PROTECTED_SERVICE)
-            if dedicated_status != "Stopped" or dedicated_start != "Manual":
-                restoration = "SERVICE_RESTORATION_FAILED"
-            if protected_status != "Running" or protected_start != "Automatic":
-                restoration = "PROTECTED_SERVICE_MODIFIED"
-        except Exception:
-            restoration = "SERVICE_RESTORATION_FAILED"
+        _close_opened()
+        if privileges_may_exist:
+            admin_connection = None
+            try:
+                admin_connection = factory(ADMINISTRATIVE_ACTOR, admin_password)
+                revoke_temporary_migrator_privileges(admin_connection)
+            except Exception:
+                cleanup_failed = True
+            finally:
+                close_role_connection(admin_connection)
+        restoration = restore_dedicated_service(boundary)
+        final = outcome
+        if cleanup_failed and final == "TRANSACTION_CLOSED":
+            final = "PRIVILEGE_CLEANUP_FAILED"
+        elif cleanup_failed and final == "FAILED_RECONCILIATION_REQUIRED":
+            final = "PRIVILEGE_CLEANUP_FAILED"
+        if restoration is not None:
+            final = restoration
+        if final == "TRANSACTION_CLOSED":
+            write_bootstrap_state(campaign, "COMMITTED_VERIFIED")
+        else:
+            write_bootstrap_state(campaign, "FAILED_RECONCILIATION_REQUIRED")
         evidence = Path(BOOTSTRAP_EVIDENCE_PATH) if evidence_path is None else evidence_path
         write_evidence(
             evidence,
@@ -422,18 +469,11 @@ def execute_production_bootstrap(
                 "campaign_id": BOOTSTRAP_CAMPAIGN_ID,
                 "git_commit": expected_commit,
                 "git_tree": expected_tree,
-                "outcome": restoration or outcome,
-                "outcome_class": outcome_class(restoration or outcome),
+                "outcome": final,
+                "outcome_class": outcome_class(final),
                 "reduced_assurance": REDUCED_ASSURANCE,
                 "windows_identity": current_windows_identity(),
             },
         )
-    if restoration is not None:
-        write_bootstrap_state(campaign, "FAILED_RECONCILIATION_REQUIRED")
-        return restoration
-    if outcome != "TRANSACTION_CLOSED":
-        current = read_bootstrap_state(campaign) or ""
-        if "COMMITTED_VERIFIED" not in current:
-            write_bootstrap_state(campaign, "FAILED_RECONCILIATION_REQUIRED")
-        return outcome
+        outcome = final
     return outcome
