@@ -146,7 +146,8 @@ def _empty_answers() -> dict[str, _Result]:
         "has_function_privilege": _Result((True,)),
         "system_identifier": _Result((REQUIRED_SYSTEM_IDENTIFIER,)),
         "has_database_privilege('swingtrade_migrator'": _Result((True, True, True)),
-        "has_schema_privilege('swingtrade_app'": _Result((False,)),
+        "has_schema_privilege('swingtrade_app', 'public', 'CREATE')": _Result((False,)),
+        "has_schema_privilege('swingtrade_app', 'public', 'USAGE')": _Result((False,)),
         "swingtrade_receipt_test": _Result((False,)),
         "to_regclass": _Result((None,)),
         "pg_class": _Result(rows=[]),
@@ -170,7 +171,8 @@ def _migrated_answers() -> dict[str, _Result]:
         "has_function_privilege": _Result((True,)),
         "system_identifier": _Result((REQUIRED_SYSTEM_IDENTIFIER,)),
         "has_database_privilege('swingtrade_migrator'": _Result((True, True, True)),
-        "has_schema_privilege('swingtrade_app'": _Result((False,)),
+        "has_schema_privilege('swingtrade_app', 'public', 'CREATE')": _Result((False,)),
+        "has_schema_privilege('swingtrade_app', 'public', 'USAGE')": _Result((True,)),
         "swingtrade_receipt_test": _Result((False,)),
         "to_regclass": _Result(("alembic_version",)),
         "version_num": _Result((HEAD,)),
@@ -204,6 +206,11 @@ def _admin_answers(
         "to_regclass": _Result(("alembic_version",) if revision_present else (None,)),
         "version_num": _Result((HEAD,) if revision_present else (None,)),
         "pg_class": _Result(rows=[] if tables is None else tables),
+        "role_table_grants": _Result(rows=_grant_rows() if revision_present else []),
+        "has_schema_privilege('swingtrade_app', 'public', 'CREATE')": _Result((False,)),
+        "has_schema_privilege('swingtrade_app', 'public', 'USAGE')": _Result(
+            (True,) if revision_present else (False,)
+        ),
     }
 
 
@@ -436,7 +443,7 @@ def test_recovery_requires_unchanged_database_and_preserves_failure_evidence(
         state_path=blocked_state,
         evidence_path=blocked_evidence,
     )
-    assert refused == "SCHEMA_ALREADY_PRESENT"
+    assert refused == "SCHEMA_COMPLETE_VERIFIED"
     assert "status=FAILED_RECONCILIATION_REQUIRED" in blocked_state.read_text(encoding="utf-8")
     privileged = tmp_path / "privileged"
     privileged.mkdir()

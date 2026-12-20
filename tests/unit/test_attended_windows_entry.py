@@ -16,6 +16,7 @@ COMMANDS = (
     "preflight",
     "bootstrap",
     "execute",
+    "sit",
     "reconcile",
     "activate-tests",
     "prepare-test-service",
@@ -113,6 +114,8 @@ def test_all_operator_subcommands_resolve_imports() -> None:
         extra: tuple[str, ...] = ()
         if command == "run-suite":
             extra = ("--entry", "paper_writer_regression", "--invocation-id", "run-import")
+        if command == "sit":
+            extra = ("--expected-commit", "a" * 40, "--expected-tree", "b" * 40)
         completed = _run_operator(command, *extra, pythonpath=None)
         combined = completed.stdout + completed.stderr
         assert "ModuleNotFoundError" not in combined, command

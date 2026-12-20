@@ -11,6 +11,7 @@ from pathlib import Path
 from migrations_dev.attended_campaign import CampaignStore
 from migrations_dev.attended_plan import CAMPAIGN_ID, TEST_CAMPAIGN_DIR, parse_campaign
 from migrations_dev.attended_runtime import open_role_connection, verify_role_identity
+from migrations_dev.env import pin_public_search_path
 from migrations_dev.plan import APPLICATION_ROLE, DATABASE_EXECUTION_EFFECTIVE
 
 APP_PASSWORD_ENV = "SWINGTRADE_APP_PASSWORD"
@@ -68,6 +69,7 @@ def open_application_connection(password: str) -> object:
     connection = open_role_connection(APPLICATION_ROLE, password)
     try:
         verify_role_identity(connection, APPLICATION_ROLE)
+        pin_public_search_path(connection)
     except Exception:
         from migrations_dev.attended_runtime import close_role_connection
 

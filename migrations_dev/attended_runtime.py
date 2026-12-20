@@ -35,6 +35,7 @@ from migrations_dev.attended_plan import (
     windows_identity_problem,
 )
 from migrations_dev.env import (
+    _run_alembic_upgrade,
     current_windows_identity,
     pin_public_search_path,
     read_inventory,
@@ -45,12 +46,12 @@ from migrations_dev.plan import (
     APPLICATION_ROLE,
     REQUIRED_DATABASE,
     REQUIRED_HOST,
-    REQUIRED_PORT,
     REQUIRED_ROLE,
-    REQUIRED_SYSTEM_IDENTIFIER,
     DevSchemaRejected,
     inventory_problems,
     migration_content_problem,
+    required_runtime_identifier,
+    required_runtime_port,
 )
 
 SUCCESS_OUTCOMES = frozenset(
@@ -66,11 +67,14 @@ SUCCESS_OUTCOMES = frozenset(
         "RECONCILIATION_DISPLAYED",
         "CAMPAIGN_RECOVERED",
         "ATTENDED_EXECUTION_COMPLETE",
+        "SIT_COMPLETE",
+        "SCHEMA_REPAIRED",
     }
 )
 GRANT_CONNECT_SQL = "GRANT CONNECT ON DATABASE swingtrade_receipt_dev TO swingtrade_migrator"
 GRANT_USAGE_SQL = "GRANT USAGE ON SCHEMA public TO swingtrade_migrator"
 GRANT_CREATE_SQL = "GRANT CREATE ON SCHEMA public TO swingtrade_migrator"
+GRANT_APP_USAGE_SQL = "GRANT USAGE ON SCHEMA public TO swingtrade_app"
 REVOKE_CREATE_SQL = "REVOKE CREATE ON SCHEMA public FROM swingtrade_migrator"
 REVOKE_USAGE_SQL = "REVOKE USAGE ON SCHEMA public FROM swingtrade_migrator"
 REVOKE_CONNECT_SQL = "REVOKE CONNECT ON DATABASE swingtrade_receipt_dev FROM swingtrade_migrator"
@@ -119,6 +123,10 @@ def outcome_class(outcome: str) -> str:
         "PRIVILEGE_CLEANUP_FAILED": "privilege_failure",
         "PRIVILEGE_REJECTED": "privilege_failure",
         "PRIVILEGE_EXCESS": "privilege_failure",
+        "PRIVILEGE_ABSENT": "privilege_failure",
+        "VERSION_SELECT_ABSENT": "privilege_failure",
+        "APP_USAGE_ABSENT": "privilege_failure",
+        "SCHEMA_COMPLETE_VERIFIED": "refusal",
         "REVISION_MISMATCH": "schema_failure",
         "UNEXPECTED_OBJECTS": "schema_failure",
         "SCHEMA_NOT_SELECTED": "schema_failure",
@@ -242,7 +250,7 @@ def open_role_connection(role: str, password: str) -> object:
         username=role,
         password=password,
         host=REQUIRED_HOST,
-        port=REQUIRED_PORT,
+        port=required_runtime_port(),
         database=REQUIRED_DATABASE,
     )
     engine = create_engine(url, poolclass=NullPool, echo=False, hide_parameters=True)
@@ -294,7 +302,7 @@ def verify_role_identity(connection: object, role: str) -> None:
         or database != REQUIRED_DATABASE
         or address_text not in {REQUIRED_HOST, f"{REQUIRED_HOST}/32"}
         or type(server_port) is not int
-        or server_port != REQUIRED_PORT
+        or server_port != required_runtime_port()
     ):
         raise DevSchemaRejected("identity_check_failed")
     try:
@@ -307,7 +315,7 @@ def verify_role_identity(connection: object, role: str) -> None:
         identifier = _one(connection, IDENTIFIER_SQL)
     except Exception as exc:
         raise DevSchemaRejected("SYSTEM_IDENTIFIER_UNAVAILABLE") from exc
-    if len(identifier) != 1 or identifier[0] != REQUIRED_SYSTEM_IDENTIFIER:
+    if len(identifier) != 1 or identifier[0] != required_runtime_identifier():
         raise DevSchemaRejected("SYSTEM_IDENTIFIER_REJECTED")
 
 
@@ -329,6 +337,7 @@ def grant_temporary_migrator_privileges(connection: object) -> None:
     _execute_sql(connection, GRANT_CONNECT_SQL)
     _execute_sql(connection, GRANT_USAGE_SQL)
     _execute_sql(connection, GRANT_CREATE_SQL)
+    _execute_sql(connection, GRANT_APP_USAGE_SQL)
 
 
 def revoke_temporary_migrator_privileges(connection: object) -> None:
@@ -474,7 +483,16 @@ def inspect_failed_campaign(
             if connect_allowed or usage_allowed or create_allowed:
                 outcome = "TEMPORARY_PRIVILEGES_REMAIN"
             elif problems == ["SCHEMA_ALREADY_PRESENT"]:
-                outcome = "SCHEMA_ALREADY_PRESENT"
+                from migrations_dev.env import read_application_grants
+                from migrations_dev.plan import committed_schema_grant_state
+
+                grants = read_application_grants(connection)
+                outcome = committed_schema_grant_state(grants)
+                if outcome == "SCHEMA_COMPLETE_VERIFIED":
+                    from migrations_dev.env import read_application_usage
+
+                    if not read_application_usage(connection):
+                        outcome = "APP_USAGE_ABSENT"
             elif problems:
                 outcome = problems[0]
             else:
@@ -498,7 +516,217 @@ def inspect_failed_campaign(
             temporary_privileges_remain=privileges_remain,
             service_restoration=restoration_text,
             campaign_state_changed="false",
-            safe_to_resume="true" if outcome == "DATABASE_UNCHANGED" else None,
+            safe_to_resume=(
+                "true"
+                if outcome
+                in {
+                    "DATABASE_UNCHANGED",
+                    "VERSION_SELECT_ABSENT",
+                    "APP_USAGE_ABSENT",
+                    "SCHEMA_COMPLETE_VERIFIED",
+                }
+                else None
+            ),
+        )
+    return outcome
+
+
+def repair_committed_schema(
+    *,
+    expected_commit: str,
+    expected_tree: str,
+    admin_password: str,
+    migrator_password: str,
+    inspection: str,
+    services: WindowsServiceBoundary | None = None,
+    connect: ConnectionFactory | None = None,
+    state_path: Path | None = None,
+    evidence_path: Path | None = None,
+) -> str:
+    """Finish a committed 0004 schema. This does not remigrate."""
+    if inspection not in {
+        "VERSION_SELECT_ABSENT",
+        "APP_USAGE_ABSENT",
+        "SCHEMA_COMPLETE_VERIFIED",
+    }:
+        return inspection
+    campaign = Path(BOOTSTRAP_STATE_PATH) if state_path is None else state_path
+    current = read_bootstrap_state(campaign) or ""
+    if "status=FAILED_RECONCILIATION_REQUIRED" not in current:
+        return "CAMPAIGN_STATE_REJECTED"
+    boundary = WindowsServiceBoundary() if services is None else services
+    factory = open_role_connection if connect is None else connect
+    dedicated_status, dedicated_start = boundary.query(DEDICATED_SERVICE)
+    started_here = dedicated_status != "Running"
+    outcome = "FAILED_RECONCILIATION_REQUIRED"
+    cleanup_failed = False
+    privileges_may_exist = False
+    try:
+        if started_here:
+            boundary.start_dedicated()
+        dedicated_status, dedicated_start = boundary.query(DEDICATED_SERVICE)
+        if dedicated_status != "Running":
+            outcome = "SERVICE_START_FAILED"
+        else:
+            admin_connection = open_classified_connection(
+                factory,
+                ADMINISTRATIVE_ACTOR,
+                admin_password,
+                stage="admin_authentication",
+            )
+            try:
+                privileges_may_exist = True
+                grant_temporary_migrator_privileges(admin_connection)
+            finally:
+                close_role_connection(admin_connection)
+            migrator = open_classified_connection(
+                factory,
+                REQUIRED_ROLE,
+                migrator_password,
+                stage="migrator_authentication",
+            )
+            try:
+                verify_role_identity(migrator, REQUIRED_ROLE)
+                pin_public_search_path(migrator)
+                release_read_transaction(migrator)
+                if inspection in {"VERSION_SELECT_ABSENT", "APP_USAGE_ABSENT"}:
+                    from sqlalchemy import text
+
+                    execute = getattr(migrator, "execute", None)
+                    if not callable(execute):
+                        raise DevSchemaRejected("connection_failed")
+                    execute(text("GRANT SELECT ON alembic_version TO swingtrade_app"))
+                    commit = getattr(migrator, "commit", None)
+                    if callable(commit):
+                        commit()
+            finally:
+                close_role_connection(migrator)
+            if inspection in {"VERSION_SELECT_ABSENT", "APP_USAGE_ABSENT"}:
+                admin_connection = open_classified_connection(
+                    factory,
+                    ADMINISTRATIVE_ACTOR,
+                    admin_password,
+                    stage="admin_authentication",
+                )
+                try:
+                    from sqlalchemy import text
+
+                    execute = getattr(admin_connection, "execute", None)
+                    if not callable(execute):
+                        raise DevSchemaRejected("connection_failed")
+                    release_read_transaction(admin_connection)
+                    execute(text(GRANT_APP_USAGE_SQL))
+                    commit = getattr(admin_connection, "commit", None)
+                    if callable(commit):
+                        commit()
+                finally:
+                    close_role_connection(admin_connection)
+            migrator = open_classified_connection(
+                factory,
+                REQUIRED_ROLE,
+                migrator_password,
+                stage="migrator_authentication",
+            )
+            try:
+                verify_role_identity(migrator, REQUIRED_ROLE)
+                pin_public_search_path(migrator)
+                release_read_transaction(migrator)
+                release_read_transaction(migrator)
+                from migrations_dev.env import (
+                    read_application_create,
+                    read_application_grants,
+                    read_application_usage,
+                    read_test_database_connect,
+                )
+                from migrations_dev.plan import (
+                    application_schema_create_problem,
+                    application_schema_usage_problem,
+                    application_test_database_denial_problem,
+                    committed_schema_grant_state,
+                    post_migration_problem,
+                )
+
+                inventory = read_inventory(migrator)
+                grants = read_application_grants(migrator)
+                create_problem = application_schema_create_problem(
+                    read_application_create(migrator)
+                )
+                usage_problem = application_schema_usage_problem(
+                    read_application_usage(migrator)
+                )
+                denial = application_test_database_denial_problem(
+                    read_test_database_connect(migrator)
+                )
+                expected = {
+                    "alembic_version",
+                    "domain_events",
+                    "idempotency_records",
+                    "order_intents",
+                    "outbox_items",
+                    "instruction_receipts",
+                }
+                problem = post_migration_problem(
+                    revision=inventory.revision,
+                    tables=inventory.tables,
+                    grants=grants,
+                    unrelated_before=frozenset(),
+                    unrelated_after=inventory.tables - expected,
+                )
+                if create_problem is not None:
+                    outcome = create_problem
+                elif usage_problem is not None:
+                    outcome = usage_problem
+                elif denial is not None:
+                    outcome = denial
+                elif problem is not None:
+                    outcome = problem
+                elif committed_schema_grant_state(grants) != "SCHEMA_COMPLETE_VERIFIED":
+                    outcome = "PRIVILEGE_ABSENT"
+                else:
+                    outcome = "SCHEMA_REPAIRED"
+            finally:
+                close_role_connection(migrator)
+    except DevSchemaRejected as exc:
+        outcome = exc.code
+    except Exception as exc:
+        outcome = classify_exception(exc, stage="schema_repair")
+    finally:
+        if privileges_may_exist:
+            admin_connection = None
+            try:
+                admin_connection = open_classified_connection(
+                    factory,
+                    ADMINISTRATIVE_ACTOR,
+                    admin_password,
+                    stage="admin_authentication",
+                )
+                revoke_temporary_migrator_privileges(admin_connection)
+            except Exception:
+                cleanup_failed = True
+            finally:
+                close_role_connection(admin_connection)
+        restoration = restore_dedicated_service(boundary)
+        if cleanup_failed:
+            outcome = "PRIVILEGE_CLEANUP_FAILED"
+        if restoration is not None:
+            outcome = restoration
+        evidence = Path(BOOTSTRAP_EVIDENCE_PATH) if evidence_path is None else evidence_path
+        if outcome == "SCHEMA_REPAIRED":
+            write_bootstrap_state(campaign, "COMMITTED_VERIFIED")
+        else:
+            write_bootstrap_state(campaign, "FAILED_RECONCILIATION_REQUIRED")
+        write_evidence(
+            evidence,
+            {
+                "authorization": INVOCATION_AUTHORIZATION,
+                "campaign_id": BOOTSTRAP_CAMPAIGN_ID,
+                "git_commit": expected_commit,
+                "git_tree": expected_tree,
+                "inspection": inspection,
+                "outcome": outcome,
+                "reduced_assurance": REDUCED_ASSURANCE,
+                "windows_identity": current_windows_identity(),
+            },
         )
     return outcome
 
@@ -580,6 +808,7 @@ def execute_production_bootstrap(
     state_path: Path | None = None,
     evidence_path: Path | None = None,
     upgrade: object | None = None,
+    fixture_label: str | None = None,
 ) -> str:
     standing = standing_deny_problem()
     if standing is not None:
@@ -590,16 +819,21 @@ def execute_production_bootstrap(
     identity = source_identity()
     if identity is None:
         return "SOURCE_NOT_IMMUTABLE"
-    if identity != (expected_commit, expected_tree) or dirty_source(root):
-        return "SOURCE_MISMATCH" if identity != (expected_commit, expected_tree) else "SOURCE_DIRTY"
+    if identity != (expected_commit, expected_tree):
+        return "SOURCE_MISMATCH"
+    if fixture_label is None and dirty_source(root):
+        return "SOURCE_DIRTY"
     hashes = migration_content_problem(root)
     if hashes is not None:
         return hashes
-    windows = observed_windows_identity_problem()
-    if windows is not None:
-        return windows
-    if not attended or not tty:
-        return "UNATTENDED_BOOTSTRAP_REJECTED"
+    if fixture_label is None:
+        windows = observed_windows_identity_problem()
+        if windows is not None:
+            return windows
+        if not attended or not tty:
+            return "UNATTENDED_BOOTSTRAP_REJECTED"
+    elif fixture_label != "DISPOSABLE_TEST_FIXTURE":
+        return "FIXTURE_LABEL_REJECTED"
     refusal = invocation_authorization_problem(invocation_authorized=invocation_authorized)
     if refusal is not None:
         return refusal
@@ -690,7 +924,7 @@ def execute_production_bootstrap(
                     expected_tree=expected_tree,
                     target_url=(
                         f"postgresql+psycopg://{REQUIRED_ROLE}@{REQUIRED_HOST}:"
-                        f"{REQUIRED_PORT}/{REQUIRED_DATABASE}"
+                        f"{required_runtime_port()}/{REQUIRED_DATABASE}"
                     ),
                     attended=attended,
                     tty=tty,
@@ -701,12 +935,20 @@ def execute_production_bootstrap(
                     protected_status=protected_status,
                     protected_start=protected_start,
                     invocation_authorized=invocation_authorized,
+                    fixture_label=fixture_label,
+                    bootstrap_authorized=fixture_label == "DISPOSABLE_TEST_FIXTURE",
+                    privilege_authorized=fixture_label == "DISPOSABLE_TEST_FIXTURE",
+                    dirty=False if fixture_label is not None else None,
                     connection=connection,
                     fresh_connection=fresh,
                     state_path=campaign,
                     evidence_path=evidence_path,
                     campaign_claimed=True,
-                    upgrade=upgrade,
+                    upgrade=(
+                        _run_alembic_upgrade
+                        if upgrade is None and fixture_label is not None
+                        else upgrade
+                    ),
                     defer_success_publication=True,
                 )
                 opened.clear()

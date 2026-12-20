@@ -18,15 +18,15 @@ from migrations_dev.plan import (
     HEAD,
     REQUIRED_DATABASE,
     REQUIRED_HOST,
-    REQUIRED_PORT,
     REQUIRED_ROLE,
-    REQUIRED_SYSTEM_IDENTIFIER,
     STAGE_E_CERTIFIED,
     TRUST_ANCHOR_MODULUS,
     DevSchemaRejected,
     migration_content_problem,
     observed_application_grant_problem,
     parse_target,
+    required_runtime_identifier,
+    required_runtime_port,
     service_isolation_problem,
 )
 
@@ -148,7 +148,7 @@ def identity_problem(
         return "HOST_REJECTED"
     if port == 5432:
         return "PORT_5432_REJECTED"
-    if port != REQUIRED_PORT:
+    if port != required_runtime_port():
         return "wrong_port"
     if database == "swingtrade_receipt_test":
         return "TEST_DATABASE_REJECTED"
@@ -156,7 +156,7 @@ def identity_problem(
         return "DATABASE_REJECTED"
     if role != REQUIRED_ROLE:
         return "EXECUTOR_REJECTED"
-    if system_identifier != REQUIRED_SYSTEM_IDENTIFIER:
+    if system_identifier != required_runtime_identifier():
         return "SYSTEM_IDENTIFIER_REJECTED"
     return None
 

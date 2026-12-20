@@ -37,6 +37,7 @@ from migrations_dev.env import (
     pin_public_search_path,
     read_application_create,
     read_application_grants,
+    read_application_usage,
     read_inventory,
     read_temporary_privileges,
     read_test_database_connect,
@@ -48,12 +49,14 @@ from migrations_dev.env import (
 from migrations_dev.plan import (
     GRANT_SQL,
     HEAD,
-    REQUIRED_SYSTEM_IDENTIFIER,
     DevSchemaRejected,
     application_schema_create_problem,
+    application_schema_usage_problem,
     application_test_database_denial_problem,
     inventory_problems,
     post_migration_problem,
+    required_runtime_identifier,
+    required_runtime_port,
     temporary_migrator_privilege_problem,
 )
 
@@ -450,6 +453,18 @@ def _migrate(
         )
         if create_problem is not None:
             return create_problem
+        usage_problem = application_schema_usage_problem(
+            read_application_usage(fresh_connection)
+        )
+        if usage_problem is not None:
+            diagnostic_for(
+                stage="post_commit_verification",
+                classification=usage_problem,
+                postgresql_authentication="true",
+                identity_verified="true",
+                inventory_completed="true",
+            )
+            return usage_problem
         denial = application_test_database_denial_problem(
             read_test_database_connect(fresh_connection)
         )
@@ -472,6 +487,13 @@ def _migrate(
             unrelated_after=unrelated_after,
         )
         if problem is not None:
+            diagnostic_for(
+                stage="post_commit_verification",
+                classification=problem,
+                postgresql_authentication="true",
+                identity_verified="true",
+                inventory_completed="true",
+            )
             return problem
         if fixture_label is None:
             verify_fresh_schema(
@@ -490,10 +512,10 @@ def _migrate(
         return "REVISION_MISMATCH"
     identity = identity_problem(
         host="127.0.0.1",
-        port=5433,
+        port=required_runtime_port(),
         database="swingtrade_receipt_dev",
         role="swingtrade_migrator",
-        system_identifier=REQUIRED_SYSTEM_IDENTIFIER,
+        system_identifier=required_runtime_identifier(),
     )
     if identity is not None:
         return identity

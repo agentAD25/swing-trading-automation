@@ -75,6 +75,7 @@ from migrations_dev.attended_runtime import (  # noqa: E402
     observed_windows_identity_problem,
     outcome_class,
     recover_unchanged_campaign,
+    repair_committed_schema,
 )
 from migrations_dev.env import source_identity  # noqa: E402
 from migrations_dev.plan import (  # noqa: E402
@@ -85,6 +86,7 @@ from migrations_dev.plan import (  # noqa: E402
     REQUIRED_PORT,
     REQUIRED_ROLE,
     REQUIRED_SYSTEM_IDENTIFIER,
+    disposable_fixture_active,
     migration_content_problem,
 )
 
@@ -197,6 +199,8 @@ def run_execute(
     windows = observed_windows_identity_problem()
     if windows is not None:
         return windows
+    if disposable_fixture_active():
+        return "DISPOSABLE_FIXTURE_REJECTED"
     _print_target(identity[0], identity[1])
     _print_authorized_effects()
     try:
@@ -215,17 +219,45 @@ def run_execute(
                 return initialized
             state = read_bootstrap_state(Path(ATTENDED_STATE_DIR) / "bootstrap-state.txt")
         if state is not None and "status=FAILED_RECONCILIATION_REQUIRED" in state:
-            recovered = recover_unchanged_campaign(
-                expected_commit=identity[0],
-                expected_tree=identity[1],
+            inspection = inspect_failed_campaign(
                 admin_password=admin_password,
                 services=services,
                 connect=connect,  # type: ignore[arg-type]
             )
-            if recovered != "CAMPAIGN_RECOVERED":
-                return recovered
-            print("recovery=CAMPAIGN_RECOVERED")
-            state = read_bootstrap_state(Path(ATTENDED_STATE_DIR) / "bootstrap-state.txt")
+            print(f"inspection={inspection}")
+            if inspection == "DATABASE_UNCHANGED":
+                recovered = recover_unchanged_campaign(
+                    expected_commit=identity[0],
+                    expected_tree=identity[1],
+                    admin_password=admin_password,
+                    services=services,
+                    connect=connect,  # type: ignore[arg-type]
+                )
+                if recovered != "CAMPAIGN_RECOVERED":
+                    return recovered
+                print("recovery=CAMPAIGN_RECOVERED")
+                state = read_bootstrap_state(Path(ATTENDED_STATE_DIR) / "bootstrap-state.txt")
+            elif inspection in {
+                "VERSION_SELECT_ABSENT",
+                "APP_USAGE_ABSENT",
+                "SCHEMA_COMPLETE_VERIFIED",
+            }:
+                repaired = repair_committed_schema(
+                    expected_commit=identity[0],
+                    expected_tree=identity[1],
+                    admin_password=admin_password,
+                    migrator_password=migrator_password,
+                    inspection=inspection,
+                    services=services,
+                    connect=connect,  # type: ignore[arg-type]
+                )
+                if repaired != "SCHEMA_REPAIRED":
+                    return repaired
+                print("recovery=SCHEMA_REPAIRED")
+                print("migration=already_committed")
+                return _activate_after_bootstrap(identity[0], identity[1])
+            else:
+                return inspection
         if state is not None and "status=COMMITTED_VERIFIED" in state:
             return _activate_after_bootstrap(identity[0], identity[1])
         outcome = execute_production_bootstrap(
@@ -314,6 +346,40 @@ def run_reconcile() -> str:
     return "RECONCILIATION_DISPLAYED" if inspection == "DATABASE_UNCHANGED" else inspection
 
 
+def run_sit(*, expected_commit: str, expected_tree: str) -> str:
+    identity = source_identity()
+    if identity is None:
+        return "SOURCE_NOT_IMMUTABLE"
+    if expected_commit == "" or expected_tree == "":
+        return "SOURCE_IDENTITY_REQUIRED"
+    if identity != (expected_commit, expected_tree):
+        return "SOURCE_MISMATCH"
+    if dirty_source(ROOT):
+        return "SOURCE_DIRTY"
+    print("sit_stage=bootstrap")
+    outcome = run_execute()
+    if outcome != "ATTENDED_EXECUTION_COMPLETE":
+        print(f"sit_stage=bootstrap_failed classification={outcome}")
+        return outcome
+    print("migration=successful")
+    from datetime import UTC, datetime
+
+    stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+    print("sit_stage=application_role_certification")
+    app_outcome = run_suite("lane4_app_role_certification", f"sit-app-{stamp}")
+    if app_outcome != "PASSED":
+        print(f"sit_stage=application_role_certification_failed classification={app_outcome}")
+        return app_outcome
+    print("application_role_certification=successful")
+    print("sit_stage=combined_persistence")
+    combined = run_suite("lane2_lane4_combined_persistence", f"sit-comb-{stamp}")
+    if combined != "PASSED":
+        print(f"sit_stage=combined_persistence_failed classification={combined}")
+        return combined
+    print("combined_persistence=successful")
+    return "SIT_COMPLETE"
+
+
 def run_suite(entry: str, invocation_id: str) -> str:
     identity = source_identity()
     if identity is None:
@@ -368,6 +434,7 @@ def main(argv: list[str] | None = None) -> int:
             "initialize-state",
             "bootstrap",
             "execute",
+            "sit",
             "reconcile",
             "activate-tests",
             "run-suite",
@@ -378,6 +445,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--entry", default="")
     parser.add_argument("--invocation-id", default="")
+    parser.add_argument("--expected-commit", default="")
+    parser.add_argument("--expected-tree", default="")
     args = parser.parse_args(argv)
     clear_diagnostic()
     if args.command == "preflight":
@@ -389,6 +458,13 @@ def main(argv: list[str] | None = None) -> int:
         return _emit(run_bootstrap())
     if args.command == "execute":
         return _emit(run_execute())
+    if args.command == "sit":
+        return _emit(
+            run_sit(
+                expected_commit=args.expected_commit,
+                expected_tree=args.expected_tree,
+            )
+        )
     if args.command == "reconcile":
         return _emit(run_reconcile())
     if args.command == "activate-tests":

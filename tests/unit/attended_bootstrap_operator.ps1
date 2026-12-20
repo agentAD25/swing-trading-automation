@@ -30,7 +30,7 @@ if (-not (Test-Path -LiteralPath $Runner)) {
 
 Show-Target
 if ($args.Count -lt 1) {
-    Write-Host "Commands: execute reconcile preflight run-suite update-source status"
+    Write-Host "Commands: sit execute reconcile preflight run-suite update-source status"
     Write-Host "Launching execute is the attended authorization for the bounded sitting."
     exit 2
 }
@@ -52,6 +52,15 @@ try {
     & $Python $Runner @args
     if ($null -ne $LASTEXITCODE) {
         $ExitCode = $LASTEXITCODE
+    }
+    if ($ExitCode -ne 0) {
+        if ($args[0] -eq "sit") {
+            Write-Host "SIT_FAILED"
+        }
+        else {
+            Write-Host "PROCESS_FAILED"
+        }
+        Write-Host ("NATIVE_EXIT_CODE=" + $ExitCode)
     }
 }
 finally {

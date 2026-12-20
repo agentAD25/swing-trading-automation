@@ -33,7 +33,6 @@ from migrations_dev.plan import (
     REQUIRED_HOST,
     REQUIRED_PORT,
     REQUIRED_ROLE,
-    REQUIRED_SYSTEM_IDENTIFIER,
     RUNTIME_FILES,
     TARGET_ENV,
     TRUST_ANCHOR_EXPONENT,
@@ -53,6 +52,8 @@ from migrations_dev.plan import (
     migration_content_problem,
     parse_target,
     post_migration_problem,
+    required_runtime_identifier,
+    required_runtime_port,
     sanitize,
     service_isolation_problem,
     sql_problems,
@@ -179,13 +180,13 @@ def verify_identity(connection: object) -> None:
         or database != REQUIRED_DATABASE
         or address_text not in {REQUIRED_HOST, f"{REQUIRED_HOST}/32"}
         or type(server_port) is not int
-        or server_port != REQUIRED_PORT
+        or server_port != required_runtime_port()
     ):
         raise DevSchemaRejected("identity_check_failed")
     identifier = _one(connection, IDENTIFIER_SQL)
     if len(identifier) != 1 or type(identifier[0]) is not int:
         raise DevSchemaRejected("SYSTEM_IDENTIFIER_REJECTED")
-    if identifier[0] != REQUIRED_SYSTEM_IDENTIFIER:
+    if identifier[0] != required_runtime_identifier():
         raise DevSchemaRejected("SYSTEM_IDENTIFIER_REJECTED")
 
 
@@ -739,6 +740,7 @@ TEMP_PRIVILEGE_SQL = (
 )
 PIN_SEARCH_PATH_SQL = "SET search_path TO public"
 APP_CREATE_SQL = "SELECT has_schema_privilege('swingtrade_app', 'public', 'CREATE')"
+APP_USAGE_SQL = "SELECT has_schema_privilege('swingtrade_app', 'public', 'USAGE')"
 TEST_DB_CONNECT_SQL = (
     "SELECT has_database_privilege('swingtrade_app', 'swingtrade_receipt_test', 'CONNECT')"
 )
@@ -939,6 +941,10 @@ def pin_public_search_path(connection: object) -> None:
 
 def read_application_create(connection: object) -> bool:
     return bool(_one(connection, APP_CREATE_SQL)[0])
+
+
+def read_application_usage(connection: object) -> bool:
+    return bool(_one(connection, APP_USAGE_SQL)[0])
 
 
 def read_test_database_connect(connection: object) -> bool:

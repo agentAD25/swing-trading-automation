@@ -108,6 +108,29 @@ failure path did not carry those completed checks forward.
 This disposable and log evidence does not replace a current catalog
 inspection of `127.0.0.1:5433`.
 
+## Third sitting `PRIVILEGE_ABSENT`
+
+The `c7fe547` sitting recovered after `DATABASE_UNCHANGED`, then failed
+with `classification=PRIVILEGE_ABSENT` at `failure_stage=bootstrap`.
+PostgreSQL authentication succeeded. Temporary migrator privileges were
+absent after cleanup. Windows Application log for that sitting recorded
+no PostgreSQL `ERROR`. The 12:56:45 EST session wrote 63 buffers and
+290 kB of WAL, unlike the preceding read-only inspections.
+
+`PRIVILEGE_ABSENT` is produced by
+`observed_application_grant_problem()` during post-commit verification.
+It is not `TEMPORARY_PRIVILEGE_ABSENT`. A hardened disposable cluster
+reproduced the same classification on `c7fe547`: Alembic reached
+`0004_instruction_receipts`, ledger grants were present, and
+`swingtrade_app` lacked `SELECT` on `alembic_version` because
+`GRANT_SQL` never issued that grant. The same fixture also showed
+`swingtrade_app` lacked `USAGE` on schema `public` after
+`REVOKE ALL ON SCHEMA public FROM PUBLIC`, so `current_schema()` was
+null and unqualified table access failed.
+
+The real `127.0.0.1:5433` catalog after the third sitting remains
+uninspected by this agent.
+
 ## Recovery rule
 
 Do not reset state or retry blindly. Do not edit or delete campaign

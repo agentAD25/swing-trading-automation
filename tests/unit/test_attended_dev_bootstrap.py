@@ -43,8 +43,10 @@ from migrations_dev.plan import (
     REQUIRED_SYSTEM_IDENTIFIER,
     STAGE_E_CERTIFIED,
     TRUST_ANCHOR_MODULUS,
+    committed_schema_grant_state,
     execution_attestation_problem,
     migration_content_problem,
+    observed_application_grant_problem,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -134,7 +136,8 @@ def _empty_answers() -> dict[str, _Result]:
         ),
         "system_identifier": _Result((REQUIRED_SYSTEM_IDENTIFIER,)),
         "has_database_privilege('swingtrade_migrator'": _Result((True, True, True)),
-        "has_schema_privilege('swingtrade_app'": _Result((False,)),
+        "has_schema_privilege('swingtrade_app', 'public', 'CREATE')": _Result((False,)),
+        "has_schema_privilege('swingtrade_app', 'public', 'USAGE')": _Result((False,)),
         "swingtrade_receipt_test": _Result((False,)),
         "to_regclass": _Result((None,)),
         "pg_class": _Result(rows=[]),
@@ -157,7 +160,8 @@ def _migrated_answers() -> dict[str, _Result]:
         ),
         "system_identifier": _Result((REQUIRED_SYSTEM_IDENTIFIER,)),
         "has_database_privilege('swingtrade_migrator'": _Result((True, True, True)),
-        "has_schema_privilege('swingtrade_app'": _Result((False,)),
+        "has_schema_privilege('swingtrade_app', 'public', 'CREATE')": _Result((False,)),
+        "has_schema_privilege('swingtrade_app', 'public', 'USAGE')": _Result((True,)),
         "swingtrade_receipt_test": _Result((False,)),
         "to_regclass": _Result(("alembic_version",)),
         "version_num": _Result((HEAD,)),
@@ -356,7 +360,20 @@ def test_excess_grants_and_unauthorized_migration() -> None:
     }
     assert application_grant_problem(grants) == "PRIVILEGE_EXCESS"
     assert GRANT_SQL[3] == "GRANT SELECT, INSERT, UPDATE ON outbox_items TO swingtrade_app"
+    assert GRANT_SQL[-1] == "GRANT SELECT ON alembic_version TO swingtrade_app"
     assert HEAD == "0004_instruction_receipts"
+    missing_version = {
+        "domain_events": {"SELECT": True, "INSERT": True},
+        "idempotency_records": {"SELECT": True, "INSERT": True},
+        "order_intents": {"SELECT": True, "INSERT": True},
+        "outbox_items": {"SELECT": True, "INSERT": True, "UPDATE": True},
+        "instruction_receipts": {"SELECT": True, "INSERT": True},
+    }
+    assert observed_application_grant_problem(missing_version) == "PRIVILEGE_ABSENT"
+    assert committed_schema_grant_state(missing_version) == "VERSION_SELECT_ABSENT"
+    complete = dict(missing_version)
+    complete["alembic_version"] = {"SELECT": True}
+    assert committed_schema_grant_state(complete) == "SCHEMA_COMPLETE_VERIFIED"
 
 
 def test_campaign_allowlist_sql_role_and_capabilities(tmp_path: Path) -> None:
