@@ -6851,3 +6851,22 @@ verification of A is not transferred. Independent verification of this
 merge is not claimed. `production_forward_intake_enabled()` stays False.
 This is not canonical `main` and is not Windows deployment. This entry
 does not embed its own hash.
+
+## 2026-12-20 — Lane 1 PR #144/#155 exact canonical integration
+
+Operator decisions
+`LANE1_PR144_PR155_RECONCILED_INDEPENDENT_EXACT_TREE_VERIFICATION_AUTHORIZED`,
+`OPERATOR_ADR0016_SIGNAL_ELIGIBILITY_OPTION_A_ACCEPTED`, and
+`LANE1_PR144_PR155_RECONCILED_EXACT_INTEGRATION_AUTHORIZED` authorized
+one non-forced fast-forward of
+`c099909ab6dd4e72f6614c715e72ead48037108b`, tree
+`17963aff53782ca09f32bfa20abffa4d02df2892`, onto then-canonical main
+`e7c1ad2f39e7d5da2d7001fe1d1a103a530cf3d5`. Independent verifier
+`008514c4-7176-4bf0-8e53-4d4ccb2033a0` returned
+`INDEPENDENT_EXACT_TREE_PASS` with focused tests 85 passed. GitHub
+`main` fast-forwarded `e7c1ad2..c099909`. Dual S+A is live-effective for
+standing `gmail.readonly`. ADR-0016 Option A is the inspection-label
+rule. `production_forward_intake_enabled()` stays False. No economic
+admission, Windows Gmail deploy, PostgreSQL migration, or PAPER POST.
+This attestation descendant is not independently source-certified.
+This entry does not embed its own hash.

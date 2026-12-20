@@ -5,6 +5,22 @@ Conversation claims are never authoritative by themselves. Resolve conflicts
 using `docs/INTEGRATION_PROTOCOL.md` and the operating hierarchy in
 `docs/WORKSTREAM_OWNERSHIP.md`.
 
+PR #144/#155 integration record, 2026-12-20. Commit
+`c099909ab6dd4e72f6614c715e72ead48037108b`, tree
+`17963aff53782ca09f32bfa20abffa4d02df2892`, is canonical `main` after a
+non-forced fast-forward from `e7c1ad2f39e7d5da2d7001fe1d1a103a530cf3d5`.
+Independent verifier `008514c4-7176-4bf0-8e53-4d4ccb2033a0` returned
+`INDEPENDENT_EXACT_TREE_PASS`. Operator decisions
+`LANE1_PR144_PR155_RECONCILED_INDEPENDENT_EXACT_TREE_VERIFICATION_AUTHORIZED`,
+`OPERATOR_ADR0016_SIGNAL_ELIGIBILITY_OPTION_A_ACCEPTED`, and
+`LANE1_PR144_PR155_RECONCILED_EXACT_INTEGRATION_AUTHORIZED` authorized
+that source only. ADR-0016 Option A is inspection-only.
+`production_forward_intake_enabled()` stays False. Dual S+A standing
+read is live-effective; inspection activation and Windows Gmail deploy
+are not. Lane 2 and Lane 4 tables below are not re-certified. `DEP-GMAIL-001`
+stays OPEN for economic dispatch. This descendant cannot embed its own
+hash.
+
 Last attestation date: 2026-10-11
 Canonical main baseline at the start of this TradeStation registry edit (attested): `8a17bec501df94238fe7588f84f7f1f51fee8baf`
 Canonical main tree at the start of this edit (attested): `03d48c9ae453bdfc6a1cdf9cdc43a359e76efb1b`

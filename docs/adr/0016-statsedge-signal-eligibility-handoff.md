@@ -1,6 +1,6 @@
 # ADR-0016: StatsEdge signal eligibility handoff
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-19
 - Sole Phase 1 decider: Human Operator
 - Scope: Broker-neutral, non-executable projection of StatsEdge
@@ -64,8 +64,17 @@ provenance.
 
 ## Decision
 
-The Decision stays blank while the status is Proposed. The Operator has
-not selected Option A or Option B.
+On 2026-12-20 the Operator issued
+`OPERATOR_ADR0016_SIGNAL_ELIGIBILITY_OPTION_A_ACCEPTED` and selected
+Option A for exact commit
+`c099909ab6dd4e72f6614c715e72ead48037108b`, tree
+`17963aff53782ca09f32bfa20abffa4d02df2892`. Independent verifier
+`008514c4-7176-4bf0-8e53-4d4ccb2033a0` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree. That commit is
+an ancestor of canonical `main`. Option A is the operating
+inspection-label rule. It does not authorize economic dispatch, a
+StatsEdge `OrderIntent`, extra Gmail retrieval, inspection activation,
+Windows deployment, or `LIVE`.
 
 ## Consequences
 
@@ -84,9 +93,11 @@ true for the commit that contains this section:
    for that same commit.
 3. That commit is an ancestor of canonical `main`.
 
-Those three facts do not authorize economic dispatch. A later named
-Operator decision is required before any StatsEdge candidate may become
-an `OrderIntent`.
+Those three facts are true for
+`c099909ab6dd4e72f6614c715e72ead48037108b`. They do not authorize
+economic dispatch. A later named Operator decision is required before
+any StatsEdge candidate may become an `OrderIntent`. `production_forward_intake_enabled()`
+stays False until a later exact-source activation grant.
 
 ## Validation and rollback
 
