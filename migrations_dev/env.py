@@ -33,7 +33,6 @@ from migrations_dev.plan import (
     REQUIRED_HOST,
     REQUIRED_PORT,
     REQUIRED_ROLE,
-    REQUIRED_SYSTEM_IDENTIFIER,
     RUNTIME_FILES,
     TARGET_ENV,
     TRUST_ANCHOR_EXPONENT,
@@ -53,6 +52,8 @@ from migrations_dev.plan import (
     migration_content_problem,
     parse_target,
     post_migration_problem,
+    required_runtime_identifier,
+    required_runtime_port,
     sanitize,
     service_isolation_problem,
     sql_problems,
@@ -64,8 +65,8 @@ IDENTITY_SQL = (
     "SELECT current_user, current_database(), inet_server_addr()::text, inet_server_port()"
 )
 IDENTIFIER_SQL = "SELECT system_identifier FROM pg_control_system()"
-REVISION_SQL = "SELECT to_regclass('alembic_version')"
-VERSION_SQL = "SELECT version_num FROM alembic_version"
+REVISION_SQL = "SELECT to_regclass('public.alembic_version')"
+VERSION_SQL = "SELECT version_num FROM public.alembic_version"
 RELATIONS_SQL = (
     "SELECT c.relname FROM pg_class c "
     "JOIN pg_namespace n ON n.oid = c.relnamespace "
@@ -179,13 +180,13 @@ def verify_identity(connection: object) -> None:
         or database != REQUIRED_DATABASE
         or address_text not in {REQUIRED_HOST, f"{REQUIRED_HOST}/32"}
         or type(server_port) is not int
-        or server_port != REQUIRED_PORT
+        or server_port != required_runtime_port()
     ):
         raise DevSchemaRejected("identity_check_failed")
     identifier = _one(connection, IDENTIFIER_SQL)
     if len(identifier) != 1 or type(identifier[0]) is not int:
         raise DevSchemaRejected("SYSTEM_IDENTIFIER_REJECTED")
-    if identifier[0] != REQUIRED_SYSTEM_IDENTIFIER:
+    if identifier[0] != required_runtime_identifier():
         raise DevSchemaRejected("SYSTEM_IDENTIFIER_REJECTED")
 
 
@@ -734,9 +735,12 @@ GRANT_READ_SQL = (
 )
 TEMP_PRIVILEGE_SQL = (
     "SELECT has_database_privilege('swingtrade_migrator', 'swingtrade_receipt_dev', 'CONNECT'), "
+    "has_schema_privilege('swingtrade_migrator', 'public', 'USAGE'), "
     "has_schema_privilege('swingtrade_migrator', 'public', 'CREATE')"
 )
+PIN_SEARCH_PATH_SQL = "SET search_path TO public"
 APP_CREATE_SQL = "SELECT has_schema_privilege('swingtrade_app', 'public', 'CREATE')"
+APP_USAGE_SQL = "SELECT has_schema_privilege('swingtrade_app', 'public', 'USAGE')"
 TEST_DB_CONNECT_SQL = (
     "SELECT has_database_privilege('swingtrade_app', 'swingtrade_receipt_test', 'CONNECT')"
 )
@@ -923,13 +927,24 @@ def signed_approach_b_problem(text: str) -> str | None:
     )
 
 
-def read_temporary_privileges(connection: object) -> tuple[bool, bool]:
+def read_temporary_privileges(connection: object) -> tuple[bool, bool, bool]:
     row = _one(connection, TEMP_PRIVILEGE_SQL)
-    return bool(row[0]), bool(row[1])
+    return bool(row[0]), bool(row[1]), bool(row[2])
+
+
+def pin_public_search_path(connection: object) -> None:
+    execute = getattr(connection, "execute", None)
+    if not callable(execute):
+        raise DevSchemaRejected("connection_failed")
+    execute(text(PIN_SEARCH_PATH_SQL))
 
 
 def read_application_create(connection: object) -> bool:
     return bool(_one(connection, APP_CREATE_SQL)[0])
+
+
+def read_application_usage(connection: object) -> bool:
+    return bool(_one(connection, APP_USAGE_SQL)[0])
 
 
 def read_test_database_connect(connection: object) -> bool:
@@ -952,10 +967,11 @@ def read_application_grants(connection: object) -> dict[str, dict[str, bool]]:
 
 
 def verify_approach_b_privileges(connection: object) -> None:
-    connect_allowed, create_allowed = read_temporary_privileges(connection)
+    connect_allowed, usage_allowed, create_allowed = read_temporary_privileges(connection)
     problem = temporary_migrator_privilege_problem(
         connect_allowed=connect_allowed,
         schema_create_allowed=create_allowed,
+        schema_usage_allowed=usage_allowed,
     )
     if problem is not None:
         raise DevSchemaRejected(problem)

@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -16,6 +17,10 @@ REQUIRED_PORT = 5433
 REQUIRED_DATABASE = "swingtrade_receipt_dev"
 REQUIRED_ROLE = "swingtrade_migrator"
 REQUIRED_SYSTEM_IDENTIFIER = 7707684291752896980
+DISPOSABLE_FIXTURE_ENV = "SWINGTRADE_DISPOSABLE_FIXTURE"
+DISPOSABLE_IDENTIFIER_ENV = "SWINGTRADE_DISPOSABLE_SYSTEM_IDENTIFIER"
+DISPOSABLE_FIXTURE_LABEL = "DISPOSABLE_TEST_FIXTURE"
+DISPOSABLE_PORT = 55433
 APPLICATION_ROLE = "swingtrade_app"
 HEAD = "0004_instruction_receipts"
 SOURCE_GRANT = "LANE1_DEV_SCHEMA_MIGRATION_ENTRY_SOURCE_AUTHORIZED"
@@ -69,6 +74,7 @@ GRANT_SQL: tuple[str, ...] = (
     "GRANT SELECT, INSERT ON order_intents TO swingtrade_app",
     "GRANT SELECT, INSERT, UPDATE ON outbox_items TO swingtrade_app",
     "GRANT SELECT, INSERT ON instruction_receipts TO swingtrade_app",
+    "GRANT SELECT ON alembic_version TO swingtrade_app",
 )
 # No PostgreSQL public key is integrated. An Alpaca modulus is not authority.
 TRUST_ANCHOR_MODULUS: int | None = None
@@ -192,7 +198,7 @@ def parse_target(raw: str) -> Target:
         raise DevSchemaRejected("HOST_REJECTED")
     if port == 5432:
         raise DevSchemaRejected("PORT_5432_REJECTED")
-    if port != REQUIRED_PORT:
+    if port != required_runtime_port():
         raise DevSchemaRejected("wrong_port")
     if database == "swingtrade_receipt_test":
         raise DevSchemaRejected("TEST_DATABASE_REJECTED")
@@ -996,6 +1002,46 @@ def approach_b_authorization_problem(
     return campaign_status_problem(campaign_text, str(payload["campaign_id"]))
 
 
+def disposable_fixture_active() -> bool:
+    return os.environ.get(DISPOSABLE_FIXTURE_ENV) == DISPOSABLE_FIXTURE_LABEL
+
+
+def required_runtime_port() -> int:
+    if disposable_fixture_active():
+        return DISPOSABLE_PORT
+    return REQUIRED_PORT
+
+
+def required_runtime_identifier() -> int:
+    if not disposable_fixture_active():
+        return REQUIRED_SYSTEM_IDENTIFIER
+    raw = os.environ.get(DISPOSABLE_IDENTIFIER_ENV, "")
+    if not raw.isdigit():
+        return -1
+    return int(raw)
+
+
+def committed_schema_grant_state(grants: Mapping[str, Mapping[str, bool]]) -> str:
+    """Classify a committed 0004 schema from observed application grants."""
+    problem = observed_application_grant_problem(grants)
+    if problem is None:
+        return "SCHEMA_COMPLETE_VERIFIED"
+    if problem != "PRIVILEGE_ABSENT":
+        return problem
+    version = grants.get("alembic_version", {})
+    if version.get("SELECT") is True:
+        return "PRIVILEGE_ABSENT"
+    ledger_only = {
+        table: dict(held)
+        for table, held in grants.items()
+        if table != "alembic_version"
+    }
+    ledger_only["alembic_version"] = {"SELECT": True}
+    if observed_application_grant_problem(ledger_only) is None:
+        return "VERSION_SELECT_ABSENT"
+    return "PRIVILEGE_ABSENT"
+
+
 def observed_application_grant_problem(grants: Mapping[str, Mapping[str, bool]]) -> str | None:
     """Require the reviewed matrix. UPDATE is allowed only on outbox_items."""
     for table in LEDGER_TABLES:
@@ -1021,8 +1067,9 @@ def temporary_migrator_privilege_problem(
     *,
     connect_allowed: bool,
     schema_create_allowed: bool,
+    schema_usage_allowed: bool = True,
 ) -> str | None:
-    if not connect_allowed or not schema_create_allowed:
+    if not connect_allowed or not schema_usage_allowed or not schema_create_allowed:
         return "TEMPORARY_PRIVILEGE_ABSENT"
     return None
 
@@ -1030,6 +1077,12 @@ def temporary_migrator_privilege_problem(
 def application_schema_create_problem(create_allowed: bool) -> str | None:
     if create_allowed:
         return "PRIVILEGE_EXCESS"
+    return None
+
+
+def application_schema_usage_problem(usage_allowed: bool) -> str | None:
+    if not usage_allowed:
+        return "PRIVILEGE_ABSENT"
     return None
 
 
