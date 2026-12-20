@@ -30,7 +30,7 @@ if (-not (Test-Path -LiteralPath $Runner)) {
 
 Show-Target
 if ($args.Count -lt 1) {
-    Write-Host "Commands: sit execute reconcile preflight run-suite update-source status"
+    Write-Host "Commands: sit certify execute reconcile preflight run-suite update-source status"
     Write-Host "Launching execute is the attended authorization for the bounded sitting."
     exit 2
 }
@@ -56,6 +56,9 @@ try {
     if ($ExitCode -ne 0) {
         if ($args[0] -eq "sit") {
             Write-Host "SIT_FAILED"
+        }
+        elseif ($args[0] -eq "certify") {
+            Write-Host "CERTIFICATION_FAILED"
         }
         else {
             Write-Host "PROCESS_FAILED"

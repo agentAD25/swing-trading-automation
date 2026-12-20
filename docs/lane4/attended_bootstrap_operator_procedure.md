@@ -67,48 +67,40 @@ Open Windows PowerShell 5.1 normally. Administrator elevation is not
 required. Do not run this procedure from a Cursor agent session. Do not
 set `PYTHONPATH`.
 
-The reviewed sitting command is `sit`. It verifies the exact independently
-verified commit and tree, inspects a failed campaign, migrates only when
-the schema is unchanged, repairs only a committed `0004` schema whose
-remaining gap is application `alembic_version` `SELECT` and/or schema
-`USAGE`, then runs the two certification suites. It stops on the first
-failure and never prints a success token after a nonzero exit.
+The reviewed continuation command is `certify`. It verifies the exact
+independently verified commit and tree, inspects the already committed
+revision `0004` schema and application grants, updates the existing test
+campaign source identity without resetting the clock or run count, then
+runs only the remaining certification suites. It never reruns Alembic.
+It stops on the first failure and never prints a success token after a
+nonzero exit.
 
 Replace the hashes only with the independently verified sitting identity
 printed in the Lane 4 handoff:
 
 ```powershell
-powershell -NoProfile -File D:\SwingTrade\lane4-attended-bootstrap\tests\unit\attended_bootstrap_operator.ps1 sit --expected-commit EXPECTED_COMMIT --expected-tree EXPECTED_TREE
+powershell -NoProfile -File D:\SwingTrade\lane4-attended-bootstrap\tests\unit\attended_bootstrap_operator.ps1 certify --expected-commit EXPECTED_COMMIT --expected-tree EXPECTED_TREE
 ```
 
 The command verifies the exact source commit and tree, clean worktree,
 approved migration hashes, Windows identity `AlphaDrip` /
 `S-1-5-21-3743536133-2908991368-2530198406-1001`, and the fixed
-database target before any mutation. It then prompts only for:
+database target before any suite. It then prompts only for:
 
 - Administrative password for `swingtrade_cluster_admin`
-- Migrator password for `swingtrade_migrator`
-- Application-role password for `swingtrade_app` before each real suite
+- Application-role password for `swingtrade_app` before each remaining
+  real suite
 
-If the durable state is `FAILED_RECONCILIATION_REQUIRED`, the same
-command first inspects the database. Recovery to `NOT_STARTED` and a
-new migration occur only when the schema is unchanged and temporary
-migrator privileges are absent. If revision `0004` and the expected
-tables are already present, the command does not remigrate. It repairs
-only a missing application `SELECT` on `alembic_version` and/or missing
-application `USAGE` on schema `public`, then verifies the reviewed
-grant matrix. Any other committed or partial schema stops the sitting.
-Original failure evidence is preserved.
+`certify` requires bootstrap state `COMMITTED_VERIFIED` and an active
+test campaign. It inspects revision `0004` and the application grant
+matrix. Continuation proceeds only when inspection returns
+`SCHEMA_COMPLETE_VERIFIED`. It does not remigrate, repair, or reset
+campaign files. Original failure evidence and the failed invocation
+`sit-app-20261220195913` are preserved. A previously failed suite is
+retried only with a new invocation ID.
 
-On a clean schema the command applies revisions `0001`–`0004`, grants
-the application matrix, verifies a fresh connection, revokes temporary
-migrator privileges, restores the dedicated service, and initializes
-the test campaign. It then runs `lane4_app_role_certification` and
-`lane2_lane4_combined_persistence`. The 72-hour window starts only on
-the first authorized test invocation.
-
-Expected success: `SIT_COMPLETE` and exit code `0`. A nonzero exit
-prints `SIT_FAILED` and `NATIVE_EXIT_CODE`.
+Expected success: `CERTIFICATION_COMPLETE` and exit code `0`. A nonzero
+exit prints `CERTIFICATION_FAILED` and `NATIVE_EXIT_CODE`.
 
 Optional read-only reconciliation:
 

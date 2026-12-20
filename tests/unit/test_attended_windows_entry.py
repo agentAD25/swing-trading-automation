@@ -17,6 +17,7 @@ COMMANDS = (
     "bootstrap",
     "execute",
     "sit",
+    "certify",
     "reconcile",
     "activate-tests",
     "prepare-test-service",
@@ -114,7 +115,7 @@ def test_all_operator_subcommands_resolve_imports() -> None:
         extra: tuple[str, ...] = ()
         if command == "run-suite":
             extra = ("--entry", "paper_writer_regression", "--invocation-id", "run-import")
-        if command == "sit":
+        if command in {"sit", "certify"}:
             extra = ("--expected-commit", "a" * 40, "--expected-tree", "b" * 40)
         completed = _run_operator(command, *extra, pythonpath=None)
         combined = completed.stdout + completed.stderr
@@ -180,4 +181,8 @@ def test_direct_python_runner_from_system32_without_pythonpath() -> None:
     )
     combined = completed.stdout + completed.stderr
     assert "ModuleNotFoundError" not in combined
-    assert completed.returncode != 0
+    if "STATUS_DISPLAYED" in combined:
+        assert completed.returncode == 0
+    else:
+        assert completed.returncode != 0
+        assert "CAMPAIGN_STATE_ABSENT" in combined

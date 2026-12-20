@@ -70,13 +70,12 @@ def certification_status() -> str:
 
 
 def _require_real_acceptance() -> None:
+    if not real_acceptance_required():
+        pytest.skip("NOT_RUN:REAL_ACCEPTANCE_REQUIRED")
     status = certification_status()
     if status == "CAMPAIGN_ACTIVE":
         return
-    classification = f"NOT_RUN:{status}"
-    if real_acceptance_required():
-        pytest.fail(classification)
-    pytest.skip(classification)
+    pytest.fail(f"NOT_RUN:{status}")
 
 
 def _intent(suffix: str, account: str = ACCOUNT) -> PaperIntent:

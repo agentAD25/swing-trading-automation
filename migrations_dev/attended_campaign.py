@@ -192,6 +192,31 @@ class CampaignStore:
     def snapshot(self) -> dict[str, object] | None:
         return self._read_state()
 
+    def entry_passed(self, entry: str) -> bool:
+        if not self.history_path.is_file():
+            return False
+        reserved: dict[str, str] = {}
+        passed: set[str] = set()
+        try:
+            lines = self.history_path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError):
+            return False
+        for line in lines:
+            if line.strip() == "":
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                return False
+            if type(item) is not dict or type(item.get("invocation_id")) is not str:
+                return False
+            invocation_id = str(item["invocation_id"])
+            if item.get("status") == "RESERVED" and item.get("entry") == entry:
+                reserved[invocation_id] = entry
+            if item.get("status") == "PASSED" and invocation_id in reserved:
+                passed.add(invocation_id)
+        return bool(passed)
+
     def _blank_state(self, source_commit: str, source_tree: str) -> dict[str, object]:
         state: dict[str, object] = {
             "activated_at": "",

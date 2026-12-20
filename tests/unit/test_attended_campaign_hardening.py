@@ -305,6 +305,7 @@ def test_child_environment_strips_credentials(monkeypatch: pytest.MonkeyPatch) -
     assert child["SWINGTRADE_TEST_INVOCATION_ID"] == "run-0001"
     launcher = (ROOT / "migrations_dev/attended_launcher.py").read_text(encoding="utf-8")
     assert "input=(app_password" in launcher
+    assert "--capture=no" in launcher
     command_block = launcher.split("sys.executable")[1].split("check=False")[0]
     assert "app_password" not in command_block
 
@@ -329,8 +330,8 @@ def test_invocation_suffix_is_distinct_and_replay_stable(
     assert "TRUNCATE" not in combined
     assert "recorded_a.inserted is True" in source
     assert "confirm_paper_intent" in source
-    assert "pytest.fail" in source
-    assert "NOT_RUN" in combined
+    assert "REAL_ACCEPTANCE_REQUIRED" in source
+    assert "REAL_ACCEPTANCE_REQUIRED" in combined
 
 
 def test_real_acceptance_required_flag(monkeypatch: pytest.MonkeyPatch) -> None:

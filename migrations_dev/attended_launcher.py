@@ -229,15 +229,20 @@ def launch_allowlisted_suite(
                 restoration = restore_dedicated_service(boundary)
                 return restoration or outcome
         if runner is None:
+            pytest_args = [
+                sys.executable,
+                "-m",
+                "pytest",
+                "--override-ini=addopts=",
+                "-q",
+            ]
+            if needs_database:
+                # Parent still captures stdout/stderr. Pytest capture must be
+                # off so the child can read the password from stdin.
+                pytest_args.append("--capture=no")
+            pytest_args.append(module)
             completed = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "pytest",
-                    "--override-ini=addopts=",
-                    "-q",
-                    module,
-                ],
+                pytest_args,
                 check=False,
                 timeout=remaining,
                 env=child_environment(invocation_id, real_acceptance=needs_database),

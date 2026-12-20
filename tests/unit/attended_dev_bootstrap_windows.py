@@ -346,6 +346,92 @@ def run_reconcile() -> str:
     return "RECONCILIATION_DISPLAYED" if inspection == "DATABASE_UNCHANGED" else inspection
 
 
+def _suite_history_passed(store: CampaignStore, entry: str) -> bool:
+    return store.entry_passed(entry)
+
+
+def run_certify(*, expected_commit: str, expected_tree: str) -> str:
+    identity = source_identity()
+    if identity is None:
+        return "SOURCE_NOT_IMMUTABLE"
+    if expected_commit == "" or expected_tree == "":
+        return "SOURCE_IDENTITY_REQUIRED"
+    if identity != (expected_commit, expected_tree):
+        return "SOURCE_MISMATCH"
+    if dirty_source(ROOT):
+        return "SOURCE_DIRTY"
+    if not _attended_console() or cursor_environment():
+        return "UNATTENDED_BOOTSTRAP_REJECTED"
+    hashes = migration_content_problem(ROOT)
+    if hashes is not None:
+        return hashes
+    windows = observed_windows_identity_problem()
+    if windows is not None:
+        return windows
+    if disposable_fixture_active():
+        return "DISPOSABLE_FIXTURE_REJECTED"
+    state = read_bootstrap_state(Path(ATTENDED_STATE_DIR) / "bootstrap-state.txt") or ""
+    if "status=COMMITTED_VERIFIED" not in state:
+        print("certification_stage=bootstrap_unverified")
+        return "BOOTSTRAP_NOT_VERIFIED"
+    store = CampaignStore(Path(TEST_CAMPAIGN_DIR))
+    snapshot = store.snapshot()
+    if snapshot is None or snapshot.get("status") != "ACTIVE":
+        print("certification_stage=campaign_unverified")
+        return "CAMPAIGN_STATE_REJECTED"
+    _print_target(identity[0], identity[1])
+    print("Certification continuation. No migration, grant, or campaign reset.")
+    try:
+        admin_password = getpass.getpass("Administrative password: ")
+    except EOFError:
+        return "UNATTENDED_BOOTSTRAP_REJECTED"
+    try:
+        inspection = inspect_failed_campaign(admin_password=admin_password)
+    finally:
+        admin_password = ""
+        del admin_password
+    print(f"inspection={inspection}")
+    if inspection != "SCHEMA_COMPLETE_VERIFIED":
+        print(f"certification_stage=inspection_failed classification={inspection}")
+        return inspection
+    updated = store.update_source(
+        source_commit=identity[0],
+        source_tree=identity[1],
+        authorized=True,
+    )
+    if updated is not None:
+        print(f"certification_stage=source_update_failed classification={updated}")
+        return updated
+    from datetime import UTC, datetime
+
+    stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+    if _suite_history_passed(store, "lane4_app_role_certification"):
+        print("application_role_certification=already_passed")
+    else:
+        print("certification_stage=application_role_certification")
+        app_outcome = run_suite("lane4_app_role_certification", f"certify-app-{stamp}")
+        if app_outcome != "PASSED":
+            print(
+                "certification_stage=application_role_certification_failed "
+                f"classification={app_outcome}"
+            )
+            return app_outcome
+        print("application_role_certification=successful")
+    if _suite_history_passed(store, "lane2_lane4_combined_persistence"):
+        print("combined_persistence=already_passed")
+    else:
+        print("certification_stage=combined_persistence")
+        combined = run_suite("lane2_lane4_combined_persistence", f"certify-comb-{stamp}")
+        if combined != "PASSED":
+            print(
+                "certification_stage=combined_persistence_failed "
+                f"classification={combined}"
+            )
+            return combined
+        print("combined_persistence=successful")
+    return "CERTIFICATION_COMPLETE"
+
+
 def run_sit(*, expected_commit: str, expected_tree: str) -> str:
     identity = source_identity()
     if identity is None:
@@ -435,6 +521,7 @@ def main(argv: list[str] | None = None) -> int:
             "bootstrap",
             "execute",
             "sit",
+            "certify",
             "reconcile",
             "activate-tests",
             "run-suite",
@@ -465,6 +552,15 @@ def main(argv: list[str] | None = None) -> int:
                 expected_tree=args.expected_tree,
             )
         )
+    if args.command == "certify":
+        outcome = run_certify(
+            expected_commit=args.expected_commit,
+            expected_tree=args.expected_tree,
+        )
+        if outcome == "CERTIFICATION_COMPLETE":
+            return _emit(outcome)
+        print("CERTIFICATION_FAILED")
+        return _emit(outcome)
     if args.command == "reconcile":
         return _emit(run_reconcile())
     if args.command == "activate-tests":

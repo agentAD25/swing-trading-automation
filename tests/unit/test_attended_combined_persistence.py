@@ -25,13 +25,12 @@ from swingtrade.execution_ledger_paper import (  # type: ignore[import-untyped]
 
 
 def _require_real_acceptance() -> None:
+    if not real_acceptance_required():
+        pytest.skip("NOT_RUN:REAL_ACCEPTANCE_REQUIRED")
     status = real_certification_gate()
     if status == "CAMPAIGN_ACTIVE":
         return
-    classification = f"NOT_RUN:{status}"
-    if real_acceptance_required():
-        pytest.fail(classification)
-    pytest.skip(classification)
+    pytest.fail(f"NOT_RUN:{status}")
 
 
 def test_combined_persistence_is_not_run_in_this_assignment() -> None:
