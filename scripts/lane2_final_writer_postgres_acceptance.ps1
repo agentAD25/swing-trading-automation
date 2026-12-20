@@ -108,14 +108,24 @@ function Invoke-Acceptance {
         return
     }
     $writerProbe = @'
+from swingtrade.alpaca_paper_import_integrity import require_checkout_imports
 from swingtrade.alpaca_paper_lifecycle import (
+    ACCEPTED_WRITER_BLOB,
+    consumer_acceptance_target,
     installed_writer_blob,
     writer_supports_campaign_ceiling,
 )
+require_checkout_imports()
+target = consumer_acceptance_target()
 print(installed_writer_blob())
 print("CAMPAIGN_CEILING_PRESENT" if writer_supports_campaign_ceiling() else "CAMPAIGN_CEILING_ABSENT")
+print("IMPORT_INTEGRITY_OK")
+print(target["database"])
+print(target["role"])
+print(ACCEPTED_WRITER_BLOB)
 '@
     $env:PYTHONDONTWRITEBYTECODE = "1"
+    $env:PYTHONNOUSERSITE = "1"
     $env:PYTHONPATH = Join-Path $Root "src"
     $probeFile = Join-Path $env:TEMP ("lane2-final-writer-ceiling-probe-" + [guid]::NewGuid().ToString("N") + ".py")
     Set-Content -Path $probeFile -Value $writerProbe -Encoding ascii
@@ -125,7 +135,15 @@ print("CAMPAIGN_CEILING_PRESENT" if writer_supports_campaign_ceiling() else "CAM
         Remove-Item $probeFile -ErrorAction SilentlyContinue
     }
     $writerLines = @($writerOut | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne "" })
-    if ($writerLines.Count -lt 2 -or $writerLines[1] -ne "CAMPAIGN_CEILING_PRESENT") {
+    if (
+        $writerLines.Count -lt 6 -or
+        $writerLines[0] -ne "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48" -or
+        $writerLines[1] -ne "CAMPAIGN_CEILING_PRESENT" -or
+        $writerLines[2] -ne "IMPORT_INTEGRITY_OK" -or
+        $writerLines[3] -ne "swingtrade_receipt_test" -or
+        $writerLines[4] -ne "swingtrade_migrator" -or
+        $writerLines[5] -ne "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48"
+    ) {
         Write-Output "LANE2_FINAL_WRITER_POSTGRES_NOT_RUN ATOMIC_WRITER_REQUIRED"
         $script:FinalExit = 2
         return
@@ -160,7 +178,8 @@ print("CAMPAIGN_CEILING_PRESENT" if writer_supports_campaign_ceiling() else "CAM
         $script:FinalExit = 1
         return
     }
-    $env:PYTHONPATH = "src"
+    $env:PYTHONPATH = Join-Path $Root "src"
+    $env:PYTHONNOUSERSITE = "1"
     $pytestArgs = @(
         "-3", "-m", "pytest",
         "tests/integration/test_alpaca_paper_final_writer_postgres.py",

@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation
 
 from swingtrade.alpaca_paper_campaign import MAX_SESSION_HOURS, authorize_campaign
 from swingtrade.alpaca_paper_grant import GrantError
+from swingtrade.alpaca_paper_import_integrity import require_checkout_imports
 from swingtrade.alpaca_paper_lifecycle import (
     APPLICATION_DATABASE,
     ExecutableStatsEdgeInstruction,
@@ -286,8 +287,8 @@ def classify_operational_sitting(
             observed,
             ledger or IntegratedPaperLedger(),
             now=current,
-            open_writer=open_writer or refuse_operational_connection,  # type: ignore[arg-type]
-            open_reader=open_reader or refuse_operational_connection,  # type: ignore[arg-type]
+            open_writer=open_writer or production_open_connection,  # type: ignore[arg-type]
+            open_reader=open_reader or production_open_connection,  # type: ignore[arg-type]
             commit=commit or (lambda _connection: None),  # type: ignore[arg-type]
             close=close,  # type: ignore[arg-type]
             synthetic=synthetic,
@@ -369,8 +370,16 @@ def offline_readiness_matrix(track: str) -> list[str]:
     return lines
 
 
+def production_open_connection() -> object:
+    """Construct the production writer connection. Gates stay closed."""
+
+    require_checkout_imports()
+    return refuse_operational_connection()
+
+
 def main() -> int:
     try:
+        require_checkout_imports()
         if os.environ.get("LANE2_OFFLINE_MATRIX", "") == "1":
             track = _env("LANE2_TRACK")
             if track not in {"A", "B"}:

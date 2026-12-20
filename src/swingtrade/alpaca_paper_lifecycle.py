@@ -60,6 +60,12 @@ CAMPAIGN_ATOMIC_CEILING_CERTIFIED = False
 RELEASE_REPLAY_CERTIFIED = False
 APPLICATION_DATABASE = "swingtrade_receipt_dev"
 TEST_DATABASE = "swingtrade_receipt_test"
+APPLICATION_ROLE = "swingtrade_app"
+CONSUMER_TEST_ROLE = "swingtrade_migrator"
+CLUSTER_HOST = "127.0.0.1"
+CLUSTER_PORT = 5433
+CLUSTER_SYSTEM_IDENTIFIER = "7707684291752896980"
+SCHEMA_REVISION = "0004_instruction_receipts"
 ACCEPTED_WRITER_BLOB = "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48"
 IDENTITY_ALGORITHM = "lane2.paper.instruction.v2"
 IDENTITY_ALGORITHM_V1 = "lane2.paper.economic.v1"
@@ -323,6 +329,40 @@ def release_replay_certified() -> bool:
     """Process-local release memory is not durable exactly-once certification."""
 
     return RELEASE_REPLAY_CERTIFIED
+
+
+def consumer_acceptance_target() -> dict[str, object]:
+    """Lane 2 isolated consumer sitting. This is not application-role runtime."""
+
+    return {
+        "sitting": "LANE2_FINAL_WRITER_CONSUMER",
+        "host": CLUSTER_HOST,
+        "port": CLUSTER_PORT,
+        "database": TEST_DATABASE,
+        "role": CONSUMER_TEST_ROLE,
+        "system_identifier": CLUSTER_SYSTEM_IDENTIFIER,
+        "revision": SCHEMA_REVISION,
+        "cleanup": "migrator_delete_sitting_owned_rows_only",
+        "grant": "OPERATOR_LANE2_FINAL_PAPER_WRITER_CONSUMER_TEST_ONLY_AUTHORIZED",
+        "certifies_application_role": False,
+    }
+
+
+def application_runtime_target() -> dict[str, object]:
+    """Runtime application-role target. Migrator evidence does not transfer."""
+
+    return {
+        "sitting": "LANE2_RUNTIME_APPLICATION_ROLE",
+        "host": CLUSTER_HOST,
+        "port": CLUSTER_PORT,
+        "database": APPLICATION_DATABASE,
+        "role": APPLICATION_ROLE,
+        "system_identifier": CLUSTER_SYSTEM_IDENTIFIER,
+        "revision": SCHEMA_REVISION,
+        "cleanup": "application_role_cannot_delete",
+        "grant": "RUNTIME_OPERATIONAL_AUTHORIZATION_REQUIRED",
+        "certifies_application_role": True,
+    }
 
 
 def require_certified_campaign_admission() -> None:
@@ -1134,6 +1174,57 @@ def consume_durable_replay(
     if attempt == "EXCLUSIVE":
         return "EXCLUSIVE_ATTEMPT_COLLISION"
     return "DURABLE_REPLAY_CLEAR"
+
+
+def consume_release_against_durable_intent(
+    recovered: object,
+    *,
+    release_id: str,
+    instruction_id: str,
+    digest: str,
+    campaign_id: str,
+    account_id: str,
+    writer_client_order_id: str,
+    release_instruction_id: str = "",
+    release_digest: str = "",
+    release_campaign_id: str = "",
+    release_account_id: str = "",
+) -> str:
+    """Bind one release to durable writer identity. Restart never restores POST.
+
+    The accepted writer stores intent, digest, campaign, account, attempt, and
+    outcome. It does not store ``release_id``. Process-local release memory is
+    therefore not durable release-consumption proof.
+    """
+
+    classified = classify_release_identity(
+        release_id,
+        campaign_id=campaign_id,
+        account_id=account_id,
+        release_campaign_id=release_campaign_id,
+        release_account_id=release_account_id,
+        instruction_id=instruction_id,
+        release_instruction_id=release_instruction_id,
+        digest=digest,
+        release_digest=release_digest,
+    )
+    if classified not in {
+        "UNTRUSTED_OPERATIONAL_ACTIVATION",
+        "OPERATIONAL_RELEASE_REPLAYED",
+    }:
+        return classified
+    recovered_id = str(getattr(recovered, "intent_id", "") or "")
+    replay = consume_durable_replay(
+        recovered,
+        intent_id=recovered_id,
+        digest=digest,
+        writer_client_order_id=writer_client_order_id,
+    )
+    if replay != "DURABLE_REPLAY_CLEAR":
+        return replay
+    if not release_replay_certified():
+        return "OPERATIONAL_RELEASE_REPLAY_UNCERTIFIED"
+    return classified
 
 
 def recover_after_restart(

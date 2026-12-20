@@ -82,6 +82,7 @@ $owned = @(
     "src/swingtrade/alpaca_paper_lifecycle.py",
     "src/swingtrade/alpaca_paper_acceptance_cli.py",
     "src/swingtrade/alpaca_paper_dispatch.py",
+    "src/swingtrade/alpaca_paper_import_integrity.py",
     "src/swingtrade/execution_ledger_paper.py",
     "scripts/two_track_paper_acceptance.ps1"
 )
@@ -194,7 +195,31 @@ print("ORDER_DURABILITY_UNAVAILABLE")
 '@
 
 $env:PYTHONDONTWRITEBYTECODE = "1"
+$env:PYTHONNOUSERSITE = "1"
 $env:PYTHONPATH = Join-Path $repo "src"
+$importProbe = @'
+from swingtrade.alpaca_paper_import_integrity import require_checkout_imports
+require_checkout_imports()
+print("IMPORT_INTEGRITY_OK")
+'@
+$importFile = Join-Path $env:TEMP ("lane2-two-track-import-probe-" + [guid]::NewGuid().ToString("N") + ".py")
+$previousImport = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    Set-Content -Path $importFile -Value $importProbe -Encoding ascii
+    $importOut = & py -3 $importFile 2>&1
+    $importCode = $LASTEXITCODE
+}
+finally {
+    $ErrorActionPreference = $previousImport
+    Remove-Item $importFile -ErrorAction SilentlyContinue
+}
+$importText = ($importOut | Out-String).Trim()
+if ($importCode -ne 0 -or $importText -ne "IMPORT_INTEGRITY_OK") {
+    Write-Result "TWO_TRACK_DENIED STALE_IMPORT_REJECTED"
+    Write-Result $importText
+    exit 1
+}
 $probeFile = Join-Path $env:TEMP ("lane2-two-track-denial-probe-" + [guid]::NewGuid().ToString("N") + ".py")
 $previous = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
