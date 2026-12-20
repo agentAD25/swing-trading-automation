@@ -126,14 +126,106 @@ function Get-OperatorAce([string]$Sid) {
     return "(A;;" + $RequiredRights + ";;;" + $Sid + ")"
 }
 
-function Test-OperatorAce([string]$Descriptor, [string]$Sid) {
+function Get-RightTokens([string]$Rights) {
+    if ([string]::IsNullOrWhiteSpace($Rights)) {
+        Fail "SERVICE_DESCRIPTOR_REJECTED"
+    }
+    if ($Rights.StartsWith("0x") -or $Rights.StartsWith("0X")) {
+        Fail "SERVICE_DESCRIPTOR_REJECTED"
+    }
+    if (($Rights.Length % 2) -ne 0) {
+        Fail "SERVICE_DESCRIPTOR_REJECTED"
+    }
+    $tokens = New-Object System.Collections.Generic.List[string]
+    for ($i = 0; $i -lt $Rights.Length; $i += 2) {
+        $token = $Rights.Substring($i, 2)
+        if ($tokens.Contains($token)) {
+            Fail "SERVICE_DESCRIPTOR_REJECTED"
+        }
+        $tokens.Add($token)
+    }
+    return $tokens
+}
+
+function Get-SortedRights([string]$Rights) {
+    $tokens = @(Get-RightTokens $Rights)
+    return (($tokens | Sort-Object) -join "")
+}
+
+function Test-SameRights([string]$Left, [string]$Right) {
+    return (Get-SortedRights $Left) -eq (Get-SortedRights $Right)
+}
+
+function Get-DaclAces([string]$Descriptor) {
     $dacl = Get-Dacl $Descriptor
-    return $dacl.Contains((Get-OperatorAce $Sid))
+    $aces = New-Object System.Collections.Generic.List[object]
+    $matches = [regex]::Matches($dacl, "\(([^;]*);([^;]*);([^;]*);([^;]*);([^;]*);([^)]*)\)")
+    foreach ($match in $matches) {
+        $ace = New-Object PSObject -Property @{
+            Type = $match.Groups[1].Value
+            Flags = $match.Groups[2].Value
+            Rights = $match.Groups[3].Value
+            ObjectGuid = $match.Groups[4].Value
+            InheritGuid = $match.Groups[5].Value
+            Sid = $match.Groups[6].Value
+            Text = $match.Value
+        }
+        $aces.Add($ace)
+    }
+    if ($aces.Count -lt 1) {
+        Fail "SERVICE_DESCRIPTOR_REJECTED"
+    }
+    return $aces
+}
+
+function Test-SameAce($Left, $Right) {
+    if ($Left.Type -ne $Right.Type) {
+        return $false
+    }
+    if ($Left.Flags -ne $Right.Flags) {
+        return $false
+    }
+    if ($Left.ObjectGuid -ne $Right.ObjectGuid) {
+        return $false
+    }
+    if ($Left.InheritGuid -ne $Right.InheritGuid) {
+        return $false
+    }
+    if ($Left.Sid -ne $Right.Sid) {
+        return $false
+    }
+    return Test-SameRights $Left.Rights $Right.Rights
+}
+
+function Test-OperatorAce([string]$Descriptor, [string]$Sid) {
+    $aces = @(Get-DaclAces $Descriptor)
+    $matched = 0
+    foreach ($ace in $aces) {
+        if ($ace.Sid -ne $Sid) {
+            continue
+        }
+        if ($ace.Type -ne "A") {
+            return $false
+        }
+        if ($ace.Flags -ne "" -or $ace.ObjectGuid -ne "" -or $ace.InheritGuid -ne "") {
+            return $false
+        }
+        if (-not (Test-SameRights $ace.Rights $RequiredRights)) {
+            return $false
+        }
+        $matched += 1
+    }
+    return $matched -eq 1
 }
 
 function Test-SidPresent([string]$Descriptor, [string]$Sid) {
-    $dacl = Get-Dacl $Descriptor
-    return $dacl.Contains(";;;" + $Sid + ")")
+    $aces = @(Get-DaclAces $Descriptor)
+    foreach ($ace in $aces) {
+        if ($ace.Sid -eq $Sid) {
+            return $true
+        }
+    }
+    return $false
 }
 
 function Add-OperatorAce([string]$Descriptor, [string]$Sid) {
@@ -153,22 +245,38 @@ function Add-OperatorAce([string]$Descriptor, [string]$Sid) {
 }
 
 function Test-PreservedAces([string]$Before, [string]$After) {
-    $beforeDacl = Get-Dacl $Before
-    $afterDacl = Get-Dacl $After
-    $aces = [regex]::Matches($beforeDacl, "\([^)]+\)")
-    foreach ($ace in $aces) {
-        if (-not $afterDacl.Contains($ace.Value)) {
+    $beforeAces = @(Get-DaclAces $Before)
+    $afterAces = @(Get-DaclAces $After)
+    foreach ($beforeAce in $beforeAces) {
+        $found = $false
+        foreach ($afterAce in $afterAces) {
+            if (Test-SameAce $beforeAce $afterAce) {
+                $found = $true
+                break
+            }
+        }
+        if (-not $found) {
             return $false
         }
     }
     $beforeSacl = Get-Sacl $Before
     $afterSacl = Get-Sacl $After
-    if ($beforeSacl -ne $afterSacl) {
+    if ($beforeSacl -ne "" -and $beforeSacl -ne $afterSacl) {
         return $false
     }
     $beforePrefix = Get-DescriptorPrefix $Before
     $afterPrefix = Get-DescriptorPrefix $After
-    if ($beforePrefix -ne $afterPrefix) {
+    if ($beforePrefix -ne "" -and $beforePrefix -ne $afterPrefix) {
+        return $false
+    }
+    return $true
+}
+
+function Test-SameDacl([string]$Left, [string]$Right) {
+    if (-not (Test-PreservedAces $Left $Right)) {
+        return $false
+    }
+    if (-not (Test-PreservedAces $Right $Left)) {
         return $false
     }
     return $true
@@ -266,7 +374,7 @@ if (-not (Test-OperatorAce $verifiedDedicated $operatorSid)) {
 if (-not (Test-PreservedAces $dedicatedDescriptor $verifiedDedicated)) {
     Fail "SERVICE_ACL_VERIFY_FAILED"
 }
-if ($verifiedProtected -ne $protectedDescriptor) {
+if (-not (Test-SameDacl $protectedDescriptor $verifiedProtected)) {
     Fail "PROTECTED_SERVICE_MODIFIED"
 }
 Assert-ProtectedService

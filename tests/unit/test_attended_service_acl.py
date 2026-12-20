@@ -126,6 +126,52 @@ def test_sddl_merge_preserves_existing_aces_and_is_idempotent() -> None:
     assert "ace=True" in combined
 
 
+def test_windows_canonical_operator_ace_is_accepted() -> None:
+    completed = _powershell(
+        f". '{SCRIPT}'; "
+        "$canonical = 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)"
+        "(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)"
+        "(A;;CCLCSWLOCRRC;;;IU)"
+        "(A;;CCLCSWLOCRRC;;;SU)"
+        f"(A;;LCRPWP;;;{OPERATOR_SID})"
+        "S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)'; "
+        "$written = 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)"
+        "(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)"
+        "(A;;CCLCSWLOCRRC;;;IU)"
+        "(A;;CCLCSWLOCRRC;;;SU)"
+        f"(A;;RPWPLC;;;{OPERATOR_SID})'; "
+        f"Write-Host ('canonical=' + (Test-OperatorAce $canonical '{OPERATOR_SID}')); "
+        f"Write-Host ('written=' + (Test-OperatorAce $written '{OPERATOR_SID}')); "
+        f"$again = Add-OperatorAce $canonical '{OPERATOR_SID}'; "
+        "Write-Host ('idempotent=' + ($again -eq $canonical)); "
+        "$before = 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)"
+        "(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)"
+        "(A;;CCLCSWLOCRRC;;;IU)"
+        "(A;;CCLCSWLOCRRC;;;SU)'; "
+        "Write-Host ('preserved=' + (Test-PreservedAces $before $canonical))"
+    )
+    combined = completed.stdout + completed.stderr
+    assert completed.returncode == 0, combined
+    assert "canonical=True" in combined
+    assert "written=True" in combined
+    assert "idempotent=True" in combined
+    assert "preserved=True" in combined
+
+
+def test_broadened_or_missing_operator_rights_are_rejected() -> None:
+    completed = _powershell(
+        f". '{SCRIPT}'; "
+        f"$broad = 'D:(A;;LCRPWPSD;;;{OPERATOR_SID})'; "
+        f"$missing = 'D:(A;;LCRP;;;{OPERATOR_SID})'; "
+        f"Write-Host ('broad=' + (Test-OperatorAce $broad '{OPERATOR_SID}')); "
+        f"Write-Host ('missing=' + (Test-OperatorAce $missing '{OPERATOR_SID}'))"
+    )
+    combined = completed.stdout + completed.stderr
+    assert completed.returncode == 0, combined
+    assert "broad=False" in combined
+    assert "missing=False" in combined
+
+
 def test_wrong_sid_is_rejected_by_merge() -> None:
     completed = _powershell(
         f". '{SCRIPT}'; "
@@ -166,16 +212,24 @@ def test_non_elevated_apply_is_rejected_without_acl_change() -> None:
     assert _sdshow(PROTECTED) == protected_before
 
 
-def test_validate_reports_absent_rights_without_service_mutation() -> None:
+def test_validate_accepts_canonical_operator_ace_without_service_mutation() -> None:
     dedicated_before = _sdshow(DEDICATED)
     protected_before = _sdshow(PROTECTED)
     completed = _script("-Validate")
     combined = completed.stdout + completed.stderr
-    if f"(A;;RPWPLC;;;{OPERATOR_SID})" in dedicated_before:
+    canonical = f"(A;;LCRPWP;;;{OPERATOR_SID})"
+    written = f"(A;;RPWPLC;;;{OPERATOR_SID})"
+    if canonical in dedicated_before or written in dedicated_before:
         assert completed.returncode == 0, combined
         assert "OPERATOR_SERVICE_RIGHTS_PRESENT" in combined
+        assert "operator_ace_present=True" in combined
     else:
         assert completed.returncode != 0
         assert "OPERATOR_SERVICE_RIGHTS_ABSENT" in combined
     assert _sdshow(DEDICATED) == dedicated_before
     assert _sdshow(PROTECTED) == protected_before
+    assert OPERATOR_SID in dedicated_before
+    assert "(A;;CCLCSWRPWPDTLOCRRC;;;SY)" in dedicated_before
+    assert "(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)" in dedicated_before
+    assert "(A;;CCLCSWLOCRRC;;;IU)" in dedicated_before
+    assert "(A;;CCLCSWLOCRRC;;;SU)" in dedicated_before

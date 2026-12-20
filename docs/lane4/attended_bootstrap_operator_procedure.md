@@ -109,12 +109,14 @@ Expected: `operator_sid` equals
 prints `OPERATOR_IDENTITY_ABSENT`, `OPERATOR_IDENTITY_AMBIGUOUS`,
 `OPERATOR_IDENTITY_CHANGED`, or `OPERATOR_IDENTITY_UNEXPECTED`.
 
-If `operator_ace_present=False`, run the same script once from an
-elevated PowerShell with `-Apply`. The grant targets the verified
-AlphaDrip Operator SID even if elevation uses another administrator
-account. That grant is limited to start, stop, and query on
-`postgresql-swingtrade-16`. It is not per-run approval and it does not
-create a new campaign. Do this before bootstrap, because bootstrap
+Windows may store the Operator ACE as `(A;;LCRPWP;;;SID)`. That is the
+canonical form of start, stop, and query. If `operator_ace_present=True`,
+do not rerun `-Apply`. If `operator_ace_present=False`, run the same
+script once from an elevated PowerShell with `-Apply`. The grant targets
+the verified AlphaDrip Operator SID even if elevation uses another
+administrator account. That grant is limited to start, stop, and query
+on `postgresql-swingtrade-16`. It is not per-run approval and it does
+not create a new campaign. Do this before bootstrap, because bootstrap
 starts the dedicated service.
 
 ```powershell
