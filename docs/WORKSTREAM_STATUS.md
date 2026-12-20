@@ -5,6 +5,25 @@ Conversation claims are never authoritative by themselves. Resolve conflicts
 using `docs/INTEGRATION_PROTOCOL.md` and the operating hierarchy in
 `docs/WORKSTREAM_OWNERSHIP.md`.
 
+PR #157 integration record, 2026-12-20. Commit
+`4d2cd4ca99fa447f268f03e6a8c9547314021fd8`, tree
+`d428b8626258bbb0e8b81131ee1fb019104ebb95`, is canonical `main` after a
+non-forced fast-forward from `f0b84855f0b3a8cfd35af43c4741d5f13a012a99`.
+Independent verifier `9a7425d3-2a73-47d0-9c1e-39185852072d` returned
+`INDEPENDENT_EXACT_TREE_PASS` under
+`LANE1_PR157_PYTHON_MODULE_PYTEST_REVERIFICATION_AUTHORIZED` using
+`py -3 -m pytest` with checkout `src` on `PYTHONPATH`. Operator decisions
+`LANE1_PR157_RECONCILED_INDEPENDENT_EXACT_TREE_VERIFICATION_AUTHORIZED`
+and `LANE1_PR157_RECONCILED_EXACT_INTEGRATION_AUTHORIZED` authorized that
+source only. Writer blob `3f416c3945e72d12334bb8827e6a4f5a36a61b41` has
+daily/session `admission_ceiling` and no atomic `campaign_ceiling`.
+`authorizes_submission` stays false. Application-role sitting is
+`NOT_RUN`. `CAMPAIGN_ADMISSION_UNCERTIFIED` remains. Dual S+A and
+ADR-0016 Option A are unchanged. `production_forward_intake_enabled()`
+stays False. Prior `pytest.exe` FAILs are not PASS. Lane 2 and Lane 4
+tables below are not re-certified. Lane 4 PR #162 was not interrupted.
+This descendant cannot embed its own hash.
+
 PR #144/#155 integration record, 2026-12-20. Commit
 `c099909ab6dd4e72f6614c715e72ead48037108b`, tree
 `17963aff53782ca09f32bfa20abffa4d02df2892`, is canonical `main` after a

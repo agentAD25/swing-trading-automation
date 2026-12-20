@@ -6870,3 +6870,44 @@ rule. `production_forward_intake_enabled()` stays False. No economic
 admission, Windows Gmail deploy, PostgreSQL migration, or PAPER POST.
 This attestation descendant is not independently source-certified.
 This entry does not embed its own hash.
+
+## 2026-12-20 — Lane 1 PR #157 exact canonical integration
+
+Operator decisions
+`LANE1_PR157_RECONCILED_INDEPENDENT_EXACT_TREE_VERIFICATION_AUTHORIZED`,
+`LANE1_PR157_PYTHON_MODULE_PYTEST_REVERIFICATION_AUTHORIZED`, and
+`LANE1_PR157_RECONCILED_EXACT_INTEGRATION_AUTHORIZED` authorized
+independent re-verification and one non-forced fast-forward of
+`4d2cd4ca99fa447f268f03e6a8c9547314021fd8`, tree
+`d428b8626258bbb0e8b81131ee1fb019104ebb95`, onto then-canonical main
+`f0b84855f0b3a8cfd35af43c4741d5f13a012a99`. Independent verifier
+`9a7425d3-2a73-47d0-9c1e-39185852072d` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. Authorized
+command: from isolated checkout root,
+`$env:PYTHONPATH = Join-Path (Get-Location) "src"` then
+`py -3 -m pytest` on `test_execution_ledger_paper.py` (26),
+`test_fixture_postgres_receipt_consumer.py` (22),
+`test_signal_eligibility.py` (28), `test_paper_app_runtime_guard.py` (5),
+and `test_paper_app_readonly_inventory.py` (4); plus
+`test_paper_mode_contract.py` (5). Total 90 passed, 0 failed, 0 skipped.
+Imported `tests.integration` was
+`D:\SwingTrade\lane1-pr157-reverify-4d2cd4c\tests\integration\__init__.py`.
+Prior independent FAILs `909e7931-f353-45e3-b98d-83f869cf4f3a` and
+`58d7fc88-d2c8-4916-ab2f-17ac1852f3e5` remain FAILs. Root cause of those
+collection errors: `pytest.exe` launched from
+`Python313\Scripts` does not put the repository root on `sys.path` for
+unpackaged `tests/unit` modules, so the site-packages namespace package
+`tests` shadows the repository `tests` package and
+`tests.integration` is missing. That is not a writer functional failure.
+The accepted verification contract records `python -m pytest`, not
+`pytest.exe`. GitHub `main` fast-forwarded `f0b8485..4d2cd4c`. GitHub
+PR #157 is `MERGED` at `2026-12-20T16:50:11Z` with
+`merge_commit_sha` equal to that SHA. Writer blob
+`3f416c3945e72d12334bb8827e6a4f5a36a61b41` is unchanged. Gmail pilot
+`4a193800011f69a96f943a51f75b4627fe8a443a` and standing JSON
+`5010ea6d5269c234c2e83efc0e920c7a9e352321` are unchanged. Daily/session
+`admission_ceiling` is present; atomic campaign-wide `campaign_ceiling`
+is absent. `authorizes_submission` stays false. No PAPER POST, Gmail
+deploy, PostgreSQL mutation, or credential access. This attestation
+descendant is not independently source-certified.
+This entry does not embed its own hash.
