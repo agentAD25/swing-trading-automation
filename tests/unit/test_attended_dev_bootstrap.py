@@ -28,7 +28,6 @@ from migrations_dev.attended_plan import (
     MAX_TEST_RUNS,
     REDUCED_ASSURANCE,
     application_grant_problem,
-    attendance_confirmation,
     identity_problem,
     sql_attempt_problem,
     standing_deny_problem,
@@ -196,7 +195,6 @@ def _invoke(
         "expected_commit": COMMIT,
         "expected_tree": TREE,
         "target_url": ACCEPTED_URL,
-        "confirmation": attendance_confirmation(COMMIT, TREE),
         "attended": True,
         "tty": True,
         "connect_allowed": True,
@@ -205,6 +203,7 @@ def _invoke(
         "dedicated_start": "Manual",
         "protected_status": "Running",
         "protected_start": "Automatic",
+        "invocation_authorized": True,
         "bootstrap_authorized": True,
         "privilege_authorized": True,
         "fixture_label": FIXTURE,
@@ -608,7 +607,6 @@ def test_launcher_activation_and_unrelated_row_guard(
     assert (
         activate_test_campaign(
             store,
-            typed_decision="",
             bootstrap_status="NOT_STARTED",
             source_commit=COMMIT,
             source_tree=TREE,
@@ -620,7 +618,6 @@ def test_launcher_activation_and_unrelated_row_guard(
     assert (
         activate_test_campaign(
             store,
-            typed_decision="",
             bootstrap_status="COMMITTED_VERIFIED",
             source_commit=COMMIT,
             source_tree=TREE,

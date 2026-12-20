@@ -30,7 +30,8 @@ if (-not (Test-Path -LiteralPath $Runner)) {
 
 Show-Target
 if ($args.Count -lt 1) {
-    Write-Host "Commands: preflight initialize-state bootstrap activate-tests prepare-test-service run-suite update-source status"
+    Write-Host "Commands: execute reconcile preflight run-suite update-source status"
+    Write-Host "Launching execute is the attended authorization for the bounded sitting."
     exit 2
 }
 

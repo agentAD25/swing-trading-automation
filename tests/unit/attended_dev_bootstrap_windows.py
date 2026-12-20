@@ -40,6 +40,7 @@ ROOT = bootstrap_source_root()
 from migrations_dev.attended_campaign import CampaignStore  # noqa: E402
 from migrations_dev.attended_env import (  # noqa: E402
     cursor_environment,
+    dirty_source,
     initialize_attended_deployment,
     read_bootstrap_state,
 )
@@ -51,21 +52,25 @@ from migrations_dev.attended_launcher import (  # noqa: E402
 from migrations_dev.attended_plan import (  # noqa: E402
     ALLOWED_TEST_ENTRIES,
     ATTENDED_POLICY,
-    ATTENDED_SOURCE_UPDATE_DECISION,
     ATTENDED_STATE_DIR,
     BOOTSTRAP_CAMPAIGN_ID,
     CAMPAIGN_ID,
     DEDICATED_SERVICE,
+    EXECUTE_COMMAND,
+    INVOCATION_AUTHORIZATION,
     PROTECTED_SERVICE,
     REDUCED_ASSURANCE,
     TEST_CAMPAIGN_DIR,
-    attendance_confirmation,
 )
 from migrations_dev.attended_runtime import (  # noqa: E402
     WindowsServiceBoundary,
+    credential_problem,
     execute_production_bootstrap,
     exit_code_for,
+    inspect_failed_campaign,
+    observed_windows_identity_problem,
     outcome_class,
+    recover_unchanged_campaign,
 )
 from migrations_dev.env import source_identity  # noqa: E402
 from migrations_dev.plan import (  # noqa: E402
@@ -136,11 +141,37 @@ def _attended_console() -> bool:
         return False
 
 
-def _prompt(label: str) -> str:
-    return input(label).strip()
+def _print_authorized_effects() -> None:
+    print("Inspect this command and its effects before executing it.")
+    print(f"authorization={INVOCATION_AUTHORIZATION}")
+    print(f"execute_command={EXECUTE_COMMAND}")
+    print("Launching this reviewed command is the attended authorization.")
+    print("No typed decision tokens or ATTEND confirmation strings are required.")
+    print("Authorized effects:")
+    print("- verify source, migration hashes, Windows identity, and database target")
+    print("- reconcile a failed bootstrap before any retry")
+    print("- start only postgresql-swingtrade-16")
+    print("- grant temporary migrator CONNECT/CREATE, then revoke them")
+    print("- apply revisions 0001-0004 to swingtrade_receipt_dev")
+    print("- restore postgresql-swingtrade-16 to Stopped/Manual")
+    print("- initialize the 72-hour/50-run test campaign without starting the clock")
+    print("The 72-hour window starts on the first authorized test invocation.")
+    print("This is not LIVE trading and does not submit broker orders.")
+
+
+def _prompt_secret(label: str) -> str:
+    return getpass.getpass(label)
 
 
 def run_bootstrap(
+    *,
+    services: WindowsServiceBoundary | None = None,
+    connect: object | None = None,
+) -> str:
+    return run_execute(services=services, connect=connect)
+
+
+def run_execute(
     *,
     services: WindowsServiceBoundary | None = None,
     connect: object | None = None,
@@ -150,37 +181,80 @@ def run_bootstrap(
         return "SOURCE_NOT_IMMUTABLE"
     if not _attended_console() or cursor_environment():
         return "UNATTENDED_BOOTSTRAP_REJECTED"
+    if dirty_source(ROOT):
+        return "SOURCE_DIRTY"
+    hashes = migration_content_problem(ROOT)
+    if hashes is not None:
+        return hashes
+    windows = observed_windows_identity_problem()
+    if windows is not None:
+        return windows
     _print_target(identity[0], identity[1])
-    print("This sitting can authorize one schema bootstrap. It is not LIVE trading.")
-    print(attendance_confirmation(identity[0], identity[1]))
+    _print_authorized_effects()
     try:
-        typed_bootstrap = _prompt("Type the bootstrap decision: ")
-        typed_privilege = _prompt("Type the temporary privilege decision: ")
-        confirmation = _prompt("Type the attendance confirmation: ")
-        admin_password = getpass.getpass("Administrative password: ")
-        migrator_password = getpass.getpass("Migrator password: ")
+        admin_password = _prompt_secret("Administrative password: ")
+        migrator_password = _prompt_secret("Migrator password: ")
     except EOFError:
         return "UNATTENDED_BOOTSTRAP_REJECTED"
     try:
-        return execute_production_bootstrap(
+        credentials = credential_problem(admin_password, migrator_password)
+        if credentials is not None:
+            return credentials
+        state = read_bootstrap_state(Path(ATTENDED_STATE_DIR) / "bootstrap-state.txt")
+        if state is None:
+            initialized = initialize_attended_deployment()
+            if initialized is not None:
+                return initialized
+            state = read_bootstrap_state(Path(ATTENDED_STATE_DIR) / "bootstrap-state.txt")
+        if state is not None and "status=FAILED_RECONCILIATION_REQUIRED" in state:
+            recovered = recover_unchanged_campaign(
+                expected_commit=identity[0],
+                expected_tree=identity[1],
+                admin_password=admin_password,
+                services=services,
+                connect=connect,  # type: ignore[arg-type]
+            )
+            if recovered != "CAMPAIGN_RECOVERED":
+                return recovered
+            state = read_bootstrap_state(Path(ATTENDED_STATE_DIR) / "bootstrap-state.txt")
+        if state is not None and "status=COMMITTED_VERIFIED" in state:
+            return _activate_after_bootstrap(identity[0], identity[1])
+        outcome = execute_production_bootstrap(
             root=ROOT,
             expected_commit=identity[0],
             expected_tree=identity[1],
-            confirmation=confirmation,
             attended=True,
             tty=True,
-            typed_bootstrap=typed_bootstrap,
-            typed_privilege=typed_privilege,
+            invocation_authorized=True,
             admin_password=admin_password,
             migrator_password=migrator_password,
             services=services,
             connect=connect,  # type: ignore[arg-type]
         )
+        if outcome != "TRANSACTION_CLOSED":
+            return outcome
+        return _activate_after_bootstrap(identity[0], identity[1])
     finally:
         admin_password = ""
         migrator_password = ""
         del admin_password
         del migrator_password
+
+
+def _activate_after_bootstrap(commit: str, tree: str) -> str:
+    store = CampaignStore(Path(TEST_CAMPAIGN_DIR))
+    if store.snapshot() is not None:
+        return "ATTENDED_EXECUTION_COMPLETE"
+    problem = activate_test_campaign(
+        store,
+        bootstrap_status="COMMITTED_VERIFIED",
+        source_commit=commit,
+        source_tree=tree,
+        invocation_authorized=True,
+    )
+    if problem is not None:
+        return problem
+    return "ATTENDED_EXECUTION_COMPLETE"
 
 
 def activate_tests() -> str:
@@ -189,21 +263,46 @@ def activate_tests() -> str:
         return "SOURCE_NOT_IMMUTABLE"
     if not _attended_console() or cursor_environment():
         return "UNATTENDED_BOOTSTRAP_REJECTED"
-    try:
-        typed = _prompt("Type the test campaign decision: ")
-    except EOFError:
-        return "UNATTENDED_BOOTSTRAP_REJECTED"
     state = read_bootstrap_state(Path(ATTENDED_STATE_DIR) / "bootstrap-state.txt") or ""
     status = "COMMITTED_VERIFIED" if "status=COMMITTED_VERIFIED" in state else "ABSENT"
     store = CampaignStore(Path(TEST_CAMPAIGN_DIR))
     problem = activate_test_campaign(
         store,
-        typed_decision=typed,
         bootstrap_status=status,
         source_commit=identity[0],
         source_tree=identity[1],
+        invocation_authorized=True,
     )
     return "TEST_CAMPAIGN_ACTIVATED" if problem is None else problem
+
+
+def run_reconcile() -> str:
+    identity = source_identity()
+    if identity is None:
+        return "SOURCE_NOT_IMMUTABLE"
+    if not _attended_console() or cursor_environment():
+        return "UNATTENDED_BOOTSTRAP_REJECTED"
+    if dirty_source(ROOT):
+        return "SOURCE_DIRTY"
+    hashes = migration_content_problem(ROOT)
+    if hashes is not None:
+        return hashes
+    windows = observed_windows_identity_problem()
+    if windows is not None:
+        return windows
+    _print_target(identity[0], identity[1])
+    print("Read-only reconciliation. No migration, grant, or recovery transition.")
+    try:
+        admin_password = _prompt_secret("Administrative password: ")
+    except EOFError:
+        return "UNATTENDED_BOOTSTRAP_REJECTED"
+    try:
+        inspection = inspect_failed_campaign(admin_password=admin_password)
+    finally:
+        admin_password = ""
+        del admin_password
+    print(f"inspection={inspection}")
+    return "RECONCILIATION_DISPLAYED" if inspection == "DATABASE_UNCHANGED" else inspection
 
 
 def run_suite(entry: str, invocation_id: str) -> str:
@@ -242,15 +341,11 @@ def update_source() -> str:
         return "SOURCE_NOT_IMMUTABLE"
     if not _attended_console() or cursor_environment():
         return "UNATTENDED_BOOTSTRAP_REJECTED"
-    try:
-        typed = _prompt("Type the source-update decision: ")
-    except EOFError:
-        return "UNATTENDED_BOOTSTRAP_REJECTED"
     store = CampaignStore(Path(TEST_CAMPAIGN_DIR))
     problem = store.update_source(
         source_commit=identity[0],
         source_tree=identity[1],
-        authorized=typed == ATTENDED_SOURCE_UPDATE_DECISION,
+        authorized=True,
     )
     return "SOURCE_UPDATED" if problem is None else problem
 
@@ -263,6 +358,8 @@ def main(argv: list[str] | None = None) -> int:
             "preflight",
             "initialize-state",
             "bootstrap",
+            "execute",
+            "reconcile",
             "activate-tests",
             "run-suite",
             "update-source",
@@ -280,6 +377,10 @@ def main(argv: list[str] | None = None) -> int:
         return _emit("STATE_INITIALIZED" if problem is None else problem)
     if args.command == "bootstrap":
         return _emit(run_bootstrap())
+    if args.command == "execute":
+        return _emit(run_execute())
+    if args.command == "reconcile":
+        return _emit(run_reconcile())
     if args.command == "activate-tests":
         return _emit(activate_tests())
     if args.command == "run-suite":

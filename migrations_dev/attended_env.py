@@ -17,11 +17,11 @@ from migrations_dev.attended_plan import (
     fixture_authorization_problem,
     grant_contract_problem,
     identity_problem,
+    invocation_authorization_problem,
     service_problem,
     source_problem,
     standing_deny_problem,
     target_problem,
-    typed_decision_problem,
 )
 from migrations_dev.env import (
     apply_grants,
@@ -145,7 +145,6 @@ def invoke_attended_bootstrap(
     expected_commit: str,
     expected_tree: str,
     target_url: str,
-    confirmation: str,
     attended: bool,
     tty: bool,
     connect_allowed: bool,
@@ -154,8 +153,7 @@ def invoke_attended_bootstrap(
     dedicated_start: str,
     protected_status: str,
     protected_start: str,
-    typed_bootstrap: str = "",
-    typed_privilege: str = "",
+    invocation_authorized: bool = False,
     bootstrap_authorized: bool = False,
     privilege_authorized: bool = False,
     fixture_label: str | None = None,
@@ -198,18 +196,14 @@ def invoke_attended_bootstrap(
     attendance = attendance_problem(
         attended=attended,
         tty=tty,
-        confirmation=confirmation,
-        expected_commit=expected_commit,
-        expected_tree=expected_tree,
         cursor_environment=cursor_environment() if fixture_label is None else False,
         fixture_label=fixture_label,
     )
     if attendance is not None:
         return attendance
     if fixture_label is None:
-        refusal = typed_decision_problem(
-            typed_bootstrap=typed_bootstrap,
-            typed_privilege=typed_privilege,
+        refusal = invocation_authorization_problem(
+            invocation_authorized=invocation_authorized,
         )
     else:
         refusal = fixture_authorization_problem(

@@ -36,6 +36,13 @@ ATTENDED_BOOTSTRAP_DECISION = "OPERATOR_LANE4_ATTENDED_DEV_SCHEMA_BOOTSTRAP_AUTH
 ATTENDED_PRIVILEGE_DECISION = "OPERATOR_LANE4_TEMPORARY_MIGRATOR_PRIVILEGE_AUTHORIZED"
 ATTENDED_TEST_DECISION = "OPERATOR_LANE4_BOUNDED_DEV_TEST_CAMPAIGN_AUTHORIZED"
 ATTENDED_SOURCE_UPDATE_DECISION = "OPERATOR_LANE4_BOUNDED_TEST_SOURCE_UPDATE_AUTHORIZED"
+INVOCATION_AUTHORIZATION = "ATTENDED_COMMAND_INVOCATION"
+OPERATOR_ACCOUNT = "AlphaDrip"
+OPERATOR_SID = "S-1-5-21-3743536133-2908991368-2530198406-1001"
+EXECUTE_COMMAND = (
+    "powershell -NoProfile -File "
+    r"D:\SwingTrade\lane4-attended-bootstrap\tests\unit\attended_bootstrap_operator.ps1 execute"
+)
 ATTENDED_BOOTSTRAP_AUTHORIZED = False
 ATTENDED_PRIVILEGE_AUTHORIZED = False
 ATTENDED_TEST_CAMPAIGN_AUTHORIZED = False
@@ -158,9 +165,6 @@ def attendance_problem(
     *,
     attended: bool,
     tty: bool,
-    confirmation: str,
-    expected_commit: str,
-    expected_tree: str,
     cursor_environment: bool,
     fixture_label: str | None,
 ) -> str | None:
@@ -172,31 +176,21 @@ def attendance_problem(
         return "UNATTENDED_BOOTSTRAP_REJECTED"
     if not attended:
         return "UNATTENDED_BOOTSTRAP_REJECTED"
-    expected = attendance_confirmation(expected_commit, expected_tree)
-    if confirmation != expected:
-        return "ATTENDANCE_CONFIRMATION_REJECTED"
     return None
 
 
-def attendance_confirmation(commit: str, tree: str) -> str:
-    return (
-        f"ATTEND {REQUIRED_HOST}:{REQUIRED_PORT}/{REQUIRED_DATABASE} "
-        f"{REQUIRED_SYSTEM_IDENTIFIER} {commit} {tree} MIGRATE_0004_GRANT_APP"
-    )
-
-
-def typed_decision_problem(
-    *,
-    typed_bootstrap: str,
-    typed_privilege: str,
-) -> str | None:
+def invocation_authorization_problem(*, invocation_authorized: bool) -> str | None:
     standing = standing_deny_problem()
     if standing is not None:
         return standing
-    if typed_bootstrap != ATTENDED_BOOTSTRAP_DECISION:
+    if not invocation_authorized:
         return "AUTHORIZATION_MISSING"
-    if typed_privilege != ATTENDED_PRIVILEGE_DECISION:
-        return "TEMPORARY_PRIVILEGE_ABSENT"
+    return None
+
+
+def windows_identity_problem(*, account: str, sid: str) -> str | None:
+    if account != OPERATOR_ACCOUNT or sid != OPERATOR_SID:
+        return "WINDOWS_IDENTITY_REJECTED"
     return None
 
 

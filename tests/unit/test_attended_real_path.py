@@ -11,11 +11,9 @@ import pytest
 from migrations_dev.attended_env import write_bootstrap_state
 from migrations_dev.attended_plan import (
     ADMINISTRATIVE_ACTOR,
-    ATTENDED_BOOTSTRAP_DECISION,
-    ATTENDED_PRIVILEGE_DECISION,
     DEDICATED_SERVICE,
+    INVOCATION_AUTHORIZATION,
     PROTECTED_SERVICE,
-    attendance_confirmation,
 )
 from migrations_dev.attended_runtime import (
     GRANT_CONNECT_SQL,
@@ -160,13 +158,25 @@ class _AdminConnection(FakeConnection):
         return None
 
 
-def _admin_answers() -> dict[str, _Result]:
+def _admin_answers(
+    *,
+    migrator_connect: bool = False,
+    migrator_create: bool = False,
+    tables: list[tuple[object, ...]] | None = None,
+    revision_present: bool = False,
+) -> dict[str, _Result]:
     return {
         "current_user": _Result(
             (ADMINISTRATIVE_ACTOR, "swingtrade_receipt_dev", "127.0.0.1/32", 5433)
         ),
         "has_function_privilege": _Result((True,)),
         "system_identifier": _Result((REQUIRED_SYSTEM_IDENTIFIER,)),
+        "has_database_privilege('swingtrade_migrator'": _Result(
+            (migrator_connect, migrator_create)
+        ),
+        "to_regclass": _Result(("alembic_version",) if revision_present else (None,)),
+        "version_num": _Result((HEAD,) if revision_present else (None,)),
+        "pg_class": _Result(rows=[] if tables is None else tables),
     }
 
 
@@ -212,6 +222,7 @@ class FakeFactory:
         migrator_answers: dict[str, _Result] | None = None,
         fail_commit: bool = False,
         wrong_identifier: bool = False,
+        admin_answers: dict[str, _Result] | None = None,
     ) -> None:
         self.roles: list[str] = []
         self.passwords_used = 0
@@ -219,6 +230,7 @@ class FakeFactory:
         self.fail_commit = fail_commit
         self.wrong_identifier = wrong_identifier
         self.migrator_answers = migrator_answers
+        self.admin_answers = admin_answers
         self._migrator_opens = 0
 
     def __call__(self, role: str, password: str) -> FakeConnection:
@@ -227,7 +239,7 @@ class FakeFactory:
         self.roles.append(role)
         self.passwords_used += 1
         if role == ADMINISTRATIVE_ACTOR:
-            connection = _AdminConnection(_admin_answers())
+            connection = _AdminConnection(self.admin_answers or _admin_answers())
             original = connection.execute
 
             def execute(statement: object) -> object:
@@ -262,8 +274,7 @@ def _run(
     factory: FakeFactory | None = None,
     admin_password: str = "admin-secret",
     migrator_password: str = "migrator-secret",
-    typed_bootstrap: str = ATTENDED_BOOTSTRAP_DECISION,
-    typed_privilege: str = ATTENDED_PRIVILEGE_DECISION,
+    invocation_authorized: bool = True,
 ) -> tuple[str, FakeServices, FakeFactory]:
     _arm(monkeypatch)
     state = tmp_path / "bootstrap-state.txt"
@@ -277,11 +288,9 @@ def _run(
         root=ROOT,
         expected_commit=COMMIT,
         expected_tree=TREE,
-        confirmation=attendance_confirmation(COMMIT, TREE),
         attended=True,
         tty=True,
-        typed_bootstrap=typed_bootstrap,
-        typed_privilege=typed_privilege,
+        invocation_authorized=invocation_authorized,
         admin_password=admin_password,
         migrator_password=migrator_password,
         services=bound,  # type: ignore[arg-type]
@@ -314,6 +323,7 @@ def test_production_path_uses_credentials_starts_service_and_migrates(
     assert "admin-secret" not in evidence
     assert "migrator-secret" not in evidence
     assert "postgresql+psycopg://" not in evidence
+    assert INVOCATION_AUTHORIZATION in evidence
 
 
 def test_missing_credentials_and_unused_detection() -> None:
@@ -329,6 +339,93 @@ def test_missing_credentials_refuse_before_service_start(
     assert outcome == "CREDENTIAL_MISSING"
     assert services.started is False
     assert factory.roles == []
+
+
+def test_missing_invocation_authorization_refuses_before_service_start(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    outcome, services, factory = _run(tmp_path, monkeypatch, invocation_authorized=False)
+    assert outcome == "AUTHORIZATION_MISSING"
+    assert services.started is False
+    assert factory.roles == []
+
+
+def test_recovery_requires_unchanged_database_and_preserves_failure_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from migrations_dev.attended_runtime import recover_unchanged_campaign
+
+    _arm(monkeypatch)
+    state = tmp_path / "bootstrap-state.txt"
+    evidence = tmp_path / "bootstrap-evidence.jsonl"
+    write_bootstrap_state(state, "FAILED_RECONCILIATION_REQUIRED")
+    evidence.write_text(
+        '{"outcome":"ATTENDANCE_CONFIRMATION_REJECTED"}\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    recovered = recover_unchanged_campaign(
+        expected_commit=COMMIT,
+        expected_tree=TREE,
+        admin_password="admin-secret",
+        services=FakeServices(),  # type: ignore[arg-type]
+        connect=FakeFactory(),
+        state_path=state,
+        evidence_path=evidence,
+    )
+    assert recovered == "CAMPAIGN_RECOVERED"
+    assert "status=NOT_STARTED" in state.read_text(encoding="utf-8")
+    text = evidence.read_text(encoding="utf-8")
+    assert "ATTENDANCE_CONFIRMATION_REJECTED" in text
+    assert "CAMPAIGN_RECOVERED" in text
+    blocked = tmp_path / "blocked"
+    blocked.mkdir()
+    blocked_state = blocked / "bootstrap-state.txt"
+    blocked_evidence = blocked / "bootstrap-evidence.jsonl"
+    write_bootstrap_state(blocked_state, "FAILED_RECONCILIATION_REQUIRED")
+    blocked_evidence.write_text("", encoding="utf-8", newline="\n")
+    refused = recover_unchanged_campaign(
+        expected_commit=COMMIT,
+        expected_tree=TREE,
+        admin_password="admin-secret",
+        services=FakeServices(),  # type: ignore[arg-type]
+        connect=FakeFactory(
+            admin_answers=_admin_answers(
+                revision_present=True,
+                tables=[
+                    ("alembic_version",),
+                    ("domain_events",),
+                    ("idempotency_records",),
+                    ("order_intents",),
+                    ("outbox_items",),
+                    ("instruction_receipts",),
+                ],
+            )
+        ),
+        state_path=blocked_state,
+        evidence_path=blocked_evidence,
+    )
+    assert refused == "SCHEMA_ALREADY_PRESENT"
+    assert "status=FAILED_RECONCILIATION_REQUIRED" in blocked_state.read_text(encoding="utf-8")
+    privileged = tmp_path / "privileged"
+    privileged.mkdir()
+    privileged_state = privileged / "bootstrap-state.txt"
+    privileged_evidence = privileged / "bootstrap-evidence.jsonl"
+    write_bootstrap_state(privileged_state, "FAILED_RECONCILIATION_REQUIRED")
+    privileged_evidence.write_text("", encoding="utf-8", newline="\n")
+    remaining = recover_unchanged_campaign(
+        expected_commit=COMMIT,
+        expected_tree=TREE,
+        admin_password="admin-secret",
+        services=FakeServices(),  # type: ignore[arg-type]
+        connect=FakeFactory(admin_answers=_admin_answers(migrator_connect=True)),
+        state_path=privileged_state,
+        evidence_path=privileged_evidence,
+    )
+    assert remaining == "TEMPORARY_PRIVILEGES_REMAIN"
+    assert "status=FAILED_RECONCILIATION_REQUIRED" in privileged_state.read_text(encoding="utf-8")
 
 
 def test_wrong_system_identifier_and_service_failures(

@@ -15,6 +15,8 @@ PYTHON = Path(r"C:\Users\AlphaDrip\AppData\Local\Programs\Python\Python313\pytho
 COMMANDS = (
     "preflight",
     "bootstrap",
+    "execute",
+    "reconcile",
     "activate-tests",
     "prepare-test-service",
     "run-suite",
@@ -116,6 +118,18 @@ def test_all_operator_subcommands_resolve_imports() -> None:
         assert "ModuleNotFoundError" not in combined, command
         assert "No module named" not in combined, command
         assert "password=" not in combined.lower()
+
+
+def test_operator_entry_has_no_typed_authorization_prompts() -> None:
+    runner = RUNNER.read_text(encoding="utf-8")
+    launcher = PS1.read_text(encoding="utf-8")
+    combined = runner + launcher
+    assert "Type the bootstrap decision" not in combined
+    assert "Type the temporary privilege decision" not in combined
+    assert "Type the attendance confirmation" not in combined
+    assert "Type the test campaign decision" not in combined
+    assert "ATTEND 127.0.0.1" not in combined
+    assert "execute" in launcher
 
 
 def test_unauthorized_bootstrap_and_missing_command_are_nonzero() -> None:

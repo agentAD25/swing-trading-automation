@@ -13,7 +13,6 @@ from migrations_dev.attended_env import dirty_source
 from migrations_dev.attended_plan import (
     ALLOWED_TEST_ENTRIES,
     ATTENDED_TEST_CAMPAIGN_AUTHORIZED,
-    ATTENDED_TEST_DECISION,
     DEDICATED_SERVICE,
     PROTECTED_SERVICE,
     allowlist_problem,
@@ -53,10 +52,10 @@ STRIP_ENV_NAMES = frozenset(
 def activate_test_campaign(
     store: CampaignStore,
     *,
-    typed_decision: str,
     bootstrap_status: str,
     source_commit: str,
     source_tree: str,
+    invocation_authorized: bool = False,
     fixture_label: str | None = None,
     fixture_authorized: bool = False,
 ) -> str | None:
@@ -68,7 +67,7 @@ def activate_test_campaign(
     if bootstrap_status != "COMMITTED_VERIFIED":
         return "BOOTSTRAP_NOT_VERIFIED"
     if fixture_label is None:
-        if typed_decision != ATTENDED_TEST_DECISION:
+        if not invocation_authorized:
             return "AUTHORIZATION_MISSING"
     elif fixture_label != "DISPOSABLE_TEST_FIXTURE" or not fixture_authorized:
         return "AUTHORIZATION_MISSING"

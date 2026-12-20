@@ -20,13 +20,20 @@ from migrations_dev.attended_plan import (
     BOOTSTRAP_EVIDENCE_PATH,
     BOOTSTRAP_STATE_PATH,
     DEDICATED_SERVICE,
+    INVOCATION_AUTHORIZATION,
     PROTECTED_SERVICE,
     REDUCED_ASSURANCE,
     campaign_status_problem,
+    invocation_authorization_problem,
     standing_deny_problem,
-    typed_decision_problem,
+    windows_identity_problem,
 )
-from migrations_dev.env import current_windows_identity, source_identity
+from migrations_dev.env import (
+    current_windows_identity,
+    read_inventory,
+    read_temporary_privileges,
+    source_identity,
+)
 from migrations_dev.plan import (
     APPLICATION_ROLE,
     REQUIRED_DATABASE,
@@ -35,6 +42,8 @@ from migrations_dev.plan import (
     REQUIRED_ROLE,
     REQUIRED_SYSTEM_IDENTIFIER,
     DevSchemaRejected,
+    inventory_problems,
+    migration_content_problem,
 )
 
 SUCCESS_OUTCOMES = frozenset(
@@ -47,6 +56,9 @@ SUCCESS_OUTCOMES = frozenset(
         "SOURCE_UPDATED",
         "STATUS_DISPLAYED",
         "TEST_SERVICE_READY",
+        "RECONCILIATION_DISPLAYED",
+        "CAMPAIGN_RECOVERED",
+        "ATTENDED_EXECUTION_COMPLETE",
     }
 )
 GRANT_CONNECT_SQL = "GRANT CONNECT ON DATABASE swingtrade_receipt_dev TO swingtrade_migrator"
@@ -304,6 +316,28 @@ def attended_before_service_problem(
     return None
 
 
+def current_windows_sid() -> str:
+    completed = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return completed.stdout.strip()
+
+
+def observed_windows_identity_problem() -> str | None:
+    return windows_identity_problem(
+        account=current_windows_identity(),
+        sid=current_windows_sid(),
+    )
+
+
 def restore_dedicated_service(boundary: WindowsServiceBoundary) -> str | None:
     try:
         boundary.stop_dedicated()
@@ -318,16 +352,122 @@ def restore_dedicated_service(boundary: WindowsServiceBoundary) -> str | None:
     return None
 
 
+def inspect_failed_campaign(
+    *,
+    admin_password: str,
+    services: WindowsServiceBoundary | None = None,
+    connect: ConnectionFactory | None = None,
+) -> str:
+    if admin_password == "":
+        return "CREDENTIAL_MISSING"
+    identity = observed_windows_identity_problem()
+    if identity is not None:
+        return identity
+    boundary = WindowsServiceBoundary() if services is None else services
+    factory = open_role_connection if connect is None else connect
+    dedicated_status, dedicated_start = boundary.query(DEDICATED_SERVICE)
+    protected_status, protected_start = boundary.query(PROTECTED_SERVICE)
+    before = attended_before_service_problem(
+        dedicated_status,
+        dedicated_start,
+        protected_status,
+        protected_start,
+    )
+    if before is not None:
+        return before
+    connection: object | None = None
+    outcome = "FAILED_RECONCILIATION_REQUIRED"
+    try:
+        if dedicated_status != "Running":
+            boundary.start_dedicated()
+        dedicated_status, dedicated_start = boundary.query(DEDICATED_SERVICE)
+        if dedicated_status != "Running":
+            outcome = "SERVICE_START_FAILED"
+        else:
+            connection = factory(ADMINISTRATIVE_ACTOR, admin_password)
+            verify_role_identity(connection, ADMINISTRATIVE_ACTOR)
+            inventory = read_inventory(connection)
+            problems = inventory_problems(inventory)
+            connect_allowed, create_allowed = read_temporary_privileges(connection)
+            if connect_allowed or create_allowed:
+                outcome = "TEMPORARY_PRIVILEGES_REMAIN"
+            elif problems == ["SCHEMA_ALREADY_PRESENT"]:
+                outcome = "SCHEMA_ALREADY_PRESENT"
+            elif problems:
+                outcome = problems[0]
+            else:
+                outcome = "DATABASE_UNCHANGED"
+    except DevSchemaRejected as exc:
+        outcome = exc.code
+    except Exception:
+        outcome = "FAILED_RECONCILIATION_REQUIRED"
+    finally:
+        close_role_connection(connection)
+        restoration = restore_dedicated_service(boundary)
+        if restoration is not None:
+            outcome = restoration
+    return outcome
+
+
+def recover_unchanged_campaign(
+    *,
+    expected_commit: str,
+    expected_tree: str,
+    admin_password: str,
+    services: WindowsServiceBoundary | None = None,
+    connect: ConnectionFactory | None = None,
+    state_path: Path | None = None,
+    evidence_path: Path | None = None,
+) -> str:
+    campaign = Path(BOOTSTRAP_STATE_PATH) if state_path is None else state_path
+    current = read_bootstrap_state(campaign) or ""
+    if "status=FAILED_RECONCILIATION_REQUIRED" not in current:
+        return "CAMPAIGN_STATE_REJECTED"
+    inspection = inspect_failed_campaign(
+        admin_password=admin_password,
+        services=services,
+        connect=connect,
+    )
+    evidence = Path(BOOTSTRAP_EVIDENCE_PATH) if evidence_path is None else evidence_path
+    write_evidence(
+        evidence,
+        {
+            "campaign_id": BOOTSTRAP_CAMPAIGN_ID,
+            "git_commit": expected_commit,
+            "git_tree": expected_tree,
+            "inspection": inspection,
+            "outcome": "RECONCILIATION_DISPLAYED",
+            "reduced_assurance": REDUCED_ASSURANCE,
+            "windows_identity": current_windows_identity(),
+        },
+    )
+    if inspection != "DATABASE_UNCHANGED":
+        return inspection
+    write_bootstrap_state(campaign, "NOT_STARTED")
+    write_evidence(
+        evidence,
+        {
+            "authorization": INVOCATION_AUTHORIZATION,
+            "campaign_id": BOOTSTRAP_CAMPAIGN_ID,
+            "git_commit": expected_commit,
+            "git_tree": expected_tree,
+            "outcome": "CAMPAIGN_RECOVERED",
+            "prior_status": "FAILED_RECONCILIATION_REQUIRED",
+            "reduced_assurance": REDUCED_ASSURANCE,
+            "windows_identity": current_windows_identity(),
+        },
+    )
+    return "CAMPAIGN_RECOVERED"
+
+
 def execute_production_bootstrap(
     *,
     root: Path,
     expected_commit: str,
     expected_tree: str,
-    confirmation: str,
     attended: bool,
     tty: bool,
-    typed_bootstrap: str,
-    typed_privilege: str,
+    invocation_authorized: bool,
     admin_password: str,
     migrator_password: str,
     services: WindowsServiceBoundary | None = None,
@@ -347,10 +487,15 @@ def execute_production_bootstrap(
         return "SOURCE_NOT_IMMUTABLE"
     if identity != (expected_commit, expected_tree) or dirty_source(root):
         return "SOURCE_MISMATCH" if identity != (expected_commit, expected_tree) else "SOURCE_DIRTY"
-    refusal = typed_decision_problem(
-        typed_bootstrap=typed_bootstrap,
-        typed_privilege=typed_privilege,
-    )
+    hashes = migration_content_problem(root)
+    if hashes is not None:
+        return hashes
+    windows = observed_windows_identity_problem()
+    if windows is not None:
+        return windows
+    if not attended or not tty:
+        return "UNATTENDED_BOOTSTRAP_REJECTED"
+    refusal = invocation_authorization_problem(invocation_authorized=invocation_authorized)
     if refusal is not None:
         return refusal
     boundary = WindowsServiceBoundary() if services is None else services
@@ -417,7 +562,6 @@ def execute_production_bootstrap(
                         f"postgresql+psycopg://{REQUIRED_ROLE}@{REQUIRED_HOST}:"
                         f"{REQUIRED_PORT}/{REQUIRED_DATABASE}"
                     ),
-                    confirmation=confirmation,
                     attended=attended,
                     tty=tty,
                     connect_allowed=True,
@@ -426,8 +570,7 @@ def execute_production_bootstrap(
                     dedicated_start="Manual",
                     protected_status=protected_status,
                     protected_start=protected_start,
-                    typed_bootstrap=typed_bootstrap,
-                    typed_privilege=typed_privilege,
+                    invocation_authorized=invocation_authorized,
                     connection=connection,
                     fresh_connection=fresh,
                     state_path=campaign,
@@ -466,6 +609,7 @@ def execute_production_bootstrap(
         write_evidence(
             evidence,
             {
+                "authorization": INVOCATION_AUTHORIZATION,
                 "campaign_id": BOOTSTRAP_CAMPAIGN_ID,
                 "git_commit": expected_commit,
                 "git_tree": expected_tree,
