@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Protocol, cast
 from zoneinfo import ZoneInfo
 
@@ -55,6 +56,7 @@ RUNTIME_ROLE_CERTIFIED = False
 CAMPAIGN_ATOMIC_CEILING_CERTIFIED = False
 APPLICATION_DATABASE = "swingtrade_receipt_dev"
 TEST_DATABASE = "swingtrade_receipt_test"
+ACCEPTED_WRITER_BLOB = "3f416c3945e72d12334bb8827e6a4f5a36a61b41"
 IDENTITY_ALGORITHM = "lane2.paper.instruction.v2"
 IDENTITY_ALGORITHM_V1 = "lane2.paper.economic.v1"
 _TRADING_ZONE = ZoneInfo("America/New_York")
@@ -71,6 +73,7 @@ class PaperLedger(Protocol):
         *,
         event_id: str,
         admission_ceiling: int | None = None,
+        campaign_ceiling: int | None = None,
     ) -> PaperAdmission: ...
 
     def confirm(self, connection: object, intent_id: str, digest: str) -> PaperAdmission: ...
@@ -113,7 +116,23 @@ class IntegratedPaperLedger:
         *,
         event_id: str,
         admission_ceiling: int | None = None,
+        campaign_ceiling: int | None = None,
     ) -> PaperAdmission:
+        parameters = inspect.signature(record_paper_intent).parameters
+        if campaign_ceiling is not None and "campaign_ceiling" not in parameters:
+            raise GrantError("CAMPAIGN_ADMISSION_UNCERTIFIED")
+        writer = cast(Any, record_paper_intent)
+        if "campaign_ceiling" in parameters:
+            return cast(
+                PaperAdmission,
+                writer(
+                    connection,
+                    intent,
+                    event_id=event_id,
+                    admission_ceiling=admission_ceiling,
+                    campaign_ceiling=campaign_ceiling,
+                ),
+            )
         return record_paper_intent(
             connection,
             intent,
@@ -266,10 +285,34 @@ def application_role_certified() -> bool:
     return RUNTIME_ROLE_CERTIFIED
 
 
+def writer_supports_campaign_ceiling() -> bool:
+    """True only when the installed writer accepts campaign_ceiling."""
+
+    return "campaign_ceiling" in inspect.signature(record_paper_intent).parameters
+
+
+def installed_writer_blob() -> str:
+    """Return the git blob identity of the installed PAPER writer."""
+
+    payload = Path(paper_writer.__file__).read_bytes()
+    header = f"blob {len(payload)}\0".encode("ascii")
+    return hashlib.sha1(header + payload).hexdigest()
+
+
+def require_accepted_writer() -> None:
+    """Refuse a writer other than the integrated PR #157 blob or a certified successor."""
+
+    if installed_writer_blob() == ACCEPTED_WRITER_BLOB:
+        return
+    if writer_supports_campaign_ceiling() and CAMPAIGN_ATOMIC_CEILING_CERTIFIED:
+        return
+    raise GrantError("WRITER_IDENTITY_MISMATCH")
+
+
 def campaign_atomic_ceiling_certified() -> bool:
     """Campaign-wide atomic admission cannot be fabricated by a caller flag."""
 
-    return CAMPAIGN_ATOMIC_CEILING_CERTIFIED
+    return CAMPAIGN_ATOMIC_CEILING_CERTIFIED and writer_supports_campaign_ceiling()
 
 
 def require_certified_campaign_admission() -> None:
@@ -756,11 +799,15 @@ def run_lifecycle(
             )
         writer = _open(open_writer)
         try:
+            require_accepted_writer()
             admission = ledger.record_intent(
                 writer,
                 intent,
                 event_id=_token("admit", identity),
                 admission_ceiling=MAX_NEW_PER_DAY,
+                campaign_ceiling=(
+                    MAX_NEW_CAMPAIGN if writer_supports_campaign_ceiling() else None
+                ),
             )
             _commit(commit, writer)
         except LedgerConflict:
@@ -1113,6 +1160,51 @@ def recover_after_restart(
 
 
 _CONSUMED_RELEASES: set[str] = set()
+
+
+def verify_paper_release_readiness(
+    order: ApprovedOrder,
+    session: SessionFacts,
+    observed: ObservationSet,
+    *,
+    now: datetime,
+    source_commit: str,
+    expected_commit: str,
+    source_tree: str,
+    expected_tree: str,
+    operational_release: str = "",
+    release_id: str = "",
+) -> str:
+    """Read-only release classification. This never authorizes a broker POST."""
+
+    if operational_release not in {"", "DENIED"}:
+        return "FABRICATED_OPERATIONAL_RELEASE"
+    if release_id:
+        if release_id in _CONSUMED_RELEASES:
+            return "OPERATIONAL_RELEASE_REPLAYED"
+        _CONSUMED_RELEASES.add(release_id)
+        return "UNTRUSTED_OPERATIONAL_ACTIVATION"
+    if expected_commit and source_commit != expected_commit:
+        return "SOURCE_INTEGRITY_MISMATCH"
+    if expected_tree and source_tree != expected_tree:
+        return "SOURCE_INTEGRITY_MISMATCH"
+    try:
+        require_accepted_writer()
+        require_prerequisites(order, session, observed, now=now)
+        authorize_campaign()
+    except GrantError as error:
+        return error.reason
+    if order.host == LIVE_HOST or order.host != PAPER_HOST:
+        return "LIVE_HOST_DENIED" if order.host == LIVE_HOST else "HOST_DENIED"
+    if not application_role_certified():
+        return "RUNTIME_ROLE_UNCERTIFIED"
+    if not campaign_atomic_ceiling_certified():
+        return "CAMPAIGN_ADMISSION_UNCERTIFIED"
+    try:
+        operational_order_gate()
+    except GrantError as error:
+        return error.reason
+    return "OPERATIONAL_RELEASE_UNVERIFIED"
 
 
 def evaluate_acceptance_authority(

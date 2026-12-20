@@ -173,8 +173,11 @@ class PaperOrderPlan:
     ) -> object:
         """Admit one PAPER intent. A successful insert is not submission authority."""
 
-        from swingtrade.alpaca_paper_lifecycle import approved_test_order, identities
-        from swingtrade.execution_ledger_paper import record_paper_intent
+        from swingtrade.alpaca_paper_lifecycle import (
+            IntegratedPaperLedger,
+            approved_test_order,
+            identities,
+        )
 
         if campaign_id == "" or account_id == "" or session_id == "" or event_id == "":
             raise GrantError("PAPER_PERSISTENCE_CONTEXT_REQUIRED")
@@ -195,7 +198,7 @@ class PaperOrderPlan:
             or not self.broker_client_order_id.startswith("lane2")
         ):
             raise GrantError("CLIENT_ORDER_ID_REJECTED")
-        admission = record_paper_intent(
+        admission = IntegratedPaperLedger().record_intent(
             connection, intent, event_id=event_id, admission_ceiling=3
         )
         if admission.authorizes_submission:

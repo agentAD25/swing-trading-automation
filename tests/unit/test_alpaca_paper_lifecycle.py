@@ -85,8 +85,9 @@ class MemoryLedger:
         *,
         event_id: str,
         admission_ceiling: int | None = None,
+        campaign_ceiling: int | None = None,
     ) -> PaperAdmission:
-        del connection, event_id
+        del connection, event_id, campaign_ceiling
         with self._lock:
             return self._record_intent_locked(intent, admission_ceiling)
 
@@ -538,8 +539,9 @@ def test_exclusive_attempt_collision_stops() -> None:
         *,
         event_id: str,
         admission_ceiling: int | None = None,
+        campaign_ceiling: int | None = None,
     ) -> PaperAdmission:
-        del connection, event_id, admission_ceiling
+        del connection, event_id, admission_ceiling, campaign_ceiling
         return _admission(stored, _writer_digest(stored), inserted=True)
 
     ledger.record_intent = replay_insert  # type: ignore[method-assign]

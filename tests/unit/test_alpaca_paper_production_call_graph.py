@@ -300,6 +300,9 @@ def test_cli_invokes_lifecycle_and_stays_closed(
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_acceptance_cli.authorize_campaign", lambda: None
     )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.authorize_campaign", lambda: None
+    )
     monkeypatch.setenv("LANE2_TRACK", "A")
     monkeypatch.setenv("LANE2_INSTRUCTION_ID", "direct_aapl_test_a")
     monkeypatch.setenv("LANE2_LIMIT_PRICE", "10")
@@ -322,6 +325,7 @@ def test_cli_invokes_lifecycle_and_stays_closed(
     code, lines = classify_operational_sitting(now=_NOW)
     text = "\n".join(lines)
     assert code == 2
+    assert "RELEASE_READINESS=RUNTIME_ROLE_UNCERTIFIED" in text
     assert "LIFECYCLE_ENTRY=invoke_operational_lifecycle" in text
     assert "LIFECYCLE=RUNTIME_ROLE_UNCERTIFIED" in text
     assert "SUBMIT_CALLS=0" in text

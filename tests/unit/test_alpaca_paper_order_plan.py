@@ -120,7 +120,8 @@ def test_plan_is_not_persisted_as_dry_run(monkeypatch: pytest.MonkeyPatch) -> No
     tree = ast.parse(source)
     functions = [node.name for node in tree.body if isinstance(node, ast.FunctionDef)]
     assert "submit_paper_order" not in functions
-    assert "record_paper_intent(" in source
+    assert "IntegratedPaperLedger" in source
+    assert "record_dry_run_intent(" not in source
 
 
 def test_persist_admits_paper_intent_without_authorizing_submission() -> None:

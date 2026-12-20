@@ -8,6 +8,7 @@ StatsEdge instruction.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -385,6 +386,14 @@ def test_combined_account_and_campaign_isolation() -> None:
     assert first.campaign_id != other_campaign.campaign_id
     assert first_counts["admissions"] == 2
     assert other_counts["admissions"] == 1
+
+
+@pytest.mark.skipif(
+    "campaign_ceiling" not in inspect.signature(record_paper_intent).parameters,
+    reason="ATOMIC_CAMPAIGN_CEILING_BLOCKED",
+)
+def test_combined_campaign_ceiling_refuses_ninth_admission() -> None:
+    raise AssertionError("ATOMIC_CAMPAIGN_CEILING_BLOCKED")
 
 
 def test_combined_daily_ceiling_does_not_enforce_campaign_eight() -> None:

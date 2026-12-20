@@ -402,6 +402,14 @@ def test_final_writer_counters_are_not_campaign_wide_across_days() -> None:
     assert day_one["admissions"] != campaign_wide
 
 
+@pytest.mark.skipif(
+    "campaign_ceiling" not in inspect.signature(record_paper_intent).parameters,
+    reason="ATOMIC_CAMPAIGN_CEILING_BLOCKED",
+)
+def test_final_writer_campaign_ceiling_refuses_ninth_admission() -> None:
+    raise AssertionError("ATOMIC_CAMPAIGN_CEILING_BLOCKED")
+
+
 @pytest.mark.skipif(_RECOVER is None, reason="FINAL_WRITER_RECOVERY_UNAVAILABLE")
 def test_final_writer_daily_ceiling_does_not_enforce_campaign_eight() -> None:
     published = Published()

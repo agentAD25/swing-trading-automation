@@ -25,6 +25,7 @@ from swingtrade.alpaca_paper_lifecycle import (
     invoke_operational_lifecycle,
     operational_order_gate,
     refuse_operational_connection,
+    verify_paper_release_readiness,
 )
 from swingtrade.alpaca_paper_m13_acceptance import checkout_identity
 
@@ -201,6 +202,20 @@ def classify_operational_sitting(*, now: datetime | None = None) -> tuple[int, l
         day_count=day_count,
         campaign_count=campaign_count,
         observed_at=observed_moment,
+    )
+    lines.append(
+        "RELEASE_READINESS="
+        + verify_paper_release_readiness(
+            order,
+            session,
+            observed,
+            now=current,
+            source_commit=identity["commit"],
+            expected_commit=identity["commit"],
+            source_tree=identity["tree"],
+            expected_tree=identity["tree"],
+            operational_release=_env("LANE2_OPERATIONAL_RELEASE"),
+        )
     )
     lines.append("LIFECYCLE_ENTRY=invoke_operational_lifecycle")
     try:
