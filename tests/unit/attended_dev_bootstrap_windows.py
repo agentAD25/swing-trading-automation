@@ -37,6 +37,7 @@ def bootstrap_source_root(script_path: Path | None = None) -> Path:
 
 ROOT = bootstrap_source_root()
 
+from migrations_dev.attended_app import atomic_campaign_store  # noqa: E402
 from migrations_dev.attended_campaign import CampaignStore  # noqa: E402
 from migrations_dev.attended_diagnostics import (  # noqa: E402
     clear_diagnostic,
@@ -55,6 +56,7 @@ from migrations_dev.attended_launcher import (  # noqa: E402
 )
 from migrations_dev.attended_plan import (  # noqa: E402
     ALLOWED_TEST_ENTRIES,
+    ATOMIC_CAMPAIGN_ID,
     ATTENDED_POLICY,
     ATTENDED_STATE_DIR,
     BOOTSTRAP_CAMPAIGN_ID,
@@ -65,6 +67,9 @@ from migrations_dev.attended_plan import (  # noqa: E402
     PROTECTED_SERVICE,
     REDUCED_ASSURANCE,
     TEST_CAMPAIGN_DIR,
+    atomic_acceptance_content_problem,
+    atomic_writer_decision_recorded,
+    standing_deny_problem,
 )
 from migrations_dev.attended_runtime import (  # noqa: E402
     WindowsServiceBoundary,
@@ -466,6 +471,124 @@ def run_sit(*, expected_commit: str, expected_tree: str) -> str:
     return "SIT_COMPLETE"
 
 
+def run_atomic_writer(
+    *,
+    expected_commit: str,
+    expected_tree: str,
+    fixture_authorized: bool = False,
+    store: CampaignStore | None = None,
+    services: WindowsServiceBoundary | None = None,
+    connect: object | None = None,
+    runner: object | None = None,
+    app_password: str | None = None,
+    admin_password: str | None = None,
+    inspect: object | None = None,
+) -> str:
+    standing = standing_deny_problem()
+    if standing is not None:
+        return standing
+    identity = source_identity()
+    if identity is None:
+        return "SOURCE_NOT_IMMUTABLE"
+    if expected_commit == "" or expected_tree == "":
+        return "SOURCE_IDENTITY_REQUIRED"
+    if identity != (expected_commit, expected_tree):
+        return "SOURCE_MISMATCH"
+    if dirty_source(ROOT):
+        return "SOURCE_DIRTY"
+    if not fixture_authorized and (not _attended_console() or cursor_environment()):
+        return "UNATTENDED_BOOTSTRAP_REJECTED"
+    hashes = migration_content_problem(ROOT)
+    if hashes is not None:
+        return hashes
+    acceptance = atomic_acceptance_content_problem(ROOT)
+    if acceptance is not None:
+        return acceptance
+    if not fixture_authorized:
+        windows = observed_windows_identity_problem()
+        if windows is not None:
+            return windows
+        if disposable_fixture_active():
+            return "DISPOSABLE_FIXTURE_REJECTED"
+        if not atomic_writer_decision_recorded():
+            return "AUTHORIZATION_MISSING"
+    state = read_bootstrap_state(Path(ATTENDED_STATE_DIR) / "bootstrap-state.txt") or ""
+    if not fixture_authorized and "status=COMMITTED_VERIFIED" not in state:
+        return "BOOTSTRAP_NOT_VERIFIED"
+    campaign = atomic_campaign_store() if store is None else store
+    snapshot = campaign.snapshot()
+    if snapshot is None:
+        initialized = campaign.initialize(
+            source_commit=identity[0],
+            source_tree=identity[1],
+        )
+        if initialized is not None:
+            return initialized
+        snapshot = campaign.snapshot()
+    if snapshot is None or snapshot.get("campaign_id") != ATOMIC_CAMPAIGN_ID:
+        return "CAMPAIGN_STATE_REJECTED"
+    if (
+        snapshot.get("source_commit") != identity[0]
+        or snapshot.get("source_tree") != identity[1]
+    ):
+        return "SOURCE_MISMATCH"
+    _print_target(identity[0], identity[1])
+    print(f"atomic_campaign={ATOMIC_CAMPAIGN_ID}")
+    print("Atomic writer acceptance. No migration, grant, or prior campaign reset.")
+    secret = admin_password
+    if secret is None:
+        try:
+            secret = getpass.getpass("Administrative password: ")
+        except EOFError:
+            return "UNATTENDED_BOOTSTRAP_REJECTED"
+    inspector = inspect_failed_campaign if inspect is None else inspect
+    try:
+        if not callable(inspector):
+            return "INSPECTION_FAILED"
+        inspection = str(
+            inspector(
+                admin_password=secret,
+                services=services,
+                connect=connect,
+            )
+        )
+    finally:
+        secret = ""
+        del secret
+    print(f"inspection={inspection}")
+    if inspection != "SCHEMA_COMPLETE_VERIFIED":
+        return inspection
+    from datetime import UTC, datetime
+
+    stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+    invocation_id = f"atomic-{stamp}"
+    password = "" if app_password is None else app_password
+    if app_password is None and _attended_console() and not cursor_environment():
+        try:
+            password = getpass.getpass("Application-role password: ")
+        except EOFError:
+            return "UNATTENDED_BOOTSTRAP_REJECTED"
+    try:
+        outcome = launch_allowlisted_suite(
+            campaign,
+            invocation_id=invocation_id,
+            entry="lane4_atomic_campaign_writer",
+            role=APPLICATION_ROLE,
+            source_commit=identity[0],
+            source_tree=identity[1],
+            runner=runner,
+            app_password=password,
+            services=services,
+            connect=connect,
+        )
+    finally:
+        password = ""
+        del password
+    if outcome != "PASSED":
+        return outcome
+    return "ATOMIC_WRITER_ACCEPTANCE_COMPLETE"
+
+
 def run_suite(entry: str, invocation_id: str) -> str:
     identity = source_identity()
     if identity is None:
@@ -522,6 +645,7 @@ def main(argv: list[str] | None = None) -> int:
             "execute",
             "sit",
             "certify",
+            "atomic-writer",
             "reconcile",
             "activate-tests",
             "run-suite",
@@ -558,6 +682,13 @@ def main(argv: list[str] | None = None) -> int:
             expected_tree=args.expected_tree,
         )
         return _emit(outcome)
+    if args.command == "atomic-writer":
+        return _emit(
+            run_atomic_writer(
+                expected_commit=args.expected_commit,
+                expected_tree=args.expected_tree,
+            )
+        )
     if args.command == "reconcile":
         return _emit(run_reconcile())
     if args.command == "activate-tests":

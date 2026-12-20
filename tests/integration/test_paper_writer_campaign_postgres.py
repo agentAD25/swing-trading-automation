@@ -1,25 +1,43 @@
-"""Disposable PostgreSQL campaign-ceiling tests for the PAPER writer.
+"""PostgreSQL campaign-ceiling tests for the PAPER writer.
 
-A skip is NOT_RUN. This module refuses ports 5432 and 5433 and does not
-open the operational workstation database.
+A skip is NOT_RUN. Disposable runs use port 55433. Attended runs use the
+existing application-role helpers and refuse to start unless the atomic
+writer campaign is active.
 """
 
 from __future__ import annotations
 
+import ast
 import os
+import socket
 import threading
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Connection, Engine, make_url
+from sqlalchemy.engine import URL, Connection, Engine, make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
+from migrations_dev.attended_app import (
+    application_password,
+    atomic_writer_gate,
+    clear_application_password,
+    real_acceptance_required,
+)
+from migrations_dev.plan import (
+    APPLICATION_ROLE,
+    REQUIRED_DATABASE,
+    REQUIRED_HOST,
+    required_runtime_port,
+)
 from swingtrade.execution_ledger import LedgerConflict
 from swingtrade.execution_ledger_paper import (
+    AUTHORIZES_SUBMISSION,
+    PaperAdmission,
     PaperIntent,
     record_paper_intent,
     record_paper_outcome,
@@ -45,8 +63,20 @@ def _campaign(name: str) -> str:
     return _token("campaign", name)
 
 
-def _authorized() -> bool:
+def _day(name: str) -> str:
+    return _token("risk", name)
+
+
+def _disposable_authorized() -> bool:
     return os.getenv(GRANT) == "1" and bool(os.getenv(URL_ENV))
+
+
+def _attended_authorized() -> bool:
+    return real_acceptance_required() and atomic_writer_gate() == "CAMPAIGN_ACTIVE"
+
+
+def _authorized() -> bool:
+    return _disposable_authorized() or _attended_authorized()
 
 
 pytestmark = pytest.mark.skipif(not _authorized(), reason=NOT_RUN)
@@ -70,6 +100,19 @@ def _intent(serial: int, **overrides: object) -> PaperIntent:
 
 
 def _engine() -> Engine:
+    if _attended_authorized():
+        password = application_password()
+        if password == "":
+            raise RuntimeError("CREDENTIAL_MISSING")
+        url = URL.create(
+            "postgresql+psycopg",
+            username=APPLICATION_ROLE,
+            password=password,
+            host=REQUIRED_HOST,
+            port=required_runtime_port(),
+            database=REQUIRED_DATABASE,
+        )
+        return create_engine(url, poolclass=NullPool, hide_parameters=True)
     parsed = make_url(os.environ[URL_ENV])
     if parsed.host != "127.0.0.1" or parsed.port != DISPOSABLE_PORT:
         raise RuntimeError("DISPOSABLE_TARGET_REFUSED")
@@ -85,9 +128,10 @@ def engine() -> Iterator[Engine]:
         yield created
     finally:
         created.dispose()
+        clear_application_password()
 
 
-def _admit(connection: Connection, serial: int, **overrides: object) -> object:
+def _admit(connection: Connection, serial: int, **overrides: object) -> PaperAdmission:
     return record_paper_intent(
         connection,
         _intent(serial, **overrides),
@@ -113,12 +157,18 @@ def _count(engine: Engine, campaign_id: str | None = None) -> int:
     return int(value)
 
 
-def test_disposable_target_is_not_the_operational_cluster(engine: Engine) -> None:
+def test_target_identity_matches_the_authorized_cluster(engine: Engine) -> None:
     with engine.connect() as connection:
         connection.begin()
         port = connection.execute(text("SHOW port")).scalar_one()
         database = connection.execute(text("SELECT current_database()")).scalar_one()
+        user = connection.execute(text("SELECT current_user")).scalar_one()
         connection.rollback()
+    if _attended_authorized():
+        assert str(port) == str(required_runtime_port())
+        assert database == REQUIRED_DATABASE
+        assert user == APPLICATION_ROLE
+        return
     assert str(port) == str(DISPOSABLE_PORT)
     assert database not in {"swingtrade_receipt_dev", "swingtrade_receipt_test"}
 
@@ -126,9 +176,9 @@ def test_disposable_target_is_not_the_operational_cluster(engine: Engine) -> Non
 def test_eight_admissions_commit_and_ninth_is_refused(engine: Engine) -> None:
     serial = 1
     for day, count in (
-        ("risk_pgc_day0001", 3),
-        ("risk_pgc_day0002", 3),
-        ("risk_pgc_day0003", 2),
+        (_day("day0001"), 3),
+        (_day("day0002"), 3),
+        (_day("day0003"), 2),
     ):
         for _ in range(count):
             with engine.connect() as connection:
@@ -141,12 +191,12 @@ def test_eight_admissions_commit_and_ninth_is_refused(engine: Engine) -> None:
     with engine.connect() as connection:
         connection.begin()
         with pytest.raises(LedgerConflict):
-            _admit(connection, serial, daily_risk_id="risk_pgc_day0003")
+            _admit(connection, serial, daily_risk_id=_day("day0003"))
         connection.rollback()
         connection.begin()
         replay = record_paper_intent(
             connection,
-            _intent(1, daily_risk_id="risk_pgc_day0001"),
+            _intent(1, daily_risk_id=_day("day0001")),
             event_id=_token("event", "001"),
             admission_ceiling=3,
             campaign_ceiling=8,
@@ -222,11 +272,11 @@ def test_unknown_and_rejected_keep_capacity_on_postgres(engine: Engine) -> None:
 def test_account_isolation_on_postgres(engine: Engine) -> None:
     campaign = _campaign("acct")
     for serial in range(401, 409):
-        day = "risk_pgc_day0001"
+        day = _day("day0001")
         if serial >= 404:
-            day = "risk_pgc_day0002"
+            day = _day("day0002")
         if serial >= 407:
-            day = "risk_pgc_day0003"
+            day = _day("day0003")
         with engine.connect() as connection:
             connection.begin()
             _admit(connection, serial, campaign_id=campaign, daily_risk_id=day)
@@ -238,7 +288,7 @@ def test_account_isolation_on_postgres(engine: Engine) -> None:
             409,
             campaign_id=campaign,
             account_namespace=_token("account", "0002"),
-            daily_risk_id="risk_pgc_day0001",
+            daily_risk_id=_day("day0001"),
         )
         connection.commit()
     assert other.inserted is True
@@ -249,7 +299,7 @@ def test_account_isolation_on_postgres(engine: Engine) -> None:
                 connection,
                 410,
                 campaign_id=campaign,
-                daily_risk_id="risk_pgc_day0003",
+                daily_risk_id=_day("day0003"),
             )
         connection.rollback()
 
@@ -263,7 +313,7 @@ def _race(engine: Engine, serial: int, campaign: str, barrier: threading.Barrier
                 connection,
                 serial,
                 campaign_id=campaign,
-                daily_risk_id="risk_pgc_day0003",
+                daily_risk_id=_day("day0003"),
             )
             connection.commit()
         except LedgerConflict:
@@ -279,9 +329,9 @@ def test_concurrent_final_slot_has_one_winner(engine: Engine) -> None:
     campaign = _campaign("race")
     serial = 501
     for day, count in (
-        ("risk_pgc_day0001", 3),
-        ("risk_pgc_day0002", 3),
-        ("risk_pgc_day0003", 1),
+        (_day("day0001"), 3),
+        (_day("day0002"), 3),
+        (_day("day0003"), 1),
     ):
         for _ in range(count):
             with engine.connect() as connection:
@@ -307,9 +357,9 @@ def test_multiple_contenders_cannot_exceed_campaign_limit(engine: Engine) -> Non
     campaign = _campaign("many")
     serial = 901
     for day, count in (
-        ("risk_pgc_day0001", 3),
-        ("risk_pgc_day0002", 3),
-        ("risk_pgc_day0003", 1),
+        (_day("day0001"), 3),
+        (_day("day0002"), 3),
+        (_day("day0003"), 1),
     ):
         for _ in range(count):
             with engine.connect() as connection:
@@ -368,7 +418,7 @@ def test_concurrent_exact_replay_stays_idempotent(engine: Engine) -> None:
                 campaign_ceiling=8,
             )
             connection.commit()
-            return admitted.inserted
+            return bool(admitted.inserted)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         inserted = list(pool.map(lambda _: replay(), range(2)))
@@ -388,6 +438,14 @@ def test_application_role_cannot_delete_or_create(engine: Engine) -> None:
         connection.begin()
         with pytest.raises(SQLAlchemyError):
             connection.execute(text("DELETE FROM order_intents"))
+        connection.rollback()
+        connection.begin()
+        with pytest.raises(SQLAlchemyError):
+            connection.execute(text("TRUNCATE order_intents"))
+        connection.rollback()
+        connection.begin()
+        with pytest.raises(SQLAlchemyError):
+            connection.execute(text("UPDATE order_intents SET intent_id = intent_id"))
         connection.rollback()
         connection.begin()
         with pytest.raises(SQLAlchemyError):
@@ -428,3 +486,143 @@ def test_unrelated_row_survives_campaign_admission(engine: Engine) -> None:
         ).scalar_one()
         connection.rollback()
     assert found == marker
+
+
+def test_fourth_same_day_admission_is_refused(engine: Engine) -> None:
+    campaign = _campaign("day1")
+    for serial in range(1001, 1004):
+        with engine.connect() as connection:
+            connection.begin()
+            admitted = _admit(connection, serial, campaign_id=campaign)
+            connection.commit()
+        assert admitted.inserted is True
+    with engine.connect() as connection:
+        connection.begin()
+        with pytest.raises(LedgerConflict):
+            _admit(connection, 1004, campaign_id=campaign)
+        connection.rollback()
+    assert _count(engine, campaign) == 3
+
+
+def test_restart_cannot_reset_campaign_capacity(engine: Engine) -> None:
+    campaign = _campaign("rst")
+    serial = 1101
+    for day, count in (
+        (_day("day0001"), 3),
+        (_day("day0002"), 3),
+        (_day("day0003"), 2),
+    ):
+        for _ in range(count):
+            with engine.connect() as connection:
+                connection.begin()
+                _admit(connection, serial, campaign_id=campaign, daily_risk_id=day)
+                connection.commit()
+            serial += 1
+    restarted = _engine()
+    try:
+        with restarted.connect() as connection:
+            connection.begin()
+            with pytest.raises(LedgerConflict):
+                _admit(
+                    connection,
+                    serial,
+                    campaign_id=campaign,
+                    daily_risk_id=_day("day0003"),
+                )
+            connection.rollback()
+        assert _count(restarted, campaign) == 8
+    finally:
+        restarted.dispose()
+
+
+def test_separate_campaign_identities_remain_isolated(engine: Engine) -> None:
+    first = _campaign("isoa")
+    second = _campaign("isob")
+    serial = 1201
+    for day, count in (
+        (_day("day0001"), 3),
+        (_day("day0002"), 3),
+        (_day("day0003"), 2),
+    ):
+        for _ in range(count):
+            with engine.connect() as connection:
+                connection.begin()
+                _admit(connection, serial, campaign_id=first, daily_risk_id=day)
+                connection.commit()
+            serial += 1
+    with engine.connect() as connection:
+        connection.begin()
+        other = _admit(connection, 1301, campaign_id=second)
+        connection.commit()
+    assert other.inserted is True
+    with engine.connect() as connection:
+        connection.begin()
+        with pytest.raises(LedgerConflict):
+            _admit(connection, 1302, campaign_id=first, daily_risk_id=_day("day0003"))
+        connection.rollback()
+    assert _count(engine, first) == 8
+    assert _count(engine, second) == 1
+
+
+def test_uncertain_commit_requires_fresh_connection_reconciliation(engine: Engine) -> None:
+    campaign = _campaign("unc")
+    with engine.connect() as connection:
+        connection.begin()
+        admitted = _admit(connection, 1401, campaign_id=campaign)
+        connection.commit()
+    restarted = _engine()
+    try:
+        with restarted.connect() as connection:
+            connection.begin()
+            found = connection.execute(
+                text("SELECT intent_id FROM order_intents WHERE intent_id = :intent_id"),
+                {"intent_id": admitted.intent_id},
+            ).scalar_one()
+            replay = record_paper_intent(
+                connection,
+                _intent(1401, campaign_id=campaign),
+                event_id=_token("event", "1401"),
+                admission_ceiling=3,
+                campaign_ceiling=8,
+            )
+            connection.rollback()
+        assert found == admitted.intent_id
+        assert replay.inserted is False
+        assert _count(restarted, campaign) == 1
+    finally:
+        restarted.dispose()
+
+
+def test_writer_has_no_broker_paper_or_live_route() -> None:
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "swingtrade"
+        / "execution_ledger_paper.py"
+    )
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    called = {
+        node.func.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "urlopen" not in called
+    assert "create_engine" not in called
+    assert AUTHORIZES_SUBMISSION is False
+    original = socket.socket.connect
+    calls = {"count": 0}
+
+    def blocked(self: socket.socket, *_args: object, **_kwargs: object) -> None:
+        calls["count"] += 1
+        raise AssertionError("socket")
+
+    socket.socket.connect = blocked  # type: ignore[method-assign, assignment]
+    try:
+        assert AUTHORIZES_SUBMISSION is False
+    finally:
+        socket.socket.connect = original  # type: ignore[method-assign]
+    assert calls["count"] == 0
+    text_source = source.read_text(encoding="utf-8")
+    assert "LIVE" in text_source
+    assert "paper-api.alpaca.markets" not in text_source
+    assert "api.alpaca.markets" not in text_source

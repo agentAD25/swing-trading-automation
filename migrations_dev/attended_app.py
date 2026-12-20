@@ -9,10 +9,21 @@ import sys
 from pathlib import Path
 
 from migrations_dev.attended_campaign import CampaignStore
-from migrations_dev.attended_plan import CAMPAIGN_ID, TEST_CAMPAIGN_DIR, parse_campaign
+from migrations_dev.attended_plan import (
+    ATOMIC_CAMPAIGN_DIR,
+    ATOMIC_CAMPAIGN_ID,
+    ATOMIC_MAX_TEST_RUNS,
+    CAMPAIGN_ID,
+    TEST_CAMPAIGN_DIR,
+    parse_campaign,
+)
 from migrations_dev.attended_runtime import open_role_connection, verify_role_identity
 from migrations_dev.env import pin_public_search_path
-from migrations_dev.plan import APPLICATION_ROLE, DATABASE_EXECUTION_EFFECTIVE
+from migrations_dev.plan import (
+    APPLICATION_ROLE,
+    DATABASE_EXECUTION_EFFECTIVE,
+    disposable_fixture_active,
+)
 
 APP_PASSWORD_ENV = "SWINGTRADE_APP_PASSWORD"
 APP_PASSWORD_STDIN_FLAG = "SWINGTRADE_APP_PASSWORD_STDIN"
@@ -79,6 +90,43 @@ def open_application_connection(password: str) -> object:
         close_role_connection(connection)
         raise
     return connection
+
+
+def atomic_campaign_directory(directory: Path | None = None) -> Path:
+    if directory is not None:
+        return directory
+    if disposable_fixture_active():
+        override = os.environ.get("SWINGTRADE_ATOMIC_CAMPAIGN_DIR", "")
+        if override:
+            return Path(override)
+    return Path(ATOMIC_CAMPAIGN_DIR)
+
+
+def atomic_campaign_store(directory: Path | None = None) -> CampaignStore:
+    return CampaignStore(
+        atomic_campaign_directory(directory),
+        campaign_id=ATOMIC_CAMPAIGN_ID,
+        max_runs=ATOMIC_MAX_TEST_RUNS,
+    )
+
+
+def atomic_campaign_active(directory: Path | None = None) -> bool:
+    store = atomic_campaign_store(directory)
+    snapshot = store.snapshot()
+    if snapshot is None:
+        return False
+    return (
+        snapshot.get("campaign_id") == ATOMIC_CAMPAIGN_ID
+        and snapshot.get("status") == "ACTIVE"
+    )
+
+
+def atomic_writer_gate(directory: Path | None = None) -> str:
+    if DATABASE_EXECUTION_EFFECTIVE:
+        return "EXECUTION_FLAG_REJECTED"
+    if not atomic_campaign_active(directory):
+        return "REAL_POSTGRESQL_NOT_AUTHORIZED"
+    return "CAMPAIGN_ACTIVE"
 
 
 def real_certification_gate() -> str:

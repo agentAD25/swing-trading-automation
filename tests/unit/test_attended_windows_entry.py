@@ -18,6 +18,7 @@ COMMANDS = (
     "execute",
     "sit",
     "certify",
+    "atomic-writer",
     "reconcile",
     "activate-tests",
     "prepare-test-service",
@@ -115,7 +116,7 @@ def test_all_operator_subcommands_resolve_imports() -> None:
         extra: tuple[str, ...] = ()
         if command == "run-suite":
             extra = ("--entry", "paper_writer_regression", "--invocation-id", "run-import")
-        if command in {"sit", "certify"}:
+        if command in {"sit", "certify", "atomic-writer"}:
             extra = ("--expected-commit", "a" * 40, "--expected-tree", "b" * 40)
         completed = _run_operator(command, *extra, pythonpath=None)
         combined = completed.stdout + completed.stderr

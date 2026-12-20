@@ -35,12 +35,16 @@ class CampaignStore:
         directory: Path,
         *,
         clock: Clock | None = None,
+        campaign_id: str = CAMPAIGN_ID,
+        max_runs: int = MAX_TEST_RUNS,
     ) -> None:
         self.directory = directory
         self.state_path = directory / "test-campaign.json"
         self.history_path = directory / "test-history.jsonl"
         self.lock_path = directory / "test-campaign.lock"
         self.clock = utc_now if clock is None else clock
+        self.campaign_id = campaign_id
+        self.max_runs = max_runs
 
     def initialize(self, *, source_commit: str, source_tree: str) -> str | None:
         if self.state_path.exists() or self.history_path.exists() or self.lock_path.exists():
@@ -91,6 +95,7 @@ class CampaignStore:
                 now=now,
                 invocation_id=invocation_id,
                 history_ids=history_ids,
+                expected_campaign_id=self.campaign_id,
             )
             if problem is not None:
                 return problem
@@ -98,7 +103,7 @@ class CampaignStore:
             if type(current_runs) is not int:
                 return "CAMPAIGN_STATE_REJECTED"
             allocated = current_runs + 1
-            if allocated > MAX_TEST_RUNS:
+            if allocated > self.max_runs:
                 return "TEST_RUN_LIMIT_REJECTED"
             if state.get("status") == "NOT_STARTED":
                 activated, expires = activation_window(now)
@@ -221,10 +226,10 @@ class CampaignStore:
         state: dict[str, object] = {
             "activated_at": "",
             "allocated_runs": 0,
-            "campaign_id": CAMPAIGN_ID,
+            "campaign_id": self.campaign_id,
             "expires_at": "",
             "last_seen_at": "",
-            "max_runs": MAX_TEST_RUNS,
+            "max_runs": self.max_runs,
             "source_commit": source_commit,
             "source_tree": source_tree,
             "status": "NOT_STARTED",

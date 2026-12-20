@@ -46,11 +46,16 @@ EXECUTE_COMMAND = (
 ATTENDED_BOOTSTRAP_AUTHORIZED = False
 ATTENDED_PRIVILEGE_AUTHORIZED = False
 ATTENDED_TEST_CAMPAIGN_AUTHORIZED = False
+ATTENDED_ATOMIC_WRITER_AUTHORIZED = False
+ATOMIC_WRITER_DECISION = "OPERATOR_LANE4_ATOMIC_CAMPAIGN_WRITER_TEST_ONLY_AUTHORIZED"
+ATOMIC_WRITER_DECISION_RECORDED = False
 CAMPAIGN_ID = "LANE4ATTND01"
+ATOMIC_CAMPAIGN_ID = "LANE4ATWR01"
 BOOTSTRAP_CAMPAIGN_ID = "LANE4ATTBOOT"
 REDUCED_ASSURANCE = "SHARED_WINDOWS_IDENTITY_NO_CRYPTOGRAPHIC_HUMAN_PROOF"
 ADMINISTRATIVE_ACTOR = "swingtrade_cluster_admin"
 MAX_TEST_RUNS = 50
+ATOMIC_MAX_TEST_RUNS = 1
 MAX_TEST_HOURS = 72
 MAX_INVOCATION_SECONDS = 1800
 DEDICATED_SERVICE = "postgresql-swingtrade-16"
@@ -59,10 +64,12 @@ ATTENDED_STATE_DIR = r"D:\SwingTrade\stage-f-session\dev-schema-bootstrap\attend
 BOOTSTRAP_STATE_PATH = ATTENDED_STATE_DIR + r"\bootstrap-state.txt"
 BOOTSTRAP_EVIDENCE_PATH = ATTENDED_STATE_DIR + r"\bootstrap-evidence.jsonl"
 TEST_CAMPAIGN_DIR = ATTENDED_STATE_DIR + r"\test-campaign"
+ATOMIC_CAMPAIGN_DIR = ATTENDED_STATE_DIR + r"\atomic-writer-campaign"
 ALLOWED_TEST_ENTRIES = {
     "lane4_app_role_certification": "tests/unit/test_attended_app_role_certification.py",
     "lane2_lane4_combined_persistence": "tests/unit/test_attended_combined_persistence.py",
     "paper_writer_regression": "tests/unit/test_execution_ledger_paper.py",
+    "lane4_atomic_campaign_writer": "tests/integration/test_paper_writer_campaign_postgres.py",
 }
 ALLOWED_OPERATION_CLASSES = frozenset(
     {
@@ -103,6 +110,8 @@ def standing_deny_problem() -> str | None:
     if ATTENDED_PRIVILEGE_AUTHORIZED is not False:
         return "PUBLICATION_EXECUTION_REJECTED"
     if ATTENDED_TEST_CAMPAIGN_AUTHORIZED is not False:
+        return "PUBLICATION_EXECUTION_REJECTED"
+    if ATTENDED_ATOMIC_WRITER_AUTHORIZED is not False:
         return "PUBLICATION_EXECUTION_REJECTED"
     return None
 
@@ -301,15 +310,19 @@ def campaign_limit_problem(
     now: datetime,
     invocation_id: str,
     history_ids: frozenset[str],
+    expected_campaign_id: str = CAMPAIGN_ID,
 ) -> str | None:
-    if state.get("campaign_id") != CAMPAIGN_ID:
+    if state.get("campaign_id") != expected_campaign_id:
         return "CAMPAIGN_MISMATCH"
     if invocation_id in history_ids:
         return "INVOCATION_REPLAY_REJECTED"
     allocated = state.get("allocated_runs")
     if type(allocated) is not int or allocated < 0:
         return "CAMPAIGN_STATE_REJECTED"
-    if allocated >= MAX_TEST_RUNS:
+    max_runs = state.get("max_runs")
+    if type(max_runs) is not int or max_runs < 1:
+        max_runs = MAX_TEST_RUNS
+    if allocated >= max_runs:
         return "TEST_RUN_LIMIT_REJECTED"
     last_seen = _parse_stamp(state.get("last_seen_at"))
     if last_seen is not None and now < last_seen:
@@ -340,6 +353,32 @@ def revision_ceiling_problem(revision: str) -> str | None:
 
 def accepted_hashes() -> dict[str, str]:
     return dict(ACCEPTED_MIGRATION_SHA256)
+
+
+ACCEPTED_ATOMIC_ACCEPTANCE_SHA256 = {
+    "src/swingtrade/execution_ledger_paper.py": (
+        "ff34328e96fdc02f199f4b67bbd4f09fa2fc9aad2181e26cde33c47b36f01d6b"
+    ),
+    "tests/integration/test_paper_writer_campaign_postgres.py": (
+        "2fa046604f5061d33cf1eebe526694478f9111c6ab2146b57d94762a2f224a07"
+    ),
+}
+
+
+def atomic_acceptance_content_problem(root: Path) -> str | None:
+    """Reject any byte change to the pinned writer or acceptance suite."""
+    for relative, expected in ACCEPTED_ATOMIC_ACCEPTANCE_SHA256.items():
+        file_path = root / relative
+        if not file_path.is_file():
+            return "TEST_HASH_MISMATCH"
+        digest = hashlib.sha256(file_path.read_bytes()).hexdigest()
+        if digest != expected:
+            return "TEST_HASH_MISMATCH"
+    return None
+
+
+def atomic_writer_decision_recorded() -> bool:
+    return ATOMIC_WRITER_DECISION_RECORDED is True
 
 
 def _fields(text: str) -> dict[str, str] | None:

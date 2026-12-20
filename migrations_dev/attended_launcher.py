@@ -34,6 +34,7 @@ REAL_DATABASE_ENTRIES = frozenset(
     {
         "lane4_app_role_certification",
         "lane2_lane4_combined_persistence",
+        "lane4_atomic_campaign_writer",
     }
 )
 STRIP_ENV_MARKERS = ("PASSWORD", "PGPASS", "SECRET", "TOKEN", "CREDENTIAL")

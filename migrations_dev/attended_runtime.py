@@ -69,6 +69,7 @@ SUCCESS_OUTCOMES = frozenset(
         "ATTENDED_EXECUTION_COMPLETE",
         "SIT_COMPLETE",
         "CERTIFICATION_COMPLETE",
+        "ATOMIC_WRITER_ACCEPTANCE_COMPLETE",
         "SCHEMA_REPAIRED",
     }
 )
@@ -100,6 +101,7 @@ def outcome_class(outcome: str) -> str:
         "SOURCE_MISMATCH": "source_failure",
         "SOURCE_NOT_IMMUTABLE": "source_failure",
         "MIGRATION_CONTENT_MISMATCH": "source_failure",
+        "TEST_HASH_MISMATCH": "source_failure",
         "CREDENTIAL_MISSING": "credential_failure",
         "CREDENTIAL_UNUSED": "credential_failure",
         "CREDENTIAL_REJECTED": "credential_failure",
