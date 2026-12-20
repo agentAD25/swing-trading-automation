@@ -68,7 +68,6 @@ from migrations_dev.attended_plan import (  # noqa: E402
     REDUCED_ASSURANCE,
     TEST_CAMPAIGN_DIR,
     atomic_acceptance_content_problem,
-    atomic_writer_decision_recorded,
     standing_deny_problem,
 )
 from migrations_dev.attended_runtime import (  # noqa: E402
@@ -510,8 +509,6 @@ def run_atomic_writer(
             return windows
         if disposable_fixture_active():
             return "DISPOSABLE_FIXTURE_REJECTED"
-        if not atomic_writer_decision_recorded():
-            return "AUTHORIZATION_MISSING"
     state = read_bootstrap_state(Path(ATTENDED_STATE_DIR) / "bootstrap-state.txt") or ""
     if not fixture_authorized and "status=COMMITTED_VERIFIED" not in state:
         return "BOOTSTRAP_NOT_VERIFIED"

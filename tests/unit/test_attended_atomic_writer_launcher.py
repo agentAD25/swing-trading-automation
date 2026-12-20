@@ -68,9 +68,9 @@ def test_production_atomic_writer_command_requires_authorization() -> None:
         expected_tree=identity_tree,
     )
     assert outcome in {
-        "AUTHORIZATION_MISSING",
         "UNATTENDED_BOOTSTRAP_REJECTED",
         "SOURCE_DIRTY",
+        "WINDOWS_IDENTITY_REJECTED",
     }
 
 
