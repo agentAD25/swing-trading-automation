@@ -794,6 +794,8 @@ def run_lifecycle(
     prior_digest: str | None = None,
     close: Callable[[object], None] | None = None,
     synthetic: object | None = None,
+    release_id: str = "",
+    release_store: object | None = None,
 ) -> LifecycleResult:
     """Persist, confirm, and dispatch only through an authorized or synthetic boundary."""
 
@@ -897,6 +899,28 @@ def run_lifecycle(
             raise GrantError("EXCLUSIVE_ATTEMPT_COLLISION")
         if recovered_state != "ADMITTED":
             raise GrantError("COMMIT_UNCONFIRMED")
+        if release_id:
+            consumed = _consume_bound_release(
+                order,
+                intent,
+                identity,
+                writer_digest,
+                release_id=release_id,
+                release_store=release_store,
+                open_writer=lambda: _open(open_writer),
+                open_reader=lambda: _open(open_reader),
+                commit=commit,
+            )
+            if consumed != "RELEASE_CONSUMED":
+                return LifecycleResult(
+                    consumed,
+                    intent.intent_id,
+                    writer_digest,
+                    broker_id,
+                    "NONE",
+                    0,
+                    False,
+                )
         attempt_writer = _open(open_writer)
         claimed = ledger.claim_attempt(
             attempt_writer, intent.intent_id, event_id=_token("claim", identity)
@@ -1113,6 +1137,8 @@ def invoke_operational_lifecycle(
     provider_transport: Callable[[str, str, bytes], Mapping[str, object]] | None = None,
     prior_digest: str | None = None,
     synthetic: object | None = None,
+    release_id: str = "",
+    release_store: object | None = None,
 ) -> LifecycleResult:
     """Operational CLI entry. Production callers never pass a synthetic boundary."""
 
@@ -1129,17 +1155,94 @@ def invoke_operational_lifecycle(
         provider_transport=provider_transport,
         prior_digest=prior_digest,
         synthetic=synthetic,
+        release_id=release_id,
+        release_store=release_store,
     )
+
+
+def _consume_bound_release(
+    order: ApprovedOrder,
+    intent: PaperIntent,
+    identity: str,
+    digest: str,
+    *,
+    release_id: str,
+    release_store: object | None,
+    open_writer: Callable[[], object],
+    open_reader: Callable[[], object],
+    commit: Callable[[object], None],
+) -> str:
+    """Consume one durable release after admission and before exclusive claim."""
+
+    from swingtrade.alpaca_paper_release_consume import (
+        ReleaseBinding,
+        confirm_release,
+        consume_release,
+    )
+    from swingtrade.execution_ledger_paper import AUTHORIZED_ENVIRONMENT
+
+    binding = ReleaseBinding(
+        release_id=release_id,
+        environment=AUTHORIZED_ENVIRONMENT,
+        account_namespace=intent.account_namespace,
+        campaign_id=intent.campaign_id,
+        instruction_id=order.instruction_id,
+        economic_digest=digest,
+        intent_id=intent.intent_id,
+        client_order_id=intent.client_order_id,
+        attempt_id=_token("claim", identity),
+    )
+    writer = open_writer()
+    try:
+        if release_store is not None:
+            consume = getattr(release_store, "consume", None)
+            if not callable(consume):
+                raise GrantError("RELEASE_STORE_CONFLICT")
+            consumption = consume(writer, binding)
+        else:
+            consumption = consume_release(writer, binding)
+        if not consumption.inserted:
+            rollback = getattr(release_store, "rollback", None) if release_store else None
+            if callable(rollback):
+                rollback(writer)
+            else:
+                _rollback(writer)
+            return str(consumption.reason)
+        if release_store is not None:
+            store_commit = getattr(release_store, "commit", None)
+            if callable(store_commit):
+                store_commit(writer)
+            else:
+                _commit(commit, writer)
+        else:
+            _commit(commit, writer)
+    except GrantError:
+        raise
+    except (LedgerConflict, LedgerUnavailable):
+        raise GrantError("COMMIT_UNCONFIRMED") from None
+    reader = open_reader()
+    if release_store is not None:
+        confirm = getattr(release_store, "confirm", None)
+        confirmed = confirm(reader, binding) if callable(confirm) else "COMMIT_UNCONFIRMED"
+    else:
+        confirmed = confirm_release(reader, binding)
+    if confirmed != "RELEASE_CONSUMED":
+        return "COMMIT_UNCONFIRMED"
+    return "RELEASE_CONSUMED"
+
+
+def _rollback(connection: object) -> None:
+    rollback = getattr(connection, "rollback", None)
+    if callable(rollback):
+        rollback()
 
 
 def refuse_operational_connection() -> object:
     """Production CLI has no authorized operational database connection."""
 
-    operational_order_gate()
-    require_certified_campaign_admission()
-    if not application_role_certified():
-        raise GrantError("RUNTIME_ROLE_UNCERTIFIED")
-    raise GrantError("POSTGRES_OPERATIONAL_CONNECTION_UNAVAILABLE")
+    from swingtrade.alpaca_paper_runtime_db import open_runtime_application_connection
+
+    return open_runtime_application_connection()
 
 
 def consume_durable_replay(

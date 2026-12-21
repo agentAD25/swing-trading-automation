@@ -22,6 +22,9 @@ _REQUIRED_MODULES = (
     "swingtrade",
     "swingtrade.alpaca_paper_lifecycle",
     "swingtrade.alpaca_paper_acceptance_cli",
+    "swingtrade.alpaca_paper_import_integrity",
+    "swingtrade.alpaca_paper_release_consume",
+    "swingtrade.alpaca_paper_runtime_db",
     "swingtrade.execution_ledger_paper",
 )
 

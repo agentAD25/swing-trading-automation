@@ -37,6 +37,7 @@ from swingtrade.alpaca_paper_lifecycle import (
     writer_supports_campaign_ceiling,
 )
 from swingtrade.alpaca_paper_m13_acceptance import checkout_identity
+from swingtrade.alpaca_paper_runtime_db import refuse_caller_database_override
 
 
 def _env(name: str) -> str:
@@ -374,6 +375,7 @@ def production_open_connection() -> object:
     """Construct the production writer connection. Gates stay closed."""
 
     require_checkout_imports()
+    refuse_caller_database_override()
     return refuse_operational_connection()
 
 

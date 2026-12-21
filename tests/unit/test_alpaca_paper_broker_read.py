@@ -347,7 +347,7 @@ class _Grant:
     def __init__(self, *, ledger_id: str, ceiling: int) -> None:
         self.account_id = "account-test"
         self.activated_at = datetime(2026, 12, 7, tzinfo=UTC)
-        self.expires_at = datetime(2026, 12, 21, tzinfo=UTC)
+        self.expires_at = datetime(2027, 12, 21, tzinfo=UTC)
         self.grant_id = "grant-test"
         self.ledger_id = ledger_id
         self.daily_ceiling = ceiling
