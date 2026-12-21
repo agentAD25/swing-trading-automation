@@ -7212,3 +7212,31 @@ POST.
 
 This successor is not canonical and is not operationally activated.
 
+## 2026-12-21 — Autonomous PAPER service and lost-key recovery successor
+
+### Scope
+
+Monday recovery r2 established durable operational state clear and zero
+Test A submissions. Two encrypted-key unlock attempts failed. This
+isolated successor classifies key-load failures, enforces canonical
+credential names, prepares lost-key trust-root recovery, one-time
+enrollment, fail-closed production dispatch, and campaign continuation.
+The protected Test A checkout was not modified. ADR-0017 and ADR-0018
+remain Proposed.
+
+### Evidence
+
+Focused tests cover key-load classification, canonical names, unauthorized
+trust-root replacement rejection, rollback prevention, historical
+preservation, campaign identity preservation, enrollment refusal without
+authorization, production dispatch remaining closed, LIVE refusal, and
+DPAPI canaries. Disposable PostgreSQL on `127.0.0.1:55433` is used only
+when explicitly granted. Windows 5433 was not queried. No Alpaca POST.
+The original RSA Signing Key Password was not retried.
+
+### Readiness
+
+This successor is not canonical and is not operationally activated.
+Lost-key recovery requires the consolidated Operator decision,
+independent verification, and Lane 1 integration.
+

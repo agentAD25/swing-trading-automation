@@ -6,6 +6,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from swingtrade.alpaca_paper_campaign import inspect_installed_publication
+from swingtrade.alpaca_paper_campaign_continuation import require_continuation_before_expiry
 from swingtrade.alpaca_paper_durable_recovery import recovery_decision
 from swingtrade.alpaca_paper_evidence import (
     classify_final_writer_evidence,
@@ -60,9 +61,12 @@ def evaluate_premarket_readiness(
         policy = {}
         standing = error.reason
         failures.append(error.reason)
+    continuation = require_continuation_before_expiry(now=current)
+    if continuation != "CAMPAIGN_CURRENT":
+        failures.append(continuation)
     if probes is None:
         if not custody_available(APP_RUNTIME_PASSWORD_TARGET):
-            failures.append("APPLICATION_RUNTIME_CREDENTIAL_UNAVAILABLE")
+            failures.append("POSTGRESQL_APP_PASSWORD_UNAVAILABLE")
         failures.append("CREDENTIAL_USABILITY_UNVALIDATED")
         failures.append("DELEGATED_SIGNER_UNAVAILABLE")
     else:
@@ -124,9 +128,8 @@ def main() -> None:
     print("SUBMIT_CALLS=0")
     print("LIVE=DENIED")
     failures = report["failures"]
-    if isinstance(failures, list):
-        for reason in failures:
-            print("READINESS_FAILURE=" + str(reason))
+    if isinstance(failures, list) and failures:
+        print("READINESS_EXCEPTION=" + ",".join(str(reason) for reason in failures))
     if report["status"] != "READY":
         raise SystemExit(1)
 

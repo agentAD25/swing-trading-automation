@@ -10,9 +10,8 @@
 ## Context
 
 The accepted ADR-0012 campaign is attended. Routine operational-release
-signing currently prompts for the Alpaca PAPER Signing Key Passphrase, and
-the application runtime currently prompts for the PostgreSQL Application
-Runtime Password. On 2026-12-21 the Test A packet prepared a valid unsigned
+signing currently prompts for the RSA Signing Key Password, and
+the application runtime currently prompts for the PostgreSQL App Password. On 2026-12-21 the Test A packet prepared a valid unsigned
 release and then stopped at `PASSPHRASE_REJECTED` with `SUBMIT_CALLS=0`.
 A later recovery packet stopped because durable inspection counted every
 `paper_release_consume` row, including historical acceptance-test records.
@@ -39,7 +38,7 @@ that binds PAPER host, account, instruments, sources, directions, quantity,
 notional, exposure, daily and campaign limits, order type, time-in-force,
 market-calendar windows, freshness, expiration, revocation, and emergency
 disable. Give the runtime a bounded delegated signer and Windows custody for
-the PostgreSQL Application Runtime Password. Renew short-lived runtime
+the PostgreSQL App Password. Renew short-lived runtime
 sessions under that standing policy. Classify durable recovery by exact
 operational identity. Fail closed when custody, policy, calendar, or
 evidence is missing.

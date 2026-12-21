@@ -91,7 +91,7 @@ def _application_password() -> str:
         line = sys.stdin.readline()
         return line.rstrip("\r\n")
     if sys.stdin.isatty():
-        return getpass.getpass("PostgreSQL Application Runtime Password: ")
+        return getpass.getpass("PostgreSQL App Password: ")
     return ""
 
 

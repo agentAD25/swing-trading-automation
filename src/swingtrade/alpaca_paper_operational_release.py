@@ -16,7 +16,7 @@ from getpass import getpass
 from pathlib import Path
 from typing import cast
 
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
@@ -192,7 +192,7 @@ def write_signed_release(
     """Sign one release bundle. The private key never enters the repository."""
 
     if passphrase == "":
-        raise ReleaseError("PASSPHRASE_REJECTED")
+        raise ReleaseError("CREDENTIAL_EMPTY")
     if PRODUCTION_PUBLIC_MODULUS is None:
         raise ReleaseError("CAMPAIGN_ANCHOR_ABSENT")
     payload = canonical_release(fields)
@@ -431,18 +431,19 @@ def _signing_passphrase() -> str:
             raise ReleaseError("CREDENTIAL_UNAVAILABLE") from None
     if os.environ.get("LANE2_UNATTENDED_RUNTIME") == "1":
         raise ReleaseError("CREDENTIAL_UNAVAILABLE")
-    return getpass("Alpaca PAPER Signing Key Passphrase: ")
+    return getpass("RSA Signing Key Password: ")
 
 
 def _load_key(private_pem: bytes, passphrase: str) -> RSAPrivateKey:
+    from swingtrade.alpaca_paper_key_load import load_rsa_signing_key, require_public_match
+
     try:
-        key = serialization.load_pem_private_key(private_pem, passphrase.encode("utf-8"))
-    except (TypeError, ValueError):
-        raise ReleaseError("PASSPHRASE_REJECTED") from None
-    if not isinstance(key, RSAPrivateKey):
-        raise ReleaseError("SIGNING_KEY_REJECTED")
-    if key.key_size < 2048 or key.public_key().public_numbers().e != 65537:
-        raise ReleaseError("SIGNING_KEY_REJECTED")
+        key = load_rsa_signing_key(private_pem, passphrase)
+        if PRODUCTION_PUBLIC_MODULUS is None:
+            raise ReleaseError("CAMPAIGN_ANCHOR_ABSENT")
+        require_public_match(key, PRODUCTION_PUBLIC_MODULUS, PRODUCTION_PUBLIC_EXPONENT)
+    except GrantError as error:
+        raise ReleaseError(error.reason) from None
     return key
 
 

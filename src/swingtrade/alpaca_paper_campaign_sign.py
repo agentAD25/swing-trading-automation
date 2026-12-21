@@ -15,7 +15,7 @@ from getpass import getpass, getuser
 from pathlib import Path
 from typing import Any, cast
 
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
@@ -63,7 +63,7 @@ def write_signed_campaign(
 ) -> None:
     """Write a campaign bundle and a revocation bundle after a local check."""
     if passphrase == "":
-        raise SignError("PASSPHRASE_REJECTED")
+        raise SignError("CREDENTIAL_EMPTY")
     key = _load_key(private_pem, passphrase)
     payload = canonical_campaign(_campaign_fields(operator_fields))
     revocation_payload = canonical_revocation(
@@ -539,7 +539,7 @@ def _is_reparse(path: Path) -> bool:
 
 def prompt_and_sign(private_key: Path, fields: Path, destination: Path) -> None:
     """Sign with a passphrase typed at the terminal. The passphrase is not stored."""
-    passphrase = getpass("Campaign signing passphrase: ")
+    passphrase = getpass("RSA Signing Key Password: ")
     write_signed_campaign(
         private_key.read_bytes(),
         passphrase,
@@ -632,15 +632,13 @@ def _checked(
 
 
 def _load_key(private_pem: bytes, passphrase: str) -> RSAPrivateKey:
+    from swingtrade.alpaca_paper_grant import GrantError
+    from swingtrade.alpaca_paper_key_load import load_rsa_signing_key
+
     try:
-        key = serialization.load_pem_private_key(private_pem, passphrase.encode("utf-8"))
-    except (TypeError, ValueError):
-        raise SignError("PASSPHRASE_REJECTED") from None
-    if not isinstance(key, RSAPrivateKey):
-        raise SignError("SIGNING_KEY_REJECTED")
-    if key.key_size < 2048 or key.public_key().public_numbers().e != 65537:
-        raise SignError("SIGNING_KEY_REJECTED")
-    return key
+        return load_rsa_signing_key(private_pem, passphrase)
+    except GrantError as error:
+        raise SignError(error.reason) from None
 
 
 def _sign(key: RSAPrivateKey, payload: bytes) -> bytes:

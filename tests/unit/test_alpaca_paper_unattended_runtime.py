@@ -140,8 +140,8 @@ def _usable_probes() -> dict[str, object]:
 
 def test_canonical_credential_names_are_stable() -> None:
     names = canonical_names()
-    assert "Alpaca PAPER Signing Key Passphrase" in names
-    assert "PostgreSQL Application Runtime Password" in names
+    assert "RSA Signing Key Password" in names
+    assert "PostgreSQL App Password" in names
     assert "Lane 3 Handoff Authentication Key" in names
 
 
@@ -374,7 +374,18 @@ def test_revoked_policy_missing_activation_and_live_endpoint() -> None:
     assert revoked["submit_calls"] == 0
     closed = dispatch_production_cli(_instruction(limit_price="10"), policy=_policy(), now=_REGULAR)
     assert closed["submit_calls"] == 0
-    assert closed["reason"] == "UNATTENDED_RUNTIME_NOT_ACTIVATED"
+    assert closed["status"] == "BLOCKED"
+    assert closed["reason"] in {
+        "UNATTENDED_RUNTIME_NOT_ACTIVATED",
+        "PREMARKET_READINESS_BLOCKED",
+        "STANDING_AUTHORIZATION_ABSENT",
+        "DELEGATED_SIGNER_UNAVAILABLE",
+        "ORDER_DURABILITY_UNAVAILABLE",
+        "POSTGRESQL_APP_PASSWORD_UNAVAILABLE",
+        "CREDENTIAL_USABILITY_UNVALIDATED",
+        "CAMPAIGN_CONTINUATION_REQUIRED",
+        "CAMPAIGN_EXPIRED",
+    }
     live = process_instruction(
         _instruction(limit_price="10", live_endpoint="True"),
         policy=_policy(),

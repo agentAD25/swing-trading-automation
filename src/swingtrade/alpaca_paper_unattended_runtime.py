@@ -172,9 +172,7 @@ def dispatch_production_cli(
     """Dispatch one instruction. Production CLI remains closed without activation."""
 
     if submit is None:
-        return {
-            "status": "BLOCKED",
-            "reason": "UNATTENDED_RUNTIME_NOT_ACTIVATED",
-            "submit_calls": 0,
-        }
+        from swingtrade.alpaca_paper_production_runtime import dispatch_production
+
+        return dispatch_production(instruction, policy=policy, now=now)
     return process_instruction(instruction, policy=policy, submit=submit, now=now)

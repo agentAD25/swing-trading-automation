@@ -15,6 +15,7 @@ SIGNING_PASSPHRASE_TARGET = "swing-trading/lane2/alpaca/paper/signing-passphrase
 APP_RUNTIME_PASSWORD_TARGET = "swing-trading/lane2/postgres/app-runtime"
 DPAPI_DIR_NAME = "swing-trading/lane2/runtime-custody"
 _MAX_SECRET = 512
+_MAX_KEY = 8192
 
 
 def custody_directory() -> Path:
@@ -34,6 +35,16 @@ def protect_bytes(plain: bytes) -> bytes:
     return _crypt_protect(plain)
 
 
+def protect_key_bytes(plain: bytes) -> bytes:
+    """Protect one delegated signing key. Root-key custody is refused here."""
+
+    if sys.platform != "win32":
+        raise GrantError("RUNTIME_PLATFORM_DENIED")
+    if plain == b"" or len(plain) > _MAX_KEY:
+        raise GrantError("CUSTODY_MATERIAL_REJECTED")
+    return _crypt_protect(plain)
+
+
 def unprotect_bytes(blob: bytes) -> bytes:
     """Unprotect a current-user DPAPI blob."""
 
@@ -45,9 +56,94 @@ def unprotect_bytes(blob: bytes) -> bytes:
 
 
 def read_app_runtime_password() -> str:
-    """Return the application-runtime password from custody or fail closed."""
+    """Return the PostgreSQL App Password from custody or fail closed."""
 
+    require_enrolled_identity()
     return _read_named_secret(APP_RUNTIME_PASSWORD_TARGET, "app-runtime.dpapi")
+
+
+def read_delegated_signer_pem() -> bytes:
+    """Return the delegated signer PEM from DPAPI custody or fail closed."""
+
+    require_enrolled_identity()
+    path = custody_directory() / "delegated-signer.dpapi"
+    if not path.is_file():
+        raise GrantError("DELEGATED_SIGNER_UNAVAILABLE")
+    return unprotect_bytes(path.read_bytes())
+
+
+def record_enrolled_identity(sid: str) -> Path:
+    """Record the Windows SID that enrolled runtime custody. SID is not a secret."""
+
+    if sid == "":
+        raise GrantError("RUNTIME_IDENTITY_ACCESS_FAILURE")
+    directory = custody_directory()
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "enrolled-sid.txt"
+    path.write_text(sid + "\n", encoding="utf-8")
+    return path
+
+
+def require_enrolled_identity() -> None:
+    """Refuse custody reads from a Windows identity other than the enrollee."""
+
+    path = custody_directory() / "enrolled-sid.txt"
+    if not path.is_file():
+        return
+    enrolled = path.read_text(encoding="utf-8").strip()
+    current = current_windows_sid()
+    if enrolled == "" or current == "" or enrolled != current:
+        raise GrantError("RUNTIME_IDENTITY_ACCESS_FAILURE")
+
+
+def current_windows_sid() -> str:
+    """Return the current process Windows SID. This is not a credential."""
+
+    if sys.platform != "win32":
+        raise GrantError("RUNTIME_PLATFORM_DENIED")
+    import ctypes
+    from ctypes import wintypes
+
+    token_query = 0x0008
+    token_user = 1
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    token = wintypes.HANDLE()
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    advapi32.OpenProcessToken.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    )
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    process = kernel32.GetCurrentProcess()
+    if not advapi32.OpenProcessToken(process, token_query, ctypes.byref(token)):
+        raise GrantError("RUNTIME_IDENTITY_ACCESS_FAILURE")
+    try:
+        size = wintypes.DWORD(0)
+        advapi32.GetTokenInformation(token, token_user, None, 0, ctypes.byref(size))
+        buffer = ctypes.create_string_buffer(size.value)
+        if not advapi32.GetTokenInformation(
+            token,
+            token_user,
+            buffer,
+            size,
+            ctypes.byref(size),
+        ):
+            raise GrantError("RUNTIME_IDENTITY_ACCESS_FAILURE")
+        sid_ptr = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p)).contents
+        sid_text = wintypes.LPWSTR()
+        if not advapi32.ConvertSidToStringSidW(sid_ptr, ctypes.byref(sid_text)):
+            raise GrantError("RUNTIME_IDENTITY_ACCESS_FAILURE")
+        try:
+            value = sid_text.value
+            if value is None or value == "":
+                raise GrantError("RUNTIME_IDENTITY_ACCESS_FAILURE")
+            return value
+        finally:
+            kernel32.LocalFree(sid_text)
+    finally:
+        kernel32.CloseHandle(token)
 
 
 def read_signing_passphrase_for_enrollment_check() -> str:

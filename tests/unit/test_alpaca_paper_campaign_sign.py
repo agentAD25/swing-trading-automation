@@ -88,7 +88,7 @@ def test_wrong_passphrase_and_existing_bundle_are_rejected(tmp_path: Path) -> No
     private = _private()
     with pytest.raises(SignError) as caught:
         write_signed_campaign(private, "wrong-passphrase", _fields(), tmp_path / "out")
-    assert caught.value.reason == "PASSPHRASE_REJECTED"
+    assert caught.value.reason == "ENCRYPTED_KEY_UNLOCK_FAILED"
     destination = tmp_path / "once"
     write_signed_campaign(private, _PASSPHRASE, _fields(), destination)
     with pytest.raises(SignError) as existing:
@@ -353,7 +353,10 @@ def test_attended_session_expiry_is_independent_of_the_signer_clock() -> None:
     assert expired.value.reason == "SESSION_EXPIRED"
 
 
-def test_production_authorization_does_not_read_the_fixture_clock() -> None:
+def test_production_authorization_does_not_read_the_fixture_clock(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     source = inspect.getsource(authorize_campaign)
     assert "datetime.now(UTC)" in source
     assert "_FixtureDateTime" not in source
@@ -364,6 +367,10 @@ def test_production_authorization_does_not_read_the_fixture_clock() -> None:
     campaign = (sign_source / "alpaca_paper_campaign.py").read_text(encoding="utf-8")
     assert "datetime.now(UTC)" in campaign_sign
     assert "now=datetime.now(UTC)" in campaign
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign.program_data_directory",
+        lambda: tmp_path / "absent-program-data",
+    )
     with pytest.raises(GrantError) as caught:
         authorize_campaign()
     assert caught.value.reason in {
@@ -373,6 +380,7 @@ def test_production_authorization_does_not_read_the_fixture_clock() -> None:
         "RUNTIME_PLATFORM_DENIED",
         "AUTHORIZATION_NOT_COMMITTED",
         "CAMPAIGN_INACTIVE",
+        "GRANT_NOT_INSTALLED",
     }
 
 
