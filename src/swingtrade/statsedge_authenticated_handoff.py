@@ -528,20 +528,17 @@ def publish_from_acquired(
 ) -> PublishOutcome:
     """Publish one acquired inspection when grants are effective. Skips stay non-fatal."""
 
-    if (
-        _PUBLISH_CONTEXT is None
-        and getattr(eligibility, "economic_admission_authorized", False) is not True
-    ):
-        return PublishOutcome("SKIPPED", "ECONOMIC_ADMISSION_DENIED")
     context = _resolve_context()
     if context is None:
         return PublishOutcome("SKIPPED", "PUBLICATION_CONTEXT_ABSENT")
-    if context.admission_effective is not True:
-        return PublishOutcome("SKIPPED", "ECONOMIC_ADMISSION_DENIED")
     received_at, signal_at = _event_times(message, context.now)
     source = source_from_eligibility(
         eligibility, received_at=received_at, signal_at=signal_at
     )
+    if context.admission_effective is not True:
+        if _retain_pending(source, context):
+            _remember_pending(context, source)
+        return PublishOutcome("SKIPPED", "ECONOMIC_ADMISSION_DENIED", source.instruction_id)
     return _publish_source(source, context)
 
 
@@ -551,14 +548,21 @@ def flush_pending_publications() -> PublishOutcome:
     context = _resolve_context()
     if context is None:
         return PublishOutcome("SKIPPED", "PUBLICATION_CONTEXT_ABSENT")
-    if context.admission_effective is not True:
-        return PublishOutcome("SKIPPED", "ECONOMIC_ADMISSION_DENIED")
     pending = _load_pending(context.pending_path, context.key)
     if not pending:
         return PublishOutcome("SKIPPED", "PENDING_ABSENT")
+    keep: list[dict[str, object]] = []
+    for record in pending:
+        source = _source_from_pending(record)
+        if source is None or not _retain_pending(source, context):
+            continue
+        keep.append(record)
+    if context.admission_effective is not True:
+        _store_pending(context.pending_path, keep, context.key)
+        return PublishOutcome("SKIPPED", "ECONOMIC_ADMISSION_DENIED")
     last = PublishOutcome("SKIPPED", "PENDING_ABSENT")
     remaining: list[dict[str, object]] = []
-    for record in pending:
+    for record in keep:
         source = _source_from_pending(record)
         if source is None:
             continue
@@ -607,12 +611,10 @@ def _publish_source(source: SourceInstruction, context: PublishContext) -> Publi
             _drop_pending(context, source.instruction_id)
             return PublishOutcome("DUPLICATE", "HANDOFF_DUPLICATE", source.instruction_id)
         if rejected.code in _SKIP_CODES:
-            if (
-                rejected.code == "INSTRUCTION_GRANT_DENIED"
-                and source.authenticated
-                and not source.incomplete
-                and source.current
-            ):
+            if rejected.code in {
+                "INSTRUCTION_GRANT_DENIED",
+                "ECONOMIC_ADMISSION_DENIED",
+            } and _retain_pending(source, context):
                 _remember_pending(context, source)
             return PublishOutcome("SKIPPED", rejected.code, source.instruction_id)
         raise
@@ -626,10 +628,6 @@ def _publish_source(source: SourceInstruction, context: PublishContext) -> Publi
 def _resolve_context() -> PublishContext | None:
     if _PUBLISH_CONTEXT is not None:
         return _PUBLISH_CONTEXT
-    from swingtrade.statsedge_economic_admission import economic_admission_effective
-
-    if economic_admission_effective() is not True:
-        return None
     return _try_production_context()
 
 
@@ -682,7 +680,14 @@ def _try_production_context() -> PublishContext | None:
         source_blob=source_blob,
         recorded_blob=recorded_blob,
         ancestor=ancestor,
-        admission_effective=True,
+        admission_effective=evaluate_economic_admission(
+            dict(admission),
+            now=now,
+            ancestor=ancestor,
+            tree=str(admission.get("integrated_tree", "")),
+            source_blob=source_blob,
+            recorded_blob=recorded_blob,
+        ),
         policy=ExecutionPolicy(
             quantity=PAPER_QUANTITY,
             order_type=PAPER_ORDER_TYPE,
@@ -750,6 +755,23 @@ def _reject_packet_conflict(path: Path, replay_id: str, key: bytes, now: int) ->
         raise HandoffRejected("PACKET_CONFLICT") from rejected
     if document.get("replay_id") != replay_id:
         raise HandoffRejected("PACKET_CONFLICT")
+
+
+def _retain_pending(source: SourceInstruction, context: PublishContext) -> bool:
+    if source.instruction_id.lower().startswith(_TRACK_A_PREFIX):
+        return False
+    if (
+        not source.authenticated
+        or source.incomplete
+        or not source.current
+        or source.historical
+        or source.amended
+    ):
+        return False
+    expires = context.admission.get("expires_at")
+    if type(expires) is int and context.now >= expires:
+        return False
+    return True
 
 
 def _remember_pending(context: PublishContext, source: SourceInstruction) -> None:

@@ -89,10 +89,11 @@ def _context(
     *,
     admission_effective: bool = True,
     policy: ExecutionPolicy = POLICY,
+    expires_at: int = NOW + 3_600,
 ) -> PublishContext:
     return PublishContext(
         now=NOW,
-        admission=_admission(not_before=NOW - 60, expires_at=NOW + 3_600),
+        admission=_admission(not_before=NOW - 60, expires_at=expires_at),
         instruction_grant=grant,
         key=b"k" * 32,
         ledger_path=tmp_path / "ledger.json",
@@ -299,3 +300,51 @@ def test_unauthenticated_message_does_not_publish(
     _deliver(tmp_path, message)
     assert (tmp_path / "forward-test-b-handoff.txt").is_file() is False
     assert (tmp_path / "pending.json").is_file() is False
+
+
+def test_instruction_acquired_before_economic_admission_is_recovered(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    message = _message()
+    source = _source_of(message)
+    install_publish_context(
+        _context(tmp_path, _grant_for(source), admission_effective=False)
+    )
+    _enable_poll(monkeypatch)
+    _deliver(tmp_path, message)
+    plaintext = tmp_path / "forward-test-b-handoff.txt"
+    assert plaintext.is_file() is False
+    assert (tmp_path / "pending.json").is_file()
+    clear_publish_context()
+    install_publish_context(_context(tmp_path, _grant_for(source)))
+    outcome = flush_pending_publications()
+    assert outcome.status == "PUBLISHED"
+    assert plaintext.is_file()
+    transport = InjectedPaperTransport()
+    order = _consume(monkeypatch, plaintext, transport)
+    assert order.instruction_id == source.instruction_id
+    assert len(transport.posts) == 1
+
+
+def test_expired_pending_is_not_revived(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    message = _message()
+    source = _source_of(message)
+    _enable_poll(monkeypatch)
+    install_publish_context(
+        _context(tmp_path, _grant_for(source), admission_effective=False)
+    )
+    _deliver(tmp_path, message)
+    assert (tmp_path / "pending.json").is_file()
+    install_publish_context(
+        _context(
+            tmp_path,
+            _grant_for(source),
+            admission_effective=True,
+            expires_at=NOW,
+        )
+    )
+    outcome = flush_pending_publications()
+    assert outcome.status == "SKIPPED"
+    assert (tmp_path / "forward-test-b-handoff.txt").is_file() is False

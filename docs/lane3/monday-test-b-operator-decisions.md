@@ -147,16 +147,23 @@ not in scope. Windows Gmail deploy is a later attended step.
 Issue these tokens in order, each for the exact independently verified
 SHA and tree, after the named evidence exists:
 
-1. `OPERATOR_TEST_A_DURABLE_RECONCILIATION_ACCEPTED`
+1. Lane 2 attended r2 Test A consume-row classification, then
+   `OPERATOR_TEST_A_DURABLE_RECONCILIATION_ACCEPTED` only if class C or
+   durable broker fill is proven. Lane 3 cannot issue this from PG
+   sitting receipts.
 2. `OPERATOR_ADR0017_STATSEDGE_PAPER_ECONOMIC_ADMISSION_OPTION_A_ACCEPTED`
-3. `OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_AUTHORIZED`
+3. `OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_AUTHORIZED` via
+   Dual S+A on the independently verified successor SHA/tree
 4. `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_SUCCESSOR_CAMPAIGN_AUTHORIZED`
-   if the current campaign would expire before Test B submit
+   with identity `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_20261221R2`
+   activated at `2026-12-21T21:33:36Z`, ending `2027-01-04T21:33:36Z`
 5. `LANE1_LANE3_STATSEDGE_E2E_PIPELINE_EXACT_INTEGRATION_AUTHORIZED`
-6. `OPERATOR_LANE3_STATSEDGE_PAPER_INSTRUCTION_AUTHORIZED` only after an
-   authentic current complete instruction is acquired; leave source
-   fields empty until then
-7. Lane 2 attended public-CLI submit of that one PAPER order
+6. `OPERATOR_LANE3_WINDOWS_GMAIL_ECONOMIC_WIRING_DEPLOY_AUTHORIZED`
+7. `OPERATOR_LANE3_STATSEDGE_PAPER_INSTRUCTION_AUTHORIZED` only after an
+   authentic current complete instruction is acquired
+8. Attended Lane 2 public-CLI PAPER submit of that one order
+
+Operating target today is attended release (A), not PR #171 unattended.
 
 Instruction-specific fields stay blank in
 `docs/connectivity/statsedge-paper-instruction-authorization.template.json`

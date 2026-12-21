@@ -7109,6 +7109,27 @@ Focused offline tests:
 22 passed. Ruff pass. mypy `--strict` pass on the three new modules.
 This entry does not embed its own hash.
 
+## 2026-12-21 — Lane 3 pending-before-admission recovery on PR #173
+
+Successor of independently verified PR #173
+`73b15d85398167b3a55abd7d5ead1cac92554300` /
+`7047e84530e3b626a25ba00c909728e97199c152`. Isolated worktree
+`D:\swing-trading-automation-lane3-e2e`. Frozen main and Windows Gmail
+checkout were not modified.
+
+Defect: a complete current instruction acquired while
+`admission_effective` is false skipped without pending, then the Gmail
+checkpoint advanced. Later Dual S+A could not recover it without a
+mailbox reread. Publication now HMAC-pends that class of instruction
+when a publication key exists. Flush still requires effective admission
+and a matching grant. Expired admission windows and amended/historical
+records are dropped and are not revived.
+
+Focused tests
+`tests/unit/test_statsedge_poll_handoff_e2e.py` plus authenticated
+handoff: 22 passed. No Gmail call, PostgreSQL write, Alpaca POST, or
+LIVE path. This entry does not embed its own hash.
+
 ## 2026-12-21 — Lane 2 StatsEdge public CLI consumer and maintenance
 
 ### Scope
@@ -7226,3 +7247,24 @@ mypy `--strict` pass on the handoff modules. Gmail pilot blob remains
 write, Alpaca POST, or LIVE path.
 
 This entry does not embed its own hash.
+
+## 2026-12-21 — Lane 3 pending-before-admission recovery on PR #173
+
+Successor of independently verified PR #173
+`73b15d85398167b3a55abd7d5ead1cac92554300` /
+`7047e84530e3b626a25ba00c909728e97199c152`. Isolated worktree
+`D:\swing-trading-automation-lane3-e2e`. Frozen main and Windows Gmail
+checkout were not modified.
+
+Defect: a complete current instruction acquired while
+`admission_effective` is false skipped without pending, then the Gmail
+checkpoint advanced. Later Dual S+A could not recover it without a
+mailbox reread. Publication now HMAC-pends that class of instruction
+when a publication key exists. Flush still requires effective admission
+and a matching grant. Expired admission windows and amended/historical
+records are dropped and are not revived.
+
+Focused tests
+`tests/unit/test_statsedge_poll_handoff_e2e.py` plus authenticated
+handoff: 22 passed. No Gmail call, PostgreSQL write, Alpaca POST, or
+LIVE path. This entry does not embed its own hash.
