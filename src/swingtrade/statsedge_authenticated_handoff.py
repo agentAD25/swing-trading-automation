@@ -13,8 +13,11 @@ import json
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from swingtrade.group4_email.signal_eligibility import FORWARD_HANDOFF_BANNER
 from swingtrade.statsedge_economic_admission import (
@@ -68,6 +71,28 @@ _ENVELOPE_KEYS = frozenset(
 )
 _FORBIDDEN_NAMES = frozenset({"grant-key.bin", "standing-grant.json", "desktop-client.json"})
 _TRACK_A_PREFIX = "direct_aapl"
+_DIRECTION_TO_SIDE = {"LONG": "BUY", "SHORT": "SELL", "BUY": "BUY", "SELL": "SELL"}
+_PRICE = re.compile(r"\$?(\d+(?:\.\d+)?)")
+_SKIP_CODES = frozenset(
+    {
+        "AMENDMENT_RELATION_UNRESOLVED",
+        "CAMPAIGN_EXTENSION_REQUIRED",
+        "ECONOMIC_ADMISSION_DENIED",
+        "ECONOMIC_REPLAY",
+        "INSTRUCTION_GRANT_DENIED",
+        "INSTRUCTION_INCOMPLETE",
+        "INSTRUCTION_NOT_CURRENT",
+        "INSTRUCTION_UNAUTHENTICATED",
+        "PROVENANCE_REJECTED",
+        "PUBLICATION_CONTEXT_ABSENT",
+        "PUBLICATION_KEY_ABSENT",
+        "SIDE_REJECTED",
+        "SOURCE_FINGERPRINT_MISMATCH",
+        "TEST_A_IDENTITY_REJECTED",
+    }
+)
+_NY = ZoneInfo("America/New_York")
+_PUBLISH_CONTEXT: PublishContext | None = None
 
 
 class HandoffRejected(Exception):
@@ -107,6 +132,41 @@ class ExecutionPolicy:
     time_in_force: str
     host: str
     source: str = "OPERATOR_SUPPLIED"
+
+
+@dataclass(frozen=True)
+class PublishContext:
+    """Injected publication paths and grants. Production remains inert without these."""
+
+    now: int
+    admission: Mapping[str, object]
+    instruction_grant: Mapping[str, object]
+    key: bytes
+    ledger_path: Path
+    envelope_path: Path
+    plaintext_path: Path
+    pending_path: Path
+    source_blob: str
+    recorded_blob: str
+    ancestor: bool = True
+    admission_effective: bool = False
+    policy: ExecutionPolicy = field(
+        default_factory=lambda: ExecutionPolicy(
+            quantity=PAPER_QUANTITY,
+            order_type=PAPER_ORDER_TYPE,
+            time_in_force=PAPER_TIME_IN_FORCE,
+            host=PAPER_HOST,
+        )
+    )
+
+
+@dataclass(frozen=True)
+class PublishOutcome:
+    """Privacy-minimized publication result. Not an order."""
+
+    status: str
+    code: str
+    instruction_id: str = ""
 
 
 def source_fingerprint(
@@ -264,7 +324,6 @@ def publish_authenticated_handoff(
     replay_id = hashlib.sha256(
         f"{source.instruction_id}|{source.content_digest}|{source.source_fingerprint}".encode()
     ).hexdigest()
-    _record_replay(ledger_path, replay_id, key)
     document = {
         "campaign_id": str(instruction_grant.get("campaign_id")),
         "content_digest": source.content_digest,
@@ -278,7 +337,9 @@ def publish_authenticated_handoff(
         "source_fingerprint": source.source_fingerprint,
     }
     envelope = _seal(document, key)
+    _reject_packet_conflict(envelope_path, replay_id, key, now)
     _atomic_write(envelope_path, envelope)
+    _record_replay(ledger_path, replay_id, key)
     return envelope
 
 
@@ -401,3 +462,389 @@ def _atomic_write(path: Path, payload: str) -> None:
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text(payload, encoding="utf-8", newline="\n")
     os.replace(temporary, path)
+
+
+def install_publish_context(context: PublishContext) -> None:
+    """Arm one injected publication context. Production never uses this helper."""
+
+    global _PUBLISH_CONTEXT
+    _PUBLISH_CONTEXT = context
+
+
+def clear_publish_context() -> None:
+    """Clear the injected publication context."""
+
+    global _PUBLISH_CONTEXT
+    _PUBLISH_CONTEXT = None
+
+
+def default_handoff_root() -> Path:
+    """Lane 3 publication directory. Distinct from the Gmail grant-key path."""
+
+    named = os.environ.get("LANE3_STATSEDGE_HANDOFF_ROOT", "")
+    if type(named) is str and named != "":
+        return Path(named)
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or ""
+    if type(base) is not str or base == "":
+        raise HandoffRejected("HANDOFF_PATH_REJECTED")
+    return Path(base) / "swing-trading" / "lane3" / "handoff"
+
+
+def source_from_eligibility(
+    eligibility: object, *, received_at: int, signal_at: int
+) -> SourceInstruction:
+    """Project one inspection record. Direction LONG maps to BUY; prices are not invented."""
+
+    instruction_id = str(getattr(eligibility, "candidate_id", "") or "")
+    digest = str(getattr(eligibility, "content_digest", "") or "")
+    instrument = str(getattr(eligibility, "instrument", "") or "")
+    raw_direction = str(getattr(eligibility, "direction", "") or "")
+    side = _DIRECTION_TO_SIDE.get(raw_direction, "")
+    entry = _limit_price(str(getattr(eligibility, "entry_text", "") or ""))
+    fingerprint = source_fingerprint(instruction_id, digest, instrument, side, entry)
+    category = str(getattr(eligibility, "category", "") or "")
+    outcome = str(getattr(eligibility, "inspection_outcome", "") or "")
+    return SourceInstruction(
+        instruction_id=instruction_id,
+        content_digest=digest,
+        source_fingerprint=fingerprint,
+        instrument=instrument,
+        side=side,
+        entry=entry,
+        authenticated=bool(getattr(eligibility, "source_authenticated", False)),
+        incomplete=not bool(getattr(eligibility, "instruction_complete", False)),
+        historical=outcome == "COMPLETE_STALE"
+        or not bool(getattr(eligibility, "instruction_current", False)),
+        current=bool(getattr(eligibility, "instruction_current", False)),
+        amended=category == "AMENDMENT_OR_CANCELLATION",
+        replay=str(getattr(eligibility, "replay", "") or "NONE"),
+        received_at=received_at,
+        signal_at=signal_at,
+    )
+
+
+def publish_from_acquired(
+    eligibility: object, *, message: object | None = None
+) -> PublishOutcome:
+    """Publish one acquired inspection when grants are effective. Skips stay non-fatal."""
+
+    if (
+        _PUBLISH_CONTEXT is None
+        and getattr(eligibility, "economic_admission_authorized", False) is not True
+    ):
+        return PublishOutcome("SKIPPED", "ECONOMIC_ADMISSION_DENIED")
+    context = _resolve_context()
+    if context is None:
+        return PublishOutcome("SKIPPED", "PUBLICATION_CONTEXT_ABSENT")
+    if context.admission_effective is not True:
+        return PublishOutcome("SKIPPED", "ECONOMIC_ADMISSION_DENIED")
+    received_at, signal_at = _event_times(message, context.now)
+    source = source_from_eligibility(
+        eligibility, received_at=received_at, signal_at=signal_at
+    )
+    return _publish_source(source, context)
+
+
+def flush_pending_publications() -> PublishOutcome:
+    """Retry sealed pending instructions after a later matching grant. Not a Gmail reread."""
+
+    context = _resolve_context()
+    if context is None:
+        return PublishOutcome("SKIPPED", "PUBLICATION_CONTEXT_ABSENT")
+    if context.admission_effective is not True:
+        return PublishOutcome("SKIPPED", "ECONOMIC_ADMISSION_DENIED")
+    pending = _load_pending(context.pending_path, context.key)
+    if not pending:
+        return PublishOutcome("SKIPPED", "PENDING_ABSENT")
+    last = PublishOutcome("SKIPPED", "PENDING_ABSENT")
+    remaining: list[dict[str, object]] = []
+    for record in pending:
+        source = _source_from_pending(record)
+        if source is None:
+            continue
+        outcome = _publish_source(source, context)
+        if outcome.status in {"PUBLISHED", "DUPLICATE"}:
+            last = outcome
+            continue
+        if outcome.code == "INSTRUCTION_GRANT_DENIED":
+            remaining.append(record)
+            last = outcome
+            continue
+        if outcome.status == "SKIPPED":
+            remaining.append(record)
+            last = outcome
+            continue
+        remaining.append(record)
+        _store_pending(context.pending_path, remaining, context.key)
+        raise HandoffRejected(outcome.code)
+    _store_pending(context.pending_path, remaining, context.key)
+    return last
+
+
+def _publish_source(source: SourceInstruction, context: PublishContext) -> PublishOutcome:
+    try:
+        envelope = publish_authenticated_handoff(
+            source=source,
+            policy=context.policy,
+            admission=context.admission,
+            instruction_grant=context.instruction_grant,
+            key=context.key,
+            now=context.now,
+            ledger_path=context.ledger_path,
+            envelope_path=context.envelope_path,
+            source_blob=context.source_blob,
+            recorded_blob=context.recorded_blob,
+            ancestor=context.ancestor,
+        )
+    except HandoffRejected as rejected:
+        if rejected.code == "HANDOFF_DUPLICATE":
+            materialize_verified_packet(
+                context.envelope_path.read_text(encoding="utf-8"),
+                context.key,
+                context.plaintext_path,
+                now=context.now,
+            )
+            _drop_pending(context, source.instruction_id)
+            return PublishOutcome("DUPLICATE", "HANDOFF_DUPLICATE", source.instruction_id)
+        if rejected.code in _SKIP_CODES:
+            if (
+                rejected.code == "INSTRUCTION_GRANT_DENIED"
+                and source.authenticated
+                and not source.incomplete
+                and source.current
+            ):
+                _remember_pending(context, source)
+            return PublishOutcome("SKIPPED", rejected.code, source.instruction_id)
+        raise
+    materialize_verified_packet(
+        envelope, context.key, context.plaintext_path, now=context.now
+    )
+    _drop_pending(context, source.instruction_id)
+    return PublishOutcome("PUBLISHED", "HANDOFF_PUBLISHED", source.instruction_id)
+
+
+def _resolve_context() -> PublishContext | None:
+    if _PUBLISH_CONTEXT is not None:
+        return _PUBLISH_CONTEXT
+    from swingtrade.statsedge_economic_admission import economic_admission_effective
+
+    if economic_admission_effective() is not True:
+        return None
+    return _try_production_context()
+
+
+def _try_production_context() -> PublishContext | None:
+    root = default_handoff_root()
+    key_name = os.environ.get("LANE3_STATSEDGE_PUBLICATION_KEY_PATH", "")
+    key_path = Path(key_name) if key_name else root / "publication-key.bin"
+    _reject_forbidden_path(key_path)
+    if not key_path.is_file():
+        return None
+    key = key_path.read_bytes()
+    if len(key) < 32 or len(key) > 256:
+        return None
+    grant_name = os.environ.get("LANE3_STATSEDGE_INSTRUCTION_GRANT_PATH", "")
+    grant_path = Path(grant_name) if grant_name else root / "instruction-grant.json"
+    _reject_forbidden_path(grant_path)
+    grant: Mapping[str, object] = {}
+    if grant_path.is_file():
+        loaded = json.loads(grant_path.read_text(encoding="utf-8"))
+        if type(loaded) is dict:
+            grant = loaded
+    plaintext_name = os.environ.get("LANE2_STATSEDGE_HANDOFF_PATH", "")
+    plaintext = Path(plaintext_name) if plaintext_name else root / "forward-test-b-handoff.txt"
+    _reject_forbidden_path(plaintext)
+    from swingtrade.statsedge_economic_admission import (
+        ADMISSION_SOURCE_PATH,
+        _git_ancestor,
+        _git_text,
+        _load_main_record,
+    )
+
+    admission: Mapping[str, object] = {}
+    loaded_admission = _load_main_record()
+    if type(loaded_admission) is dict:
+        admission = loaded_admission
+    commit = str(admission.get("integrated_commit", "") or "")
+    source_blob = _git_text(["rev-parse", f"HEAD:{ADMISSION_SOURCE_PATH}"]) or ""
+    recorded_blob = _git_text(["rev-parse", f"{commit}:{ADMISSION_SOURCE_PATH}"]) or ""
+    ancestor = _git_ancestor(commit) if commit else False
+    now = int(datetime.now(tz=_NY).timestamp())
+    return PublishContext(
+        now=now,
+        admission=admission,
+        instruction_grant=grant,
+        key=key,
+        ledger_path=root / "ledger.json",
+        envelope_path=root / "envelope.json",
+        plaintext_path=plaintext,
+        pending_path=root / "pending.json",
+        source_blob=source_blob,
+        recorded_blob=recorded_blob,
+        ancestor=ancestor,
+        admission_effective=True,
+        policy=ExecutionPolicy(
+            quantity=PAPER_QUANTITY,
+            order_type=PAPER_ORDER_TYPE,
+            time_in_force=PAPER_TIME_IN_FORCE,
+            host=PAPER_HOST,
+        ),
+    )
+
+
+def _event_times(message: object | None, now: int) -> tuple[int, int]:
+    raw = None if message is None else getattr(message, "received_at", None)
+    received = _unix_received(raw, now)
+    return received, received
+
+
+def _unix_received(raw: object, now: int) -> int:
+    if type(raw) is int and raw > 0:
+        return raw if raw <= now else now
+    if type(raw) is not str or raw == "":
+        return now
+    token = raw.strip()
+    if token.isdigit():
+        value = int(token)
+        return value if 0 < value <= now else now
+    parts = token.split()
+    if len(parts) < 2:
+        return now
+    stamp = f"{parts[0]} {parts[1]}"
+    try:
+        moment = datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S").replace(tzinfo=_NY)
+    except ValueError:
+        return now
+    unix = int(moment.timestamp())
+    return unix if unix <= now else now
+
+
+def _limit_price(text: str) -> str:
+    if type(text) is not str or text == "":
+        return ""
+    compact = text.replace(",", "")
+    try:
+        value = Decimal(compact)
+    except (InvalidOperation, ValueError):
+        found = _PRICE.findall(compact)
+        if len(found) != 1:
+            return ""
+        try:
+            value = Decimal(found[0])
+        except (InvalidOperation, ValueError):
+            return ""
+    if value <= 0:
+        return ""
+    return format(value, "f")
+
+
+def _reject_packet_conflict(path: Path, replay_id: str, key: bytes, now: int) -> None:
+    if not path.is_file():
+        return
+    raw = path.read_text(encoding="utf-8")
+    try:
+        document = verify_envelope(raw, key, now=now)
+    except HandoffRejected as rejected:
+        if rejected.code == "HANDOFF_EXPIRED":
+            raise HandoffRejected("PACKET_CONFLICT") from rejected
+        raise HandoffRejected("PACKET_CONFLICT") from rejected
+    if document.get("replay_id") != replay_id:
+        raise HandoffRejected("PACKET_CONFLICT")
+
+
+def _remember_pending(context: PublishContext, source: SourceInstruction) -> None:
+    records = _load_pending(context.pending_path, context.key)
+    payload = {
+        "instruction_id": source.instruction_id,
+        "content_digest": source.content_digest,
+        "source_fingerprint": source.source_fingerprint,
+        "instrument": source.instrument,
+        "side": source.side,
+        "entry": source.entry,
+        "authenticated": source.authenticated,
+        "incomplete": source.incomplete,
+        "historical": source.historical,
+        "current": source.current,
+        "amended": source.amended,
+        "replay": source.replay,
+        "received_at": source.received_at,
+        "signal_at": source.signal_at,
+    }
+    kept = [
+        item
+        for item in records
+        if item.get("instruction_id") != source.instruction_id
+    ]
+    kept.append(payload)
+    _store_pending(context.pending_path, kept, context.key)
+
+
+def _drop_pending(context: PublishContext, instruction_id: str) -> None:
+    records = _load_pending(context.pending_path, context.key)
+    kept = [item for item in records if item.get("instruction_id") != instruction_id]
+    _store_pending(context.pending_path, kept, context.key)
+
+
+def _load_pending(path: Path, key: bytes) -> list[dict[str, object]]:
+    if not path.is_file():
+        return []
+    raw = path.read_text(encoding="utf-8")
+    parsed = json.loads(raw)
+    if type(parsed) is not dict:
+        raise HandoffRejected("PENDING_MALFORMED")
+    mac = parsed.get("mac")
+    records = parsed.get("records")
+    if type(records) is not list or type(mac) is not str:
+        raise HandoffRejected("PENDING_MALFORMED")
+    body = {"records": records}
+    expected = hmac.new(key, _canonical(body), "sha256").hexdigest()
+    if not hmac.compare_digest(mac, expected):
+        raise HandoffRejected("PENDING_TAMPERED")
+    cleaned: list[dict[str, object]] = []
+    for item in records:
+        if type(item) is dict:
+            cleaned.append(item)
+    return cleaned
+
+
+def _store_pending(path: Path, records: list[dict[str, object]], key: bytes) -> None:
+    body = {"records": records}
+    payload = json.dumps(
+        {
+            "records": records,
+            "mac": hmac.new(key, _canonical(body), "sha256").hexdigest(),
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    _atomic_write(path, payload)
+
+
+def _source_from_pending(record: Mapping[str, object]) -> SourceInstruction | None:
+    try:
+        return SourceInstruction(
+            instruction_id=str(record["instruction_id"]),
+            content_digest=str(record["content_digest"]),
+            source_fingerprint=str(record["source_fingerprint"]),
+            instrument=str(record["instrument"]),
+            side=str(record["side"]),
+            entry=str(record["entry"]),
+            authenticated=bool(record["authenticated"]),
+            incomplete=bool(record["incomplete"]),
+            historical=bool(record["historical"]),
+            current=bool(record["current"]),
+            amended=bool(record["amended"]),
+            replay=str(record["replay"]),
+            received_at=_as_int(record["received_at"]),
+            signal_at=_as_int(record["signal_at"]),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _as_int(value: object) -> int:
+    if type(value) is int:
+        return value
+    if type(value) is str and value.isdigit():
+        return int(value)
+    raise TypeError("pending integer field")

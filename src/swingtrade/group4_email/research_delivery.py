@@ -15,6 +15,7 @@ from swingtrade.group4_email.signal_candidate import (
     research_watchlist,
 )
 from swingtrade.group4_email.signal_eligibility import (
+    eligibility_from_acquired,
     forward_intake_poll_armed,
     inspect_acquired_if_enabled,
 )
@@ -155,7 +156,19 @@ class ResearchCandidateStore:
             digest = getattr(message, "content_digest", "")
             if type(digest) is str and len(digest) == 64 and not (set(digest) - _HEX):
                 replay = len(self.records_matching_digest(digest)) > 0
-        inspect_acquired_if_enabled(message, replay=replay)
+        packet = inspect_acquired_if_enabled(message, replay=replay)
+        if packet is not None:
+            from swingtrade.statsedge_authenticated_handoff import (
+                HandoffRejected,
+                publish_from_acquired,
+            )
+
+            try:
+                publish_from_acquired(
+                    eligibility_from_acquired(message), message=message
+                )
+            except HandoffRejected as rejected:
+                raise ResearchDeliveryRejected(rejected.code) from rejected
         if replay or bool(getattr(message, "duplicate", False)):
             return "SKIPPED"
         candidate = candidate_from_acquired(message)

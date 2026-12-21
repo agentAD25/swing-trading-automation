@@ -7190,3 +7190,39 @@ checkout, and receipts were not modified.
 This successor is not canonical. Independent verification of `932ff5d`
 does not transfer to this remediation. `economic_admission_accepted()`
 remains False. Do not integrate before Test A reconciliation.
+
+## 2026-12-21 — Lane 3 poll-once publication wiring on combined #169+#170
+
+Isolated worktree `D:\swing-trading-automation-lane3-e2e` branch
+`cursor/lane3-statsedge-e2e-pipeline`. History-preserving merge
+`9b161bb56c67b58901a122dcbc67237d09942b7e` parents certified PR #170
+`6c21ffe32eb57ce27ffa7fdc3b8078f6f6c62211` and PR #169
+`3a00562b648c785528d372623d403c7f4f3aff3d`. Frozen origin/main
+`cdb9cbc` / `cf30d66` and Windows checkout `29bc355` were not modified.
+PR #171 is not included.
+
+`ResearchCandidateStore.deliver` now calls `publish_from_acquired` after
+same-run inspection and before checkpoint. `_run_local_windows_readonly`
+flushes pending
+publications before `execute_trusted_runtime`. Envelope write precedes
+the replay ledger so a crash cannot checkpoint a published-but-missing
+file. `HANDOFF_DUPLICATE` rematerializes. Inert admission or a missing
+publication key skips. An authorized hard failure raises into research
+delivery so the Gmail checkpoint does not advance. HMAC pending records
+hold privacy-minimized complete instructions until a matching grant
+arrives, without a mailbox reread. Publication never opens
+`grant-key.bin`. LONG maps to BUY; limit prices are parsed, not
+invented.
+
+Injected offline E2E
+`tests/unit/test_statsedge_poll_handoff_e2e.py` covers synthetic
+authenticated AAPL exact-buy through the poll inspect hook, Lane 2
+`load_statsedge_for_public_cli`, `consume_executable_statsedge`, an
+isolated durable receipt, injected PAPER transport, replay refusal,
+pending restart, missing/expired grants, and LIVE rejection. Ruff and
+mypy `--strict` pass on the handoff modules. Gmail pilot blob remains
+`4a193800011f69a96f943a51f75b4627fe8a443a`. Standing JSON blob remains
+`5010ea6d5269c234c2e83efc0e920c7a9e352321`. No Gmail call, PostgreSQL
+write, Alpaca POST, or LIVE path.
+
+This entry does not embed its own hash.

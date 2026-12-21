@@ -17,7 +17,8 @@ PostgreSQL writes, or an Alpaca request.
 | Instruction-specific source binding | Lane 3 | `OPERATOR_LANE3_STATSEDGE_PAPER_INSTRUCTION_AUTHORIZED` |
 | Instruction-specific broker consume | Lane 2 | `OPERATOR_LANE2_STATSEDGE_PAPER_INSTRUCTION_AUTHORIZED` |
 | ADR-0017 Option A | Operator | `OPERATOR_ADR0017_STATSEDGE_PAPER_ECONOMIC_ADMISSION_OPTION_A_ACCEPTED` |
-| Canonical integration | Lane 1 | after Test A freeze release |
+| Canonical integration | Lane 1 | `LANE1_LANE3_STATSEDGE_E2E_PIPELINE_EXACT_INTEGRATION_AUTHORIZED` after Test A freeze release |
+| Successor PAPER campaign | Lane 2 | `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_SUCCESSOR_CAMPAIGN_AUTHORIZED` |
 | Actual PAPER submit | Lane 2 public CLI | after all grants effective |
 
 A Lane 2 identifier never admits a Gmail-derived instruction.
@@ -88,16 +89,33 @@ complete instruction and the Operator still wants one extra read-only
 `poll-once`. Preserve checkpoint, labels, and four-hour cadence.
 Do not recover history.
 
-As of 2026-12-21 09:09 ET this decision is **not requested as a
-substitute** for the 10:00 ET scheduled poll.
+As of 2026-12-21 10:00 ET the scheduled poll acquired zero messages.
+This decision is **not requested** as a substitute for the 14:00 ET
+slot. Do not change the four-hour cadence.
 
 ## Decision 5 — Canonical freeze release
 
 Token: `OPERATOR_TEST_A_DURABLE_RECONCILIATION_ACCEPTED`
 
-Lane 1 may consolidate PR #169 with this Lane 3 candidate only after
+Lane 1 may consolidate this combined #169+#170 candidate only after
 Test A submission and durable reconciliation are proven. Lane 3 does
 not merge `main`.
+
+## Decision 6 — Successor PAPER campaign (Lane 2-owned)
+
+Token: `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_SUCCESSOR_CAMPAIGN_AUTHORIZED`
+
+Required because the current campaign expires `2026-12-21T21:33:36Z`.
+Lane 3 cannot issue this token. See
+`docs/lane3/successor-paper-campaign-contract.md`. Do not re-sign the
+existing identity. Maximum duration remains fourteen days.
+
+## Decision 7 — Combined candidate integration (Lane 1)
+
+Token: `LANE1_LANE3_STATSEDGE_E2E_PIPELINE_EXACT_INTEGRATION_AUTHORIZED`
+
+Binds the independently verified combined SHA and tree only. PR #171 is
+not in scope. Windows Gmail deploy is a later attended step.
 
 ## Safe Dual S+A procedure (after Test A freeze release)
 
@@ -121,3 +139,25 @@ not merge `main`.
   `return True`.
 - Do not reuse Test A identities.
 - Do not extend the fourteen-day PAPER campaign by re-signing.
+- Do not include PR #171 unattended PAPER custody in this candidate.
+- Do not launch Lane 2 as an unattended broker process.
+
+## Remaining human decisions (single packet)
+
+Issue these tokens in order, each for the exact independently verified
+SHA and tree, after the named evidence exists:
+
+1. `OPERATOR_TEST_A_DURABLE_RECONCILIATION_ACCEPTED`
+2. `OPERATOR_ADR0017_STATSEDGE_PAPER_ECONOMIC_ADMISSION_OPTION_A_ACCEPTED`
+3. `OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_AUTHORIZED`
+4. `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_SUCCESSOR_CAMPAIGN_AUTHORIZED`
+   if the current campaign would expire before Test B submit
+5. `LANE1_LANE3_STATSEDGE_E2E_PIPELINE_EXACT_INTEGRATION_AUTHORIZED`
+6. `OPERATOR_LANE3_STATSEDGE_PAPER_INSTRUCTION_AUTHORIZED` only after an
+   authentic current complete instruction is acquired; leave source
+   fields empty until then
+7. Lane 2 attended public-CLI submit of that one PAPER order
+
+Instruction-specific fields stay blank in
+`docs/connectivity/statsedge-paper-instruction-authorization.template.json`
+until a real instruction exists. Do not copy synthetic E2E identities.

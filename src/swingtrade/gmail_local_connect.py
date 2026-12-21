@@ -873,7 +873,15 @@ def _run_local_windows_readonly(*, attended: bool) -> str:
         disarm_forward_intake_poll,
         drain_forward_handoffs,
     )
+    from swingtrade.statsedge_authenticated_handoff import (
+        HandoffRejected,
+        flush_pending_publications,
+    )
 
+    try:
+        flush_pending_publications()
+    except HandoffRejected as rejected:
+        raise ReadonlyRuntimeRejected(rejected.code) from None
     arm_forward_intake_poll()
     try:
         result = execute_trusted_runtime(
