@@ -7363,3 +7363,28 @@ ADR-0017 filenames remain distinct Proposed identities. Economic
 admission stays `LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_NOT_YET_EFFECTIVE`.
 This descendant is not canonical `main`. Independent verification of
 either parent is not transferred. This entry does not embed its own hash.
+
+## 2026-12-21 — Replacement trust-root pin successor
+
+### Scope
+
+Attended enrollment completed. This successor pins the attested
+replacement public identity and retains the superseded modulus for
+historical verification only. Lane 3 source on `70e20d19` is preserved.
+Writer blob `b84e9990` is unchanged. Campaign identity and counters are
+unchanged.
+
+### Evidence
+
+Enrollment artifacts matched fingerprint
+`fe27e3b27e4d4aca07a80b76336784813d7cdbb017ecc5defcd6123826e303c3`.
+The installed `paper-campaign-1` publication still verifies against the
+superseded modulus and is rejected by the replacement pin with
+`GRANT_SIGNATURE_INVALID`. Focused tests were 157 passed, 1 skipped
+(`FINAL_WRITER_RECOVERY_PRESENT`). The skip is not a pass. Ruff passed.
+Strict mypy reported no issues in the three changed source modules.
+No enrollment rerun. No original password retry. No Alpaca POST.
+
+### Readiness
+
+This successor is not canonical and is not operationally activated.
