@@ -7515,3 +7515,13 @@ Test A only. A canonical scheduled entry and installer are included.
 Historical durable records were not rewritten.
 No LIVE contact and no actual broker POST. This successor is not
 independently verified and not canonical.
+
+## 2026-12-21 — Lane 1 exact integration of the Lane 2 unattended production-dispatch successor
+
+Operator decision `LANE1_LANE2_UNATTENDED_SUCCESSOR_EXACT_INTEGRATION_AUTHORIZED` authorized one non-forced fast-forward of independently certified successor `ff8a0e833a7b546d7b839ae78ce6ebe812b11af8`, tree `d34a127f8a1908a49243bc0eb1e7e08b58af8b9d`, onto then-canonical main `0e74ea5cc4c2d2ee728e421da1d9646930210c61`, tree `e72ba4e79de9c270f0ad5c95e9a0e5aa214d0aae`. The successor's sole parent is that starting main. Failed predecessor `0ac4618302884e04f5bea3ef53ef3e5b4e96804e` is an ancestor of `0e74ea5` and was not substituted as the integration vehicle.
+
+Independent verifier `ab475a4b-0843-49cc-9706-1f848db28c79` returned `INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. Reported outcomes: pytest 148 passed, 1 skipped; Ruff PASS; strict mypy PASS. The skip remains a skip and is not a pass. Lane 1 did not re-run those checks and does not transfer that certification to this attestation descendant.
+
+Immediately before the push, `origin/main` and GitHub `commits/main` were `0e74ea5` / `e72ba4e7`, and GitHub `commits/ff8a0e8` was `ff8a0e8` / `d34a127` with parent `0e74ea5`. Command: `git push origin ff8a0e833a7b546d7b839ae78ce6ebe812b11af8:refs/heads/main`. Result: `0e74ea5..ff8a0e8`. No squash, rebase, or force-push was used. The first post-push GitHub `commits/main` read still returned `0e74ea5` / `e72ba4e7` while `refs/heads/main` and `git ls-remote` already returned `ff8a0e8`. The immediate retry agreed: `origin/main`, GitHub `refs/heads/main`, and GitHub `commits/main` were `ff8a0e8` / `d34a127`. Writer blob `b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48` is unchanged at `src/swingtrade/execution_ledger_paper.py`. No associated GitHub pull request was present for the successor commit.
+
+The successor's current-state sentence that calls `ff8a0e8` not canonical is pre-integration authoring text. That commit is now canonical `main`. This journal entry is coordinator evidence on a descendant of the certified tree. That descendant is not independently source-certified and is not canonical `main`. Source integration is not operational PAPER activation, not unattended activation, not replacement Test A, and not `LIVE`. No broker order, LIVE contact, credential retrieval, PostgreSQL mutation, or protected-checkout modification was performed.

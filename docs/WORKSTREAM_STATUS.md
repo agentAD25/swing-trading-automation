@@ -5,6 +5,8 @@ Conversation claims are never authoritative by themselves. Resolve conflicts
 using `docs/INTEGRATION_PROTOCOL.md` and the operating hierarchy in
 `docs/WORKSTREAM_OWNERSHIP.md`.
 
+Lane 2 unattended production-dispatch successor exact integration, 2026-12-21. Operator decision `LANE1_LANE2_UNATTENDED_SUCCESSOR_EXACT_INTEGRATION_AUTHORIZED` authorized the non-forced fast-forward of `ff8a0e833a7b546d7b839ae78ce6ebe812b11af8`, tree `d34a127f8a1908a49243bc0eb1e7e08b58af8b9d`, onto then-canonical main `0e74ea5cc4c2d2ee728e421da1d9646930210c61`. The successor parent is exactly that main. Independent verifier `ab475a4b-0843-49cc-9706-1f848db28c79` returned `INDEPENDENT_EXACT_TREE_PASS` for that SHA/tree only. Reported pytest 148 passed, 1 skipped; Ruff PASS; strict mypy PASS. The skip is not a pass. Failed predecessor `0ac4618302884e04f5bea3ef53ef3e5b4e96804e` remains ineligible and was not the integration vehicle. GitHub `main` fast-forwarded `0e74ea5..ff8a0e8`. Writer blob `b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48` is unchanged. This attestation descendant is not independently source-certified and is not canonical `main`. Source integration is not operational activation and does not authorize `LIVE`. This descendant cannot embed its own hash.
+
 PR #165 exact atomic-writer integration and PR #166 reconciliation
 record, 2026-12-20. Operator decision
 `LANE1_PR165_ATOMIC_WRITER_EXACT_INTEGRATION_AUTHORIZED` authorized the
