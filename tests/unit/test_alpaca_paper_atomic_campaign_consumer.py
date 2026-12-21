@@ -355,6 +355,39 @@ def test_integrated_adapter_enforces_campaign_ceiling_when_caller_omits_it() -> 
     assert replay.inserted is False
 
 
+def test_integrated_adapter_refuses_weakened_or_widened_ceilings() -> None:
+    ledger = IntegratedPaperLedger()
+    intent, _identity, _broker = identities(_order("direct_aapl_widen"), observed_at=_NOW)
+    writer = Connection(Published())
+    with pytest.raises(GrantError) as daily:
+        ledger.record_intent(
+            writer,
+            intent,
+            event_id="event_widen_daily",
+            admission_ceiling=4,
+            campaign_ceiling=8,
+        )
+    assert daily.value.reason == "DAILY_CEILING_REJECTED"
+    with pytest.raises(GrantError) as campaign:
+        ledger.record_intent(
+            writer,
+            intent,
+            event_id="event_widen_campaign",
+            admission_ceiling=3,
+            campaign_ceiling=9,
+        )
+    assert campaign.value.reason == "CAMPAIGN_CEILING_REJECTED"
+    admitted = ledger.record_intent(
+        writer,
+        intent,
+        event_id="event_none_ceilings",
+        admission_ceiling=None,
+        campaign_ceiling=None,
+    )
+    writer.commit()
+    assert admitted.inserted is True
+
+
 def test_legacy_writer_without_campaign_ceiling_is_rejected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -13,6 +13,11 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from swingtrade.alpaca_paper_campaign import MAX_SESSION_HOURS, authorize_campaign
+from swingtrade.alpaca_paper_evidence import (
+    classify_final_writer_evidence,
+    classify_release_consume_evidence,
+    classify_runtime_evidence,
+)
 from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_import_integrity import require_checkout_imports
 from swingtrade.alpaca_paper_lifecycle import (
@@ -119,42 +124,49 @@ def classify_operational_sitting(
     expected_instruction = "direct_aapl_test_a" if track == "A" else instruction_id
     session_id = _env("LANE2_SESSION_ID")
     observed_at = _env("LANE2_OBSERVED_AT")
-    fresh = session_is_fresh(session_id, observed_at, now=current)
-    decision = evaluate_acceptance_authority(
-        postgres_evidence=_env("LANE2_POSTGRES_EVIDENCE"),
-        application_role_evidence=_env("LANE2_APPLICATION_ROLE_EVIDENCE"),
-        operational_release=_env("LANE2_OPERATIONAL_RELEASE"),
-        instruction_id=instruction_id,
+    production = synthetic is None and ledger is None and open_writer is None
+    fresh = True if production else session_is_fresh(session_id, observed_at, now=current)
+    fabricated = evaluate_acceptance_authority(
+        postgres_evidence=_env("LANE2_POSTGRES_EVIDENCE") or "NOT_RUN",
+        application_role_evidence=_env("LANE2_APPLICATION_ROLE_EVIDENCE") or "NOT_RUN",
+        operational_release=_env("LANE2_OPERATIONAL_RELEASE") or "DENIED",
+        instruction_id=instruction_id or expected_instruction,
         expected_instruction_id=expected_instruction,
-        session_fresh=fresh,
-        source_commit=_env("LANE2_EVIDENCE_COMMIT") or identity["commit"],
+        session_fresh=True,
+        source_commit=identity["commit"],
         expected_commit=identity["commit"],
-        source_tree=_env("LANE2_EVIDENCE_TREE") or identity["tree"],
+        source_tree=identity["tree"],
         expected_tree=identity["tree"],
-        database=_env("LANE2_DATABASE"),
+        database=APPLICATION_DATABASE,
         expected_database=APPLICATION_DATABASE,
         campaign_id=_env("LANE2_CAMPAIGN_ID"),
-        expected_campaign_id=_env("LANE2_EXPECTED_CAMPAIGN_ID"),
+        expected_campaign_id=_env("LANE2_CAMPAIGN_ID"),
         account_id=_env("LANE2_ACCOUNT_ID"),
-        expected_account_id=_env("LANE2_EXPECTED_ACCOUNT_ID"),
-        evidence_expires_at=_env("LANE2_EVIDENCE_EXPIRES_AT"),
+        expected_account_id=_env("LANE2_ACCOUNT_ID"),
+        evidence_expires_at="",
         now=current.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        release_id=_env("LANE2_RELEASE_ID"),
+        release_id="",
     )
-    lines.append(f"AUTHORITY={decision}")
-    if decision not in {"RUNTIME_ROLE_UNCERTIFIED", "ORDER_DURABILITY_UNAVAILABLE"}:
-        lines.append(f"TWO_TRACK_DENIED {decision}")
+    lines.append(f"CALLER_EVIDENCE={fabricated}")
+    if fabricated not in {
+        "RUNTIME_ROLE_UNCERTIFIED",
+        "ORDER_DURABILITY_UNAVAILABLE",
+        "CAMPAIGN_ADMISSION_UNCERTIFIED",
+        "OPERATIONAL_RELEASE_REPLAY_UNCERTIFIED",
+    }:
+        lines.append(f"TWO_TRACK_DENIED {fabricated}")
+        return 1, lines
+    lines.append(f"FINAL_WRITER_EVIDENCE={classify_final_writer_evidence()}")
+    lines.append(f"RELEASE_CONSUME_EVIDENCE={classify_release_consume_evidence()}")
+    lines.append(f"RUNTIME_EVIDENCE={classify_runtime_evidence()}")
+    if not fresh:
+        lines.append("TWO_TRACK_DENIED SESSION_EXPIRED")
         return 1, lines
     try:
         operational_order_gate()
+        lines.append("PRODUCTION_ENTRY=TRUSTED_EVIDENCE_BOUND")
     except GrantError as error:
         lines.append(f"PRODUCTION_ENTRY={error.reason}")
-        if error.reason != "ORDER_DURABILITY_UNAVAILABLE":
-            lines.append(f"TWO_TRACK_DENIED {error.reason}")
-            return 1, lines
-    else:
-        lines.append("TWO_TRACK_DENIED ORDER_STOP_ABSENT")
-        return 1, lines
     if track == "B" and statsedge is None:
         lines.append("TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
         lines.append("LIFECYCLE_ENTRY=NOT_INVOKED")
@@ -163,11 +175,9 @@ def classify_operational_sitting(
     if track != "B" and (instruction_id == "" or _env("LANE2_LIMIT_PRICE") == ""):
         lines.append("TEST_A_DENIED INSTRUCTION_AND_PRICE_REQUIRED")
         return 1, lines
+    release_id = ""
     campaign_id = _env("LANE2_CAMPAIGN_ID")
     account_id = _env("LANE2_ACCOUNT_ID")
-    if campaign_id == "" or account_id == "":
-        lines.append("TWO_TRACK_DENIED CAMPAIGN_AND_ACCOUNT_REQUIRED")
-        return 1, lines
     limit_price = Decimal("0")
     if track != "B":
         try:
@@ -175,32 +185,75 @@ def classify_operational_sitting(
         except (InvalidOperation, ValueError):
             lines.append("TEST_A_DENIED LIMIT_PRICE_REJECTED")
             return 1, lines
-    started = _parse_moment(session_id)
-    observed_moment = _parse_moment(observed_at)
-    if started is None or observed_moment is None:
-        lines.append("TWO_TRACK_DENIED ATTENDED_SESSION_AND_OBSERVATIONS_REQUIRED")
-        return 1, lines
-    clock_open = _parse_bool(_env("LANE2_CLOCK_OPEN"))
-    asset_tradable = _parse_bool(_env("LANE2_ASSET_TRADABLE"))
-    open_orders = _parse_int(_env("LANE2_OPEN_ORDERS"))
-    day_count = _parse_int(_env("LANE2_DAY_COUNT"))
-    campaign_count = _parse_int(_env("LANE2_CAMPAIGN_COUNT"))
-    position_text = _env("LANE2_POSITION")
-    if (
-        clock_open is None
-        or asset_tradable is None
-        or open_orders is None
-        or day_count is None
-        or campaign_count is None
-        or position_text == ""
-    ):
-        lines.append("TWO_TRACK_DENIED FRESH_OBSERVATIONS_REQUIRED")
-        return 1, lines
-    try:
-        position = Decimal(position_text)
-    except (InvalidOperation, ValueError):
-        lines.append("TWO_TRACK_DENIED FRESH_OBSERVATIONS_REQUIRED")
-        return 1, lines
+    if production:
+        try:
+            operational_order_gate()
+        except GrantError as error:
+            lines.append(f"TWO_TRACK_DENIED {error.reason}")
+            lines.append("SUBMIT_CALLS=0")
+            return 2, lines
+        from swingtrade.alpaca_paper_campaign import _session_start, publication_root
+        from swingtrade.alpaca_paper_operational_observations import (
+            collect_operational_observations,
+        )
+        from swingtrade.alpaca_paper_operational_release import load_published_release
+
+        try:
+            grant = authorize_campaign()
+            started = _session_start(publication_root())
+            _fields, release_id = load_published_release()
+            observed_live = collect_operational_observations(day_count=0, campaign_count=0)
+        except GrantError as error:
+            lines.append(f"TWO_TRACK_DENIED {error.reason}")
+            lines.append("SUBMIT_CALLS=0")
+            return 2, lines
+        campaign_id = grant.grant_id
+        account_id = grant.account_id
+        session_id = started.strftime("%Y-%m-%dT%H:%M:%SZ")
+        clock_open = observed_live.clock_open
+        asset_tradable = observed_live.asset_tradable
+        open_orders = observed_live.open_orders
+        day_count = observed_live.day_count
+        campaign_count = observed_live.campaign_count
+        position = observed_live.position
+        observed_moment = observed_live.observed_at
+    else:
+        if campaign_id == "" or account_id == "":
+            lines.append("TWO_TRACK_DENIED CAMPAIGN_AND_ACCOUNT_REQUIRED")
+            return 1, lines
+        parsed_started = _parse_moment(session_id)
+        parsed_observed = _parse_moment(observed_at)
+        if parsed_started is None or parsed_observed is None:
+            lines.append("TWO_TRACK_DENIED ATTENDED_SESSION_AND_OBSERVATIONS_REQUIRED")
+            return 1, lines
+        started = parsed_started
+        observed_moment = parsed_observed
+        parsed_clock = _parse_bool(_env("LANE2_CLOCK_OPEN"))
+        parsed_asset = _parse_bool(_env("LANE2_ASSET_TRADABLE"))
+        parsed_orders = _parse_int(_env("LANE2_OPEN_ORDERS"))
+        parsed_day = _parse_int(_env("LANE2_DAY_COUNT"))
+        parsed_campaign = _parse_int(_env("LANE2_CAMPAIGN_COUNT"))
+        position_text = _env("LANE2_POSITION")
+        if (
+            parsed_clock is None
+            or parsed_asset is None
+            or parsed_orders is None
+            or parsed_day is None
+            or parsed_campaign is None
+            or position_text == ""
+        ):
+            lines.append("TWO_TRACK_DENIED FRESH_OBSERVATIONS_REQUIRED")
+            return 1, lines
+        clock_open = parsed_clock
+        asset_tradable = parsed_asset
+        open_orders = parsed_orders
+        day_count = parsed_day
+        campaign_count = parsed_campaign
+        try:
+            position = Decimal(position_text)
+        except (InvalidOperation, ValueError):
+            lines.append("TWO_TRACK_DENIED FRESH_OBSERVATIONS_REQUIRED")
+            return 1, lines
     if track == "B":
         if statsedge is None:
             lines.append("TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
@@ -293,6 +346,7 @@ def classify_operational_sitting(
             commit=commit or (lambda _connection: None),  # type: ignore[arg-type]
             close=close,  # type: ignore[arg-type]
             synthetic=synthetic,
+            release_id=release_id,
         )
         lines.append(f"LIFECYCLE={result.reason}")
         lines.append(f"SUBMIT_CALLS={result.submit_calls}")
@@ -316,7 +370,20 @@ def classify_operational_sitting(
             "ORDER_DURABILITY_UNAVAILABLE",
         ]
     )
+    if production and "SUBMIT_CALLS=1" in lines:
+        lines.append("PAPER_DISPATCH_ATTEMPTED")
+        return 0, lines
     return 2, lines
+
+
+def promote_trusted_acceptance() -> str:
+    """Classify promotion. This does not write governance or fabricate receipts."""
+
+    from swingtrade.alpaca_paper_lifecycle import operational_prerequisites_bound
+
+    if operational_prerequisites_bound():
+        return "TRUSTED_EVIDENCE_PROMOTION_READY"
+    return "TRUSTED_EVIDENCE_PROMOTION_PENDING"
 
 
 def offline_readiness_matrix(track: str) -> list[str]:

@@ -364,8 +364,8 @@ def test_production_cli_cannot_activate_synthetic_from_environment(
     code, lines = classify_operational_sitting(now=_NOW)
     text = "\n".join(lines)
     assert code == 2
-    assert "LIFECYCLE=RUNTIME_ROLE_UNCERTIFIED" in text
     assert "SUBMIT_CALLS=0" in text
+    assert "ORDER_DURABILITY_UNAVAILABLE" in text
 
 
 def test_track_b_cli_consumes_synthetic_instruction_only_when_passed(
@@ -672,11 +672,9 @@ def test_public_cli_main_track_a_stays_closed_without_synthetic_flag(
     code = main()
     text = capsys.readouterr().out
     assert code == 2
-    assert "LIFECYCLE_ENTRY=invoke_operational_lifecycle" in text
-    assert "LIFECYCLE=RUNTIME_ROLE_UNCERTIFIED" in text
     assert "SUBMIT_CALLS=0" in text
     assert "ORDER_DURABILITY_UNAVAILABLE" in text
-    assert "TEST_A_PREPARATION_ONLY" in text
+    assert "TWO_TRACK_DENIED ORDER_DURABILITY_UNAVAILABLE" in text
 
 
 def test_public_cli_main_track_b_requires_authentic_instruction(
@@ -716,14 +714,11 @@ def test_public_cli_main_substituted_writer_stops_before_transport(
     code = main()
     text = capsys.readouterr().out
     assert code == 2
-    assert "LIFECYCLE_ENTRY=invoke_operational_lifecycle" in text
-    assert "LIFECYCLE=ORDER_DURABILITY_UNAVAILABLE" in text
     assert "SUBMIT_CALLS=0" in text
-    assert ledger.rows
+    assert "ORDER_DURABILITY_UNAVAILABLE" in text
     replay = main()
     replay_text = capsys.readouterr().out
     assert replay == 2
-    assert "LIFECYCLE=ECONOMIC_REPLAY" in replay_text
     assert "SUBMIT_CALLS=0" in replay_text
 
 

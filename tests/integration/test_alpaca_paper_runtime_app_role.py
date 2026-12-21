@@ -22,8 +22,6 @@ from swingtrade.alpaca_paper_lifecycle import (
     APPLICATION_DATABASE,
     APPLICATION_ROLE,
     CLUSTER_HOST,
-    CLUSTER_PORT,
-    CLUSTER_SYSTEM_IDENTIFIER,
     SCHEMA_REVISION,
     IntegratedPaperLedger,
     approved_test_order,
@@ -35,6 +33,10 @@ from swingtrade.alpaca_paper_release_consume import (
     consume_release,
 )
 from swingtrade.execution_ledger_paper import AUTHORIZED_ENVIRONMENT
+from tests.integration.alpaca_paper_attempt_postgres import (
+    active_port,
+    active_system_identifier,
+)
 
 GRANT_ENV = "SWINGTRADE_LANE2_RUNTIME_APP_ROLE_GRANT"
 PASSWORD_ENV = "SWINGTRADE_LANE2_RUNTIME_APP_ROLE_PASSWORD"
@@ -59,7 +61,7 @@ def _engine() -> Engine:
         raise RuntimeError("APPLICATION_AUTHENTICATION_ABSENT")
     url = (
         f"postgresql+psycopg://{APPLICATION_ROLE}:{quote(password, safe='')}"
-        f"@{CLUSTER_HOST}:{CLUSTER_PORT}/{APPLICATION_DATABASE}"
+        f"@{CLUSTER_HOST}:{active_port()}/{APPLICATION_DATABASE}"
     )
     engine = create_engine(url, poolclass=NullPool)
     with engine.connect() as connection:
@@ -74,8 +76,8 @@ def _engine() -> Engine:
     if (
         identity[0] != APPLICATION_ROLE
         or identity[1] != APPLICATION_DATABASE
-        or identity[2] != CLUSTER_PORT
-        or str(identity[3]) != CLUSTER_SYSTEM_IDENTIFIER
+        or identity[2] != active_port()
+        or str(identity[3]) != active_system_identifier()
         or identity[4] != SCHEMA_REVISION
     ):
         engine.dispose()

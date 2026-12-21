@@ -40,6 +40,7 @@ _REQUIRED = (
     "tests",
     "skipped",
     "failures",
+    "preservation",
 )
 
 
@@ -106,6 +107,8 @@ def classify_sitting_evidence(
         return "EVIDENCE_SCOPE_MISMATCH"
     if payload.get("skipped") != 0 or payload.get("failures") != 0:
         return "EVIDENCE_SCOPE_MISMATCH"
+    if payload.get("preservation") != "PRESERVED":
+        return "PRESERVATION_UNCERTIFIED"
     if payload.get("revoked") is True:
         return "EVIDENCE_REVOKED"
     return "EVIDENCE_BOUND"
@@ -179,6 +182,7 @@ def persist_sitting_evidence(
         "tests": tests,
         "skipped": 0,
         "failures": 0,
+        "preservation": "PRESERVED",
         "revoked": False,
     }
     directory = evidence_directory()

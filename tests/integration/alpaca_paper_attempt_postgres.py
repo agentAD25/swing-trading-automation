@@ -32,7 +32,35 @@ DATABASE = "swingtrade_receipt_test"
 ROLE = "swingtrade_migrator"
 APP_DATABASE = "swingtrade_receipt_dev"
 APP_ROLE = "swingtrade_app"
+DISPOSABLE_ENV = "SWINGTRADE_LANE2_DISPOSABLE_POSTGRES"
+DISPOSABLE_PORT_ENV = "SWINGTRADE_LANE2_DISPOSABLE_PORT"
+DISPOSABLE_SID_ENV = "SWINGTRADE_LANE2_DISPOSABLE_SID"
 _REFUSED = "unapproved PostgreSQL target"
+
+
+def disposable_engineering_requested() -> bool:
+    """True only for the isolated disposable engineering cluster, never 5432/5433."""
+
+    if os.environ.get(DISPOSABLE_ENV) != "1":
+        return False
+    port_text = os.environ.get(DISPOSABLE_PORT_ENV, "")
+    sid = os.environ.get(DISPOSABLE_SID_ENV, "")
+    if not port_text.isdigit() or sid == "":
+        return False
+    port = int(port_text)
+    return port not in {5432, 5433} and port > 0
+
+
+def active_port() -> int:
+    if disposable_engineering_requested():
+        return int(os.environ[DISPOSABLE_PORT_ENV])
+    return PORT
+
+
+def active_system_identifier() -> str:
+    if disposable_engineering_requested():
+        return os.environ[DISPOSABLE_SID_ENV]
+    return SYSTEM_IDENTIFIER
 APP_BLOCKERS = (
     "lane1_stage_e_residual_coexistence_is_not_application_authentication",
     "attended_application_authentication_authorization",
@@ -106,13 +134,14 @@ def target_refusal(url: str) -> str | None:
     approved = (
         parsed.drivername == "postgresql+psycopg"
         and parsed.host == HOST
-        and parsed.port == PORT
+        and parsed.port == active_port()
         and parsed.database == DATABASE
         and parsed.username == ROLE
     )
     if (
         not approved
         or parsed.port == 5432
+        or (parsed.port == 5433 and disposable_engineering_requested())
         or parsed.database in {APP_DATABASE, "postgres"}
         or parsed.username in {APP_ROLE, "postgres"}
     ):
@@ -275,8 +304,8 @@ def _assert_identity(engine: Engine) -> None:
         identity[0] != ROLE
         or identity[1] != DATABASE
         or identity[2] not in {"127.0.0.1", "127.0.0.1/32"}
-        or identity[3] != PORT
-        or str(identity[4]) != SYSTEM_IDENTIFIER
+        or identity[3] != active_port()
+        or str(identity[4]) != active_system_identifier()
         or identity[5] != REVISION
         or level != "read committed"
     ):

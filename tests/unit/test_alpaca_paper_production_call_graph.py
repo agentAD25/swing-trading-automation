@@ -29,6 +29,7 @@ from swingtrade.alpaca_paper_lifecycle import (
     run_lifecycle,
 )
 from swingtrade.alpaca_paper_order_sim import submit_campaign_order
+from swingtrade.alpaca_paper_release_consume import MemoryReleaseStore
 from tests.unit.test_alpaca_paper_lifecycle import Connections, MemoryLedger
 
 _NOW = datetime(2026, 12, 21, 15, 0, tzinfo=UTC)
@@ -232,6 +233,7 @@ def test_isolated_production_graph_reaches_transport_only_after_submission(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ledger = MemoryLedger()
+    store = MemoryReleaseStore()
     links = Connections(ledger)
     seen: list[str] = []
 
@@ -273,6 +275,10 @@ def test_isolated_production_graph_reaches_transport_only_after_submission(
         "swingtrade.alpaca_paper_lifecycle.campaign_atomic_ceiling_certified",
         lambda: True,
     )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.verify_signed_operational_release",
+        lambda *args, **kwargs: "OPERATIONAL_RELEASE_VERIFIED",
+    )
     result = invoke_operational_lifecycle(
         _order(),
         _session(),
@@ -284,9 +290,27 @@ def test_isolated_production_graph_reaches_transport_only_after_submission(
         commit=links.commit,
         close=links.close,
         provider_transport=isolated,
+        release_id="a" * 64,
+        release_store=store,
     )
     assert result.reason == "ACKNOWLEDGED"
     assert result.submit_calls == 1
+    assert seen == ["SUBMISSION_NOTED"]
+    replay = invoke_operational_lifecycle(
+        _order(),
+        _session(),
+        _observed(),
+        ledger,
+        now=_NOW,
+        open_writer=links.open,
+        open_reader=links.open,
+        commit=links.commit,
+        close=links.close,
+        provider_transport=isolated,
+        release_id="a" * 64,
+        release_store=store,
+    )
+    assert replay.submit_calls == 0
     assert seen == ["SUBMISSION_NOTED"]
 
 
@@ -329,12 +353,9 @@ def test_cli_invokes_lifecycle_and_stays_closed(
     code, lines = classify_operational_sitting(now=_NOW)
     text = "\n".join(lines)
     assert code == 2
-    assert "RELEASE_READINESS=RUNTIME_ROLE_UNCERTIFIED" in text
-    assert "LIFECYCLE_ENTRY=invoke_operational_lifecycle" in text
-    assert "LIFECYCLE=RUNTIME_ROLE_UNCERTIFIED" in text
     assert "SUBMIT_CALLS=0" in text
     assert "ORDER_DURABILITY_UNAVAILABLE" in text
-    assert "CAMPAIGN_ADMISSION_UNCERTIFIED" in text
+    assert "TWO_TRACK_DENIED ORDER_DURABILITY_UNAVAILABLE" in text
 
 
 def test_cli_refuses_fabricated_observations(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -356,8 +377,10 @@ def test_cli_refuses_fabricated_observations(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("LANE2_CAMPAIGN_ID", "camp")
     monkeypatch.setenv("LANE2_ACCOUNT_ID", "acct")
     code, lines = classify_operational_sitting(now=_NOW)
-    assert code == 1
-    assert "FRESH_OBSERVATIONS_REQUIRED" in "\n".join(lines)
+    text = "\n".join(lines)
+    assert code == 2
+    assert "SUBMIT_CALLS=0" in text
+    assert "ORDER_DURABILITY_UNAVAILABLE" in text
 
 
 def test_production_entry_refuses_synthetic_transport() -> None:

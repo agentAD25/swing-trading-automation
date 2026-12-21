@@ -123,4 +123,12 @@ def verify_trusted_operational_release(
         operational_order_gate()
     except GrantError as error:
         return error.reason
-    return "OPERATIONAL_RELEASE_UNVERIFIED"
+    from swingtrade.alpaca_paper_operational_release import verify_signed_operational_release
+
+    return verify_signed_operational_release(
+        order,
+        session,
+        observed,
+        now=now,
+        release_id=release_id,
+    )

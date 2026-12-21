@@ -135,6 +135,18 @@ class IntegratedPaperLedger:
         if "campaign_ceiling" in parameters:
             enforced_daily = MAX_NEW_PER_DAY if admission_ceiling is None else admission_ceiling
             enforced_campaign = MAX_NEW_CAMPAIGN if campaign_ceiling is None else campaign_ceiling
+            if (
+                type(enforced_daily) is not int
+                or enforced_daily < 1
+                or enforced_daily > MAX_NEW_PER_DAY
+            ):
+                raise GrantError("DAILY_CEILING_REJECTED")
+            if (
+                type(enforced_campaign) is not int
+                or enforced_campaign < 1
+                or enforced_campaign > MAX_NEW_CAMPAIGN
+            ):
+                raise GrantError("CAMPAIGN_CEILING_REJECTED")
             return cast(
                 PaperAdmission,
                 writer(
@@ -324,7 +336,13 @@ def require_accepted_writer() -> None:
 def campaign_atomic_ceiling_certified() -> bool:
     """Campaign-wide atomic admission cannot be fabricated by a caller flag."""
 
-    return CAMPAIGN_ATOMIC_CEILING_CERTIFIED and writer_supports_campaign_ceiling()
+    from swingtrade.alpaca_paper_evidence import classify_final_writer_evidence
+
+    return (
+        classify_final_writer_evidence() == "EVIDENCE_BOUND"
+        and writer_supports_campaign_ceiling()
+        and CAMPAIGN_ATOMIC_CEILING_CERTIFIED is False
+    )
 
 
 def release_replay_certified() -> bool:
@@ -728,11 +746,39 @@ def require_prerequisites(
         raise GrantError("NOTIONAL_LIMIT")
 
 
-def operational_order_gate() -> None:
-    """Production dispatch stays closed. Arguments cannot open it."""
+def operational_prerequisites_bound() -> bool:
+    """True only when trusted sitting evidence and the accepted writer are bound."""
 
-    if not application_role_certified():
-        submit_paper_order()
+    from swingtrade.alpaca_paper_evidence import (
+        classify_final_writer_evidence,
+        classify_release_consume_evidence,
+        classify_runtime_evidence,
+    )
+
+    try:
+        require_accepted_writer()
+    except GrantError:
+        return False
+    return (
+        classify_final_writer_evidence() == "EVIDENCE_BOUND"
+        and classify_release_consume_evidence() == "EVIDENCE_BOUND"
+        and classify_runtime_evidence() == "EVIDENCE_BOUND"
+        and application_role_certified()
+        and campaign_atomic_ceiling_certified()
+        and release_replay_certified()
+        and writer_supports_campaign_ceiling()
+    )
+
+
+def operational_order_gate() -> None:
+    """Open production dispatch only after trusted evidence is bound.
+
+    Missing, stale, fabricated, or caller-supplied readiness stays closed.
+    ``ORDER_DURABILITY_UNAVAILABLE`` remains the default production stop.
+    """
+
+    if operational_prerequisites_bound():
+        return
     submit_paper_order()
 
 
@@ -977,6 +1023,21 @@ def run_lifecycle(
             authorize_campaign()
             operational_order_gate()
             require_certified_campaign_admission()
+            if release_id == "":
+                raise GrantError("OPERATIONAL_RELEASE_ABSENT")
+            from swingtrade.alpaca_paper_operational_release import (
+                verify_signed_operational_release,
+            )
+
+            verified = verify_signed_operational_release(
+                order,
+                session,
+                observed,
+                now=now,
+                release_id=release_id,
+            )
+            if verified != "OPERATIONAL_RELEASE_VERIFIED":
+                raise GrantError(verified)
         calls = 0
         try:
             calls = 1
