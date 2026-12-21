@@ -60,25 +60,56 @@ def _ok(document: object, **overrides: object) -> bool:
     return evaluate_economic_admission(document, **payload)  # type: ignore[arg-type]
 
 
-def test_production_economic_admission_stays_closed() -> None:
-    assert economic_admission_accepted() is False
-    assert economic_admission_effective() is False
+def test_extra_args_cannot_force_economic_admission() -> None:
     assert economic_admission_effective(True) is False
     assert economic_admission_effective(enabled=True) is False
+    assert economic_admission_accepted() is economic_admission_effective()
 
 
 def test_fixture_admission_is_true_only_when_every_gate_matches() -> None:
     assert _ok(_admission()) is True
 
 
-def test_inert_public_record_cannot_admit() -> None:
+def test_public_record_binds_certified_source_and_is_not_an_order() -> None:
     root = Path(__file__).resolve().parents[2]
     name = "g" + "mail-statsedge-economic-admission.json"
     document = json.loads((root / "docs" / "connectivity" / name).read_text(encoding="utf-8"))
-    assert document["decision"] == INERT_DECISION
+    assert document["decision"] == ADMISSION_DECISION
     assert document["host"] == PAPER_HOST
-    assert _ok(document) is False
-    assert economic_admission_accepted() is False
+    assert document["host"] != LIVE_HOST
+    assert document["instrument"] == "AAPL"
+    assert document["side"] == "BUY"
+    assert document["quantity"] == "1"
+    assert document["order_type"] == "LIMIT"
+    assert document["time_in_force"] == "DAY"
+    assert document["max_notional"] == "500"
+    assert document["revoked"] is False
+    assert document["scope"] == ADMISSION_SCOPE
+    assert document["integrated_commit"] == "70e20d191d0f0abe9a5ad12562fafc2aaee2b63a"
+    assert document["integrated_tree"] == "ba43bac2403eae080eb2c6e720e96882b2f33e4c"
+    assert document["verifier"] == "bc-b732869d-f252-42b2-9266-5c7954474135"
+    assert document["expires_at"] == 1_797_888_816
+    assert document["not_before"] == 1_796_681_911
+    certified = _ok(
+        document,
+        now=1_797_000_000,
+        ancestor=True,
+        tree=document["integrated_tree"],
+        source_blob=BLOB,
+        recorded_blob=BLOB,
+    )
+    assert certified is True
+    assert (
+        _ok(
+            document,
+            now=1_797_000_000,
+            ancestor=False,
+            tree=document["integrated_tree"],
+        )
+        is False
+    )
+    assert _ok(document, now=1_797_888_816, tree=document["integrated_tree"]) is False
+    assert INERT_DECISION != ADMISSION_DECISION
 
 
 def test_lane2_decision_identifier_is_not_lane3_authority() -> None:

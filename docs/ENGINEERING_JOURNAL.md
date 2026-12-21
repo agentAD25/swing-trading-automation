@@ -7349,6 +7349,22 @@ Focused tests
 handoff: 22 passed. No Gmail call, PostgreSQL write, Alpaca POST, or
 LIVE path. This entry does not embed its own hash.
 
+## 2026-12-21 — Lane 3 Dual S+A StatsEdge PAPER economic-admission descendant A
+
+Parent is independently verified canonical source
+`70e20d191d0f0abe9a5ad12562fafc2aaee2b63a` /
+`ba43bac2403eae080eb2c6e720e96882b2f33e4c`. Operator issued
+`OPERATOR_ADR0017_STATSEDGE_PAPER_ECONOMIC_ADMISSION_OPTION_A_ACCEPTED`
+and `OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_AUTHORIZED` for
+that source. This descendant records those decisions in the public JSON,
+Lane 3 ADR-0017 Accepted Decision text, current-state, and tests that
+previously required an inert local file. The economic-admission Python
+blob remains `da95dc08d0d2d5d7074615fda42af6bb25789715`. Window ends at
+unix `1797888816` with the current signed PAPER campaign and does not
+extend it. Instruction-specific grants stay unfilled. No Gmail poll,
+PostgreSQL write, Alpaca POST, Windows checkout mutation, or LIVE path.
+This entry does not embed its own hash.
+
 ## 2026-12-21 — Lane 1 post-174 Lane 3 E2E history-preserving reconciliation
 
 Coordinator-owned `--no-ff` merge of independently verified Lane 3

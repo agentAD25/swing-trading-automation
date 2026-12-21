@@ -1,10 +1,10 @@
 {
-  "decision": "LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_NOT_YET_EFFECTIVE",
+  "decision": "OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_AUTHORIZED",
   "expires_at": 1797888816,
   "host": "paper-api.alpaca.markets",
   "instrument": "AAPL",
-  "integrated_commit": "0000000000000000000000000000000000000000",
-  "integrated_tree": "0000000000000000000000000000000000000000",
+  "integrated_commit": "70e20d191d0f0abe9a5ad12562fafc2aaee2b63a",
+  "integrated_tree": "ba43bac2403eae080eb2c6e720e96882b2f33e4c",
   "max_notional": "500",
   "not_before": 1796681911,
   "order_type": "LIMIT",
@@ -13,5 +13,5 @@
   "scope": "alpaca-paper-one-share-limit-day-buy",
   "side": "BUY",
   "time_in_force": "DAY",
-  "verifier": "bc-00000000-0000-0000-0000-000000000000"
+  "verifier": "bc-b732869d-f252-42b2-9266-5c7954474135"
 }

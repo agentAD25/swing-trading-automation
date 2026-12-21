@@ -1,6 +1,6 @@
 # ADR-0017: StatsEdge PAPER economic admission
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-21
 - Sole Phase 1 decider: Human Operator
 - Scope: Fail-closed Lane 3 source admission of authentic StatsEdge
@@ -65,15 +65,30 @@ violates workstream ownership.
 
 ## Decision
 
-Leave blank while status is `Proposed`.
+Option A is accepted.
+
+The Operator issued
+`OPERATOR_ADR0017_STATSEDGE_PAPER_ECONOMIC_ADMISSION_OPTION_A_ACCEPTED`
+for certified executable source
+`70e20d191d0f0abe9a5ad12562fafc2aaee2b63a`, tree
+`ba43bac2403eae080eb2c6e720e96882b2f33e4c`, verifier
+`b732869d-f252-42b2-9266-5c7954474135`.
+
+The matching public-record decision is
+`OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_AUTHORIZED`. That
+record is live-effective only when it is the `origin/main` document,
+names this source, and `economic_admission_effective()` is true. A true
+result is not an order, not an instruction grant, not LIVE, and not a
+campaign extension. Lane 2
+`docs/adr/0017-standing-unattended-paper-runtime.md` remains a distinct
+Proposed identity and is not accepted by this Decision.
 
 ## Consequences
 
-Until independent verification, Operator acceptance of Option A for the
-exact commit, and ancestry on canonical `main`, specialists treat
-economic admission as closed. Instruction-specific grants cannot be
-fabricated before a real complete instruction exists. Lane 2 still owns
-broker execution, signed campaign, and operational release.
+Instruction-specific grants cannot be fabricated before a real complete
+instruction exists. Lane 2 still owns broker execution, signed campaign,
+and operational release. Admission expires with the currently effective
+signed PAPER campaign (`expires_at=1797888816`) and does not extend it.
 
 ## Validation and rollback
 
@@ -85,12 +100,10 @@ deploying the Windows Gmail checkout.
 
 ## Unresolved questions
 
-- Operator acceptance of Option A for an exact independently verified
-  commit and tree.
 - Authentic current complete StatsEdge instruction identity for the
   instruction-specific grant.
-- Test A durable reconciliation before canonical consolidation with
-  PR #169.
+- Whether a later successor campaign requires a new Dual S+A window
+  after `1797888816`.
 - Whether Lane 2 later verifies the HMAC envelope itself rather than
   the materialized plaintext packet.
 
