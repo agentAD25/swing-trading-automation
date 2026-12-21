@@ -158,8 +158,44 @@ def test_instruction_authorized_rejects_notional() -> None:
     assert caught.value.reason == "NOTIONAL_LIMIT"
 
 
-def test_premarket_readiness_never_submits() -> None:
+def test_premarket_readiness_never_submits(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_premarket_readiness.checkout_identity",
+        lambda: {"status": "VERIFIED", "commit": "c", "tree": "t"},
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_premarket_readiness.require_accepted_writer",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_premarket_readiness.classify_final_writer_evidence",
+        lambda: "EVIDENCE_BOUND",
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_premarket_readiness.classify_release_consume_evidence",
+        lambda: "EVIDENCE_BOUND",
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_premarket_readiness.classify_runtime_evidence",
+        lambda: "EVIDENCE_BOUND",
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_premarket_readiness.inspect_installed_publication",
+        lambda: ("PUBLICATION_VERIFIED", "SESSION_CURRENT"),
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_premarket_readiness.load_standing_authorization",
+        lambda: _policy(),
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_premarket_readiness.custody_available",
+        lambda _target: True,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_premarket_readiness.installed_writer_blob",
+        lambda: "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48",
+    )
     report = evaluate_premarket_readiness()
     assert report["submit_calls"] == 0
     assert report["live"] == "DENIED"
-    assert report["status"] in {"READY", "BLOCKED"}
+    assert report["status"] == "READY"

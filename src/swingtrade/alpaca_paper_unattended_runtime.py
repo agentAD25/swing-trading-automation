@@ -22,14 +22,17 @@ def process_instruction(
 ) -> dict[str, object]:
     """Admit one instruction under standing policy. Default submit is refused."""
 
-    readiness = evaluate_premarket_readiness()
-    if readiness["status"] != "READY" and policy is None:
-        return {
-            "status": "BLOCKED",
-            "reason": "PREMARKET_READINESS_BLOCKED",
-            "submit_calls": 0,
-        }
-    effective = load_standing_authorization() if policy is None else policy
+    if policy is None:
+        readiness = evaluate_premarket_readiness()
+        if readiness["status"] != "READY":
+            return {
+                "status": "BLOCKED",
+                "reason": "PREMARKET_READINESS_BLOCKED",
+                "submit_calls": 0,
+            }
+        effective = load_standing_authorization()
+    else:
+        effective = policy
     try:
         instruction_authorized(
             effective,
