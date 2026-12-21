@@ -5,9 +5,10 @@ A replacement campaign identity is not created to evade limits. LIVE is denied.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
-from swingtrade.alpaca_paper_grant import GrantError
+from swingtrade.alpaca_paper_grant import GrantError, split_bundle
 from swingtrade.alpaca_paper_market_calendar import EASTERN, is_holiday
 
 CAMPAIGN_ID = "paper-campaign-1"
@@ -47,16 +48,45 @@ def continuation_window(
     }
 
 
+def installed_campaign_expiry() -> datetime | None:
+    """Return the installed campaign expiry, or None when unpublished."""
+
+    try:
+        from swingtrade.alpaca_paper_campaign import publication_root
+
+        path = publication_root() / "campaign.bundle"
+        if path.is_symlink() or not path.is_file():
+            return None
+        payload, _signature = split_bundle(path.read_bytes())
+        parsed = json.loads(payload.decode("utf-8"))
+    except (GrantError, OSError, UnicodeError, json.JSONDecodeError, ValueError):
+        return None
+    if type(parsed) is not dict:
+        return None
+    value = parsed.get("expires_at")
+    if type(value) is not str:
+        return None
+    try:
+        moment = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return None
+    return moment.replace(tzinfo=UTC)
+
+
 def require_continuation_before_expiry(
     *,
     now: datetime | None = None,
-    expires_at: datetime = CURRENT_EXPIRES_AT,
+    expires_at: datetime | None = None,
 ) -> str:
     """Classify whether continuation must be prepared before campaign expiry."""
 
     current = datetime.now(UTC) if now is None else now
-    if current >= expires_at:
+    effective = expires_at
+    if effective is None:
+        installed = installed_campaign_expiry()
+        effective = CURRENT_EXPIRES_AT if installed is None else installed
+    if current >= effective:
         return "CAMPAIGN_EXPIRED"
-    if expires_at - current <= timedelta(hours=8):
+    if effective - current <= timedelta(hours=8):
         return "CAMPAIGN_CONTINUATION_REQUIRED"
     return "CAMPAIGN_CURRENT"

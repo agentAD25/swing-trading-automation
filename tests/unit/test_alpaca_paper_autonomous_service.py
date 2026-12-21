@@ -267,7 +267,13 @@ def test_campaign_continuation_preserves_identity_and_counters() -> None:
     assert window["preserved_daily_count"] == 1
     assert window["preserved_campaign_count"] == 2
     assert window["identity_replacement"] is False
-    assert require_continuation_before_expiry(now=_REGULAR) == "CAMPAIGN_CONTINUATION_REQUIRED"
+    assert (
+        require_continuation_before_expiry(
+            now=_REGULAR,
+            expires_at=datetime(2026, 12, 21, 21, 33, 36, tzinfo=UTC),
+        )
+        == "CAMPAIGN_CONTINUATION_REQUIRED"
+    )
     with pytest.raises(GrantError) as caught:
         continuation_window(now=_REGULAR, campaign_id="paper-campaign-2")
     assert caught.value.reason == "CAMPAIGN_IDENTITY_REPLACEMENT_DENIED"

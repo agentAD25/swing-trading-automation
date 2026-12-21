@@ -7388,3 +7388,24 @@ No enrollment rerun. No original password retry. No Alpaca POST.
 ### Readiness
 
 This successor is not canonical and is not operationally activated.
+
+## 2026-12-21 — Lane 2 Monday resume after interrupted deployment
+
+### Scope
+
+Resume the interrupted Monday PAPER deployment without re-signing generation 2,
+without regenerating the replacement root, and without repeating enrollment.
+Record the Operator standing continuation through `2027-01-04T16:42:11Z`.
+Remove redundant typed confirmation from the remaining attended path. Keep
+`LIVE` denied.
+
+### Evidence
+
+Installed generation 2 publication verified against the replacement pin.
+Standing authorization expiry was updated from the recorded Operator decision
+while preserving identical economics. Focused tests, ruff, and mypy are
+recorded after this successor is committed.
+
+### Readiness
+
+This successor is not canonical and is not operationally activated.
