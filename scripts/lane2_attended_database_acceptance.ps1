@@ -78,9 +78,24 @@ try {
     } elseif ($ran -eq 0) {
         Write-Output "LANE2_ATTENDED_DATABASE_NOT_RUN"
         $script:FinalExit = 2
+    } elseif ($ran -ne 3) {
+        Write-Output "LANE2_ATTENDED_DATABASE_FAIL all three sittings are required"
+        $script:FinalExit = 1
     } else {
-        Write-Output "LANE2_ATTENDED_DATABASE_COMPLETE"
-        $script:FinalExit = 0
+        $evidence = & py -3 -c "from swingtrade.alpaca_paper_evidence import classify_final_writer_evidence, classify_release_consume_evidence, classify_runtime_evidence; print(classify_final_writer_evidence()); print(classify_release_consume_evidence()); print(classify_runtime_evidence())"
+        $evidenceLines = @($evidence | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne "" })
+        if (
+            $evidenceLines.Count -lt 3 -or
+            $evidenceLines[0] -ne "EVIDENCE_BOUND" -or
+            $evidenceLines[1] -ne "EVIDENCE_BOUND" -or
+            $evidenceLines[2] -ne "EVIDENCE_BOUND"
+        ) {
+            Write-Output "LANE2_ATTENDED_DATABASE_FAIL evidence receipts incomplete"
+            $script:FinalExit = 1
+        } else {
+            Write-Output "LANE2_ATTENDED_DATABASE_COMPLETE"
+            $script:FinalExit = 0
+        }
     }
 } catch {
     Write-Output "LANE2_ATTENDED_DATABASE_FAIL"

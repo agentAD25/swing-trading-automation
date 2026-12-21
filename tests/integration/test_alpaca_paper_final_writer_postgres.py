@@ -37,9 +37,7 @@ from tests.integration.alpaca_paper_attempt_postgres import (
 
 _NOW = datetime(2026, 12, 21, 15, 0, tzinfo=UTC)
 FINAL_WRITER_GRANT_ENV = "SWINGTRADE_LANE2_FINAL_WRITER_POSTGRES_GRANT"
-FINAL_WRITER_AUTHORIZATION = (
-    "OPERATOR_LANE2_FINAL_PAPER_WRITER_CONSUMER_TEST_ONLY_AUTHORIZED"
-)
+FINAL_WRITER_AUTHORIZATION = "OPERATOR_LANE2_FINAL_PAPER_WRITER_CONSUMER_TEST_ONLY_AUTHORIZED"
 _NOT_RUN = (
     "NOT_RUN: final PAPER writer consumer acceptance requires "
     "SWINGTRADE_LANE2_FINAL_WRITER_POSTGRES_GRANT=1 and a receipt_test URL. "
@@ -103,7 +101,11 @@ def test_final_writer_digest_and_independent_confirm() -> None:
         writer = _open(engine)
         try:
             admission = ledger.record_intent(
-                writer, intent, event_id=f"event_{uuid4().hex[:12]}", admission_ceiling=3
+                writer,
+                intent,
+                event_id=f"event_{uuid4().hex[:12]}",
+                admission_ceiling=3,
+                campaign_ceiling=8,
             )
             writer.commit()  # type: ignore[attr-defined]
         finally:
@@ -134,7 +136,11 @@ def test_final_writer_exclusive_attempt_and_submission_confirm() -> None:
         writer = _open(engine)
         try:
             admission = ledger.record_intent(
-                writer, intent, event_id=f"admit_{uuid4().hex[:10]}", admission_ceiling=3
+                writer,
+                intent,
+                event_id=f"admit_{uuid4().hex[:10]}",
+                admission_ceiling=3,
+                campaign_ceiling=8,
             )
             writer.commit()  # type: ignore[attr-defined]
         finally:
@@ -184,6 +190,7 @@ def test_final_writer_campaign_and_daily_limits() -> None:
                         intent,
                         event_id=f"cap_{admitted:04d}_{uuid4().hex[:6]}",
                         admission_ceiling=3,
+                        campaign_ceiling=8,
                     )
                     writer.commit()  # type: ignore[attr-defined]
                 finally:
@@ -203,6 +210,7 @@ def test_final_writer_campaign_and_daily_limits() -> None:
                     ninth,
                     event_id=f"ninth_{uuid4().hex[:8]}",
                     admission_ceiling=3,
+                    campaign_ceiling=8,
                 )
                 writer.commit()  # type: ignore[attr-defined]
         finally:
@@ -223,7 +231,11 @@ def test_final_writer_replay_at_capacity_and_concurrent_eighth() -> None:
         writer = _open(engine)
         try:
             admitted = ledger.record_intent(
-                writer, first, event_id=f"rep_{uuid4().hex[:8]}", admission_ceiling=3
+                writer,
+                first,
+                event_id=f"rep_{uuid4().hex[:8]}",
+                admission_ceiling=3,
+                campaign_ceiling=8,
             )
             writer.commit()  # type: ignore[attr-defined]
         finally:
@@ -231,7 +243,11 @@ def test_final_writer_replay_at_capacity_and_concurrent_eighth() -> None:
         writer = _open(engine)
         try:
             replayed = ledger.record_intent(
-                writer, first, event_id=f"rep2_{uuid4().hex[:8]}", admission_ceiling=3
+                writer,
+                first,
+                event_id=f"rep2_{uuid4().hex[:8]}",
+                admission_ceiling=3,
+                campaign_ceiling=8,
             )
             writer.commit()  # type: ignore[attr-defined]
         finally:
@@ -257,6 +273,7 @@ def test_final_writer_replay_at_capacity_and_concurrent_eighth() -> None:
                         intent,
                         event_id=f"seed_{seeded:04d}_{uuid4().hex[:6]}",
                         admission_ceiling=3,
+                        campaign_ceiling=8,
                     )
                     writer.commit()  # type: ignore[attr-defined]
                 finally:
@@ -281,6 +298,7 @@ def test_final_writer_replay_at_capacity_and_concurrent_eighth() -> None:
                     intent,
                     event_id=f"race_{uuid4().hex[:8]}",
                     admission_ceiling=3,
+                    campaign_ceiling=8,
                 )
                 connection.commit()  # type: ignore[attr-defined]
                 if result.inserted:
@@ -309,7 +327,11 @@ def test_final_writer_replay_at_capacity_and_concurrent_eighth() -> None:
         replay_writer = _open(engine)
         try:
             capacity_replay = ledger.record_intent(
-                replay_writer, first, event_id=f"rep3_{uuid4().hex[:8]}", admission_ceiling=3
+                replay_writer,
+                first,
+                event_id=f"rep3_{uuid4().hex[:8]}",
+                admission_ceiling=3,
+                campaign_ceiling=8,
             )
             replay_writer.commit()  # type: ignore[attr-defined]
         finally:
@@ -337,7 +359,11 @@ def test_final_writer_two_order_isolation() -> None:
         writer = _open(engine)
         try:
             left = ledger.record_intent(
-                writer, first, event_id=f"iso_a_{uuid4().hex[:8]}", admission_ceiling=3
+                writer,
+                first,
+                event_id=f"iso_a_{uuid4().hex[:8]}",
+                admission_ceiling=3,
+                campaign_ceiling=8,
             )
             writer.commit()  # type: ignore[attr-defined]
         finally:
@@ -345,7 +371,11 @@ def test_final_writer_two_order_isolation() -> None:
         writer = _open(engine)
         try:
             right = ledger.record_intent(
-                writer, second, event_id=f"iso_b_{uuid4().hex[:8]}", admission_ceiling=3
+                writer,
+                second,
+                event_id=f"iso_b_{uuid4().hex[:8]}",
+                admission_ceiling=3,
+                campaign_ceiling=8,
             )
             writer.commit()  # type: ignore[attr-defined]
         finally:
@@ -374,7 +404,11 @@ def test_final_writer_rejection_correlation_and_fills() -> None:
         writer = _open(engine)
         try:
             admission = ledger.record_intent(
-                writer, intent, event_id=f"fill_a_{uuid4().hex[:8]}", admission_ceiling=3
+                writer,
+                intent,
+                event_id=f"fill_a_{uuid4().hex[:8]}",
+                admission_ceiling=3,
+                campaign_ceiling=8,
             )
             writer.commit()  # type: ignore[attr-defined]
         finally:
@@ -387,9 +421,7 @@ def test_final_writer_rejection_correlation_and_fills() -> None:
             writer.close()  # type: ignore[attr-defined]
         writer = _open(engine)
         try:
-            ledger.record_submission(
-                writer, intent.intent_id, event_id=f"fill_s_{identity[:8]}"
-            )
+            ledger.record_submission(writer, intent.intent_id, event_id=f"fill_s_{identity[:8]}")
             writer.commit()  # type: ignore[attr-defined]
         finally:
             writer.close()  # type: ignore[attr-defined]
@@ -427,15 +459,14 @@ def test_final_writer_rejection_correlation_and_fills() -> None:
                 fill_intent,
                 event_id=f"fill2_{uuid4().hex[:8]}",
                 admission_ceiling=3,
+                campaign_ceiling=8,
             )
             writer.commit()  # type: ignore[attr-defined]
         finally:
             writer.close()  # type: ignore[attr-defined]
         writer = _open(engine)
         try:
-            ledger.claim_attempt(
-                writer, fill_intent.intent_id, event_id=f"fc_{fill_identity[:8]}"
-            )
+            ledger.claim_attempt(writer, fill_intent.intent_id, event_id=f"fc_{fill_identity[:8]}")
             writer.commit()  # type: ignore[attr-defined]
         finally:
             writer.close()  # type: ignore[attr-defined]
@@ -508,6 +539,7 @@ def test_final_writer_daily_ceiling_is_independent() -> None:
                     intent,
                     event_id=f"day_{index}_{uuid4().hex[:6]}",
                     admission_ceiling=3,
+                    campaign_ceiling=8,
                 )
                 writer.commit()  # type: ignore[attr-defined]
             finally:
@@ -525,6 +557,7 @@ def test_final_writer_daily_ceiling_is_independent() -> None:
                     fourth,
                     event_id=f"day4_{uuid4().hex[:6]}",
                     admission_ceiling=3,
+                    campaign_ceiling=8,
                 )
         finally:
             writer.close()  # type: ignore[attr-defined]
@@ -540,6 +573,7 @@ def test_final_writer_daily_ceiling_is_independent() -> None:
                 next_day,
                 event_id=f"nextday_{uuid4().hex[:6]}",
                 admission_ceiling=3,
+                campaign_ceiling=8,
             )
             writer.commit()  # type: ignore[attr-defined]
         finally:
@@ -568,6 +602,7 @@ def test_final_writer_campaign_and_account_isolation() -> None:
                     intent,
                     event_id=f"iso_{index}_{uuid4().hex[:6]}",
                     admission_ceiling=3,
+                    campaign_ceiling=8,
                 )
                 writer.commit()  # type: ignore[attr-defined]
             finally:
@@ -587,6 +622,7 @@ def test_final_writer_campaign_and_account_isolation() -> None:
                 other_campaign,
                 event_id=f"ocamp_{uuid4().hex[:6]}",
                 admission_ceiling=3,
+                campaign_ceiling=8,
             )
             writer.commit()  # type: ignore[attr-defined]
         finally:
@@ -602,15 +638,17 @@ def test_final_writer_campaign_and_account_isolation() -> None:
         created.append(other_account.intent_id)
         writer = _open(engine)
         try:
-            with pytest.raises(LedgerConflict):
-                ledger.record_intent(
-                    writer,
-                    other_account,
-                    event_id=f"oacct_{uuid4().hex[:6]}",
-                    admission_ceiling=3,
-                )
+            isolated_account = ledger.record_intent(
+                writer,
+                other_account,
+                event_id=f"oacct_{uuid4().hex[:6]}",
+                admission_ceiling=3,
+                campaign_ceiling=8,
+            )
+            writer.commit()  # type: ignore[attr-defined]
         finally:
             writer.close()  # type: ignore[attr-defined]
+        assert isolated_account.inserted is True
         left, _b, _c = identities(
             _order(f"direct_aapl_acct_a_{uuid4().hex[:6]}", campaign_id="camp_acct"),  # type: ignore[arg-type]
             observed_at=_NOW,
@@ -627,7 +665,11 @@ def test_final_writer_campaign_and_account_isolation() -> None:
         writer = _open(engine)
         try:
             left_admission = ledger.record_intent(
-                writer, left, event_id=f"acca_{uuid4().hex[:6]}", admission_ceiling=3
+                writer,
+                left,
+                event_id=f"acca_{uuid4().hex[:6]}",
+                admission_ceiling=3,
+                campaign_ceiling=8,
             )
             writer.commit()  # type: ignore[attr-defined]
         finally:
@@ -635,7 +677,11 @@ def test_final_writer_campaign_and_account_isolation() -> None:
         writer = _open(engine)
         try:
             right_admission = ledger.record_intent(
-                writer, right, event_id=f"accb_{uuid4().hex[:6]}", admission_ceiling=3
+                writer,
+                right,
+                event_id=f"accb_{uuid4().hex[:6]}",
+                admission_ceiling=3,
+                campaign_ceiling=8,
             )
             writer.commit()  # type: ignore[attr-defined]
         finally:
@@ -656,9 +702,7 @@ def test_final_writer_campaign_and_account_isolation() -> None:
 def test_final_writer_cross_day_recovery_and_unknown_commit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        "swingtrade.alpaca_paper_lifecycle.authorize_campaign", lambda: None
-    )
+    monkeypatch.setattr("swingtrade.alpaca_paper_lifecycle.authorize_campaign", lambda: None)
     engine = open_engine()
     created: list[str] = []
     try:
@@ -733,9 +777,39 @@ def test_final_writer_cross_day_recovery_and_unknown_commit(
         finally:
             reader.close()  # type: ignore[attr-defined]
         assert recovered.attempt_state == "EXCLUSIVE"
+        with pytest.raises(GrantError) as expired:
+            run_lifecycle(
+                order,  # type: ignore[arg-type]
+                session,
+                ObservationSet(
+                    account_id="acct",
+                    clock_open=True,
+                    asset_tradable=True,
+                    position=Decimal("0"),
+                    open_orders=0,
+                    day_count=0,
+                    campaign_count=1,
+                    observed_at=later,
+                ),
+                ledger,
+                now=later,
+                open_writer=open_connection,
+                open_reader=open_connection,
+                commit=commit,
+                close=close,
+                prior_digest=str(result.digest),
+            )
+        assert expired.value.reason == "SESSION_EXPIRED"
+        later_session = SessionFacts(
+            attested=True,
+            windows_identity_ok=True,
+            signed_campaign_ok=True,
+            started_at=later,
+            runtime_role_certified=True,
+        )
         replay = run_lifecycle(
             order,  # type: ignore[arg-type]
-            session,
+            later_session,
             ObservationSet(
                 account_id="acct",
                 clock_open=True,
@@ -756,6 +830,40 @@ def test_final_writer_cross_day_recovery_and_unknown_commit(
         )
         assert replay.reason in {"ECONOMIC_REPLAY", "RESTART_ADMITTED_NO_RESUBMIT"}
         assert replay.submit_calls == 0
+        writer = _open(engine)
+        try:
+            ledger.record_outcome(
+                writer,
+                intent.intent_id,
+                "UNKNOWN",
+                event_id=f"unk_{uuid4().hex[:8]}",
+            )
+            writer.commit()  # type: ignore[attr-defined]
+        finally:
+            writer.close()  # type: ignore[attr-defined]
+        unknown = run_lifecycle(
+            order,  # type: ignore[arg-type]
+            later_session,
+            ObservationSet(
+                account_id="acct",
+                clock_open=True,
+                asset_tradable=True,
+                position=Decimal("0"),
+                open_orders=0,
+                day_count=0,
+                campaign_count=1,
+                observed_at=later,
+            ),
+            ledger,
+            now=later,
+            open_writer=open_connection,
+            open_reader=open_connection,
+            commit=commit,
+            close=close,
+            prior_digest=str(result.digest),
+        )
+        assert unknown.reason == "RECONCILE_REQUIRED"
+        assert unknown.submit_calls == 0
     finally:
         cleanup(engine, created)
         engine.dispose()

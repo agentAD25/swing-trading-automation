@@ -121,6 +121,8 @@ def test_plan_is_not_persisted_as_dry_run(monkeypatch: pytest.MonkeyPatch) -> No
     functions = [node.name for node in tree.body if isinstance(node, ast.FunctionDef)]
     assert "submit_paper_order" not in functions
     assert "IntegratedPaperLedger" in source
+    assert "campaign_ceiling=MAX_NEW_CAMPAIGN" in source
+    assert "admission_ceiling=MAX_NEW_PER_DAY" in source
     assert "record_dry_run_intent(" not in source
 
 

@@ -214,6 +214,45 @@ def junit_counts(path: str) -> dict[str, int]:
     return totals
 
 
+def sanitized_junit_failures(path: str) -> str:
+    """Return failed node names and assertions without secrets or URLs."""
+
+    root = ET.parse(path).getroot()
+    lines: list[str] = []
+    for case in root.iter("testcase"):
+        problem = case.find("failure")
+        if problem is None:
+            problem = case.find("error")
+        if problem is None:
+            continue
+        name = case.attrib.get("name", "unknown")
+        message = (problem.attrib.get("message") or problem.text or "").strip()
+        message = " ".join(message.split())
+        lowered = message.lower()
+        if "://" in message or "password" in lowered or "swingtrade_test_postgres" in lowered:
+            message = "[redacted]"
+        if len(message) > 400:
+            message = message[:400]
+        lines.append(f"FAILED {name}: {message}")
+    return "\n".join(lines)
+
+
+def classify_connect_failure(error: BaseException) -> str:
+    """Classify a connection failure without returning the URL or password."""
+
+    text = f"{type(error).__name__} {error}".lower()
+    if "password" in text or "authentication" in text or "auth" in text:
+        return "M11_POSTGRES_AUTHENTICATION_FAILED"
+    if (
+        "could not connect" in text
+        or "connection refused" in text
+        or "timeout" in text
+        or "actively refused" in text
+    ):
+        return "M11_POSTGRES_CONNECTIVITY_FAILED"
+    return "M11_POSTGRES_IDENTITY_REFUSED"
+
+
 def _assert_identity(engine: Engine) -> None:
     with engine.connect() as connection:
         transaction = connection.begin()
@@ -285,6 +324,18 @@ def _command(argv: list[str]) -> int:
             "tests={tests} failures={failures} errors={errors} skipped={skipped}".format(**counts)
         )
         return 0
+    if command == "junit-failures":
+        if len(argv) != 3:
+            print("M11_POSTGRES_FAIL")
+            return 1
+        try:
+            report = sanitized_junit_failures(argv[2])
+        except (OSError, ET.ParseError, ValueError):
+            print("M11_POSTGRES_FAIL")
+            return 1
+        if report:
+            print(report)
+        return 0
     if command == "verify-before":
         return _verify_before(argv)
     if command == "verify-after":
@@ -306,8 +357,8 @@ def _verify_before(argv: list[str]) -> int:
     except TargetRefused:
         print("M11_POSTGRES_IDENTITY_REFUSED")
         return 1
-    except Exception:
-        print("M11_POSTGRES_IDENTITY_REFUSED")
+    except Exception as error:
+        print(classify_connect_failure(error))
         return 1
     print("M11_POSTGRES_IDENTITY_OK")
     return 0
@@ -331,8 +382,8 @@ def _verify_after(argv: list[str]) -> int:
     except (OSError, json.JSONDecodeError):
         print("M11_POSTGRES_FAIL")
         return 1
-    except Exception:
-        print("M11_POSTGRES_IDENTITY_REFUSED")
+    except Exception as error:
+        print(classify_connect_failure(error))
         return 1
     if before != after:
         print("M11_POSTGRES_PRESERVATION_FAILED")

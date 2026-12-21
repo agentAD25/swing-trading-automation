@@ -35,7 +35,7 @@ function Set-AppPassword {
     if (-not [Environment]::UserInteractive) {
         return $false
     }
-    $secure = Read-Host -AsSecureString -Prompt "Application-role password"
+    $secure = Read-Host -AsSecureString -Prompt "PostgreSQL swingtrade_app password (127.0.0.1:5433 / swingtrade_receipt_dev)"
     $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
     $plain = $null
     try {
@@ -123,19 +123,23 @@ function Invoke-Acceptance {
         return
     }
     if ($tests -ne $ExpectedTests -or $pytestCode -ne 0 -or $failures -ne 0 -or $errors -ne 0) {
+        $report = & py -3 $Helper junit-failures $junit
+        foreach ($line in @($report)) {
+            if ("$line".Trim() -ne "") { Write-Output "$line" }
+        }
         Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL"
         $script:FinalExit = 1
         return
     }
-    Write-Output "LANE2_RUNTIME_APP_ROLE_PASS"
-    Write-Output "EXPECTED_TESTS=$ExpectedTests"
-    Write-Output "APPLICATION_ROLE_CANNOT_DELETE"
     $persist = @(& py -3 -c "from swingtrade.alpaca_paper_evidence import persist_sitting_evidence; print(persist_sitting_evidence('runtime_app_role', result='LANE2_RUNTIME_APP_ROLE_PASS', tests=7, database='swingtrade_receipt_dev', role='swingtrade_app'))")
     if (($persist | Out-String).Trim() -ne "EVIDENCE_PERSISTED") {
         Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL evidence persist"
         $script:FinalExit = 1
         return
     }
+    Write-Output "LANE2_RUNTIME_APP_ROLE_PASS"
+    Write-Output "EXPECTED_TESTS=$ExpectedTests"
+    Write-Output "APPLICATION_ROLE_CANNOT_DELETE"
     $script:FinalExit = 0
 }
 
@@ -146,7 +150,7 @@ try {
     Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL"
     $script:FinalExit = 1
 } finally {
-    if ($script:FinalJunit -and (Test-Path -LiteralPath $script:FinalJunit)) {
+    if ($script:FinalExit -eq 0 -and $script:FinalJunit -and (Test-Path -LiteralPath $script:FinalJunit)) {
         Remove-Item -LiteralPath $script:FinalJunit -Force
     }
     Clear-ProcessSecrets

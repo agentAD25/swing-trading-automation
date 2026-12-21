@@ -36,7 +36,7 @@ function Set-RuntimePassword {
     if (-not [Environment]::UserInteractive) {
         return $false
     }
-    $secure = Read-Host -AsSecureString -Prompt "Migrator password"
+    $secure = Read-Host -AsSecureString -Prompt "PostgreSQL swingtrade_migrator password (127.0.0.1:5433 / swingtrade_receipt_test)"
     $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
     $plain = $null
     try {
@@ -146,18 +146,22 @@ function Invoke-Acceptance {
     $errors = [int]$match.Groups[3].Value
     $skipped = [int]$match.Groups[4].Value
     if ($skipped -ne 0 -or $tests -ne $ExpectedTests -or $pytestCode -ne 0 -or $failures -ne 0 -or $errors -ne 0) {
+        $report = & py -3 $Helper junit-failures $junit
+        foreach ($line in @($report)) {
+            if ("$line".Trim() -ne "") { Write-Output "$line" }
+        }
         Write-Output "LANE2_RELEASE_CONSUME_POSTGRES_FAIL"
         $script:FinalExit = 1
         return
     }
-    Write-Output "LANE2_RELEASE_CONSUME_POSTGRES_PASS"
-    Write-Output "EXPECTED_TESTS=$ExpectedTests"
     $persist = @(& py -3 -c "from swingtrade.alpaca_paper_evidence import persist_sitting_evidence; print(persist_sitting_evidence('release_consume', result='LANE2_RELEASE_CONSUME_POSTGRES_PASS', tests=4, database='swingtrade_receipt_test', role='swingtrade_migrator'))")
     if (($persist | Out-String).Trim() -ne "EVIDENCE_PERSISTED") {
         Write-Output "LANE2_RELEASE_CONSUME_POSTGRES_FAIL evidence persist"
         $script:FinalExit = 1
         return
     }
+    Write-Output "LANE2_RELEASE_CONSUME_POSTGRES_PASS"
+    Write-Output "EXPECTED_TESTS=$ExpectedTests"
     $script:FinalExit = 0
 }
 
@@ -171,7 +175,7 @@ try {
     if ($script:FinalSnap -and (Test-Path -LiteralPath $script:FinalSnap)) {
         Remove-Item -LiteralPath $script:FinalSnap -Force
     }
-    if ($script:FinalJunit -and (Test-Path -LiteralPath $script:FinalJunit)) {
+    if ($script:FinalExit -eq 0 -and $script:FinalJunit -and (Test-Path -LiteralPath $script:FinalJunit)) {
         Remove-Item -LiteralPath $script:FinalJunit -Force
     }
     Clear-ProcessSecrets

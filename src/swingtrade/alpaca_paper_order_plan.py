@@ -26,6 +26,8 @@ from swingtrade.alpaca_paper_campaign import (
 from swingtrade.alpaca_paper_custody import PAPER_KEY_ID_TARGET, PAPER_SECRET_TARGET
 from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_order_sim import (
+    MAX_NEW_CAMPAIGN,
+    MAX_NEW_PER_DAY,
     MAX_NOTIONAL,
     SYMBOL,
     broker_client_order_id,
@@ -45,9 +47,7 @@ BROKER_BODY_FIELDS = frozenset(
         "type",
     }
 )
-INTERNAL_FIELDS = frozenset(
-    {"inventory_verified", "open_orders_verified", "sendable"}
-)
+INTERNAL_FIELDS = frozenset({"inventory_verified", "open_orders_verified", "sendable"})
 READ_PATHS = (
     "/v2/account",
     "/v2/clock",
@@ -199,7 +199,11 @@ class PaperOrderPlan:
         ):
             raise GrantError("CLIENT_ORDER_ID_REJECTED")
         admission = IntegratedPaperLedger().record_intent(
-            connection, intent, event_id=event_id, admission_ceiling=3
+            connection,
+            intent,
+            event_id=event_id,
+            admission_ceiling=MAX_NEW_PER_DAY,
+            campaign_ceiling=MAX_NEW_CAMPAIGN,
         )
         if admission.authorizes_submission:
             raise GrantError("WRITER_AUTHORIZATION_REJECTED")
@@ -344,9 +348,7 @@ def broker_order_lookup_url(broker_order_id: str) -> str:
 def paper_read_report() -> dict[str, object]:
     """Check the existing read routes without a broker request."""
 
-    routes = tuple(
-        classify_route("GET", f"https://{PAPER_HOST}{path}") for path in READ_PATHS
-    )
+    routes = tuple(classify_route("GET", f"https://{PAPER_HOST}{path}") for path in READ_PATHS)
     read_budget_allowed("account", 0)
     read_budget_allowed("broker", 0)
     return {

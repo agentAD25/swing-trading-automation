@@ -310,6 +310,51 @@ def test_writer_unknown_and_rejected_do_not_release_capacity() -> None:
         )
 
 
+def test_integrated_adapter_enforces_campaign_ceiling_when_caller_omits_it() -> None:
+    published = Published()
+    ledger = IntegratedPaperLedger()
+    serial = 0
+    last = None
+    for day, count in ((_NOW, 3), (_DAY_TWO, 3), (_DAY_THREE, 2)):
+        for index in range(count):
+            intent, _identity, _broker = identities(
+                _order(f"direct_aapl_omit_{day.day}_{index}"),
+                observed_at=day,
+            )
+            writer = Connection(published)
+            admission = ledger.record_intent(
+                writer,
+                intent,
+                event_id=f"event_omit_{serial:04d}",
+                admission_ceiling=3,
+            )
+            writer.commit()
+            assert admission.inserted is True
+            last = intent
+            serial += 1
+    assert serial == 8
+    ninth, _identity, _broker = identities(
+        _order("direct_aapl_omit_ninth"),
+        observed_at=_DAY_THREE,
+    )
+    writer = Connection(published)
+    with pytest.raises(LedgerConflict):
+        ledger.record_intent(
+            writer,
+            ninth,
+            event_id="event_omit_ninth",
+            admission_ceiling=3,
+        )
+    assert last is not None
+    replay = ledger.record_intent(
+        Connection(published),
+        last,
+        event_id="event_omit_replay",
+        admission_ceiling=3,
+    )
+    assert replay.inserted is False
+
+
 def test_legacy_writer_without_campaign_ceiling_is_rejected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

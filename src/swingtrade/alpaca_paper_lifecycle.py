@@ -133,14 +133,16 @@ class IntegratedPaperLedger:
             raise GrantError("CAMPAIGN_ADMISSION_UNCERTIFIED")
         writer = cast(Any, record_paper_intent)
         if "campaign_ceiling" in parameters:
+            enforced_daily = MAX_NEW_PER_DAY if admission_ceiling is None else admission_ceiling
+            enforced_campaign = MAX_NEW_CAMPAIGN if campaign_ceiling is None else campaign_ceiling
             return cast(
                 PaperAdmission,
                 writer(
                     connection,
                     intent,
                     event_id=event_id,
-                    admission_ceiling=admission_ceiling,
-                    campaign_ceiling=campaign_ceiling,
+                    admission_ceiling=enforced_daily,
+                    campaign_ceiling=enforced_campaign,
                 ),
             )
         return record_paper_intent(
@@ -153,9 +155,7 @@ class IntegratedPaperLedger:
     def confirm(self, connection: object, intent_id: str, digest: str) -> PaperAdmission:
         return confirm_paper_intent(connection, intent_id, digest)
 
-    def claim_attempt(
-        self, connection: object, intent_id: str, *, event_id: str
-    ) -> PaperAdmission:
+    def claim_attempt(self, connection: object, intent_id: str, *, event_id: str) -> PaperAdmission:
         return claim_paper_attempt(connection, intent_id, event_id=event_id)
 
     def record_submission(
@@ -601,9 +601,7 @@ def v1_economic_identity(order: ApprovedOrder) -> str:
         (
             AUTHORIZED_ENVIRONMENT,
             order.track,
-            order.provenance_id[:32].lower()
-            if order.track == "STATSEDGE"
-            else order.provenance_id,
+            order.provenance_id[:32].lower() if order.track == "STATSEDGE" else order.provenance_id,
             order.campaign_id,
             order.account_id,
             order.symbol,
@@ -833,9 +831,7 @@ def run_lifecycle(
             authorize_campaign()
         if prior_digest is not None:
             reader = _open(open_reader)
-            recovered = recover_committed_lifecycle(
-                ledger, reader, intent.intent_id, prior_digest
-            )
+            recovered = recover_committed_lifecycle(ledger, reader, intent.intent_id, prior_digest)
             replay = consume_durable_replay(
                 recovered,
                 intent_id=intent.intent_id,
@@ -880,9 +876,7 @@ def run_lifecycle(
         writer_digest = admission.digest
         reader = _open(open_reader)
         confirmed = _confirm_identity(ledger, reader, intent, writer_digest)
-        recovered = recover_committed_lifecycle(
-            ledger, reader, intent.intent_id, writer_digest
-        )
+        recovered = recover_committed_lifecycle(ledger, reader, intent.intent_id, writer_digest)
         counts = ledger.counters(
             reader, intent.campaign_id, intent.session_id, intent.daily_risk_id
         )
@@ -964,9 +958,7 @@ def run_lifecycle(
         if modeled_synthetic and transport is None:
             raise GrantError("TRANSPORT_ABSENT")
         submission = _open(open_writer)
-        ledger.record_submission(
-            submission, intent.intent_id, event_id=_token("submit", identity)
-        )
+        ledger.record_submission(submission, intent.intent_id, event_id=_token("submit", identity))
         _commit(commit, submission)
         submission_reader = _open(open_reader)
         _confirm_identity(ledger, submission_reader, intent, writer_digest)
@@ -1786,9 +1778,7 @@ def _record(
         raise GrantError("OUTCOME_CONTRACT_MISSING")
     writer = open_writer()
     material = identity if fill is None else f"{identity}|{canonical_decimal(fill)}"
-    prefix = {"UNKNOWN": "unk", "ACKNOWLEDGED": "ack", "REJECTED": "rej", "FILL": "fil"}[
-        outcome
-    ]
+    prefix = {"UNKNOWN": "unk", "ACKNOWLEDGED": "ack", "REJECTED": "rej", "FILL": "fil"}[outcome]
     ledger.record_outcome(
         writer,
         intent_id,

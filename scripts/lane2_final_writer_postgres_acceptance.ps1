@@ -44,19 +44,52 @@ function Show-Redacted([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) {
         return
     }
-    $shown = 0
     foreach ($line in (Get-Content -LiteralPath $Path)) {
-        if ($shown -ge 80) {
-            break
-        }
         $secretLine = $line -match "://" -or $line -match "(?i)password"
         if ($secretLine -or $line -match "SWINGTRADE_TEST_POSTGRES") {
             Write-Output "[redacted]"
         } else {
             Write-Output $line
         }
-        $shown = $shown + 1
     }
+}
+
+function Show-FailedTests([string]$JunitPath) {
+    if (-not (Test-Path -LiteralPath $JunitPath)) {
+        Write-Output "LANE2_FINAL_WRITER_POSTGRES_FAIL diagnostics unavailable"
+        return
+    }
+    $report = & py -3 $Helper junit-failures $JunitPath
+    foreach ($line in @($report)) {
+        $text = "$line"
+        if ($text -match "://" -or $text -match "(?i)password" -or $text -match "SWINGTRADE_TEST_POSTGRES") {
+            Write-Output "[redacted]"
+        } elseif ($text.Trim() -ne "") {
+            Write-Output $text
+        }
+    }
+}
+
+function Save-FailureDiagnostics([string]$JunitPath, [string]$LogPath) {
+    $dir = Join-Path $env:TEMP "lane2-sitting-diagnostics"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $stamp = [guid]::NewGuid().ToString("N")
+    if (Test-Path -LiteralPath $JunitPath) {
+        Copy-Item -LiteralPath $JunitPath -Destination (Join-Path $dir ("final-writer-" + $stamp + ".xml"))
+    }
+    if (Test-Path -LiteralPath $LogPath) {
+        $safe = Join-Path $dir ("final-writer-" + $stamp + ".txt")
+        $kept = @()
+        foreach ($line in (Get-Content -LiteralPath $LogPath)) {
+            if ($line -match "://" -or $line -match "(?i)password" -or $line -match "SWINGTRADE_TEST_POSTGRES") {
+                $kept += "[redacted]"
+            } else {
+                $kept += $line
+            }
+        }
+        Set-Content -LiteralPath $safe -Value $kept -Encoding ascii
+    }
+    Write-Output "LANE2_FINAL_WRITER_DIAGNOSTICS_RETAINED"
 }
 
 function Set-RuntimePassword {
@@ -66,7 +99,7 @@ function Set-RuntimePassword {
     if (-not [Environment]::UserInteractive) {
         return $false
     }
-    $secure = Read-Host -AsSecureString -Prompt "Password"
+    $secure = Read-Host -AsSecureString -Prompt "PostgreSQL swingtrade_migrator password (127.0.0.1:5433 / swingtrade_receipt_test)"
     $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
     $plain = $null
     try {
@@ -155,7 +188,7 @@ print(ACCEPTED_WRITER_BLOB)
         return
     }
     if (-not (Set-RuntimePassword)) {
-        Write-Output "LANE2_FINAL_WRITER_POSTGRES_FAIL"
+        Write-Output "LANE2_FINAL_WRITER_POSTGRES_FAIL authentication prompt unavailable"
         $script:FinalExit = 1
         return
     }
@@ -173,8 +206,18 @@ print(ACCEPTED_WRITER_BLOB)
     $script:FinalJunit = $junit
     $script:FinalLog = $log
     $before = ((& py -3 $Helper verify-before $snap) | Out-String).Trim()
+    if ($before -eq "M11_POSTGRES_AUTHENTICATION_FAILED") {
+        Write-Output "LANE2_FINAL_WRITER_POSTGRES_AUTHENTICATION_FAILED"
+        $script:FinalExit = 1
+        return
+    }
+    if ($before -eq "M11_POSTGRES_CONNECTIVITY_FAILED") {
+        Write-Output "LANE2_FINAL_WRITER_POSTGRES_CONNECTIVITY_FAILED"
+        $script:FinalExit = 1
+        return
+    }
     if ($LASTEXITCODE -ne 0 -or $before -ne "M11_POSTGRES_IDENTITY_OK") {
-        Write-Output "LANE2_FINAL_WRITER_POSTGRES_IDENTITY_REFUSED"
+        Write-Output "LANE2_FINAL_WRITER_POSTGRES_PRETEST_VERIFICATION_FAILED"
         $script:FinalExit = 1
         return
     }
@@ -193,14 +236,34 @@ print(ACCEPTED_WRITER_BLOB)
     $pytestCode = $LASTEXITCODE
     $after = ((& py -3 $Helper verify-after $snap) | Out-String).Trim()
     if ($after -eq "M11_POSTGRES_PRESERVATION_FAILED") {
+        Show-FailedTests $junit
         Show-Redacted $log
+        Save-FailureDiagnostics $junit $log
         Write-Output "LANE2_FINAL_WRITER_POSTGRES_PRESERVATION_FAILED"
         $script:FinalExit = 1
         return
     }
-    if ($LASTEXITCODE -ne 0 -or $after -ne "M11_POSTGRES_PRESERVED") {
+    if ($after -eq "M11_POSTGRES_AUTHENTICATION_FAILED") {
+        Show-FailedTests $junit
         Show-Redacted $log
-        Write-Output "LANE2_FINAL_WRITER_POSTGRES_IDENTITY_REFUSED"
+        Save-FailureDiagnostics $junit $log
+        Write-Output "LANE2_FINAL_WRITER_POSTGRES_AUTHENTICATION_FAILED"
+        $script:FinalExit = 1
+        return
+    }
+    if ($after -eq "M11_POSTGRES_CONNECTIVITY_FAILED") {
+        Show-FailedTests $junit
+        Show-Redacted $log
+        Save-FailureDiagnostics $junit $log
+        Write-Output "LANE2_FINAL_WRITER_POSTGRES_CONNECTIVITY_FAILED"
+        $script:FinalExit = 1
+        return
+    }
+    if ($LASTEXITCODE -ne 0 -or $after -ne "M11_POSTGRES_PRESERVED") {
+        Show-FailedTests $junit
+        Show-Redacted $log
+        Save-FailureDiagnostics $junit $log
+        Write-Output "LANE2_FINAL_WRITER_POSTGRES_POSTTEST_VERIFICATION_FAILED"
         $script:FinalExit = 1
         return
     }
@@ -227,18 +290,20 @@ print(ACCEPTED_WRITER_BLOB)
         return
     }
     if ($pytestCode -ne 0 -or $failures -ne 0 -or $errors -ne 0) {
+        Show-FailedTests $junit
         Show-Redacted $log
+        Save-FailureDiagnostics $junit $log
         Write-Output "LANE2_FINAL_WRITER_POSTGRES_FAIL"
         $script:FinalExit = 1
         return
     }
-    Write-Output "LANE2_FINAL_WRITER_POSTGRES_PASS"
     $persist = @(& py -3 -c "from swingtrade.alpaca_paper_evidence import persist_sitting_evidence; print(persist_sitting_evidence('final_writer_consumer', result='LANE2_FINAL_WRITER_POSTGRES_PASS', tests=10, database='swingtrade_receipt_test', role='swingtrade_migrator'))")
     if (($persist | Out-String).Trim() -ne "EVIDENCE_PERSISTED") {
         Write-Output "LANE2_FINAL_WRITER_POSTGRES_FAIL evidence persist"
         $script:FinalExit = 1
         return
     }
+    Write-Output "LANE2_FINAL_WRITER_POSTGRES_PASS"
     $script:FinalExit = 0
 }
 
@@ -252,11 +317,13 @@ try {
     if ($script:FinalSnap -and (Test-Path -LiteralPath $script:FinalSnap)) {
         Remove-Item -LiteralPath $script:FinalSnap -Force
     }
-    if ($script:FinalJunit -and (Test-Path -LiteralPath $script:FinalJunit)) {
-        Remove-Item -LiteralPath $script:FinalJunit -Force
-    }
-    if ($script:FinalLog -and (Test-Path -LiteralPath $script:FinalLog)) {
-        Remove-Item -LiteralPath $script:FinalLog -Force
+    if ($script:FinalExit -eq 0) {
+        if ($script:FinalJunit -and (Test-Path -LiteralPath $script:FinalJunit)) {
+            Remove-Item -LiteralPath $script:FinalJunit -Force
+        }
+        if ($script:FinalLog -and (Test-Path -LiteralPath $script:FinalLog)) {
+            Remove-Item -LiteralPath $script:FinalLog -Force
+        }
     }
     Clear-ProcessSecrets
 }

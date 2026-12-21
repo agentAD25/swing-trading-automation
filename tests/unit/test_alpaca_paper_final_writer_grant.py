@@ -118,6 +118,11 @@ def test_final_writer_grant_without_atomic_writer_stays_not_run() -> None:
     assert "LANE2_FINAL_WRITER_POSTGRES_NOT_RUN" in result.stdout
     source = script.read_text(encoding="utf-8")
     assert "ATOMIC_WRITER_REQUIRED" in source
+    prompt = (
+        "PostgreSQL swingtrade_migrator password "
+        "(127.0.0.1:5433 / swingtrade_receipt_test)"
+    )
+    assert prompt in source
 
 
 def test_final_writer_target_refuses_protected_and_production_shapes() -> None:
