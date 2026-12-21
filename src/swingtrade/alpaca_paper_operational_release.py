@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from getpass import getpass
@@ -414,6 +415,25 @@ def _moment(value: str) -> datetime | None:
     return parsed.replace(tzinfo=UTC)
 
 
+def _signing_passphrase() -> str:
+    """Read the signing passphrase from custody or one attended prompt."""
+
+    try:
+        from swingtrade.alpaca_paper_runtime_custody import (
+            read_signing_passphrase_for_enrollment_check,
+        )
+
+        custodied = read_signing_passphrase_for_enrollment_check()
+        if custodied != "":
+            return custodied
+    except GrantError:
+        if os.environ.get("LANE2_UNATTENDED_RUNTIME") == "1":
+            raise ReleaseError("CREDENTIAL_UNAVAILABLE") from None
+    if os.environ.get("LANE2_UNATTENDED_RUNTIME") == "1":
+        raise ReleaseError("CREDENTIAL_UNAVAILABLE")
+    return getpass("Alpaca PAPER Signing Key Passphrase: ")
+
+
 def _load_key(private_pem: bytes, passphrase: str) -> RSAPrivateKey:
     try:
         key = serialization.load_pem_private_key(private_pem, passphrase.encode("utf-8"))
@@ -457,7 +477,7 @@ def main() -> None:
         raw = json.loads(args.fields.read_text(encoding="utf-8"))
         if type(raw) is not dict:
             raise ReleaseError("RELEASE_BINDING_INCOMPLETE")
-        passphrase = getpass("Campaign signing passphrase: ")
+        passphrase = _signing_passphrase()
         release_id = write_signed_release(
             args.private_key.read_bytes(),
             passphrase,

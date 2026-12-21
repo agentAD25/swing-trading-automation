@@ -76,11 +76,22 @@ def require_runtime_prerequisites() -> None:
 def _application_password() -> str:
     """Read the application-role password only after every gate has passed."""
 
+    try:
+        from swingtrade.alpaca_paper_runtime_custody import read_app_runtime_password
+
+        custodied = read_app_runtime_password()
+        if custodied != "":
+            return custodied
+    except GrantError:
+        if os.environ.get("LANE2_UNATTENDED_RUNTIME") == "1":
+            raise GrantError("CREDENTIAL_UNAVAILABLE") from None
+    if os.environ.get("LANE2_UNATTENDED_RUNTIME") == "1":
+        raise GrantError("CREDENTIAL_UNAVAILABLE")
     if os.environ.get(APP_PASSWORD_STDIN_FLAG) == "1":
         line = sys.stdin.readline()
         return line.rstrip("\r\n")
     if sys.stdin.isatty():
-        return getpass.getpass("Application-role password: ")
+        return getpass.getpass("PostgreSQL Application Runtime Password: ")
     return ""
 
 

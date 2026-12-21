@@ -7159,3 +7159,31 @@ checkout, and receipts were not modified.
 This successor is not canonical. Independent verification of `932ff5d`
 does not transfer to this remediation. `economic_admission_accepted()`
 remains False. Do not integrate before Test A reconciliation.
+
+## 2026-12-21 — Unattended PAPER runtime successor
+
+### Scope
+
+The Test A packet stopped at operational-release signing with
+`PASSPHRASE_REJECTED` and `SUBMIT_CALLS=0`. Repeated interactive
+signing and database prompts are treated as a production architecture
+defect. This isolated successor preserves the verified StatsEdge
+consumer and adds fail-closed standing authorization, Windows custody
+hooks, premarket readiness, and a synthetic unattended runtime.
+ADR-0017 remains Proposed. The protected Test A checkout was not
+modified.
+
+### Evidence
+
+Focused unattended-runtime tests cover credential names, DPAPI
+roundtrip, wildcard/LIVE refusal, unauthorized instruction with zero
+submissions, uncertain-execution no-retry, and readiness with
+`SUBMIT_CALLS=0`. Runtime pytest was not run against real credentials.
+Windows 5433 was not queried by this agent. No Alpaca POST.
+
+### Readiness
+
+This successor is not canonical and is not operationally activated.
+Unattended PAPER execution requires accepted ADR-0017, signed standing
+authorization, custody enrollment, independent verification, and Lane 1
+integration.
