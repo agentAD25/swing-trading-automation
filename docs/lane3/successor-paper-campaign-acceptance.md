@@ -20,8 +20,12 @@ and `_require_terms` exact-match. Lane 3 does not change that file.
 
 - `activated_at`: `2026-12-21T21:33:36Z` (equals old expiry; no overlap)
 - `expires_at`: `2027-01-04T21:33:36Z` (unix `1799098416`, exactly 14 days)
-- Sign and publish the bundle **before** 16:33:36 ET so there is no
-  authorization gap. Until `activated_at`, `GRANT_NOT_ACTIVE` is correct.
+- Sign the successor to a **staging** path before `2026-12-21T21:33:36Z`.
+- Keep the live ProgramData `campaign.bundle` as the current identity
+  until that instant. Installing the successor early would replace the
+  live grant and return `GRANT_NOT_ACTIVE` for the remaining window.
+- Immediately after old expiry, `install` the staged successor.
+- Do not re-sign or extend the old identity.
 
 ## Preserved terms (must match `_require_terms`)
 
@@ -45,11 +49,13 @@ PostgreSQL consume rows stay bound to the old identity.
 2. Operator issues
    `OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_SUCCESSOR_CAMPAIGN_AUTHORIZED`
    for that SHA/tree.
-3. Interactive `write_signed_campaign` with canonical passphrase prompt
-   `Alpaca PAPER Signing Key Passphrase`. Agents do not hold the
-   passphrase.
-4. Publish campaign and revocation bundles under ProgramData using the
-   existing seal helpers. Do not copy the private key.
+3. Interactive `python -m swingtrade.alpaca_paper_campaign_sign sign`
+   against a staging destination. The helper prompt is
+   `Campaign signing passphrase:`. Agents do not hold the passphrase.
+   Do not type it into chat.
+4. Leave ProgramData unchanged until old expiry. Then
+   `python -m swingtrade.alpaca_paper_campaign_sign install` from the
+   staged files. Do not copy the private key.
 
 ## Token
 
