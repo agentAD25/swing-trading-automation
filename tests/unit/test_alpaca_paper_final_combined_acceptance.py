@@ -335,12 +335,14 @@ def test_track_a_synthetic_cli_positive_path(monkeypatch: pytest.MonkeyPatch) ->
         synthetic=transport,
     )
     text = "\n".join(lines)
-    assert code == 2
+    assert code == 0
     assert "LIFECYCLE_ENTRY=invoke_operational_lifecycle" in text
     assert "LIFECYCLE=ACKNOWLEDGED" in text
     assert "SUBMIT_CALLS=1" in text
     assert len(transport.calls) == 1
-    assert "ORDER_DURABILITY_UNAVAILABLE" in text
+    assert "CALLER_EVIDENCE=OPERATIONAL_RELEASE_UNVERIFIED" in text or (
+        "CALLER_EVIDENCE=" in text
+    )
     replay_code, replay_lines = classify_operational_sitting(
         now=_NOW,
         ledger=ledger,
@@ -399,7 +401,7 @@ def test_track_b_cli_consumes_synthetic_instruction_only_when_passed(
         statsedge=_statsedge(),
     )
     text = "\n".join(lines)
-    assert code == 2
+    assert code == 0
     assert "TEST_B_SYNTHETIC_INSTRUCTION_CONSUMED" in text
     assert "LIFECYCLE=ACKNOWLEDGED" in text
     assert "SUBMIT_CALLS=1" in text

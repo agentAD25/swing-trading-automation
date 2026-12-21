@@ -177,3 +177,171 @@ def test_ephemeral_signature_is_not_production_authority(
     )
     with pytest.raises(GrantError):
         load_published_release()
+
+
+def test_controlled_signed_release_verifies_when_bindings_match(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from swingtrade.alpaca_paper_lifecycle import economic_identity
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.BestAvailableEncryption(_PASSPHRASE.encode()),
+    )
+    order = approved_test_order(
+        limit_price=Decimal("10"),
+        campaign_id="camp",
+        account_id="acct",
+        session_id="2026-12-21T14:50:00Z",
+    )
+    fields = {
+        "decision": "OPERATOR_LANE2_PAPER_ORDER_RELEASE_AUTHORIZED",
+        "commit": "a" * 40,
+        "tree": "b" * 40,
+        "writer_blob": "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48",
+        "final_writer_evidence": "EVIDENCE_BOUND",
+        "release_consume_evidence": "EVIDENCE_BOUND",
+        "runtime_app_role_evidence": "EVIDENCE_BOUND",
+        "database": "swingtrade_receipt_dev",
+        "role": "swingtrade_app",
+        "system_identifier": "7707684291752896980",
+        "revision": "0004_instruction_receipts",
+        "account_id": "acct",
+        "campaign_id": "camp",
+        "instruction_id": "direct_aapl_test_a",
+        "economic_digest": economic_identity(order),
+        "quantity": "1",
+        "limit_price": "10",
+        "order_type": "LIMIT",
+        "time_in_force": "DAY",
+        "symbol": "AAPL",
+        "side": "BUY",
+        "session_started_at": "2026-12-21T14:50:00Z",
+        "expires_at": "2026-12-21T16:50:00Z",
+        "revocation_generation": 1,
+        "authorized_operation": "POST https://paper-api.alpaca.markets/v2/orders",
+        "track": "A",
+    }
+    identity = {"commit": "a" * 40, "tree": "b" * 40, "status": "VERIFIED"}
+
+    class _Grant:
+        account_id = "acct"
+        grant_id = "camp"
+        generation = 1
+
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.PRODUCTION_PUBLIC_MODULUS",
+        key.public_key().public_numbers().n,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.checkout_identity",
+        lambda: identity,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.classify_final_writer_evidence",
+        lambda: "EVIDENCE_BOUND",
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.classify_release_consume_evidence",
+        lambda: "EVIDENCE_BOUND",
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.classify_runtime_evidence",
+        lambda: "EVIDENCE_BOUND",
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.require_accepted_writer",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.authorize_campaign",
+        lambda: _Grant(),
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.authorize_campaign", lambda: _Grant()
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.require_accepted_writer", lambda: None
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.application_role_certified", lambda: True
+    )
+    release_id = write_signed_release(pem, _PASSPHRASE, fields, tmp_path)
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.release_directory",
+        lambda: tmp_path,
+    )
+    session = SessionFacts(
+        attested=True,
+        windows_identity_ok=True,
+        signed_campaign_ok=True,
+        started_at=_NOW - timedelta(minutes=10),
+        runtime_role_certified=True,
+    )
+    verified = verify_signed_operational_release(
+        order,
+        session,
+        _observed(),
+        now=_NOW,
+        release_id=release_id,
+    )
+    assert verified == "OPERATIONAL_RELEASE_VERIFIED"
+    short_fields = dict(fields)
+    short_fields["expires_at"] = "2026-12-21T15:20:00Z"
+    short_dir = tmp_path / "short"
+    write_signed_release(pem, _PASSPHRASE, short_fields, short_dir)
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.release_directory",
+        lambda: short_dir,
+    )
+    later = _NOW + timedelta(minutes=30)
+    expired = verify_signed_operational_release(
+        order,
+        session,
+        ObservationSet(
+            account_id="acct",
+            clock_open=True,
+            asset_tradable=True,
+            position=Decimal("0"),
+            open_orders=0,
+            day_count=0,
+            campaign_count=0,
+            observed_at=later,
+        ),
+        now=later,
+        release_id="",
+    )
+    assert expired == "OPERATIONAL_RELEASE_EXPIRED"
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.release_directory",
+        lambda: tmp_path,
+    )
+    mismatched = approved_test_order(
+        limit_price=Decimal("11"),
+        campaign_id="camp",
+        account_id="acct",
+        session_id="2026-12-21T14:50:00Z",
+    )
+    mismatch = verify_signed_operational_release(
+        mismatched,
+        session,
+        _observed(),
+        now=_NOW,
+        release_id=release_id,
+    )
+    assert mismatch == "RELEASE_ECONOMICS_MISMATCH"
+    revoked_grant = type("G", (), {"account_id": "acct", "grant_id": "camp", "generation": 2})
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.authorize_campaign",
+        lambda: revoked_grant(),
+    )
+    revoked = verify_signed_operational_release(
+        order,
+        session,
+        _observed(),
+        now=_NOW,
+        release_id=release_id,
+    )
+    assert revoked == "GRANT_REVOKED"

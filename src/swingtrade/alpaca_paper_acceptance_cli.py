@@ -12,7 +12,11 @@ import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
-from swingtrade.alpaca_paper_campaign import MAX_SESSION_HOURS, authorize_campaign
+from swingtrade.alpaca_paper_campaign import (
+    MAX_SESSION_HOURS,
+    authorize_campaign,
+    require_attended_session,
+)
 from swingtrade.alpaca_paper_evidence import (
     classify_final_writer_evidence,
     classify_release_consume_evidence,
@@ -22,6 +26,7 @@ from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_import_integrity import require_checkout_imports
 from swingtrade.alpaca_paper_lifecycle import (
     APPLICATION_DATABASE,
+    ApprovedOrder,
     ExecutableStatsEdgeInstruction,
     IntegratedPaperLedger,
     ObservationSet,
@@ -32,7 +37,9 @@ from swingtrade.alpaca_paper_lifecycle import (
     bind_release_source_identity,
     campaign_atomic_ceiling_certified,
     consume_executable_statsedge,
+    durable_admission_counts,
     evaluate_acceptance_authority,
+    identities,
     installed_writer_blob,
     invoke_operational_lifecycle,
     operational_order_gate,
@@ -42,7 +49,10 @@ from swingtrade.alpaca_paper_lifecycle import (
     writer_supports_campaign_ceiling,
 )
 from swingtrade.alpaca_paper_m13_acceptance import checkout_identity
-from swingtrade.alpaca_paper_runtime_db import refuse_caller_database_override
+from swingtrade.alpaca_paper_runtime_db import (
+    close_runtime_application_connection,
+    refuse_caller_database_override,
+)
 
 
 def _env(name: str) -> str:
@@ -88,6 +98,56 @@ def session_is_fresh(session_id: str, observed_at: str, *, now: datetime) -> boo
     if observed > now + timedelta(seconds=30):
         return False
     return True
+
+
+def production_commit(connection: object) -> None:
+    """Commit one production writer transaction. A missing commit stays closed."""
+
+    commit = getattr(connection, "commit", None)
+    if not callable(commit):
+        raise GrantError("COMMIT_UNCERTAIN")
+    commit()
+
+
+def production_close(connection: object) -> None:
+    """Close one production runtime connection."""
+
+    close_runtime_application_connection(connection)
+
+
+def production_admission_counts(
+    order: ApprovedOrder, observed_at: datetime
+) -> tuple[int, int]:
+    """Read durable daily and campaign admissions from the runtime database."""
+
+    intent, _identity, _broker = identities(order, observed_at=observed_at)
+    connection = production_open_connection()
+    try:
+        return durable_admission_counts(connection, intent)
+    finally:
+        production_close(connection)
+
+
+def _certification_lines() -> list[str]:
+    """Report current certification. These labels are not authorization."""
+
+    role = "CERTIFIED" if application_role_certified() else "RUNTIME_ROLE_UNCERTIFIED"
+    ceiling = (
+        "CERTIFIED"
+        if campaign_atomic_ceiling_certified()
+        else "CAMPAIGN_ADMISSION_UNCERTIFIED"
+    )
+    try:
+        operational_order_gate()
+        durability = "TRUSTED_EVIDENCE_BOUND"
+    except GrantError as error:
+        durability = error.reason
+    return [
+        f"APPLICATION_ROLE={role}",
+        f"ATOMIC_CEILING={ceiling}",
+        f"RELEASE_REPLAY={release_replay_certified_status()}",
+        f"PRODUCTION_ENTRY={durability}",
+    ]
 
 
 def classify_operational_sitting(
@@ -153,6 +213,7 @@ def classify_operational_sitting(
         "ORDER_DURABILITY_UNAVAILABLE",
         "CAMPAIGN_ADMISSION_UNCERTIFIED",
         "OPERATIONAL_RELEASE_REPLAY_UNCERTIFIED",
+        "OPERATIONAL_RELEASE_UNVERIFIED",
     }:
         lines.append(f"TWO_TRACK_DENIED {fabricated}")
         return 1, lines
@@ -170,7 +231,8 @@ def classify_operational_sitting(
     if track == "B" and statsedge is None:
         lines.append("TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
         lines.append("LIFECYCLE_ENTRY=NOT_INVOKED")
-        lines.append("ORDER_DURABILITY_UNAVAILABLE")
+        lines.append("SUBMIT_CALLS=0")
+        lines.extend(_certification_lines())
         return 2, lines
     if track != "B" and (instruction_id == "" or _env("LANE2_LIMIT_PRICE") == ""):
         lines.append("TEST_A_DENIED INSTRUCTION_AND_PRICE_REQUIRED")
@@ -201,6 +263,7 @@ def classify_operational_sitting(
         try:
             grant = authorize_campaign()
             started = _session_start(publication_root())
+            require_attended_session(started, current)
             _fields, release_id = load_published_release()
             observed_live = collect_operational_observations(day_count=0, campaign_count=0)
         except GrantError as error:
@@ -213,10 +276,10 @@ def classify_operational_sitting(
         clock_open = observed_live.clock_open
         asset_tradable = observed_live.asset_tradable
         open_orders = observed_live.open_orders
-        day_count = observed_live.day_count
-        campaign_count = observed_live.campaign_count
         position = observed_live.position
         observed_moment = observed_live.observed_at
+        lines.append(f"RELEASE_ID={release_id}")
+        lines.append("SIGNED_RELEASE_LOADED")
     else:
         if campaign_id == "" or account_id == "":
             lines.append("TWO_TRACK_DENIED CAMPAIGN_AND_ACCOUNT_REQUIRED")
@@ -257,6 +320,7 @@ def classify_operational_sitting(
     if track == "B":
         if statsedge is None:
             lines.append("TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
+            lines.append("SUBMIT_CALLS=0")
             return 2, lines
         try:
             order = consume_executable_statsedge(
@@ -267,6 +331,7 @@ def classify_operational_sitting(
             )
         except GrantError as error:
             lines.append(f"TEST_B_DENIED {error.reason}")
+            lines.append("SUBMIT_CALLS=0")
             return 1, lines
         lines.append("TEST_B_SYNTHETIC_INSTRUCTION_CONSUMED")
     else:
@@ -277,6 +342,15 @@ def classify_operational_sitting(
             session_id=session_id,
             instruction_id=instruction_id,
         )
+    if production:
+        try:
+            day_count, campaign_count = production_admission_counts(order, observed_moment)
+        except GrantError as error:
+            lines.append(f"TWO_TRACK_DENIED {error.reason}")
+            lines.append("SUBMIT_CALLS=0")
+            return 2, lines
+        lines.append(f"DAY_COUNT={day_count}")
+        lines.append(f"CAMPAIGN_COUNT={campaign_count}")
     session = SessionFacts(
         attested=True,
         windows_identity_ok=True,
@@ -330,10 +404,14 @@ def classify_operational_sitting(
             source_tree=identity["tree"],
             expected_tree=identity["tree"],
             operational_release=_env("LANE2_OPERATIONAL_RELEASE"),
-            release_id=_env("LANE2_RELEASE_ID"),
+            release_id="",
         )
     )
     lines.append("LIFECYCLE_ENTRY=invoke_operational_lifecycle")
+    writer_factory = open_writer or production_open_connection
+    reader_factory = open_reader or production_open_connection
+    commit_factory = commit or production_commit
+    close_factory = close if close is not None else (production_close if production else None)
     try:
         result = invoke_operational_lifecycle(
             order,
@@ -341,10 +419,10 @@ def classify_operational_sitting(
             observed,
             ledger or IntegratedPaperLedger(),
             now=current,
-            open_writer=open_writer or production_open_connection,  # type: ignore[arg-type]
-            open_reader=open_reader or production_open_connection,  # type: ignore[arg-type]
-            commit=commit or (lambda _connection: None),  # type: ignore[arg-type]
-            close=close,  # type: ignore[arg-type]
+            open_writer=writer_factory,  # type: ignore[arg-type]
+            open_reader=reader_factory,  # type: ignore[arg-type]
+            commit=commit_factory,  # type: ignore[arg-type]
+            close=close_factory,  # type: ignore[arg-type]
             synthetic=synthetic,
             release_id=release_id,
         )
@@ -361,18 +439,11 @@ def classify_operational_sitting(
         lines.append("TEST_A_PREPARATION_ONLY")
         lines.append(f"INSTRUCTION_ID={instruction_id}")
         lines.append(f"LIMIT_PRICE={_env('LANE2_LIMIT_PRICE')}")
-    lines.extend(
-        [
-            "CANONICAL_INTEGRATION_REQUIRED",
-            "APPLICATION_ROLE_CERTIFICATION_NOT_RUN",
-            "REAL_POSTGRESQL_CONSUMER_ACCEPTANCE_NOT_RUN",
-            "CAMPAIGN_ADMISSION_UNCERTIFIED",
-            "ORDER_DURABILITY_UNAVAILABLE",
-        ]
-    )
-    if production and "SUBMIT_CALLS=1" in lines:
+    lines.extend(_certification_lines())
+    if "SUBMIT_CALLS=1" in lines:
         lines.append("PAPER_DISPATCH_ATTEMPTED")
-        return 0, lines
+        if "LIFECYCLE=ACKNOWLEDGED" in lines or "LIFECYCLE=FILL" in lines:
+            return 0, lines
     return 2, lines
 
 
@@ -410,31 +481,13 @@ def offline_readiness_matrix(track: str) -> list[str]:
     except GrantError as error:
         lines.append(f"SIGNED_CAMPAIGN={error.reason}")
     lines.append(f"WRITER_BLOB={installed_writer_blob()}")
-    lines.append(
-        "RUNTIME_ROLE="
-        + ("CERTIFIED" if application_role_certified() else "RUNTIME_ROLE_UNCERTIFIED")
-    )
-    lines.append(
-        "ATOMIC_CEILING="
-        + (
-            "CERTIFIED"
-            if campaign_atomic_ceiling_certified()
-            else "CAMPAIGN_ADMISSION_UNCERTIFIED"
-        )
-    )
-    lines.append(f"RELEASE_REPLAY={release_replay_certified_status()}")
-    try:
-        operational_order_gate()
-        lines.append("PRODUCTION_ENTRY=ORDER_STOP_ABSENT")
-    except GrantError as error:
-        lines.append(f"PRODUCTION_ENTRY={error.reason}")
+    lines.extend(_certification_lines())
     if track == "B":
         lines.append("TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
         lines.append("TEST_B_TECHNICAL_READY_WAITING_AUTHENTIC_INSTRUCTION")
     else:
         lines.append("TEST_A_PREPARATION_ONLY")
         lines.append("TEST_A_OFFLINE_SOURCE_READY")
-    lines.append("ORDER_DURABILITY_UNAVAILABLE")
     return lines
 
 

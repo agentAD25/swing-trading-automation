@@ -135,3 +135,99 @@ def test_unsigned_release_binding_is_not_a_signature() -> None:
     assert application_role_certified() is False
     assert campaign_atomic_ceiling_certified() is False
     assert release_replay_certified() is False
+
+
+def test_bound_sitting_evidence_does_not_treat_denied_caller_release_as_fabricated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Promoted sitting evidence must reach signed-release verification."""
+
+    from swingtrade.alpaca_paper_acceptance_cli import classify_operational_sitting
+    from swingtrade.alpaca_paper_lifecycle import evaluate_acceptance_authority
+
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.application_role_certified",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.campaign_atomic_ceiling_certified",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.release_replay_certified",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.operational_order_gate",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_acceptance_cli.operational_order_gate",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_acceptance_cli.authorize_campaign",
+        lambda: None,
+    )
+    identity = {
+        "commit": "8bdca1c5395c39b81915eea34744ee59c7d94dd8",
+        "tree": "28a0cf14c52f510e7826ec6fbe7349946e583f8d",
+        "status": "VERIFIED",
+    }
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_acceptance_cli.checkout_identity",
+        lambda: identity,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_m13_acceptance.checkout_identity",
+        lambda: identity,
+    )
+    classified = evaluate_acceptance_authority(
+        postgres_evidence="NOT_RUN",
+        application_role_evidence="NOT_RUN",
+        operational_release="DENIED",
+        instruction_id="direct_aapl_test_a",
+        expected_instruction_id="direct_aapl_test_a",
+        session_fresh=True,
+        source_commit="8bdca1c5395c39b81915eea34744ee59c7d94dd8",
+        expected_commit="8bdca1c5395c39b81915eea34744ee59c7d94dd8",
+        source_tree="28a0cf14c52f510e7826ec6fbe7349946e583f8d",
+        expected_tree="28a0cf14c52f510e7826ec6fbe7349946e583f8d",
+        database="swingtrade_receipt_dev",
+        expected_database="swingtrade_receipt_dev",
+        campaign_id="camp",
+        expected_campaign_id="camp",
+        account_id="acct",
+        expected_account_id="acct",
+        evidence_expires_at="",
+        now="2026-12-21T15:00:00Z",
+        release_id="",
+    )
+    assert classified == "OPERATIONAL_RELEASE_UNVERIFIED"
+    monkeypatch.setenv("LANE2_TRACK", "A")
+    monkeypatch.setenv("LANE2_INSTRUCTION_ID", "direct_aapl_test_a")
+    monkeypatch.setenv("LANE2_LIMIT_PRICE", "10")
+    monkeypatch.setenv("LANE2_SESSION_ID", "2026-12-21T14:50:00Z")
+    monkeypatch.setenv("LANE2_OBSERVED_AT", "2026-12-21T15:00:00Z")
+    monkeypatch.setenv("LANE2_CAMPAIGN_ID", "camp")
+    monkeypatch.setenv("LANE2_ACCOUNT_ID", "acct")
+    monkeypatch.setenv("LANE2_CLOCK_OPEN", "true")
+    monkeypatch.setenv("LANE2_ASSET_TRADABLE", "true")
+    monkeypatch.setenv("LANE2_OPEN_ORDERS", "0")
+    monkeypatch.setenv("LANE2_DAY_COUNT", "0")
+    monkeypatch.setenv("LANE2_CAMPAIGN_COUNT", "0")
+    monkeypatch.setenv("LANE2_POSITION", "0")
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_acceptance_cli.application_role_certified",
+        lambda: True,
+    )
+    code, lines = classify_operational_sitting(
+        now=datetime(2026, 12, 21, 15, 0, tzinfo=UTC),
+        ledger=object(),
+        open_writer=lambda: object(),
+    )
+    text = "\n".join(lines)
+    assert "CALLER_EVIDENCE=OPERATIONAL_RELEASE_UNVERIFIED" in text
+    assert "TWO_TRACK_DENIED OPERATIONAL_RELEASE_UNVERIFIED" not in text
+    assert "PRODUCTION_ENTRY=TRUSTED_EVIDENCE_BOUND" in text
+    assert "SUBMIT_CALLS=1" not in text

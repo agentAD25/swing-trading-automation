@@ -782,6 +782,21 @@ def operational_order_gate() -> None:
     submit_paper_order()
 
 
+def durable_admission_counts(connection: object, intent: PaperIntent) -> tuple[int, int]:
+    """Return durable daily and campaign admission counts. This does not write."""
+
+    document = {
+        "campaign_id": intent.campaign_id,
+        "account_namespace": intent.account_namespace,
+        "environment": intent.environment,
+        "daily_risk_id": intent.daily_risk_id,
+    }
+    try:
+        return paper_writer._scoped_admission_counts(connection, document)
+    except (LedgerConflict, LedgerRejected, LedgerUnavailable):
+        raise GrantError("DURABLE_COUNT_UNCONFIRMED") from None
+
+
 def rehearse_broker_outcome(
     transport: Callable[[dict[str, str]], Mapping[str, object]],
     *,

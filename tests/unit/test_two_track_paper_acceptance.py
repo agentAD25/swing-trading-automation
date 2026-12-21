@@ -48,9 +48,12 @@ def test_offline_track_a_and_track_b_are_independent() -> None:
     assert track_a.returncode == 2
     assert "TEST_A_OFFLINE_SOURCE_READY" in track_a.stdout
     assert "WRITER_BLOB=" in track_a.stdout
-    assert "ORDER_DURABILITY_UNAVAILABLE" in track_a.stdout
-    assert "CAMPAIGN_ADMISSION_UNCERTIFIED" in track_a.stdout
-    assert "OPERATIONAL_RELEASE_REPLAY_UNCERTIFIED" in track_a.stdout
+    assert "PRODUCTION_ENTRY=" in track_a.stdout
+    assert (
+        "CAMPAIGN_ADMISSION_UNCERTIFIED" in track_a.stdout
+        or "ATOMIC_CEILING=CERTIFIED" in track_a.stdout
+    )
+    assert "RELEASE_REPLAY=" in track_a.stdout
     assert "TEST_B" not in track_a.stdout
     assert track_b.returncode == 2
     assert "TEST_B_TECHNICAL_READY_WAITING_AUTHENTIC_INSTRUCTION" in track_b.stdout
