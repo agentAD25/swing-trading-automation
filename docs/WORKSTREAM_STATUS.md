@@ -5,6 +5,27 @@ Conversation claims are never authoritative by themselves. Resolve conflicts
 using `docs/INTEGRATION_PROTOCOL.md` and the operating hierarchy in
 `docs/WORKSTREAM_OWNERSHIP.md`.
 
+PR #164 exact Lane 2 successor source integration record, 2026-12-20.
+Standing Operator authorization effective until
+`2026-12-21T19:21:05-05:00` authorized Lane 1 to update PR #164 to the
+final independently certified successor and to complete canonical
+source integration. Independent verifier
+`0a88cd63-4a69-4596-b6bc-95798a55e362` returned
+`INDEPENDENT_EXACT_TREE_PASS` for
+`8bdca1c5395c39b81915eea34744ee59c7d94dd8`, tree
+`28a0cf14c52f510e7826ec6fbe7349946e583f8d` (509 passed, 2 skipped, 0
+failed). GitHub `cursor/lane2-paper-release-evidence` fast-forwarded
+`3bc6efe..8bdca1c`. GitHub `main` then fast-forwarded `12ab577..8bdca1c`.
+GitHub PR #164 is `MERGED` with `merge_commit_sha` equal to `8bdca1c`.
+Failed predecessor `3bc6efe` remains uncertified ancestry only. Writer
+blob `b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48` is unchanged. This is
+source integration only. Windows attended sittings remain `NOT_RUN`.
+Disposable PostgreSQL `55433` evidence is not Windows `5433`
+acceptance. `RUNTIME_ROLE_CERTIFIED`,
+`CAMPAIGN_ATOMIC_CEILING_CERTIFIED`, and `RELEASE_REPLAY_CERTIFIED`
+stay False. LIVE remains unauthorized. Lane 3 and Lane 4 tables below
+are not re-certified. This descendant cannot embed its own hash.
+
 PR #165 exact atomic-writer integration and PR #166 reconciliation
 record, 2026-12-20. Operator decision
 `LANE1_PR165_ATOMIC_WRITER_EXACT_INTEGRATION_AUTHORIZED` authorized the
