@@ -32,7 +32,7 @@ def test_caller_database_url_override_is_denied(monkeypatch: pytest.MonkeyPatch)
 def test_production_connection_stays_closed() -> None:
     with pytest.raises(GrantError) as caught:
         production_open_connection()
-    assert caught.value.reason == "ORDER_DURABILITY_UNAVAILABLE"
+    assert caught.value.reason == "RUNTIME_ROLE_UNCERTIFIED"
     with pytest.raises(GrantError) as refused:
         refuse_operational_connection()
-    assert refused.value.reason == "ORDER_DURABILITY_UNAVAILABLE"
+    assert refused.value.reason == "RUNTIME_ROLE_UNCERTIFIED"

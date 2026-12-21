@@ -28,9 +28,6 @@ from swingtrade.alpaca_paper_lifecycle import (
     CLUSTER_SYSTEM_IDENTIFIER,
     SCHEMA_REVISION,
     application_role_certified,
-    campaign_atomic_ceiling_certified,
-    operational_order_gate,
-    release_replay_certified,
     require_accepted_writer,
 )
 
@@ -65,20 +62,15 @@ def refuse_caller_database_override() -> None:
 
 
 def require_runtime_prerequisites() -> None:
-    """Open the production refusal gates in the accepted order."""
+    """Open the production connection gates. This is not broker submission."""
 
     require_checkout_imports()
     refuse_caller_database_override()
     require_accepted_writer()
-    operational_order_gate()
     if classify_runtime_evidence() != "EVIDENCE_BOUND":
         raise GrantError("RUNTIME_ROLE_UNCERTIFIED")
     if not application_role_certified():
         raise GrantError("RUNTIME_ROLE_UNCERTIFIED")
-    if not campaign_atomic_ceiling_certified():
-        raise GrantError("CAMPAIGN_ADMISSION_UNCERTIFIED")
-    if not release_replay_certified():
-        raise GrantError("OPERATIONAL_RELEASE_REPLAY_UNCERTIFIED")
 
 
 def _application_password() -> str:

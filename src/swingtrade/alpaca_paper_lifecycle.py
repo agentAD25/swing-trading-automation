@@ -292,7 +292,9 @@ class LifecycleResult:
 def application_role_certified() -> bool:
     """Application-role certification cannot be fabricated by a caller flag."""
 
-    return RUNTIME_ROLE_CERTIFIED
+    from swingtrade.alpaca_paper_evidence import classify_runtime_evidence
+
+    return classify_runtime_evidence() == "EVIDENCE_BOUND"
 
 
 def writer_supports_campaign_ceiling() -> bool:
@@ -328,7 +330,9 @@ def campaign_atomic_ceiling_certified() -> bool:
 def release_replay_certified() -> bool:
     """Process-local release memory is not durable exactly-once certification."""
 
-    return RELEASE_REPLAY_CERTIFIED
+    from swingtrade.alpaca_paper_evidence import classify_release_consume_evidence
+
+    return classify_release_consume_evidence() == "EVIDENCE_BOUND"
 
 
 def consumer_acceptance_target() -> dict[str, object]:

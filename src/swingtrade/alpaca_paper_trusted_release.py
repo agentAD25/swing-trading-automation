@@ -21,6 +21,7 @@ from swingtrade.alpaca_paper_evidence import (
 )
 from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_lifecycle import (
+    ACCEPTED_WRITER_BLOB,
     APPLICATION_DATABASE,
     ApprovedOrder,
     ObservationSet,
@@ -37,6 +38,37 @@ from swingtrade.alpaca_paper_m13_acceptance import checkout_identity
 from swingtrade.alpaca_paper_order_sim import MAX_NOTIONAL, MAX_QTY, SYMBOL
 
 AUTHORIZED_POST = "POST https://paper-api.alpaca.markets/v2/orders"
+RELEASE_DECISION = "OPERATOR_LANE2_PAPER_ORDER_RELEASE_AUTHORIZED"
+
+
+def prepare_paper_order_release_binding() -> dict[str, object]:
+    """Return the unsigned release binding. This is not a signature."""
+
+    identity = checkout_identity()
+    return {
+        "decision": RELEASE_DECISION,
+        "commit": identity["commit"],
+        "tree": identity["tree"],
+        "writer_blob": ACCEPTED_WRITER_BLOB
+        if identity["status"] == "VERIFIED"
+        else "",
+        "authorized_operation": AUTHORIZED_POST,
+        "symbol": SYMBOL,
+        "side": "BUY",
+        "quantity": str(MAX_QTY),
+        "order_type": "LIMIT",
+        "time_in_force": "DAY",
+        "max_notional": str(MAX_NOTIONAL),
+        "limit_price": None,
+        "signature": None,
+        "final_writer_evidence": classify_final_writer_evidence(),
+        "release_consume_evidence": classify_release_consume_evidence(),
+        "runtime_app_role_evidence": classify_runtime_evidence(),
+        "application_role_certified": application_role_certified(),
+        "campaign_atomic_ceiling_certified": campaign_atomic_ceiling_certified(),
+        "release_replay_certified": release_replay_certified(),
+        "checkout_status": identity["status"],
+    }
 
 
 def verify_trusted_operational_release(

@@ -130,6 +130,12 @@ function Invoke-Acceptance {
     Write-Output "LANE2_RUNTIME_APP_ROLE_PASS"
     Write-Output "EXPECTED_TESTS=$ExpectedTests"
     Write-Output "APPLICATION_ROLE_CANNOT_DELETE"
+    $persist = @(& py -3 -c "from swingtrade.alpaca_paper_evidence import persist_sitting_evidence; print(persist_sitting_evidence('runtime_app_role', result='LANE2_RUNTIME_APP_ROLE_PASS', tests=7, database='swingtrade_receipt_dev', role='swingtrade_app'))")
+    if (($persist | Out-String).Trim() -ne "EVIDENCE_PERSISTED") {
+        Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL evidence persist"
+        $script:FinalExit = 1
+        return
+    }
     $script:FinalExit = 0
 }
 

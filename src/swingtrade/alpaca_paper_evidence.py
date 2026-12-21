@@ -145,3 +145,60 @@ def classify_final_writer_evidence() -> str:
         expected_tests=10,
         expected_result="LANE2_FINAL_WRITER_POSTGRES_PASS",
     )
+
+
+def persist_sitting_evidence(
+    sitting: str,
+    *,
+    result: str,
+    tests: int,
+    database: str,
+    role: str,
+) -> str:
+    """Write one sanitized sitting receipt. Passwords and URLs are refused."""
+
+    name = SITTING_FILES.get(sitting)
+    if name is None:
+        raise GrantError("EVIDENCE_SITTING_UNKNOWN")
+    identity = checkout_identity()
+    if identity["status"] != "VERIFIED":
+        raise GrantError("CHECKOUT_UNVERIFIED")
+    writer = installed_writer_blob()
+    if writer != ACCEPTED_WRITER_BLOB:
+        raise GrantError("WRITER_IDENTITY_MISMATCH")
+    payload = {
+        "sitting": sitting,
+        "result": result,
+        "commit": identity["commit"],
+        "tree": identity["tree"],
+        "writer_blob": writer,
+        "database": database,
+        "role": role,
+        "system_identifier": CLUSTER_SYSTEM_IDENTIFIER,
+        "revision": SCHEMA_REVISION,
+        "tests": tests,
+        "skipped": 0,
+        "failures": 0,
+        "revoked": False,
+    }
+    directory = evidence_directory()
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / name
+        temporary = directory / (name + ".tmp")
+        temporary.write_text(
+            json.dumps(payload, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    except OSError:
+        raise GrantError("EVIDENCE_PERSIST_FAILED") from None
+    if classify_sitting_evidence(
+        sitting,
+        expected_database=database,
+        expected_role=role,
+        expected_tests=tests,
+        expected_result=result,
+    ) != "EVIDENCE_BOUND":
+        raise GrantError("EVIDENCE_PERSIST_FAILED")
+    return "EVIDENCE_PERSISTED"

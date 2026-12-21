@@ -260,7 +260,7 @@ def test_runtime_target_is_application_role_and_connection_stays_closed() -> Non
     assert target["role"] == "swingtrade_app"
     with pytest.raises(GrantError) as caught:
         open_runtime_application_connection()
-    assert caught.value.reason == "ORDER_DURABILITY_UNAVAILABLE"
+    assert caught.value.reason == "RUNTIME_ROLE_UNCERTIFIED"
 
 
 def test_lifecycle_consumes_release_once_then_replays_without_second_post() -> None:

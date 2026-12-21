@@ -233,6 +233,12 @@ print(ACCEPTED_WRITER_BLOB)
         return
     }
     Write-Output "LANE2_FINAL_WRITER_POSTGRES_PASS"
+    $persist = @(& py -3 -c "from swingtrade.alpaca_paper_evidence import persist_sitting_evidence; print(persist_sitting_evidence('final_writer_consumer', result='LANE2_FINAL_WRITER_POSTGRES_PASS', tests=10, database='swingtrade_receipt_test', role='swingtrade_migrator'))")
+    if (($persist | Out-String).Trim() -ne "EVIDENCE_PERSISTED") {
+        Write-Output "LANE2_FINAL_WRITER_POSTGRES_FAIL evidence persist"
+        $script:FinalExit = 1
+        return
+    }
     $script:FinalExit = 0
 }
 

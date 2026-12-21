@@ -152,6 +152,12 @@ function Invoke-Acceptance {
     }
     Write-Output "LANE2_RELEASE_CONSUME_POSTGRES_PASS"
     Write-Output "EXPECTED_TESTS=$ExpectedTests"
+    $persist = @(& py -3 -c "from swingtrade.alpaca_paper_evidence import persist_sitting_evidence; print(persist_sitting_evidence('release_consume', result='LANE2_RELEASE_CONSUME_POSTGRES_PASS', tests=4, database='swingtrade_receipt_test', role='swingtrade_migrator'))")
+    if (($persist | Out-String).Trim() -ne "EVIDENCE_PERSISTED") {
+        Write-Output "LANE2_RELEASE_CONSUME_POSTGRES_FAIL evidence persist"
+        $script:FinalExit = 1
+        return
+    }
     $script:FinalExit = 0
 }
 
