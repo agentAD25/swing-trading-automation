@@ -13,6 +13,7 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import create_engine, text
@@ -243,6 +244,24 @@ def junit_counts(path: str) -> dict[str, int]:
     return totals
 
 
+def redact_secret_text(text: str, extra_secrets: tuple[str, ...] = ()) -> str:
+    """Remove passwords, URLs, and caller-supplied canaries from one diagnostic."""
+
+    cleaned = text
+    for secret in extra_secrets:
+        if secret:
+            cleaned = cleaned.replace(secret, "[redacted]")
+    lowered = cleaned.lower()
+    if (
+        "://" in cleaned
+        or "password" in lowered
+        or "swingtrade_test_postgres" in lowered
+        or "pgpassword" in lowered
+    ):
+        return "[redacted]"
+    return cleaned
+
+
 def sanitized_junit_failures(path: str) -> str:
     """Return failed node names and assertions without secrets or URLs."""
 
@@ -257,9 +276,7 @@ def sanitized_junit_failures(path: str) -> str:
         name = case.attrib.get("name", "unknown")
         message = (problem.attrib.get("message") or problem.text or "").strip()
         message = " ".join(message.split())
-        lowered = message.lower()
-        if "://" in message or "password" in lowered or "swingtrade_test_postgres" in lowered:
-            message = "[redacted]"
+        message = redact_secret_text(message)
         if len(message) > 400:
             message = message[:400]
         lines.append(f"FAILED {name}: {message}")
@@ -352,6 +369,54 @@ def _command(argv: list[str]) -> int:
         print(
             "tests={tests} failures={failures} errors={errors} skipped={skipped}".format(**counts)
         )
+        return 0
+    if command == "redact-file":
+        if len(argv) != 3:
+            print("M11_POSTGRES_FAIL")
+            return 1
+        try:
+            raw = Path(argv[2]).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            print("M11_POSTGRES_FAIL")
+            return 1
+        extra = tuple(
+            value
+            for value in (
+                os.environ.get("SWINGTRADE_LANE2_RUNTIME_APP_ROLE_PASSWORD", ""),
+                os.environ.get("PGPASSWORD", ""),
+            )
+            if value
+        )
+        print(redact_secret_text(raw, extra_secrets=extra))
+        return 0
+    if command == "runtime-preflight":
+        password = os.environ.get("SWINGTRADE_LANE2_RUNTIME_APP_ROLE_PASSWORD", "")
+        if password == "":
+            print("APPLICATION_AUTHENTICATION_ABSENT")
+            return 1
+        try:
+            from urllib.parse import quote
+
+            from swingtrade.alpaca_paper_lifecycle import (
+                APPLICATION_DATABASE,
+                APPLICATION_ROLE,
+                CLUSTER_HOST,
+            )
+
+            url = (
+                f"postgresql+psycopg://{APPLICATION_ROLE}:{quote(password, safe='')}"
+                f"@{CLUSTER_HOST}:{active_port()}/{APPLICATION_DATABASE}"
+            )
+            engine = create_engine(url, poolclass=NullPool)
+            try:
+                with engine.connect() as connection:
+                    connection.execute(text("SELECT 1"))
+            finally:
+                engine.dispose()
+        except Exception:
+            print("M11_POSTGRES_AUTHENTICATION_FAILED")
+            return 1
+        print("AUTH_PREFLIGHT_OK")
         return 0
     if command == "junit-failures":
         if len(argv) != 3:

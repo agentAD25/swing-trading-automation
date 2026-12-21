@@ -229,11 +229,33 @@ def classify_operational_sitting(
     except GrantError as error:
         lines.append(f"PRODUCTION_ENTRY={error.reason}")
     if track == "B" and statsedge is None:
-        lines.append("TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
-        lines.append("LIFECYCLE_ENTRY=NOT_INVOKED")
-        lines.append("SUBMIT_CALLS=0")
-        lines.extend(_certification_lines())
-        return 2, lines
+        from swingtrade.alpaca_paper_statsedge_consumer import (
+            discover_retained_research,
+            load_statsedge_for_public_cli,
+        )
+
+        discovery = discover_retained_research()
+        symbols = discovery.get("symbols")
+        symbol_text = "NONE"
+        if isinstance(symbols, list) and symbols:
+            symbol_text = ",".join(str(item) for item in symbols)
+        lines.append("TEST_B_DISCOVERY=" + str(discovery["discovery"]))
+        lines.append("TEST_B_DISCOVERED_SYMBOLS=" + symbol_text)
+        try:
+            statsedge = load_statsedge_for_public_cli()
+        except GrantError as error:
+            lines.append(f"TEST_B_DENIED {error.reason}")
+            lines.append("LIFECYCLE_ENTRY=NOT_INVOKED")
+            lines.append("SUBMIT_CALLS=0")
+            lines.extend(_certification_lines())
+            return 1, lines
+        if statsedge is None:
+            lines.append("TEST_B_BLOCKED STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
+            lines.append("LIFECYCLE_ENTRY=NOT_INVOKED")
+            lines.append("SUBMIT_CALLS=0")
+            lines.extend(_certification_lines())
+            return 2, lines
+        lines.append("TEST_B_HANDOFF_LOADED")
     if track != "B" and (instruction_id == "" or _env("LANE2_LIMIT_PRICE") == ""):
         lines.append("TEST_A_DENIED INSTRUCTION_AND_PRICE_REQUIRED")
         return 1, lines

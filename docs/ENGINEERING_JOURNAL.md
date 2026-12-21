@@ -7077,3 +7077,34 @@ remains in TEMP.
 
 This entry does not embed its own hash. No Alpaca POST, LIVE,
 Windows 5433 mutation, DELETE grant, or ceiling change.
+
+## 2026-12-21 — Lane 2 StatsEdge public CLI consumer and maintenance
+
+### Scope
+
+Isolated successor from canonical `cdb9cbc39a823956f5cd57da19c91fc903ff39cb` /
+`cf30d66bebd7e97d391b471c21af25e8e6516bb8`. Adds the missing Lane 2 public
+CLI StatsEdge consumer without modifying Lane 3 ingestion or ADR-0016
+economic-admission denial. Discovery classifies retained research without
+assuming AAPL is the only discoverable symbol. Execution remains AAPL-only
+and economically closed. Also corrects reconciliation column/exit handling,
+sitting-ownership classification, runtime authentication preflight, and
+pytest credential redaction.
+
+### Evidence
+
+Focused unit command on the dirty successor:
+`py -3 -m pytest --override-ini=addopts= -p no:cacheprovider -q`
+consumer, canary, Track B CLI, public CLI e2e, combined acceptance, and
+lifecycle modules: 103 passed, 1 skipped. Skips are not passes. `ruff` and
+`mypy --follow-imports=silent` on the changed Lane 2 modules passed.
+Runtime pytest was not run against real credentials. Windows 5433 was not
+queried. Protected Test A checkout and receipts were not modified.
+
+### Readiness
+
+This successor is not canonical. Today's `cdb9cbc` receipts do not transfer
+because evidence binds commit and tree. Integrate only after Test A and
+Lane 1 authorization. `economic_admission_accepted()` remains False.
+No authentic current complete StatsEdge instruction was present. No Alpaca
+POST, LIVE, Gmail poll, or receipt overwrite.

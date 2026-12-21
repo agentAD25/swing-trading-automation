@@ -1,0 +1,212 @@
+"""Lane 2 StatsEdge public-CLI consumer. Research records are never orders.
+
+Discovery is symbol-independent. Execution remains bound to the accepted
+campaign instrument and to a later Operator economic-admission decision.
+This module does not poll Gmail, invent missing economics, or modify Lane 3
+ingestion.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from decimal import Decimal, InvalidOperation
+
+from swingtrade.alpaca_paper_grant import GrantError
+from swingtrade.alpaca_paper_lifecycle import (
+    ExecutableStatsEdgeInstruction,
+    classify_statsedge_handoff,
+)
+from swingtrade.alpaca_paper_order_sim import MAX_QTY, SYMBOL
+from swingtrade.group4_email.signal_eligibility import (
+    FORWARD_HANDOFF_BANNER,
+    economic_admission_accepted,
+)
+
+_PACKET_REQUIRED = (
+    "authenticated",
+    "incomplete",
+    "historical",
+    "current",
+    "amended",
+    "instrument",
+    "side",
+    "entry",
+    "quantity",
+    "order_type",
+    "time_in_force",
+    "candidate_id",
+    "content_digest",
+    "replay",
+    "economic_admission",
+    "broker_submission",
+    "executable",
+    "order_intent",
+)
+
+
+def discover_retained_research() -> dict[str, object]:
+    """Classify retained research without treating any row as executable."""
+
+    records: list[Mapping[str, object]] = []
+    try:
+        from swingtrade.gmail_local_connect import inspect_local_research_records
+
+        rendered = inspect_local_research_records()
+    except Exception:
+        return {
+            "discovery": "RETAINED_RESEARCH_UNAVAILABLE",
+            "symbols": [],
+            "executable_count": 0,
+            "records": 0,
+        }
+    symbols: list[str] = []
+    current: dict[str, str] = {}
+    for raw in rendered.splitlines():
+        line = raw.strip()
+        if line.startswith("item="):
+            if current:
+                records.append(current)
+            current = {}
+            continue
+        if "=" in line:
+            key, value = line.split("=", 1)
+            current[key] = value
+            if key == "mentioned_symbols":
+                for symbol in value.split(","):
+                    token = symbol.strip()
+                    if token and token not in symbols:
+                        symbols.append(token)
+    if current:
+        records.append(current)
+    executable = 0
+    for record in records:
+        mapped = {
+            "record_id": record.get("record_id"),
+            "mentioned_symbols": [
+                item.strip()
+                for item in str(record.get("mentioned_symbols", "")).split(",")
+                if item.strip()
+            ],
+            "completeness": record.get("completeness"),
+            "handoff": record.get("handoff") == "yes",
+            "economic_dispatch": False,
+            "order_intent": record.get("order_intent", "NONE"),
+            "article_access": record.get("article_access"),
+        }
+        decision = classify_statsedge_handoff(mapped)
+        if decision.get("eligible_for_paper_campaign") is True:
+            executable += 1
+    return {
+        "discovery": "RETAINED_RESEARCH_CLASSIFIED",
+        "symbols": symbols,
+        "executable_count": executable,
+        "records": len(records),
+    }
+
+
+def parse_forward_handoff_packet(packet: str) -> dict[str, str]:
+    """Parse one accepted Lane 3 forward-handoff packet. Missing fields stay missing."""
+
+    if type(packet) is not str or FORWARD_HANDOFF_BANNER not in packet:
+        raise GrantError("STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
+    fields: dict[str, str] = {}
+    for raw in packet.splitlines():
+        line = raw.strip()
+        if line == "" or line == FORWARD_HANDOFF_BANNER or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        fields[key] = value
+    for name in _PACKET_REQUIRED:
+        if name not in fields or fields[name] == "":
+            raise GrantError("INSTRUCTION_INCOMPLETE")
+    return fields
+
+
+def instruction_from_forward_handoff(packet: str) -> ExecutableStatsEdgeInstruction:
+    """Admit only a complete authenticated packet. Economics are never inferred."""
+
+    fields = parse_forward_handoff_packet(packet)
+    if fields["authenticated"] != "True" or fields.get("unauthenticated") == "True":
+        raise GrantError("INSTRUCTION_UNAUTHENTICATED")
+    if fields["incomplete"] == "True":
+        raise GrantError("INSTRUCTION_INCOMPLETE")
+    if fields["historical"] == "True" or fields["current"] != "True":
+        raise GrantError("INSTRUCTION_NOT_CURRENT")
+    if fields["amended"] == "True":
+        raise GrantError("AMENDMENT_RELATION_UNRESOLVED")
+    if fields["replay"] not in {"NEW", "MATCHING", "NONE"}:
+        raise GrantError("ECONOMIC_REPLAY")
+    instrument = fields["instrument"]
+    if instrument in {"", "NONE"}:
+        raise GrantError("INSTRUCTION_INCOMPLETE")
+    if fields["side"] in {"", "NONE"} or fields["entry"] in {"", "NONE"}:
+        raise GrantError("INSTRUCTION_INCOMPLETE")
+    if fields["quantity"] in {"", "NONE"}:
+        raise GrantError("INSTRUCTION_INCOMPLETE")
+    if fields["order_type"] in {"", "NONE"} or fields["time_in_force"] in {"", "NONE"}:
+        raise GrantError("INSTRUCTION_INCOMPLETE")
+    if fields["candidate_id"] in {"", "NONE"} or fields["content_digest"] in {
+        "",
+        "NONE",
+        "UNAVAILABLE",
+    }:
+        raise GrantError("PROVENANCE_REJECTED")
+    try:
+        quantity = Decimal(fields["quantity"])
+        limit_price = Decimal(fields["entry"])
+    except (InvalidOperation, ValueError):
+        raise GrantError("INSTRUCTION_INCOMPLETE") from None
+    if quantity != MAX_QTY:
+        raise GrantError("QUANTITY_REJECTED")
+    if instrument != SYMBOL:
+        raise GrantError("CAMPAIGN_EXTENSION_REQUIRED")
+    if fields["order_intent"] != "NONE" and fields["executable"] != "True":
+        raise GrantError("RESEARCH_CANDIDATE_NOT_EXECUTABLE")
+    if fields["executable"] != "True":
+        raise GrantError("RESEARCH_CANDIDATE_NOT_EXECUTABLE")
+    if not economic_admission_accepted() or fields["economic_admission"] != "True":
+        raise GrantError("ECONOMIC_ADMISSION_DENIED")
+    if fields["broker_submission"] != "True":
+        raise GrantError("BROKER_SUBMISSION_DENIED")
+    return ExecutableStatsEdgeInstruction(
+        instruction_id=fields["candidate_id"],
+        provenance_id=fields["content_digest"],
+        authenticity="AUTHENTICATED",
+        completeness="COMPLETE",
+        current_validity="CURRENT",
+        historical_replay=False,
+        symbol=instrument,
+        side=fields["side"],
+        quantity=quantity,
+        limit_price=limit_price,
+        order_type=fields["order_type"],
+        time_in_force=fields["time_in_force"],
+        amendment_of=None,
+        campaign_eligible=True,
+    )
+
+
+def load_statsedge_for_public_cli(
+    packet: str | None = None,
+) -> ExecutableStatsEdgeInstruction | None:
+    """Load one authentic executable instruction for the public CLI.
+
+    Production discovery never converts retained research into an order.
+    Absent executable packets stay absent. Economic admission stays closed
+    until the accepted Operator decision exists.
+    """
+
+    if packet is None:
+        packets: tuple[str, ...] = ()
+        try:
+            from swingtrade.group4_email.signal_eligibility import drain_forward_handoffs
+
+            packets = drain_forward_handoffs()
+        except Exception:
+            packets = ()
+        if not packets:
+            return None
+        if len(packets) != 1:
+            raise GrantError("INSTRUCTION_INCOMPLETE")
+        packet = packets[0]
+    return instruction_from_forward_handoff(packet)

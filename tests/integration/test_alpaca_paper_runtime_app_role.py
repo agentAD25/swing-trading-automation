@@ -60,6 +60,20 @@ def runtime_app_live_requested() -> bool:
 pytestmark = pytest.mark.skipif(not runtime_app_live_requested(), reason=_NOT_RUN)
 
 
+def runtime_connect_error(error: BaseException) -> str:
+    """Classify a runtime connection failure without returning secrets."""
+
+    del error
+    return "RUNTIME_DATABASE_AUTHENTICATION_FAILED"
+
+
+def preflight_runtime_authentication() -> None:
+    """Open and close one application-role connection before the sitting."""
+
+    engine = _engine()
+    engine.dispose()
+
+
 def _engine() -> Engine:
     password = os.environ.get(PASSWORD_ENV, "")
     if password == "":
@@ -68,16 +82,22 @@ def _engine() -> Engine:
         f"postgresql+psycopg://{APPLICATION_ROLE}:{quote(password, safe='')}"
         f"@{CLUSTER_HOST}:{active_port()}/{APPLICATION_DATABASE}"
     )
-    engine = create_engine(url, poolclass=NullPool)
-    with engine.connect() as connection:
-        identity = connection.execute(
-            text(
-                "SELECT current_user, current_database(), "
-                "inet_server_port(), "
-                "(SELECT system_identifier FROM pg_control_system()), "
-                "(SELECT version_num FROM alembic_version)"
-            )
-        ).one()
+    engine: Engine | None = None
+    try:
+        engine = create_engine(url, poolclass=NullPool)
+        with engine.connect() as connection:
+            identity = connection.execute(
+                text(
+                    "SELECT current_user, current_database(), "
+                    "inet_server_port(), "
+                    "(SELECT system_identifier FROM pg_control_system()), "
+                    "(SELECT version_num FROM alembic_version)"
+                )
+            ).one()
+    except Exception:
+        if engine is not None:
+            engine.dispose()
+        raise RuntimeError("RUNTIME_DATABASE_AUTHENTICATION_FAILED") from None
     if (
         identity[0] != APPLICATION_ROLE
         or identity[1] != APPLICATION_DATABASE
