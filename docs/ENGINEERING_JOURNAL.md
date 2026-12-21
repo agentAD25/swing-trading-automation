@@ -7108,3 +7108,26 @@ because evidence binds commit and tree. Integrate only after Test A and
 Lane 1 authorization. `economic_admission_accepted()` remains False.
 No authentic current complete StatsEdge instruction was present. No Alpaca
 POST, LIVE, Gmail poll, or receipt overwrite.
+
+## 2026-12-21 — Captured StatsEdge handoff file for the public CLI
+
+### Scope
+
+Lane 3 forward packets remain ephemeral and in-process. The production
+public CLI is a separate process, so Test B could not consume an authentic
+packet after a poll. This successor adds a fail-closed file loader for one
+operator-captured `FORWARD_TEST_B_HANDOFF` file named by
+`LANE2_STATSEDGE_HANDOFF_PATH`. It does not poll Gmail, read the Lane 3
+grant key, invent economics, or open economic admission.
+
+### Evidence
+
+Focused consumer, Track B CLI, and canary tests passed after the loader.
+Runtime pytest was not run against real credentials. Windows 5433 was not
+queried. Protected Test A checkout, packet, and receipts were not modified.
+
+### Readiness
+
+This successor is not canonical. Independent verification of the prior
+`dc80887` tree does not transfer. `economic_admission_accepted()` remains
+False.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -17,6 +18,7 @@ from swingtrade.alpaca_paper_statsedge_consumer import (
     classify_retained_research_text,
     discover_retained_research,
     instruction_from_forward_handoff,
+    load_captured_handoff_file,
     load_statsedge_for_public_cli,
     parse_forward_handoff_packet,
 )
@@ -56,6 +58,41 @@ def _packet(**overrides: str) -> str:
 
 def test_missing_handoff_is_absent() -> None:
     assert load_statsedge_for_public_cli() is None
+
+
+def test_captured_handoff_file_is_loaded(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = tmp_path / "authentic-forward-handoff.txt"
+    path.write_text(_packet(), encoding="utf-8")
+    monkeypatch.setenv("LANE2_STATSEDGE_HANDOFF_PATH", str(path))
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_statsedge_consumer.economic_admission_accepted",
+        lambda: True,
+    )
+    instruction = load_statsedge_for_public_cli()
+    assert instruction is not None
+    assert instruction.instruction_id == "statsedge_instruction_01"
+    assert instruction.symbol == "AAPL"
+
+
+def test_missing_captured_handoff_file_is_absent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv(
+        "LANE2_STATSEDGE_HANDOFF_PATH", str(tmp_path / "absent-handoff.txt")
+    )
+    with pytest.raises(GrantError) as caught:
+        load_statsedge_for_public_cli()
+    assert caught.value.reason == "STATSEDGE_EXECUTABLE_HANDOFF_ABSENT"
+
+
+def test_captured_file_without_banner_is_absent(tmp_path: Path) -> None:
+    path = tmp_path / "not-a-handoff.txt"
+    path.write_text("instrument=AAPL\n", encoding="utf-8")
+    with pytest.raises(GrantError) as caught:
+        load_captured_handoff_file(str(path))
+    assert caught.value.reason == "STATSEDGE_EXECUTABLE_HANDOFF_ABSENT"
 
 
 def test_discovery_ignores_header_and_does_not_assume_aapl() -> None:

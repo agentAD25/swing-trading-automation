@@ -8,8 +8,10 @@ ingestion.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_lifecycle import (
@@ -193,6 +195,23 @@ def instruction_from_forward_handoff(packet: str) -> ExecutableStatsEdgeInstruct
     )
 
 
+def load_captured_handoff_file(path: str) -> str:
+    """Read one operator-captured Lane 3 packet. This does not poll Gmail."""
+
+    if type(path) is not str or path == "":
+        raise GrantError("STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
+    target = Path(path)
+    if target.is_symlink() or not target.is_file():
+        raise GrantError("STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
+    try:
+        packet = target.read_text(encoding="utf-8")
+    except OSError:
+        raise GrantError("STATSEDGE_EXECUTABLE_HANDOFF_ABSENT") from None
+    if FORWARD_HANDOFF_BANNER not in packet:
+        raise GrantError("STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
+    return packet
+
+
 def load_statsedge_for_public_cli(
     packet: str | None = None,
 ) -> ExecutableStatsEdgeInstruction | None:
@@ -200,20 +219,27 @@ def load_statsedge_for_public_cli(
 
     Production discovery never converts retained research into an order.
     Absent executable packets stay absent. Economic admission stays closed
-    until the accepted Operator decision exists.
+    until the accepted Operator decision exists. A captured packet file is
+    the cross-process handoff. In-process drain remains the same-run path.
     """
 
     if packet is None:
-        packets: tuple[str, ...] = ()
-        try:
-            from swingtrade.group4_email.signal_eligibility import drain_forward_handoffs
+        captured = os.environ.get("LANE2_STATSEDGE_HANDOFF_PATH", "")
+        if type(captured) is str and captured != "":
+            packet = load_captured_handoff_file(captured)
+        else:
+            packets: tuple[str, ...] = ()
+            try:
+                from swingtrade.group4_email.signal_eligibility import (
+                    drain_forward_handoffs,
+                )
 
-            packets = drain_forward_handoffs()
-        except Exception:
-            packets = ()
-        if not packets:
-            return None
-        if len(packets) != 1:
-            raise GrantError("INSTRUCTION_INCOMPLETE")
-        packet = packets[0]
+                packets = drain_forward_handoffs()
+            except Exception:
+                packets = ()
+            if not packets:
+                return None
+            if len(packets) != 1:
+                raise GrantError("INSTRUCTION_INCOMPLETE")
+            packet = packets[0]
     return instruction_from_forward_handoff(packet)
