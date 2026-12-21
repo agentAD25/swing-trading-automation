@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -236,6 +237,77 @@ def test_public_cli_invalid_release_submits_zero(
     assert code == 2
     assert "SUBMIT_CALLS=0" in text
     assert calls == []
+    assert ledger.rows == {}
+    assert store.rows == {}
+
+
+def test_public_cli_expired_release_submits_zero(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ledger = MemoryLedger()
+    store = MemoryReleaseStore()
+    links = Connections(ledger)
+    calls = _bind_positive_path(
+        monkeypatch,
+        ledger=ledger,
+        store=store,
+        links=links,
+        release_status="OPERATIONAL_RELEASE_EXPIRED",
+    )
+    code = main()
+    text = capsys.readouterr().out
+    assert code == 2
+    assert "OPERATIONAL_RELEASE_EXPIRED" in text
+    assert "SUBMIT_CALLS=0" in text
+    assert calls == []
+    assert ledger.rows == {}
+    assert store.rows == {}
+
+
+def test_public_cli_revoked_release_submits_zero(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ledger = MemoryLedger()
+    store = MemoryReleaseStore()
+    links = Connections(ledger)
+    calls = _bind_positive_path(
+        monkeypatch,
+        ledger=ledger,
+        store=store,
+        links=links,
+        release_status="GRANT_REVOKED",
+    )
+    code = main()
+    text = capsys.readouterr().out
+    assert code == 2
+    assert "GRANT_REVOKED" in text
+    assert "SUBMIT_CALLS=0" in text
+    assert calls == []
+    assert ledger.rows == {}
+    assert store.rows == {}
+
+
+def test_public_cli_mismatched_release_submits_zero(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ledger = MemoryLedger()
+    store = MemoryReleaseStore()
+    links = Connections(ledger)
+    calls = _bind_positive_path(
+        monkeypatch,
+        ledger=ledger,
+        store=store,
+        links=links,
+        release_status="RELEASE_ECONOMICS_MISMATCH",
+    )
+    code = main()
+    text = capsys.readouterr().out
+    assert code == 2
+    assert "RELEASE_ECONOMICS_MISMATCH" in text
+    assert "SUBMIT_CALLS=0" in text
+    assert calls == []
+    assert ledger.rows == {}
+    assert store.rows == {}
 
 
 def test_public_cli_missing_release_submits_zero(
@@ -336,6 +408,20 @@ def test_public_cli_consumed_release_replay_submits_zero(
     assert len(calls) == 1
 
 
+def test_public_cli_concurrent_duplicate_dispatches_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ledger = MemoryLedger()
+    store = MemoryReleaseStore()
+    links = Connections(ledger)
+    calls = _bind_positive_path(monkeypatch, ledger=ledger, store=store, links=links)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _index: main(), range(2)))
+    assert results.count(0) == 1
+    assert len(calls) == 1
+    assert len(store.rows) == 1
+
+
 def test_public_cli_unknown_outcome_does_not_resubmit(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -360,6 +446,33 @@ def test_public_cli_unknown_outcome_does_not_resubmit(
     assert second == 2
     assert "SUBMIT_CALLS=0" in second_text
     assert len(calls) == 1
+
+
+def test_public_cli_live_target_denied_before_dispatch(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ledger = MemoryLedger()
+    store = MemoryReleaseStore()
+    links = Connections(ledger)
+    calls = _bind_positive_path(monkeypatch, ledger=ledger, store=store, links=links)
+    original = approved_test_order
+
+    def live_order(**kwargs: object):
+        order = original(**kwargs)  # type: ignore[arg-type]
+        object.__setattr__(order, "host", "api.alpaca.markets")
+        return order
+
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_acceptance_cli.approved_test_order", live_order
+    )
+    code = main()
+    text = capsys.readouterr().out
+    assert code == 2
+    assert "LIVE_HOST_DENIED" in text
+    assert "SUBMIT_CALLS=0" in text
+    assert calls == []
+    assert ledger.rows == {}
+    assert store.rows == {}
 
 
 def test_public_cli_live_host_denied_before_dispatch() -> None:

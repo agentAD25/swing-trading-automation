@@ -227,6 +227,54 @@ def test_uncertified_campaign_blocks_transport_after_durability_opens(
         )
     assert caught.value.reason == "CAMPAIGN_ADMISSION_UNCERTIFIED"
     assert calls == []
+    assert ledger.rows == {}
+
+
+def test_unverified_release_does_not_admit_consume_or_claim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.authorize_campaign", lambda: None
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.operational_order_gate", lambda: None
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.campaign_atomic_ceiling_certified",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.verify_signed_operational_release",
+        lambda *args, **kwargs: "OPERATIONAL_RELEASE_UNVERIFIED",
+    )
+    ledger = MemoryLedger()
+    store = MemoryReleaseStore()
+    links = Connections(ledger)
+    calls: list[tuple[str, str, bytes]] = []
+
+    def isolated(method: str, url: str, payload: bytes) -> dict[str, object]:
+        calls.append((method, url, payload))
+        return {"status": "accepted", "client_order_id": "unused", "id": "paper-x"}
+
+    with pytest.raises(GrantError) as caught:
+        invoke_operational_lifecycle(
+            _order(),
+            _session(),
+            _observed(),
+            ledger,
+            now=_NOW,
+            open_writer=links.open,
+            open_reader=links.open,
+            commit=links.commit,
+            close=links.close,
+            provider_transport=isolated,
+            release_id="a" * 64,
+            release_store=store,
+        )
+    assert caught.value.reason == "OPERATIONAL_RELEASE_UNVERIFIED"
+    assert calls == []
+    assert ledger.rows == {}
+    assert store.rows == {}
 
 
 def test_isolated_production_graph_reaches_transport_only_after_submission(

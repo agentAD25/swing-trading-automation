@@ -915,6 +915,20 @@ def run_lifecycle(
                 0,
                 False,
             )
+        if synthetic is None:
+            gate_open = True
+            try:
+                operational_order_gate()
+            except GrantError:
+                gate_open = False
+            if gate_open:
+                require_verified_operational_release(
+                    order,
+                    session,
+                    observed,
+                    now=now,
+                    release_id=release_id,
+                )
         writer = _open(open_writer)
         try:
             require_accepted_writer()
@@ -1018,6 +1032,15 @@ def run_lifecycle(
             transport = exchange
         if modeled_synthetic and transport is None:
             raise GrantError("TRANSPORT_ABSENT")
+        if not modeled_synthetic:
+            authorize_campaign()
+            require_verified_operational_release(
+                order,
+                session,
+                observed,
+                now=now,
+                release_id=release_id,
+            )
         submission = _open(open_writer)
         ledger.record_submission(submission, intent.intent_id, event_id=_token("submit", identity))
         _commit(commit, submission)
@@ -1034,25 +1057,6 @@ def run_lifecycle(
         )
         if submission_counts["submissions"] < 1:
             raise GrantError("COMMIT_UNCONFIRMED")
-        if not modeled_synthetic:
-            authorize_campaign()
-            operational_order_gate()
-            require_certified_campaign_admission()
-            if release_id == "":
-                raise GrantError("OPERATIONAL_RELEASE_ABSENT")
-            from swingtrade.alpaca_paper_operational_release import (
-                verify_signed_operational_release,
-            )
-
-            verified = verify_signed_operational_release(
-                order,
-                session,
-                observed,
-                now=now,
-                release_id=release_id,
-            )
-            if verified != "OPERATIONAL_RELEASE_VERIFIED":
-                raise GrantError(verified)
         calls = 0
         try:
             calls = 1
@@ -1193,6 +1197,40 @@ def classify_broker_response(
     if status in {"accepted", "new", "pending_new"}:
         return "ACKNOWLEDGED", None
     return "UNKNOWN", None
+
+
+def require_verified_operational_release(
+    order: ApprovedOrder,
+    session: SessionFacts,
+    observed: ObservationSet,
+    *,
+    now: datetime,
+    release_id: str,
+) -> None:
+    """Refuse production side effects until the signed release verifies.
+
+    Caller classification ``OPERATIONAL_RELEASE_UNVERIFIED`` may enter this
+    check. It is not admission, consumption, exclusive-attempt, or dispatch
+    authority.
+    """
+
+    operational_order_gate()
+    require_certified_campaign_admission()
+    if release_id == "":
+        raise GrantError("OPERATIONAL_RELEASE_ABSENT")
+    from swingtrade.alpaca_paper_operational_release import (
+        verify_signed_operational_release,
+    )
+
+    verified = verify_signed_operational_release(
+        order,
+        session,
+        observed,
+        now=now,
+        release_id=release_id,
+    )
+    if verified != "OPERATIONAL_RELEASE_VERIFIED":
+        raise GrantError(verified)
 
 
 def invoke_operational_lifecycle(
