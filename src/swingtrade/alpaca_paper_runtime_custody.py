@@ -85,11 +85,11 @@ def record_enrolled_identity(sid: str) -> Path:
 
 
 def require_enrolled_identity() -> None:
-    """Refuse custody reads from a Windows identity other than the enrollee."""
+    """Refuse custody reads unless the enrolled Windows SID matches."""
 
     path = custody_directory() / "enrolled-sid.txt"
     if not path.is_file():
-        return
+        raise GrantError("RUNTIME_IDENTITY_ACCESS_FAILURE")
     enrolled = path.read_text(encoding="utf-8").strip()
     current = current_windows_sid()
     if enrolled == "" or current == "" or enrolled != current:

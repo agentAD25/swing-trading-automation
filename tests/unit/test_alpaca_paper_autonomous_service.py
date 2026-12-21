@@ -319,6 +319,21 @@ def test_authorized_enrollment_preserves_campaign_and_hides_secrets(tmp_path: Pa
     key = (tmp_path / "root" / "private-key.pem").read_bytes()
     assert b"BEGIN ENCRYPTED PRIVATE KEY" in key
     assert b"synthetic-root-password" not in key
+    with pytest.raises(GrantError) as spent:
+        run_one_time_enrollment(
+            decision={
+                "lost_key": LOST_KEY_DECISION,
+                "replacement": REPLACEMENT_DECISION,
+                "live": "DENIED",
+                "economic_expansion": False,
+                "expires_at": "2027-01-04T21:33:36Z",
+            },
+            rsa_signing_key_password="synthetic-root-password",
+            postgres_app_password="synthetic-app-password",
+            destination=tmp_path / "root",
+            custody=tmp_path / "custody",
+        )
+    assert spent.value.reason == "ENROLLMENT_ALREADY_COMPLETE"
 
 
 def test_production_dispatch_stays_closed_without_activation() -> None:
@@ -335,6 +350,39 @@ def test_production_dispatch_stays_closed_without_activation() -> None:
     )
     assert live["reason"] == "LIVE_DENIED"
     assert live["submit_calls"] == 0
+
+
+def test_missing_enrolled_sid_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from swingtrade.alpaca_paper_runtime_custody import require_enrolled_identity
+
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_runtime_custody.custody_directory",
+        lambda: tmp_path / "missing-custody",
+    )
+    with pytest.raises(GrantError) as caught:
+        require_enrolled_identity()
+    assert caught.value.reason == "RUNTIME_IDENTITY_ACCESS_FAILURE"
+
+
+def test_uncertain_submission_reconciles_without_resubmit() -> None:
+    from swingtrade.alpaca_paper_production_runtime import (
+        dispatch_production,
+        reconcile_uncertain_submission,
+    )
+
+    report = reconcile_uncertain_submission("UNKNOWN")
+    assert report["submit_calls"] == 0
+    assert report["resubmit"] is False
+    result = dispatch_production(
+        _instruction(limit_price="10"),
+        policy=_policy(),
+        now=_REGULAR,
+        submission_state="UNKNOWN",
+    )
+    assert result["reason"] == "UNCERTAIN_EXECUTION_NO_RETRY"
+    assert result["submit_calls"] == 0
 
 
 def test_root_runtime_signing_is_denied() -> None:

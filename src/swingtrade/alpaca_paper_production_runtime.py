@@ -76,6 +76,8 @@ def run_runtime_cycle(
             submission_state=submission_state,
         )
         if restart != "RESTART_CLEAR":
+            if restart == "UNCERTAIN_EXECUTION_NO_RETRY":
+                reconcile_uncertain_submission(submission_state)
             raise GrantError(restart)
         if not delegated_ready:
             raise GrantError("DELEGATED_SIGNER_UNAVAILABLE")
@@ -201,6 +203,8 @@ def dispatch_production(
             submission_state=submission_state,
         )
         if restart != "RESTART_CLEAR":
+            if restart == "UNCERTAIN_EXECUTION_NO_RETRY":
+                reconcile_uncertain_submission(submission_state)
             raise GrantError(restart)
         require_order_entry_window(effective, now=current)
         readiness = evaluate_premarket_readiness(now=current, consume_classes=consume_classes)
@@ -258,6 +262,19 @@ def issue_delegated_release(
         delegation,
         root_public,  # type: ignore[arg-type]
     )
+
+
+def reconcile_uncertain_submission(submission_state: str) -> dict[str, object]:
+    """Reconcile an uncertain submission. Never resubmit."""
+
+    return {
+        "status": "RECONCILE_REQUIRED",
+        "reason": "UNCERTAIN_EXECUTION_NO_RETRY",
+        "submission_state": submission_state,
+        "submit_calls": 0,
+        "resubmit": False,
+        "live": "DENIED",
+    }
 
 
 def refuse_live(instruction: dict[str, str]) -> None:

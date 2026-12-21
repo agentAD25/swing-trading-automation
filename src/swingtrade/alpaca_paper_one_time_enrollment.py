@@ -85,6 +85,10 @@ def run_one_time_enrollment(
 
     effective = load_consolidated_decision() if decision is None else decision
     require_replacement_authorization(effective)
+    root = destination if destination is not None else _operator_root_directory()
+    custody_root = custody
+    if _enrollment_spent(root, custody_root):
+        raise GrantError("ENROLLMENT_ALREADY_COMPLETE")
     password = rsa_signing_key_password
     app_password = postgres_app_password
     if password is None:
@@ -126,7 +130,6 @@ def run_one_time_enrollment(
     enroll_delegated_signer_key(delegated_pem, custody)
     password = ""
     app_password = ""
-    root = destination if destination is not None else _operator_root_directory()
     root.mkdir(parents=True, exist_ok=True)
     (root / "private-key.pem").write_bytes(private_pem)
     public_pem = generated["public_pem"]
@@ -148,6 +151,10 @@ def run_one_time_enrollment(
         proposed_generation=2,
     )
     continuation = continuation_window()
+    (root / "enrollment.complete").write_text("ENROLLMENT_COMPLETE\n", encoding="utf-8")
+    if custody is not None:
+        custody.mkdir(parents=True, exist_ok=True)
+        (custody / "enrollment.complete").write_text("ENROLLMENT_COMPLETE\n", encoding="utf-8")
     return {
         "status": "ENROLLMENT_COMPLETE",
         "fingerprint": generated["fingerprint"],
@@ -182,6 +189,19 @@ def main() -> None:
 
 def _operator_root_directory() -> Path:
     return Path.home() / "AppData" / "Local" / "swing-trading" / "lane2" / "replacement-root"
+
+
+def _enrollment_spent(root: Path, custody: Path | None) -> bool:
+    if (root / "enrollment.complete").is_file():
+        return True
+    if custody is not None and (custody / "enrollment.complete").is_file():
+        return True
+    if custody is None:
+        from swingtrade.alpaca_paper_runtime_custody import custody_directory
+
+        if (custody_directory() / "enrollment.complete").is_file():
+            return True
+    return False
 
 
 def _target_present(target: str) -> bool:
