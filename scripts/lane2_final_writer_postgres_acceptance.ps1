@@ -38,6 +38,7 @@ function Clear-ProcessSecrets {
     Remove-Item Env:SWINGTRADE_TEST_POSTGRES_URL -ErrorAction SilentlyContinue
     Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
     Remove-Item Env:SWINGTRADE_LANE2_FINAL_WRITER_POSTGRES_PASSWORD -ErrorAction SilentlyContinue
+    Remove-Item Env:SWINGTRADE_LANE2_ACCEPTANCE_INVOCATION -ErrorAction SilentlyContinue
 }
 
 function Show-Redacted([string]$Path) {
@@ -223,6 +224,7 @@ print(ACCEPTED_WRITER_BLOB)
     }
     $env:PYTHONPATH = Join-Path $Root "src"
     $env:PYTHONNOUSERSITE = "1"
+    $env:SWINGTRADE_LANE2_ACCEPTANCE_INVOCATION = [guid]::NewGuid().ToString("N")
     $pytestArgs = @(
         "-3", "-m", "pytest",
         "tests/integration/test_alpaca_paper_final_writer_postgres.py",

@@ -25,6 +25,7 @@ if ($MyInvocation.InvocationName -eq ".") {
 function Clear-ProcessSecrets {
     Remove-Item Env:SWINGTRADE_LANE2_RUNTIME_APP_ROLE_PASSWORD -ErrorAction SilentlyContinue
     Remove-Item Env:SWINGTRADE_TEST_POSTGRES_URL -ErrorAction SilentlyContinue
+    Remove-Item Env:SWINGTRADE_LANE2_ACCEPTANCE_INVOCATION -ErrorAction SilentlyContinue
     Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
 }
 
@@ -99,6 +100,7 @@ function Invoke-Acceptance {
         $script:FinalExit = 1
         return
     }
+    $env:SWINGTRADE_LANE2_ACCEPTANCE_INVOCATION = [guid]::NewGuid().ToString("N")
     $junit = Join-Path $env:TEMP ("lane2-runtime-app-junit-" + [guid]::NewGuid().ToString("N") + ".xml")
     $script:FinalJunit = $junit
     & py -3 -m pytest --override-ini=addopts= -p no:cacheprovider --junitxml=$junit -q `

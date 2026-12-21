@@ -27,6 +27,7 @@ function Clear-ProcessSecrets {
     Remove-Item Env:SWINGTRADE_TEST_POSTGRES_URL -ErrorAction SilentlyContinue
     Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
     Remove-Item Env:SWINGTRADE_LANE2_RELEASE_CONSUME_POSTGRES_PASSWORD -ErrorAction SilentlyContinue
+    Remove-Item Env:SWINGTRADE_LANE2_ACCEPTANCE_INVOCATION -ErrorAction SilentlyContinue
 }
 
 function Set-RuntimePassword {
@@ -108,6 +109,7 @@ function Invoke-Acceptance {
         $script:FinalExit = 1
         return
     }
+    $env:SWINGTRADE_LANE2_ACCEPTANCE_INVOCATION = [guid]::NewGuid().ToString("N")
     $stamp = [guid]::NewGuid().ToString("N")
     $snap = Join-Path $env:TEMP ("lane2-release-consume-snap-" + $stamp + ".json")
     $junit = Join-Path $env:TEMP ("lane2-release-consume-junit-" + $stamp + ".xml")

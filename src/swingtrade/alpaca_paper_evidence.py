@@ -8,7 +8,10 @@ cannot certify runtime role, campaign ceiling, or release replay.
 from __future__ import annotations
 
 import json
+import os
+import re
 from pathlib import Path
+from uuid import uuid4
 
 from swingtrade.alpaca_paper_grant import GrantError, program_data_directory
 from swingtrade.alpaca_paper_lifecycle import (
@@ -27,6 +30,8 @@ SITTING_FILES = {
     "release_consume": "release-consume.json",
     "runtime_app_role": "runtime-app-role.json",
 }
+INVOCATION_ENV = "SWINGTRADE_LANE2_ACCEPTANCE_INVOCATION"
+_INVOCATION_RE = re.compile(r"^[a-z0-9]{8,32}$")
 _REQUIRED = (
     "sitting",
     "result",
@@ -111,7 +116,23 @@ def classify_sitting_evidence(
         return "PRESERVATION_UNCERTIFIED"
     if payload.get("revoked") is True:
         return "EVIDENCE_REVOKED"
+    invocation = payload.get("invocation_id")
+    if invocation is not None and (
+        type(invocation) is not str or _INVOCATION_RE.fullmatch(invocation) is None
+    ):
+        return "EVIDENCE_INVOCATION_MISMATCH"
     return "EVIDENCE_BOUND"
+
+
+def sitting_invocation_id() -> str:
+    """Return the attended sitting invocation identity, or reject a malformed value."""
+
+    supplied = os.environ.get(INVOCATION_ENV, "").strip().lower()
+    if supplied == "":
+        return uuid4().hex
+    if _INVOCATION_RE.fullmatch(supplied) is None:
+        raise GrantError("EVIDENCE_INVOCATION_MISMATCH")
+    return supplied
 
 
 def classify_runtime_evidence() -> str:
@@ -184,6 +205,7 @@ def persist_sitting_evidence(
         "failures": 0,
         "preservation": "PRESERVED",
         "revoked": False,
+        "invocation_id": sitting_invocation_id(),
     }
     directory = evidence_directory()
     try:

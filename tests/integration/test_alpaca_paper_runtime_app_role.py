@@ -37,6 +37,11 @@ from tests.integration.alpaca_paper_attempt_postgres import (
     active_port,
     active_system_identifier,
 )
+from tests.integration.lane2_acceptance_invocation import (
+    acceptance_account_id,
+    acceptance_campaign_id,
+    acceptance_session_id,
+)
 
 GRANT_ENV = "SWINGTRADE_LANE2_RUNTIME_APP_ROLE_GRANT"
 PASSWORD_ENV = "SWINGTRADE_LANE2_RUNTIME_APP_ROLE_PASSWORD"
@@ -122,9 +127,9 @@ def test_runtime_app_writer_admission_and_independent_confirm() -> None:
     ledger = IntegratedPaperLedger()
     order = approved_test_order(
         limit_price=Decimal("10"),
-        campaign_id="camp",
-        account_id="acct",
-        session_id="sess",
+        campaign_id=acceptance_campaign_id(),
+        account_id=acceptance_account_id(),
+        session_id=acceptance_session_id(),
         instruction_id=f"app_{uuid4().hex[:12]}",
     )
     intent, _identity, _broker = identities(order, observed_at=_NOW)
@@ -157,9 +162,9 @@ def test_runtime_app_exclusive_attempt_and_recovery() -> None:
     ledger = IntegratedPaperLedger()
     order = approved_test_order(
         limit_price=Decimal("10"),
-        campaign_id="camp",
-        account_id="acct",
-        session_id="sess",
+        campaign_id=acceptance_campaign_id(),
+        account_id=acceptance_account_id(),
+        session_id=acceptance_session_id(),
         instruction_id=f"app_{uuid4().hex[:12]}",
     )
     intent, _identity, _broker = identities(order, observed_at=_NOW)
@@ -201,8 +206,8 @@ def test_runtime_app_release_consume_and_independent_confirm() -> None:
     binding = ReleaseBinding(
         release_id=release_id,
         environment=AUTHORIZED_ENVIRONMENT,
-        account_namespace="acct",
-        campaign_id="camp",
+        account_namespace=acceptance_account_id(),
+        campaign_id=acceptance_campaign_id(),
         instruction_id="direct_aapl_test_a",
         economic_digest="a" * 64,
         intent_id="intent1",
@@ -234,9 +239,9 @@ def test_runtime_app_submission_state_without_broker() -> None:
     ledger = IntegratedPaperLedger()
     order = approved_test_order(
         limit_price=Decimal("10"),
-        campaign_id="camp",
-        account_id="acct",
-        session_id="sess",
+        campaign_id=acceptance_campaign_id(),
+        account_id=acceptance_account_id(),
+        session_id=acceptance_session_id(),
         instruction_id=f"app_{uuid4().hex[:12]}",
     )
     intent, _identity, _broker = identities(order, observed_at=_NOW)

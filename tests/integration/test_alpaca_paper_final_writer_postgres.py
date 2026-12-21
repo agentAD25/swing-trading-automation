@@ -34,6 +34,11 @@ from tests.integration.alpaca_paper_attempt_postgres import (
     open_engine,
     snapshot,
 )
+from tests.integration.lane2_acceptance_invocation import (
+    acceptance_account_id,
+    acceptance_campaign_id,
+    acceptance_session_id,
+)
 
 _NOW = datetime(2026, 12, 21, 15, 0, tzinfo=UTC)
 FINAL_WRITER_GRANT_ENV = "SWINGTRADE_LANE2_FINAL_WRITER_POSTGRES_GRANT"
@@ -59,14 +64,14 @@ pytestmark = pytest.mark.skipif(not final_writer_live_requested(), reason=_NOT_R
 def _order(
     instruction_id: str,
     *,
-    campaign_id: str = "camp",
-    account_id: str = "acct",
+    campaign_id: str | None = None,
+    account_id: str | None = None,
 ) -> object:
     return approved_test_order(
         limit_price=Decimal("10"),
-        campaign_id=campaign_id,
-        account_id=account_id,
-        session_id="sess",
+        campaign_id=acceptance_campaign_id() if campaign_id is None else campaign_id,
+        account_id=acceptance_account_id() if account_id is None else account_id,
+        session_id=acceptance_session_id(),
         instruction_id=instruction_id,
     )
 
@@ -715,7 +720,7 @@ def test_final_writer_cross_day_recovery_and_unknown_commit(
             runtime_role_certified=True,
         )
         observed = ObservationSet(
-            account_id="acct",
+            account_id=acceptance_account_id(),
             clock_open=True,
             asset_tradable=True,
             position=Decimal("0"),
@@ -782,7 +787,7 @@ def test_final_writer_cross_day_recovery_and_unknown_commit(
                 order,  # type: ignore[arg-type]
                 session,
                 ObservationSet(
-                    account_id="acct",
+                    account_id=acceptance_account_id(),
                     clock_open=True,
                     asset_tradable=True,
                     position=Decimal("0"),
@@ -811,7 +816,7 @@ def test_final_writer_cross_day_recovery_and_unknown_commit(
             order,  # type: ignore[arg-type]
             later_session,
             ObservationSet(
-                account_id="acct",
+                account_id=acceptance_account_id(),
                 clock_open=True,
                 asset_tradable=True,
                 position=Decimal("0"),
@@ -845,7 +850,7 @@ def test_final_writer_cross_day_recovery_and_unknown_commit(
             order,  # type: ignore[arg-type]
             later_session,
             ObservationSet(
-                account_id="acct",
+                account_id=acceptance_account_id(),
                 clock_open=True,
                 asset_tradable=True,
                 position=Decimal("0"),

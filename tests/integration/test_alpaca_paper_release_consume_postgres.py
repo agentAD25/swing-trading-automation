@@ -25,6 +25,10 @@ from tests.integration.alpaca_paper_attempt_postgres import (
     begin_read_committed,
     open_engine,
 )
+from tests.integration.lane2_acceptance_invocation import (
+    acceptance_account_id,
+    acceptance_campaign_id,
+)
 
 GRANT_ENV = "SWINGTRADE_LANE2_RELEASE_CONSUME_POSTGRES_GRANT"
 AUTHORIZATION = "OPERATOR_LANE2_RELEASE_CONSUME_POSTGRES_TEST_ONLY_AUTHORIZED"
@@ -46,8 +50,8 @@ def _binding(release_id: str, **overrides: str) -> ReleaseBinding:
     values = {
         "release_id": release_id,
         "environment": AUTHORIZED_ENVIRONMENT,
-        "account_namespace": "acct",
-        "campaign_id": "camp",
+        "account_namespace": acceptance_account_id(),
+        "campaign_id": acceptance_campaign_id(),
         "instruction_id": "direct_aapl_test_a",
         "economic_digest": "a" * 64,
         "intent_id": "intent1",

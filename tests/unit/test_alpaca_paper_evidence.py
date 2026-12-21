@@ -117,6 +117,9 @@ def test_sanitized_sitting_receipt_is_bound_only_for_matching_identity(
     text = (tmp_path / "runtime-app-role.json").read_text(encoding="utf-8")
     assert "password" not in text.lower()
     assert "postgresql" not in text.lower()
+    payload = __import__("json").loads(text)
+    assert isinstance(payload.get("invocation_id"), str)
+    assert payload["invocation_id"] != ""
     assert classify_runtime_evidence() == "EVIDENCE_BOUND"
     assert application_role_certified() is True
     assert campaign_atomic_ceiling_certified() is False

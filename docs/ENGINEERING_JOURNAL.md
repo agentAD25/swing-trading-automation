@@ -7028,3 +7028,52 @@ verified PR #166 `ee3bf8e` into `8257bda` with a normal `--no-ff` merge
 transferred. This docs descendant cannot embed its own hash. No
 PostgreSQL, Gmail poll, credential print, or PAPER POST.
 This entry does not embed its own hash.
+
+## 2026-12-21 — Lane 2 persistent acceptance repeatability remediation
+
+Canonical baseline `2bc928ed95d41f25ae3ce03f6724f1b179f5b597` / tree
+`da88066153d730c528a53399b3af157efedbfed3`. Writer blob
+`b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48` unchanged.
+
+The attended Windows sitting on that baseline recorded
+`LANE2_FINAL_WRITER_POSTGRES_PASS` (10) and
+`LANE2_RELEASE_CONSUME_POSTGRES_PASS` (4), then
+`LANE2_RUNTIME_APP_ROLE_FAIL` with 3 failed / 4 passed. Failed nodes
+called `IntegratedPaperLedger.record_intent()` and raised
+`LedgerConflict` at the daily ceiling. Fixtures reused
+`campaign_id=camp`, `account_id=acct`, and `_NOW=2026-12-21T15:00:00Z`.
+Instruction UUID randomization did not isolate aggregate counters.
+
+Counter scope confirmed in source: daily count uses campaign,
+account namespace, environment, and `daily_risk_id`; campaign count
+uses campaign, account namespace, and environment across days.
+Session identity does not reset either count. `daily_risk_id` is
+derived from campaign identity and the America/New_York trading day.
+
+Disposable PostgreSQL 16 `127.0.0.1:55433` SID
+`7721576227988603672` already held three retained predecessor
+admissions whose tokens matched `camp` / `acct` / `2026-12-21`.
+Original suite run 1 and run 2 each produced 3 failed / 4 passed.
+Intent count remained 3. `swingtrade_app` DELETE remained denied.
+Windows `5433` was not queried.
+
+Remediation: per-invocation test-owned `lane2t_` / `lane2a_`
+namespaces shared by cooperating fixtures; sitting receipts bind
+`invocation_id`. Daily ceiling 3 and campaign ceiling 8 remain.
+Corrected suite passed 7 / 7 / 7 on the same database with retained
+predecessor rows preserved. Interrupted invocation leftovers did not
+contaminate a later invocation. A fourth same-invocation admission
+still raised `LedgerConflict`. Replay remained idempotent.
+Independent confirm remained effective. Final writer 10 and
+release-consume 4 each passed twice on disposable `receipt_test`.
+
+ProgramData receipts after the failed sitting: writer and
+release-consume rewritten to `2bc928e`; runtime-app-role remained
+historical `8bdca1c` PASS. Classification is mixed-source.
+`promote_trusted_acceptance()` returned
+`TRUSTED_EVIDENCE_PROMOTION_PENDING`. Failed-sitting junit
+`lane2-runtime-app-junit-5b2aed88e5484d8785d7f2a7de6aa43e.xml`
+remains in TEMP.
+
+This entry does not embed its own hash. No Alpaca POST, LIVE,
+Windows 5433 mutation, DELETE grant, or ceiling change.
