@@ -7363,3 +7363,24 @@ ADR-0017 filenames remain distinct Proposed identities. Economic
 admission stays `LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_NOT_YET_EFFECTIVE`.
 This descendant is not canonical `main`. Independent verification of
 either parent is not transferred. This entry does not embed its own hash.
+
+## 2026-12-21 — Lane 1 exact post-174 Lane 3 StatsEdge integration
+
+Operator decision `LANE1_LANE3_POST174_RECONCILED_EXACT_INTEGRATION_AUTHORIZED`
+authorized one non-forced fast-forward of
+`70e20d191d0f0abe9a5ad12562fafc2aaee2b63a`, tree
+`ba43bac2403eae080eb2c6e720e96882b2f33e4c`, onto then-canonical main
+`b87a12ba3dbad2cf1ca80d304dd2e25721c3accf`. Independent verifier
+`b732869d-f252-42b2-9266-5c7954474135` returned
+`INDEPENDENT_EXACT_TREE_PASS` (230 passed, 0 failed, 1 skipped). Isolated
+worktree `D:\SwingTrade\lane1-ff-70e20d19` fast-forwarded
+`b87a12ba..70e20d19` with `git merge --ff-only` and
+`git push origin HEAD:main`. Local HEAD, `origin/main`, `git ls-remote`,
+GitHub `git/ref/heads/main`, and GitHub `commits/main` agree on
+`70e20d19` / `ba43bac2`. GitHub PR #173 is `MERGED` at
+`2026-12-21T16:23:52Z` with `merge_commit_sha` equal to that SHA.
+Writer `b84e9990`, Gmail pilot `4a193800`, standing JSON `5010ea6d`,
+and Lane 2 enrollment/trust-root blobs are unchanged from `b87a12ba`.
+Economic admission stays inert. No PostgreSQL, credential enrollment,
+Gmail poll, or PAPER POST by Lane 1. This entry does not embed its own
+hash.

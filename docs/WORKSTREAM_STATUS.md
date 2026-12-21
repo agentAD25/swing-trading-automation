@@ -5,6 +5,23 @@ Conversation claims are never authoritative by themselves. Resolve conflicts
 using `docs/INTEGRATION_PROTOCOL.md` and the operating hierarchy in
 `docs/WORKSTREAM_OWNERSHIP.md`.
 
+PR #173 / post-174 Lane 3 StatsEdge E2E exact integration record,
+2026-12-21. Operator decision
+`LANE1_LANE3_POST174_RECONCILED_EXACT_INTEGRATION_AUTHORIZED` authorized
+the non-forced fast-forward of
+`70e20d191d0f0abe9a5ad12562fafc2aaee2b63a`, tree
+`ba43bac2403eae080eb2c6e720e96882b2f33e4c`, onto then-canonical main
+`b87a12ba3dbad2cf1ca80d304dd2e25721c3accf`. Independent verifier
+`b732869d-f252-42b2-9266-5c7954474135` returned
+`INDEPENDENT_EXACT_TREE_PASS` (230 passed, 1 skipped). GitHub `main`
+fast-forwarded `b87a12ba..70e20d19`. GitHub PR #173 is `MERGED` at that
+SHA. Certified S `ff057071` and PR #174 `b87a12ba` remain ancestors.
+Writer blob `b84e9990` is unchanged. Economic admission stays
+`LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_NOT_YET_EFFECTIVE`. Lane 2
+enrollment remains authorized against immutable `b87a12ba`. Windows
+Gmail checkout `29bc355` is not this source. This descendant cannot
+embed its own hash.
+
 PR #165 exact atomic-writer integration and PR #166 reconciliation
 record, 2026-12-20. Operator decision
 `LANE1_PR165_ATOMIC_WRITER_EXACT_INTEGRATION_AUTHORIZED` authorized the
