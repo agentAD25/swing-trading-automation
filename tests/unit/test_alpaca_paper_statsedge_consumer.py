@@ -14,6 +14,7 @@ from swingtrade.alpaca_paper_lifecycle import (
     instruction_identity,
 )
 from swingtrade.alpaca_paper_statsedge_consumer import (
+    discover_retained_research,
     instruction_from_forward_handoff,
     load_statsedge_for_public_cli,
     parse_forward_handoff_packet,
@@ -54,6 +55,41 @@ def _packet(**overrides: str) -> str:
 
 def test_missing_handoff_is_absent() -> None:
     assert load_statsedge_for_public_cli() is None
+
+
+def test_discovery_ignores_header_and_does_not_assume_aapl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rendered = "\n".join(
+        [
+            "NO_ORDER_RESEARCH_CANDIDATES",
+            "economic_dispatch=False",
+            "order_intent=NONE",
+            "active_count=2",
+            "item=1",
+            "record_id=aaa",
+            "mentioned_symbols=MRNA,PDF,PYPL",
+            "completeness=INCOMPLETE",
+            "handoff=no",
+            "order_intent=NONE",
+            "item=2",
+            "record_id=bbb",
+            "mentioned_symbols=NTRA",
+            "completeness=INCOMPLETE",
+            "handoff=no",
+            "order_intent=NONE",
+            "NO_ORDER_RESEARCH_CANDIDATES",
+        ]
+    )
+    monkeypatch.setattr(
+        "swingtrade.gmail_local_connect.inspect_local_research_records",
+        lambda: rendered,
+    )
+    discovery = discover_retained_research()
+    assert discovery["records"] == 2
+    assert discovery["symbols"] == ["MRNA", "PDF", "PYPL", "NTRA"]
+    assert discovery["executable_count"] == 0
+    assert "AAPL" not in discovery["symbols"]
 
 
 def test_incomplete_packet_is_rejected() -> None:

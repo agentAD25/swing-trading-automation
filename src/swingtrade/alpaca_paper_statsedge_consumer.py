@@ -61,22 +61,25 @@ def discover_retained_research() -> dict[str, object]:
         }
     symbols: list[str] = []
     current: dict[str, str] = {}
+    in_record = False
     for raw in rendered.splitlines():
         line = raw.strip()
         if line.startswith("item="):
-            if current:
+            if in_record and current:
                 records.append(current)
             current = {}
+            in_record = True
             continue
-        if "=" in line:
-            key, value = line.split("=", 1)
-            current[key] = value
-            if key == "mentioned_symbols":
-                for symbol in value.split(","):
-                    token = symbol.strip()
-                    if token and token not in symbols:
-                        symbols.append(token)
-    if current:
+        if not in_record or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        current[key] = value
+        if key == "mentioned_symbols":
+            for symbol in value.split(","):
+                token = symbol.strip()
+                if token and token not in symbols:
+                    symbols.append(token)
+    if in_record and current:
         records.append(current)
     executable = 0
     for record in records:
