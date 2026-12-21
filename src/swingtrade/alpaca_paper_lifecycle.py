@@ -1,9 +1,11 @@
-"""Database-backed Alpaca PAPER lifecycle. Submission stays closed.
+"""Database-backed Alpaca PAPER lifecycle. Production dispatch is gated.
 
 The caller owns each connection and commit. This module consumes the
-integrated PAPER writer. It does not call ``record_dry_run_intent``, open a
-broker connection, or treat a research candidate as an executable order.
-``submit_paper_order`` remains the production stop.
+integrated PAPER writer. It does not call ``record_dry_run_intent`` or treat
+a research candidate as an executable order. Deterministic production
+prerequisites run before durable admission. Broker POST remains after
+exclusive claim and submission notation. ``submit_paper_order`` remains the
+closed default when operational evidence is unbound.
 """
 
 from __future__ import annotations
@@ -918,18 +920,40 @@ def run_lifecycle(
                 False,
             )
         if synthetic is None:
-            gate_open = True
             try:
                 operational_order_gate()
-            except GrantError:
-                gate_open = False
-            if gate_open:
-                require_verified_operational_release(
-                    order,
-                    session,
-                    observed,
-                    now=now,
-                    release_id=release_id,
+            except GrantError as error:
+                return LifecycleResult(
+                    error.reason,
+                    intent.intent_id,
+                    identity,
+                    broker_id,
+                    "NONE",
+                    0,
+                    False,
+                )
+            require_verified_operational_release(
+                order,
+                session,
+                observed,
+                now=now,
+                release_id=release_id,
+            )
+            from swingtrade.alpaca_paper_dispatch import require_production_dispatch_ready
+
+            try:
+                require_production_dispatch_ready(
+                    credentials_required=provider_transport is None
+                )
+            except GrantError as error:
+                return LifecycleResult(
+                    error.reason,
+                    intent.intent_id,
+                    identity,
+                    broker_id,
+                    "NONE",
+                    0,
+                    False,
                 )
         writer = _open(open_writer)
         try:
@@ -1043,6 +1067,11 @@ def run_lifecycle(
                 now=now,
                 release_id=release_id,
             )
+            from swingtrade.alpaca_paper_dispatch import require_production_dispatch_ready
+
+            require_production_dispatch_ready(
+                credentials_required=provider_transport is None
+            )
         submission = _open(open_writer)
         ledger.record_submission(submission, intent.intent_id, event_id=_token("submit", identity))
         _commit(commit, submission)
@@ -1087,7 +1116,7 @@ def run_lifecycle(
         except TimeoutError:
             _record(
                 ledger,
-                open_writer,
+                lambda: _open(open_writer),
                 commit,
                 intent.intent_id,
                 identity,
@@ -1111,7 +1140,7 @@ def run_lifecycle(
         if outcome == "REJECTED":
             persisted = _persist_outcome(
                 ledger,
-                open_writer,
+                lambda: _open(open_writer),
                 commit,
                 intent.intent_id,
                 identity,
@@ -1131,7 +1160,7 @@ def run_lifecycle(
         if outcome not in _WRITER_OUTCOMES:
             _record(
                 ledger,
-                open_writer,
+                lambda: _open(open_writer),
                 commit,
                 intent.intent_id,
                 identity,
@@ -1148,7 +1177,7 @@ def run_lifecycle(
             )
         _record(
             ledger,
-            open_writer,
+            lambda: _open(open_writer),
             commit,
             intent.intent_id,
             identity,
@@ -1299,7 +1328,7 @@ def _consume_bound_release(
         account_namespace=intent.account_namespace,
         campaign_id=intent.campaign_id,
         instruction_id=order.instruction_id,
-        economic_digest=digest,
+        economic_digest=economic_identity(order),
         intent_id=intent.intent_id,
         client_order_id=intent.client_order_id,
         attempt_id=_token("claim", identity),

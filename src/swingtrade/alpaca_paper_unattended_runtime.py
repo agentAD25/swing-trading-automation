@@ -62,6 +62,7 @@ def process_instruction(
         restart = classify_restart_state(
             consume_classes=[] if consume_classes is None else consume_classes,
             submission_state=submission_state,
+            instruction_id=instruction.get("instruction_id", ""),
         )
         if restart != "RESTART_CLEAR":
             raise GrantError(restart)

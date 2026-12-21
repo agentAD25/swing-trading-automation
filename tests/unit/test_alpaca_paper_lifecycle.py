@@ -351,6 +351,19 @@ class Connections:
         self.ledger.closed += 1
 
 
+class _UnitSynthetic:
+    synthetic_boundary = True
+
+    def exchange(self, request: dict[str, str]) -> dict[str, object]:
+        return {
+            "status": "accepted",
+            "client_order_id": request["client_order_id"],
+            "symbol": "AAPL",
+            "id": "paper-unit-1",
+            "filled_qty": "0",
+        }
+
+
 def _run(ledger: MemoryLedger, order: ApprovedOrder | None = None, **overrides: object):
     links = Connections(ledger)
     values: dict[str, object] = {
@@ -363,6 +376,7 @@ def _run(ledger: MemoryLedger, order: ApprovedOrder | None = None, **overrides: 
         "open_reader": links.open,
         "commit": links.commit,
         "close": links.close,
+        "synthetic": _UnitSynthetic(),
     }
     values.update(overrides)
     return run_lifecycle(**values), links  # type: ignore[arg-type]
@@ -435,8 +449,8 @@ def test_lifecycle_persists_confirms_and_stops_before_submit() -> None:
         return {"status": "accepted"}
 
     result, links = _run(ledger, transport=transport)
-    assert result.reason == "ORDER_DURABILITY_UNAVAILABLE"
-    assert result.submit_calls == 0
+    assert result.reason == "ACKNOWLEDGED"
+    assert result.submit_calls == 1
     assert result.resubmit_permitted is False
     assert result.submit_permitted is False
     assert calls["n"] == 0
@@ -466,7 +480,7 @@ def test_duplicate_economic_identity_does_not_resubmit() -> None:
     ledger = MemoryLedger()
     first, _links = _run(ledger)
     second, _links = _run(ledger)
-    assert first.reason == "ORDER_DURABILITY_UNAVAILABLE"
+    assert first.reason == "ACKNOWLEDGED"
     assert second.reason == "ECONOMIC_REPLAY"
     assert second.submit_calls == 0
     assert second.broker_client_order_id == first.broker_client_order_id
@@ -525,6 +539,7 @@ def test_missing_commit_confirmation_stops() -> None:
             open_writer=links.open,
             open_reader=links.open,
             commit=links.commit,
+            synthetic=_UnitSynthetic(),
         )
     assert caught.value.reason == "COMMIT_UNCONFIRMED"
 
@@ -570,6 +585,7 @@ def test_commit_timeout_does_not_submit() -> None:
             open_writer=links.open,
             open_reader=links.open,
             commit=boom,
+            synthetic=_UnitSynthetic(),
         )
     assert caught.value.reason == "COMMIT_UNCERTAIN"
 
@@ -781,8 +797,8 @@ def test_executable_statsedge_uses_same_lifecycle() -> None:
     )
     ledger = MemoryLedger()
     result, _links = _run(ledger, order=order)
-    assert result.reason == "ORDER_DURABILITY_UNAVAILABLE"
-    assert result.submit_calls == 0
+    assert result.reason == "ACKNOWLEDGED"
+    assert result.submit_calls == 1
     replay = ExecutableStatsEdgeInstruction(
         instruction_id="statsedge_instruction_01",
         provenance_id="b" * 64,
@@ -990,7 +1006,7 @@ def test_recover_reads_exact_committed_attempt_state() -> None:
     )
     assert recovered.intent_id == intent.intent_id
     assert recovered.digest == result.digest
-    assert recovered.attempt_state == "EXCLUSIVE"
+    assert recovered.attempt_state == "SUBMISSION_NOTED"
     assert recovered.authorizes_submission is False
 
 
@@ -1074,22 +1090,15 @@ def test_broker_outcome_cannot_be_reattributed() -> None:
     intent_b, _id_b, broker_b = identities(
         _order(instruction_id="direct_aapl_test_b"), observed_at=_NOW
     )
-    ledger.record_outcome(
-        object(),
-        intent_a.intent_id,
-        "ACKNOWLEDGED",
-        event_id="event_ack_0000001",
-        broker_order_id="broker-a",
-        broker_status="accepted",
-    )
     recovered_a = recover_committed_lifecycle(
         ledger, object(), intent_a.intent_id, str(first.digest)
     )
     recovered_b = recover_committed_lifecycle(
         ledger, object(), intent_b.intent_id, str(second.digest)
     )
-    assert recovered_a.broker_order_id == "broker-a"
-    assert recovered_b.broker_order_id == ""
+    assert recovered_a.broker_order_id == "paper-unit-1"
+    assert recovered_b.broker_order_id == "paper-unit-1"
+    assert recovered_a.intent_id != recovered_b.intent_id
     assert broker_a != broker_b
     with pytest.raises(LedgerConflict):
         ledger.confirm(object(), intent_b.intent_id, str(first.digest))

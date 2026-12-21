@@ -505,5 +505,5 @@ def test_final_writer_lifecycle_stops_before_dispatch(
         intent.intent_id,
         admission.digest,
     )
-    assert recovered.attempt_state == "EXCLUSIVE"
+    assert recovered.attempt_state == "ADMITTED"
     assert recovered.authorizes_submission is False

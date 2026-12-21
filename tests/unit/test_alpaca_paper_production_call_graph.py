@@ -132,7 +132,7 @@ def test_lifecycle_source_calls_dispatch_paper_order() -> None:
     assert "dispatch_paper_order" in called or "dispatch_paper_order" in imported
     dispatch = (_SRC / "alpaca_paper_dispatch.py").read_text(encoding="utf-8")
     assert "operational_order_gate()" in dispatch
-    assert "classify_route(" in dispatch
+    assert "authorize_production_order_route(" in dispatch
     assert "paper_https_order_transport" in dispatch
 
 
@@ -192,7 +192,7 @@ def test_production_lifecycle_stops_before_provider_transport(
     assert result.reason == "ORDER_DURABILITY_UNAVAILABLE"
     assert result.submit_calls == 0
     assert calls == []
-    assert ledger.rows[intent.intent_id]["attempt"] == "EXCLUSIVE"
+    assert intent.intent_id not in ledger.rows
 
 
 def test_uncertified_campaign_blocks_transport_after_durability_opens(
@@ -288,11 +288,6 @@ def test_isolated_production_graph_reaches_transport_only_after_submission(
     def open_gate() -> None:
         return None
 
-    def allow_route(method: str, url: str) -> str:
-        assert method == "POST"
-        assert url == PAPER_ORDER_URL
-        return "ORDER"
-
     def isolated(method: str, url: str, payload: bytes) -> dict[str, object]:
         intent = identities(_order(), observed_at=_NOW)[0]
         seen.append(str(ledger.rows[intent.intent_id]["attempt"]))
@@ -318,7 +313,6 @@ def test_isolated_production_graph_reaches_transport_only_after_submission(
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_dispatch.application_role_certified", lambda: True
     )
-    monkeypatch.setattr("swingtrade.alpaca_paper_dispatch.classify_route", allow_route)
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_lifecycle.campaign_atomic_ceiling_certified",
         lambda: True,

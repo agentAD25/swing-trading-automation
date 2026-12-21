@@ -247,15 +247,15 @@ def test_lifecycle_requests_campaign_ceiling_and_does_not_downgrade(
         )
 
     ledger.record_intent = capture  # type: ignore[method-assign]
-    result, _links = _run(ledger)
+    result, _links = _run(ledger, synthetic=SyntheticPaperTransport(_ack))
     assert seen == [8]
-    assert result.reason == "ORDER_DURABILITY_UNAVAILABLE"
+    assert result.reason == "ACKNOWLEDGED"
     assert ledger.campaign_ceiling == 8
 
 
 def test_durable_replay_uses_writer_state_and_never_restores_dispatch() -> None:
     ledger = MemoryLedger()
-    result, _links = _run(ledger)
+    result, _links = _run(ledger, synthetic=SyntheticPaperTransport(_ack))
     intent, _identity, _broker_id = identities(_order(), observed_at=_NOW)
     recovered = recover_committed_lifecycle(
         ledger, object(), intent.intent_id, str(result.digest)
@@ -267,12 +267,12 @@ def test_durable_replay_uses_writer_state_and_never_restores_dispatch() -> None:
             digest=str(result.digest),
             writer_client_order_id=intent.client_order_id,
         )
-        == "EXCLUSIVE_ATTEMPT_COLLISION"
+        == "RECONCILE_REQUIRED"
     )
     restart = recover_after_restart(
         ledger, object(), intent.intent_id, str(result.digest)
     )
-    assert restart.reason == "RESTART_ADMITTED_NO_RESUBMIT"
+    assert restart.reason == "RECONCILE_REQUIRED"
     assert restart.submit_calls == 0
     assert restart.resubmit_permitted is False
     assert release_replay_certified() is False
@@ -280,7 +280,7 @@ def test_durable_replay_uses_writer_state_and_never_restores_dispatch() -> None:
 
 def test_durable_replay_rejects_foreign_broker_identity() -> None:
     ledger = MemoryLedger()
-    result, _links = _run(ledger)
+    result, _links = _run(ledger, synthetic=SyntheticPaperTransport(_ack))
     intent, _identity, _broker = identities(_order(), observed_at=_NOW)
     recovered = recover_committed_lifecycle(
         ledger, object(), intent.intent_id, str(result.digest)
@@ -492,7 +492,11 @@ def test_two_order_campaign_keeps_independent_identities_and_refuses_release_reu
     third_intent, _id, _broker = identities(same_economics, observed_at=_NOW)
     assert third_intent.intent_id != first.intent_id
     with pytest.raises(GrantError) as conflict:
-        _run(ledger, order=_order(price=Decimal("11")))
+        _run(
+            ledger,
+            order=_order(price=Decimal("11")),
+            synthetic=SyntheticPaperTransport(_ack),
+        )
     assert conflict.value.reason == "ECONOMIC_IDENTITY_CONFLICT"
     first_release = classify_release_identity(
         "release-track-a",

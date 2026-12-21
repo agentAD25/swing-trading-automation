@@ -466,7 +466,7 @@ def test_combined_lifecycle_stops_without_operational_release(
         intent.intent_id,
         admission.digest,
     )
-    assert recovered.attempt_state == "EXCLUSIVE"
+    assert recovered.attempt_state == "ADMITTED"
     assert recovered.authorizes_submission is False
     with pytest.raises(GrantError) as caught:
         require_certified_campaign_admission()

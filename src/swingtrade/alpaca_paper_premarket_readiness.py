@@ -107,7 +107,7 @@ def evaluate_premarket_readiness(
         if expires == "":
             failures.append("STANDING_AUTHORIZATION_INCOMPLETE")
     recovery = recovery_decision([] if consume_classes is None else consume_classes)
-    if recovery != "DURABLE_STATE_CLEAR":
+    if recovery not in {"DURABLE_STATE_CLEAR", "HISTORICAL_TEST_A_QUARANTINED"}:
         failures.append(recovery)
     status = "READY" if failures == [] else "BLOCKED"
     return {

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from swingtrade.alpaca_paper_attempt import submit_paper_order
 from swingtrade.alpaca_paper_delegated_signer import (
     refuse_root_runtime_authority,
     sign_operational_release,
@@ -100,6 +99,7 @@ def run_runtime_cycle(
         restart = classify_restart_state(
             consume_classes=[] if consume_classes is None else consume_classes,
             submission_state=submission_state,
+            instruction_id=instruction.get("instruction_id", ""),
         )
         if restart != "RESTART_CLEAR":
             if restart == "UNCERTAIN_EXECUTION_NO_RETRY":
@@ -227,6 +227,7 @@ def dispatch_production(
         restart = classify_restart_state(
             consume_classes=[] if consume_classes is None else consume_classes,
             submission_state=submission_state,
+            instruction_id=instruction.get("instruction_id", "direct_aapl_test_a"),
         )
         if restart != "RESTART_CLEAR":
             if restart == "UNCERTAIN_EXECUTION_NO_RETRY":
@@ -254,7 +255,29 @@ def dispatch_production(
                 "live": "DENIED",
                 "production": True,
             }
-        submit_paper_order()
+        if instruction.get("instruction_id", "direct_aapl_test_a") == "direct_aapl_test_a":
+            raise GrantError("HISTORICAL_TEST_A_QUARANTINED")
+        from swingtrade.alpaca_paper_acceptance_cli import classify_operational_sitting
+
+        code, lines = classify_operational_sitting()
+        submitted = "SUBMIT_CALLS=1" in lines
+        acknowledged = "LIFECYCLE=ACKNOWLEDGED" in lines or "LIFECYCLE=FILL" in lines
+        return {
+            "status": "SUBMITTED" if code == 0 and submitted and acknowledged else "BLOCKED",
+            "reason": next(
+                (
+                    line.split("=", 1)[1]
+                    for line in lines
+                    if line.startswith("LIFECYCLE=")
+                ),
+                "UNATTENDED_DISPATCH_DENIED",
+            ),
+            "submit_calls": 1 if submitted else 0,
+            "prompts": 0,
+            "session": renewed,
+            "live": "DENIED",
+            "production": True,
+        }
     except GrantError as error:
         return {
             "status": "BLOCKED",

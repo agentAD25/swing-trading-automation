@@ -433,7 +433,38 @@ def test_durable_recovery_classification() -> None:
     unrelated["instruction_id"] = "statsedge_track_b"
     assert classify_consume_record(unrelated) == "B"
     assert classify_consume_record(_consume(campaign_id="")) == "D"
+    historical = dict(current)
+    historical["economic_digest"] = (
+        "1ae9fe1d0dec8d324169a70178e2c88f6205013bf711e602802d57d40d766e98"
+    )
+    historical["release_id"] = (
+        "b36fac7134521dbfe151cc19c8bb631557db8dfef6333f97dce3907d93791e9d"
+    )
+    historical["intent_id"] = "id02c9078a58ed7d"
+    historical["client_order_id"] = "c559087b0b2ef52f"
+    historical["attempt_id"] = "c6ea255091d7aaaa"
+    assert classify_consume_record(historical) == "H"
+    forged = dict(historical)
+    forged["economic_digest"] = "b" * 64
+    assert classify_consume_record(forged) == "D"
     assert recovery_decision(["A", "B"]) == "DURABLE_STATE_CLEAR"
+    assert recovery_decision(["A", "A", "A", "A", "H"]) == "HISTORICAL_TEST_A_QUARANTINED"
+    assert (
+        classify_restart_state(
+            consume_classes=["A", "A", "A", "A", "H"],
+            submission_state="ABSENT",
+            instruction_id="direct_aapl_test_a",
+        )
+        == "HISTORICAL_TEST_A_QUARANTINED"
+    )
+    assert (
+        classify_restart_state(
+            consume_classes=["A", "A", "A", "A", "H"],
+            submission_state="ABSENT",
+            instruction_id="direct_aapl_replacement_01",
+        )
+        == "RESTART_CLEAR"
+    )
     assert classify_restart_state(consume_classes=["A"], submission_state="UNKNOWN") == (
         "UNCERTAIN_EXECUTION_NO_RETRY"
     )

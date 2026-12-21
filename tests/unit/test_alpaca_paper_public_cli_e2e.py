@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -67,22 +68,6 @@ def _bind_positive_path(
     calls: list[dict[str, str]] = []
     identity = {"commit": "a" * 40, "tree": "b" * 40, "status": "VERIFIED"}
     facts = observed or _observed()
-
-    def fake_dispatch(order: object, *, broker_client_order_id: str, transport=None):
-        del order, transport
-        request = {
-            "client_order_id": broker_client_order_id,
-            "symbol": "AAPL",
-            "qty": "1",
-            "side": "buy",
-            "type": "limit",
-            "time_in_force": "day",
-            "limit_price": "10",
-        }
-        calls.append(request)
-        if dispatch is not None:
-            return dispatch(request)
-        return _ack(request)
 
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_acceptance_cli.checkout_identity", lambda: identity
@@ -175,8 +160,23 @@ def _bind_positive_path(
         "swingtrade.alpaca_paper_operational_release.verify_signed_operational_release",
         lambda *args, **kwargs: release_status,
     )
+    def isolated_https(method: str, url: str, payload: bytes) -> dict[str, object]:
+        assert method == "POST"
+        assert url == "https://paper-api.alpaca.markets/v2/orders"
+        body = json.loads(payload.decode("utf-8"))
+        request = {str(key): str(value) for key, value in body.items()}
+        calls.append(request)
+        if dispatch is not None:
+            return dispatch(request)
+        return _ack(request)
+
     monkeypatch.setattr(
-        "swingtrade.alpaca_paper_dispatch.dispatch_paper_order", fake_dispatch
+        "swingtrade.alpaca_paper_dispatch.paper_https_order_transport",
+        isolated_https,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_one_time_enrollment.broker_targets_present",
+        lambda: True,
     )
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_lifecycle.require_certified_campaign_admission",

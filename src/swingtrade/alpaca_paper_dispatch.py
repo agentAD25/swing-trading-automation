@@ -1,10 +1,11 @@
-"""Alpaca PAPER order-dispatch source. Operational invocation stays denied.
+"""Alpaca PAPER order-dispatch source. Operational invocation is gated.
 
-Request construction and response validation are local. The production entry
-calls the existing durability stop and route classifier before any credential
-read or network connection. A caller boolean cannot open this path.
-Synthetic transport is an in-memory boundary and cannot open a network
-connection.
+Request construction and response validation are local. Generic
+``classify_route`` remains fail-closed for PAPER POST. Production POST is
+reachable only through ``authorize_production_order_route`` after the
+operational gate and application-role certification. A caller boolean or
+PAPER hostname cannot open this path. Synthetic transport is an in-memory
+boundary and cannot open a network connection.
 """
 
 from __future__ import annotations
@@ -35,8 +36,40 @@ from swingtrade.persistence import canonical_decimal
 PAPER_ORDER_URL = f"https://{PAPER_HOST}/v2/orders"
 PAPER_LOOKUP_URL = f"https://{PAPER_HOST}/v2/orders:by_client_order_id"
 DISPATCH_SOURCE_IMPLEMENTED = True
-OPERATIONAL_INVOCATION = "DENIED"
+OPERATIONAL_INVOCATION = "GATED"
 PROVIDER_TRANSPORT_IMPLEMENTED = True
+
+
+def authorize_production_order_route(method: str, url: str) -> str:
+    """Authorize one production PAPER POST after operational gates.
+
+    Generic ``classify_route`` remains fail-closed for every caller. Supplying
+    the PAPER hostname is not POST authority.
+    """
+
+    operational_order_gate()
+    if not application_role_certified():
+        raise GrantError("RUNTIME_ROLE_UNCERTIFIED")
+    if type(method) is not str or type(url) is not str:
+        raise GrantError("ROUTE_DENIED")
+    host, separator, _remainder = url.removeprefix("https://").partition("/")
+    if separator != "/" or host == LIVE_HOST:
+        raise GrantError("LIVE_HOST_DENIED" if host == LIVE_HOST else "ROUTE_DENIED")
+    if host != PAPER_HOST or method != "POST" or url != PAPER_ORDER_URL:
+        raise GrantError("ROUTE_DENIED")
+    return "ORDER"
+
+
+def require_production_dispatch_ready(*, credentials_required: bool) -> None:
+    """Refuse production mutation until dispatch, route, and credentials are ready."""
+
+    authorize_production_order_route("POST", PAPER_ORDER_URL)
+    if not credentials_required:
+        return
+    from swingtrade.alpaca_paper_one_time_enrollment import broker_targets_present
+
+    if not broker_targets_present():
+        raise GrantError("CREDENTIAL_UNAVAILABLE")
 
 
 class SyntheticPaperTransport:
@@ -75,12 +108,7 @@ class SyntheticPaperTransport:
 def paper_https_order_transport(method: str, url: str, payload: bytes) -> Mapping[str, object]:
     """Authenticated PAPER HTTPS transport. Production gates run before custody."""
 
-    operational_order_gate()
-    if not application_role_certified():
-        raise GrantError("RUNTIME_ROLE_UNCERTIFIED")
-    classify_route(method, url)
-    if method != "POST" or url != PAPER_ORDER_URL:
-        raise GrantError("ROUTE_DENIED")
+    authorize_production_order_route(method, url)
     key, secret = load_privileged_credentials()
     request = urllib.request.Request(url, data=payload, method="POST")
     request.add_header("APCA-API-KEY-ID", key.decode("ascii"))
@@ -158,10 +186,7 @@ def dispatch_paper_order(
 ) -> Mapping[str, object]:
     """Production POST. The durability gate and route classifier run first."""
 
-    operational_order_gate()
-    if not application_role_certified():
-        raise GrantError("RUNTIME_ROLE_UNCERTIFIED")
-    classify_route("POST", PAPER_ORDER_URL)
+    authorize_production_order_route("POST", PAPER_ORDER_URL)
     if transport is None:
         transport = paper_https_order_transport
     if type(transport) is SyntheticPaperTransport:

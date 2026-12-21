@@ -7461,3 +7461,28 @@ ADR, and tests are retained. Writer blob `b84e9990` is unchanged. Independent
 verification of either parent is not transferred. No campaign re-sign, no
 enrollment rerun, no PostgreSQL reset, no Alpaca POST, and no `LIVE` path.
 This entry does not embed its own hash.
+
+## 2026-12-21 — Lane 2 P0 production execution remediation
+
+### Scope
+
+Implemented the three confirmed production defects on parent
+`f76ae6296b342573cdc837a91408bbe35987eef6` /
+`caa6475accc1f0212d9b79d18a5a1ac6959f044c`: gated production PAPER POST
+authorization, deterministic preflight before irreversible admission, and
+consume/recovery digest ownership. Historical Test A records were not
+rewritten, reset, or retried. Writer blob
+`b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48` is unchanged. No Lane 4 contract
+change. No LIVE path. No actual broker POST.
+
+### Evidence
+
+Focused suites including the unmocked public CLI matrix passed. Ruff passed
+on the changed files. Strict mypy passed on the six changed Lane 2 modules.
+Disposable PostgreSQL recovery classification on `127.0.0.1:55433` passed.
+Production `127.0.0.1:5433` records were not modified.
+
+### Readiness
+
+This successor is not independently verified, not canonical, and not
+operationally activated. Predecessor receipts do not bind this tree.

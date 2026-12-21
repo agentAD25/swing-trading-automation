@@ -67,7 +67,13 @@ def _observed() -> ObservationSet:
     )
 
 
-def test_missing_release_and_evidence_keep_the_gate_closed() -> None:
+def test_missing_release_and_evidence_keep_the_gate_closed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.release_directory",
+        lambda: tmp_path,
+    )
     assert operational_prerequisites_bound() is False
     with pytest.raises(GrantError) as caught:
         operational_order_gate()

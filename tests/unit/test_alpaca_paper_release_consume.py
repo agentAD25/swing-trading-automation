@@ -12,6 +12,7 @@ from swingtrade.alpaca_paper_dispatch import SyntheticPaperTransport
 from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_lifecycle import (
     RELEASE_REPLAY_CERTIFIED,
+    economic_identity,
     identities,
     release_replay_certified,
     run_lifecycle,
@@ -292,14 +293,15 @@ def test_lifecycle_consumes_release_once_then_replays_without_second_post() -> N
         account_namespace=intent.account_namespace,
         campaign_id=intent.campaign_id,
         instruction_id=_order().instruction_id,
-        economic_digest=str(first.digest),
+        economic_digest=economic_identity(_order()),
         intent_id=intent.intent_id,
         client_order_id=intent.client_order_id,
         attempt_id="unused",
     )
     stored = store.rows[release_record_key("release-bound-1")]
     assert stored["intent_id"] == intent.intent_id
-    assert stored["economic_digest"] == first.digest
+    assert stored["economic_digest"] == economic_identity(_order())
+    assert stored["economic_digest"] != first.digest
     replay = run_lifecycle(
         _order(),
         _session(),

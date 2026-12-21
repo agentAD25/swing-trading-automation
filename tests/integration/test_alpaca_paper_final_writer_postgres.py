@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import pytest
 
+from swingtrade.alpaca_paper_dispatch import SyntheticPaperTransport
 from swingtrade.alpaca_paper_lifecycle import (
     IntegratedPaperLedger,
     ObservationSet,
@@ -760,6 +761,15 @@ def test_final_writer_cross_day_recovery_and_unknown_commit(
                 )
             assert blocked.value.reason == "CAMPAIGN_ADMISSION_UNCERTIFIED"
             return
+        def ack(request: dict[str, str]) -> dict[str, object]:
+            return {
+                "status": "accepted",
+                "client_order_id": request["client_order_id"],
+                "symbol": "AAPL",
+                "id": "paper-final-writer-1",
+                "filled_qty": "0",
+            }
+
         result = run_lifecycle(
             order,  # type: ignore[arg-type]
             session,
@@ -770,9 +780,10 @@ def test_final_writer_cross_day_recovery_and_unknown_commit(
             open_reader=open_connection,
             commit=commit,
             close=close,
+            synthetic=SyntheticPaperTransport(ack),
         )
-        assert result.reason == "ORDER_DURABILITY_UNAVAILABLE"
-        assert result.submit_calls == 0
+        assert result.reason == "ACKNOWLEDGED"
+        assert result.submit_calls == 1
         later = datetime(2026, 12, 22, 15, 0, tzinfo=UTC)
         reader = _open(engine)
         try:
@@ -781,7 +792,7 @@ def test_final_writer_cross_day_recovery_and_unknown_commit(
             )
         finally:
             reader.close()  # type: ignore[attr-defined]
-        assert recovered.attempt_state == "EXCLUSIVE"
+        assert recovered.attempt_state == "SUBMISSION_NOTED"
         with pytest.raises(GrantError) as expired:
             run_lifecycle(
                 order,  # type: ignore[arg-type]
@@ -833,7 +844,11 @@ def test_final_writer_cross_day_recovery_and_unknown_commit(
             close=close,
             prior_digest=str(result.digest),
         )
-        assert replay.reason in {"ECONOMIC_REPLAY", "RESTART_ADMITTED_NO_RESUBMIT"}
+        assert replay.reason in {
+            "ECONOMIC_REPLAY",
+            "RECONCILE_REQUIRED",
+            "RESTART_ADMITTED_NO_RESUBMIT",
+        }
         assert replay.submit_calls == 0
         writer = _open(engine)
         try:
