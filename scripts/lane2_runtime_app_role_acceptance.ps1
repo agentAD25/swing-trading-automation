@@ -14,45 +14,135 @@ param(
 $ErrorActionPreference = "Stop"
 $Authorization = "OPERATOR_LANE2_RUNTIME_APP_ROLE_TEST_ONLY_AUTHORIZED"
 $Root = Split-Path -Parent $PSScriptRoot
+$ExpectedTests = 7
+$script:FinalExit = 1
 
 if ($MyInvocation.InvocationName -eq ".") {
     Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL"
     exit 1
 }
 
-if (
-    $env:SWINGTRADE_LANE2_RUNTIME_APP_ROLE_GRANT -ne "1" -or
-    $AuthorizationName -ne $Authorization
-) {
-    Write-Output "LANE2_RUNTIME_APP_ROLE_NOT_RUN"
-    exit 2
+function Clear-ProcessSecrets {
+    Remove-Item Env:SWINGTRADE_LANE2_RUNTIME_APP_ROLE_PASSWORD -ErrorAction SilentlyContinue
+    Remove-Item Env:SWINGTRADE_TEST_POSTGRES_URL -ErrorAction SilentlyContinue
+    Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
 }
 
-$head = ((& git -C $Root rev-parse HEAD) | Out-String).Trim()
-$tree = ((& git -C $Root rev-parse "HEAD^{tree}") | Out-String).Trim()
-if ($head -ne $ExpectedCommit -or $tree -ne $ExpectedTree) {
-    Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL checkout is not the approved commit"
-    exit 1
+function Set-AppPassword {
+    if (-not [string]::IsNullOrEmpty($env:SWINGTRADE_LANE2_RUNTIME_APP_ROLE_PASSWORD)) {
+        return $true
+    }
+    if (-not [Environment]::UserInteractive) {
+        return $false
+    }
+    $secure = Read-Host -AsSecureString -Prompt "Application-role password"
+    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    $plain = $null
+    try {
+        $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+        $env:SWINGTRADE_LANE2_RUNTIME_APP_ROLE_PASSWORD = $plain
+    } finally {
+        $plain = $null
+        if ($pointer -ne [IntPtr]::Zero) {
+            [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
+        }
+        $secure.Dispose()
+    }
+    return $true
 }
 
-$env:PYTHONDONTWRITEBYTECODE = "1"
-$env:PYTHONNOUSERSITE = "1"
-$env:PYTHONPATH = Join-Path $Root "src"
-$probe = & py -3 -c @"
-from swingtrade.alpaca_paper_import_integrity import require_checkout_imports
-from swingtrade.alpaca_paper_lifecycle import application_runtime_target, installed_writer_blob
-require_checkout_imports()
-target = application_runtime_target()
-assert target['database'] == 'swingtrade_receipt_dev'
-assert target['role'] == 'swingtrade_app'
-print('IMPORT_INTEGRITY_OK')
-print(installed_writer_blob())
-"@
-if ($probe -notcontains "IMPORT_INTEGRITY_OK") {
-    Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL import integrity"
-    exit 1
+function Invoke-Acceptance {
+    if (
+        $env:SWINGTRADE_LANE2_RUNTIME_APP_ROLE_GRANT -ne "1" -or
+        $AuthorizationName -ne $Authorization
+    ) {
+        Write-Output "LANE2_RUNTIME_APP_ROLE_NOT_RUN"
+        $script:FinalExit = 2
+        return
+    }
+    if (-not [string]::IsNullOrEmpty($env:SWINGTRADE_TEST_POSTGRES_URL)) {
+        Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL migrator URL is not application-role authority"
+        $script:FinalExit = 1
+        return
+    }
+    $head = ((& git -C $Root rev-parse HEAD) | Out-String).Trim()
+    $tree = ((& git -C $Root rev-parse "HEAD^{tree}") | Out-String).Trim()
+    if ($head -ne $ExpectedCommit -or $tree -ne $ExpectedTree) {
+        Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL checkout is not the approved commit"
+        $script:FinalExit = 1
+        return
+    }
+    $env:PYTHONDONTWRITEBYTECODE = "1"
+    $env:PYTHONNOUSERSITE = "1"
+    $env:PYTHONPATH = Join-Path $Root "src"
+    $probe = & py -3 -c "from swingtrade.alpaca_paper_import_integrity import require_checkout_imports; from swingtrade.alpaca_paper_lifecycle import application_runtime_target, installed_writer_blob; require_checkout_imports(); target = application_runtime_target(); print('IMPORT_INTEGRITY_OK'); print(installed_writer_blob()); print(target['database']); print(target['role'])"
+    $probeLines = @($probe | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne "" })
+    if (
+        $probeLines.Count -lt 4 -or
+        $probeLines[0] -ne "IMPORT_INTEGRITY_OK" -or
+        $probeLines[1] -ne "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48" -or
+        $probeLines[2] -ne "swingtrade_receipt_dev" -or
+        $probeLines[3] -ne "swingtrade_app"
+    ) {
+        Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL import integrity"
+        $script:FinalExit = 1
+        return
+    }
+    $porcelain = @(& git -C $Root status --porcelain)
+    if ($porcelain.Count -gt 0) {
+        Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL relevant worktree is not clean"
+        $script:FinalExit = 1
+        return
+    }
+    if (-not (Set-AppPassword)) {
+        Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL"
+        $script:FinalExit = 1
+        return
+    }
+    $junit = Join-Path $env:TEMP ("lane2-runtime-app-junit-" + [guid]::NewGuid().ToString("N") + ".xml")
+    $script:FinalJunit = $junit
+    & py -3 -m pytest --override-ini=addopts= -p no:cacheprovider --junitxml=$junit -q `
+        (Join-Path $Root "tests\integration\test_alpaca_paper_runtime_app_role.py")
+    $pytestCode = $LASTEXITCODE
+    $Helper = Join-Path $Root "tests\integration\alpaca_paper_attempt_postgres.py"
+    $counts = ((& py -3 $Helper junit $junit) | Out-String).Trim()
+    $pattern = "^tests=(\d+) failures=(\d+) errors=(\d+) skipped=(\d+)$"
+    $match = [regex]::Match((""+$counts).Trim(), $pattern)
+    if (-not $match.Success) {
+        Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL test counts were not established"
+        $script:FinalExit = 1
+        return
+    }
+    $tests = [int]$match.Groups[1].Value
+    $failures = [int]$match.Groups[2].Value
+    $errors = [int]$match.Groups[3].Value
+    $skipped = [int]$match.Groups[4].Value
+    if ($skipped -ne 0) {
+        Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL authorized run skipped tests"
+        $script:FinalExit = 1
+        return
+    }
+    if ($tests -ne $ExpectedTests -or $pytestCode -ne 0 -or $failures -ne 0 -or $errors -ne 0) {
+        Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL"
+        $script:FinalExit = 1
+        return
+    }
+    Write-Output "LANE2_RUNTIME_APP_ROLE_PASS"
+    Write-Output "EXPECTED_TESTS=$ExpectedTests"
+    Write-Output "APPLICATION_ROLE_CANNOT_DELETE"
+    $script:FinalExit = 0
 }
-Write-Output "LANE2_RUNTIME_APP_ROLE_PREPARED"
-Write-Output "REAL_POSTGRESQL_EXECUTION=NOT_RUN"
-Write-Output "APPLICATION_ROLE_CANNOT_DELETE"
-exit 2
+
+try {
+    Set-Location -LiteralPath $Root
+    Invoke-Acceptance
+} catch {
+    Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL"
+    $script:FinalExit = 1
+} finally {
+    if ($script:FinalJunit -and (Test-Path -LiteralPath $script:FinalJunit)) {
+        Remove-Item -LiteralPath $script:FinalJunit -Force
+    }
+    Clear-ProcessSecrets
+}
+exit $script:FinalExit

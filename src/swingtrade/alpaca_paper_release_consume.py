@@ -88,7 +88,7 @@ def release_scope(release_id: str) -> str:
     if type(release_id) is not str or release_id == "":
         raise GrantError("OPERATIONAL_RELEASE_ABSENT")
     digest = hashlib.sha256(release_id.encode("utf-8")).hexdigest()
-    return "r" + digest[:31]
+    return "r" + digest
 
 
 def release_record_key(release_id: str) -> str:
@@ -132,6 +132,8 @@ def classify_stored_binding(stored: Mapping[str, object], binding: ReleaseBindin
         return "RELEASE_INSTRUCTION_MISMATCH"
     if stored.get("client_order_id") != binding.client_order_id:
         return "BROKER_IDENTITY_MISMATCH"
+    if stored.get("attempt_id") != binding.attempt_id:
+        return "RELEASE_ATTEMPT_MISMATCH"
     if stored.get("operation") != binding.operation:
         return "ROUTE_DENIED"
     if stored.get("environment") != binding.environment:

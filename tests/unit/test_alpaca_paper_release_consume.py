@@ -140,6 +140,41 @@ def test_cross_account_reuse_is_rejected() -> None:
     assert conflict.reason == "RELEASE_ACCOUNT_MISMATCH"
 
 
+def test_release_key_depends_only_on_release_id() -> None:
+    first = release_record_key("release-bound-1")
+    second = release_record_key("release-bound-1")
+    other = release_record_key("release-bound-2")
+    assert first == second
+    assert first != other
+    store = MemoryReleaseStore()
+    writer = object()
+    store.consume(writer, _binding())
+    store.commit(writer)
+    mutated = store.consume(
+        object(),
+        _binding(
+            account_namespace="other",
+            campaign_id="other",
+            instruction_id="other",
+            economic_digest="b" * 64,
+            intent_id="intent2",
+            client_order_id="client2",
+            attempt_id="claim2",
+        ),
+    )
+    assert mutated.inserted is False
+    assert mutated.reason != "RELEASE_CONSUMED"
+
+
+def test_conflicting_attempt_identity_is_rejected() -> None:
+    store = MemoryReleaseStore()
+    writer = object()
+    store.consume(writer, _binding())
+    store.commit(writer)
+    conflict = store.consume(object(), _binding(attempt_id="claim2"))
+    assert conflict.reason == "RELEASE_ATTEMPT_MISMATCH"
+
+
 def test_cross_campaign_reuse_is_rejected() -> None:
     store = MemoryReleaseStore()
     writer = object()

@@ -125,6 +125,12 @@ def test_release_consume_replay_and_conflicts() -> None:
                 reader, _binding(release_id, account_namespace="other")
             )
             campaign = consume_release(reader, _binding(release_id, campaign_id="other"))
+            intent = consume_release(reader, _binding(release_id, intent_id="intent2"))
+            client = consume_release(
+                reader, _binding(release_id, client_order_id="client2")
+            )
+            attempt = consume_release(reader, _binding(release_id, attempt_id="claim2"))
+            assert release_record_key(release_id) == release_record_key(release_id)
         finally:
             reader.close()  # type: ignore[attr-defined]
         assert replay.reason == "OPERATIONAL_RELEASE_REPLAYED"
@@ -132,6 +138,9 @@ def test_release_consume_replay_and_conflicts() -> None:
         assert digest.reason == "RELEASE_ECONOMICS_MISMATCH"
         assert account.reason == "RELEASE_ACCOUNT_MISMATCH"
         assert campaign.reason == "RELEASE_CAMPAIGN_MISMATCH"
+        assert intent.reason == "RELEASE_INSTRUCTION_MISMATCH"
+        assert client.reason == "BROKER_IDENTITY_MISMATCH"
+        assert attempt.reason == "RELEASE_ATTEMPT_MISMATCH"
     finally:
         _cleanup(engine, release_id)
         engine.dispose()
