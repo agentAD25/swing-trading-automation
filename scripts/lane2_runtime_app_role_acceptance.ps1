@@ -101,12 +101,25 @@ function Invoke-Acceptance {
         return
     }
     $env:SWINGTRADE_LANE2_ACCEPTANCE_INVOCATION = [guid]::NewGuid().ToString("N")
+    $Helper = Join-Path $Root "tests\integration\alpaca_paper_attempt_postgres.py"
+    $preflight = ((& py -3 $Helper runtime-preflight) | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $preflight -ne "AUTH_PREFLIGHT_OK") {
+        Write-Output "LANE2_RUNTIME_APP_ROLE_FAIL authentication preflight"
+        $script:FinalExit = 1
+        return
+    }
+    Write-Output "AUTH_PREFLIGHT_OK"
     $junit = Join-Path $env:TEMP ("lane2-runtime-app-junit-" + [guid]::NewGuid().ToString("N") + ".xml")
     $script:FinalJunit = $junit
+    $pytestLog = Join-Path $env:TEMP ("lane2-runtime-app-pytest-" + [guid]::NewGuid().ToString("N") + ".txt")
     & py -3 -m pytest --override-ini=addopts= -p no:cacheprovider --junitxml=$junit -q `
-        (Join-Path $Root "tests\integration\test_alpaca_paper_runtime_app_role.py")
+        (Join-Path $Root "tests\integration\test_alpaca_paper_runtime_app_role.py") *> $pytestLog
     $pytestCode = $LASTEXITCODE
-    $Helper = Join-Path $Root "tests\integration\alpaca_paper_attempt_postgres.py"
+    $redacted = & py -3 $Helper redact-file $pytestLog
+    foreach ($line in @($redacted)) {
+        if ("$line".Trim() -ne "") { Write-Output "$line" }
+    }
+    Remove-Item -LiteralPath $pytestLog -Force -ErrorAction SilentlyContinue
     $counts = ((& py -3 $Helper junit $junit) | Out-String).Trim()
     $pattern = "^tests=(\d+) failures=(\d+) errors=(\d+) skipped=(\d+)$"
     $match = [regex]::Match((""+$counts).Trim(), $pattern)

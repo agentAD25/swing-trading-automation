@@ -16,6 +16,8 @@ from swingtrade.alpaca_paper_lifecycle import (
     ObservationSet,
     SessionFacts,
     approved_test_order,
+    consume_executable_statsedge,
+    economic_identity,
     operational_order_gate,
     operational_prerequisites_bound,
 )
@@ -345,3 +347,103 @@ def test_controlled_signed_release_verifies_when_bindings_match(
         release_id=release_id,
     )
     assert revoked == "GRANT_REVOKED"
+
+
+def test_statsedge_release_digest_is_not_direct_aapl_identity() -> None:
+    from tests.unit.test_alpaca_paper_final_combined_acceptance import _statsedge
+
+    direct = approved_test_order(
+        limit_price=Decimal("10"),
+        campaign_id="camp",
+        account_id="acct",
+        session_id="sess",
+        instruction_id="statsedge_instruction_01",
+    )
+    statsedge = consume_executable_statsedge(
+        _statsedge(),
+        campaign_id="camp",
+        account_id="acct",
+        session_id="sess",
+    )
+    assert economic_identity(direct) != economic_identity(statsedge)
+    assert statsedge.track == "STATSEDGE"
+    assert statsedge.provenance_id != "direct_aapl"
+
+
+def test_statsedge_prepare_digest_matches_executable_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from swingtrade.alpaca_paper_operational_release import collect_attended_release_fields
+    from tests.unit.test_alpaca_paper_final_combined_acceptance import _statsedge
+
+    instruction = _statsedge()
+    captured: dict[str, object] = {}
+
+    def _capture(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        return dict(kwargs)
+
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.authorize_campaign",
+        lambda: type("G", (), {"account_id": "acct", "grant_id": "camp", "generation": 1})(),
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign._session_start",
+        lambda _root: _NOW,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign.publication_root",
+        lambda: Path("."),
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_statsedge_consumer.load_statsedge_for_public_cli",
+        lambda: instruction,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.prepare_release_fields",
+        _capture,
+    )
+    collect_attended_release_fields(
+        limit_price="10",
+        instruction_id="statsedge_instruction_01",
+        track="STATSEDGE",
+    )
+    expected = consume_executable_statsedge(
+        instruction,
+        campaign_id="camp",
+        account_id="acct",
+        session_id=_NOW.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
+    assert captured["economic_digest"] == economic_identity(expected)
+    assert captured["track"] == "STATSEDGE"
+    assert captured["instruction_id"] == "statsedge_instruction_01"
+
+
+def test_statsedge_prepare_requires_authentic_handoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from swingtrade.alpaca_paper_operational_release import (
+        ReleaseError,
+        collect_attended_release_fields,
+    )
+
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.authorize_campaign",
+        lambda: type("G", (), {"account_id": "acct", "grant_id": "camp", "generation": 1})(),
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign._session_start",
+        lambda _root: _NOW,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign.publication_root",
+        lambda: Path("."),
+    )
+    monkeypatch.delenv("LANE2_STATSEDGE_HANDOFF_PATH", raising=False)
+    with pytest.raises(ReleaseError) as caught:
+        collect_attended_release_fields(
+            limit_price="10",
+            instruction_id="statsedge_instruction_01",
+            track="STATSEDGE",
+        )
+    assert caught.value.reason == "STATSEDGE_EXECUTABLE_HANDOFF_ABSENT"

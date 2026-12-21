@@ -486,6 +486,8 @@ def consume_executable_statsedge(
         raise GrantError("AMENDMENT_RELATION_UNRESOLVED")
     if instruction.instruction_id == "" or instruction.provenance_id == "":
         raise GrantError("PROVENANCE_REJECTED")
+    if instruction.symbol == "":
+        raise GrantError("INSTRUCTION_INCOMPLETE")
     if instruction.symbol != SYMBOL:
         raise GrantError("CAMPAIGN_EXTENSION_REQUIRED")
     order = ApprovedOrder(

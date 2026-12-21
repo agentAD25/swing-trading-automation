@@ -7108,3 +7108,85 @@ Focused offline tests:
 `python -m pytest tests/unit/test_statsedge_economic_admission.py tests/unit/test_statsedge_authenticated_handoff.py`
 22 passed. Ruff pass. mypy `--strict` pass on the three new modules.
 This entry does not embed its own hash.
+
+## 2026-12-21 — Lane 2 StatsEdge public CLI consumer and maintenance
+
+### Scope
+
+Isolated successor from canonical `cdb9cbc39a823956f5cd57da19c91fc903ff39cb` /
+`cf30d66bebd7e97d391b471c21af25e8e6516bb8`. Adds the missing Lane 2 public
+CLI StatsEdge consumer without modifying Lane 3 ingestion or ADR-0016
+economic-admission denial. Discovery classifies retained research without
+assuming AAPL is the only discoverable symbol. Execution remains AAPL-only
+and economically closed. Also corrects reconciliation column/exit handling,
+sitting-ownership classification, runtime authentication preflight, and
+pytest credential redaction.
+
+### Evidence
+
+Focused unit command on the dirty successor:
+`py -3 -m pytest --override-ini=addopts= -p no:cacheprovider -q`
+consumer, canary, Track B CLI, public CLI e2e, combined acceptance, and
+lifecycle modules: 103 passed, 1 skipped. Skips are not passes. `ruff` and
+`mypy --follow-imports=silent` on the changed Lane 2 modules passed.
+Runtime pytest was not run against real credentials. Windows 5433 was not
+queried. Protected Test A checkout and receipts were not modified.
+
+### Readiness
+
+This successor is not canonical. Today's `cdb9cbc` receipts do not transfer
+because evidence binds commit and tree. Integrate only after Test A and
+Lane 1 authorization. `economic_admission_accepted()` remains False.
+No authentic current complete StatsEdge instruction was present. No Alpaca
+POST, LIVE, Gmail poll, or receipt overwrite.
+
+## 2026-12-21 — Captured StatsEdge handoff file for the public CLI
+
+### Scope
+
+Lane 3 forward packets remain ephemeral and in-process. The production
+public CLI is a separate process, so Test B could not consume an authentic
+packet after a poll. This successor adds a fail-closed file loader for one
+operator-captured `FORWARD_TEST_B_HANDOFF` file named by
+`LANE2_STATSEDGE_HANDOFF_PATH`. It does not poll Gmail, read the Lane 3
+grant key, invent economics, or open economic admission.
+
+### Evidence
+
+Focused consumer, Track B CLI, and canary tests passed after the loader.
+Runtime pytest was not run against real credentials. Windows 5433 was not
+queried. Protected Test A checkout, packet, and receipts were not modified.
+
+### Readiness
+
+This successor is not canonical. Independent verification of the prior
+`dc80887` tree does not transfer. `economic_admission_accepted()` remains
+False.
+
+## 2026-12-21 — StatsEdge operational-release prepare identity
+
+### Scope
+
+Track B release prepare used `approved_test_order()`, so the signed
+economic digest named DIRECT_AAPL / `direct_aapl`. Production consume
+uses `consume_executable_statsedge` with track STATSEDGE and the
+instruction provenance. That mismatch is `RELEASE_ECONOMICS_MISMATCH`
+and is a Test B deployment blocker. Prepare now loads the captured
+handoff, requires the same instruction identity, and binds the
+executable StatsEdge order. Missing handoff, closed admission, or a
+limit-price mismatch still fails closed. Lane 3 source was not edited.
+Economic admission was not opened.
+
+### Evidence
+
+Focused operational-release tests cover digest inequality against the
+direct AAPL identity, STATSEDGE prepare digest equality, and absent
+handoff refusal. Runtime pytest was not run against real credentials.
+Windows 5433 was not queried. The running Test A packet, protected
+checkout, and receipts were not modified.
+
+### Readiness
+
+This successor is not canonical. Independent verification of `932ff5d`
+does not transfer to this remediation. `economic_admission_accepted()`
+remains False. Do not integrate before Test A reconciliation.

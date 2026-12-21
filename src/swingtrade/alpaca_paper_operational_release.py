@@ -343,7 +343,10 @@ def collect_attended_release_fields(
     """Build unsigned release fields from the live campaign and attended session."""
 
     from swingtrade.alpaca_paper_campaign import _session_start
-    from swingtrade.alpaca_paper_lifecycle import approved_test_order
+    from swingtrade.alpaca_paper_lifecycle import (
+        approved_test_order,
+        consume_executable_statsedge,
+    )
 
     grant = authorize_campaign()
     started = _session_start(publication_root())
@@ -352,13 +355,39 @@ def collect_attended_release_fields(
         price = Decimal(limit_price)
     except (InvalidOperation, ValueError):
         raise ReleaseError("LIMIT_PRICE_REJECTED") from None
-    order = approved_test_order(
-        limit_price=price,
-        campaign_id=grant.grant_id,
-        account_id=grant.account_id,
-        session_id=started.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        instruction_id=instruction_id,
-    )
+    session_id = started.strftime("%Y-%m-%dT%H:%M:%SZ")
+    if track in {"STATSEDGE", "B"}:
+        from swingtrade.alpaca_paper_statsedge_consumer import (
+            load_statsedge_for_public_cli,
+        )
+
+        try:
+            instruction = load_statsedge_for_public_cli()
+        except GrantError as error:
+            raise ReleaseError(error.reason) from None
+        if instruction is None:
+            raise ReleaseError("STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
+        if instruction.instruction_id != instruction_id:
+            raise ReleaseError("RELEASE_INSTRUCTION_MISMATCH")
+        try:
+            order = consume_executable_statsedge(
+                instruction,
+                campaign_id=grant.grant_id,
+                account_id=grant.account_id,
+                session_id=session_id,
+            )
+        except GrantError as error:
+            raise ReleaseError(error.reason) from None
+        if order.limit_price != price:
+            raise ReleaseError("LIMIT_PRICE_REJECTED")
+    else:
+        order = approved_test_order(
+            limit_price=price,
+            campaign_id=grant.grant_id,
+            account_id=grant.account_id,
+            session_id=session_id,
+            instruction_id=instruction_id,
+        )
     return prepare_release_fields(
         account_id=grant.account_id,
         campaign_id=grant.grant_id,
