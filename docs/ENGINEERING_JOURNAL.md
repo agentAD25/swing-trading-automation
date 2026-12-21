@@ -7451,13 +7451,13 @@ This successor is not canonical and is not operationally activated.
 ## 2026-12-21 — Lane 2 PR #177 history-preserving reconciliation onto Dual S+A main
 
 History-preserving merge of certified PR #177
-effe548a99ca43be41d777cf6738368cbd35ae5 /
-4ef8e45c254ce66a6c5216a1519406803eb6ee48 onto canonical main
-91c9d1c54a8fc22556627e11a9c0120a40e86d89 /
-dedf757d311131856848f58d072727d0848f6463. Conflicts were limited to
-docs/CURRENT_STATE.md and docs/ENGINEERING_JOURNAL.md. Original PR #177
+`aeffe548a99ca43be41d777cf6738368cbd35ae5` /
+`4ef8e45c254ce66a6c5216a1519406803eb6ee48` onto canonical main
+`91c9d1c54a8fc22556627e11a9c0120a40e86d89` /
+`dedf757d311131856848f58d072727d0848f6463`. Conflicts were limited to
+`docs/CURRENT_STATE.md` and `docs/ENGINEERING_JOURNAL.md`. Original PR #177
 functional blobs are retained. Accepted PR #176 economic-admission JSON,
-ADR, and tests are retained. Writer blob 84e9990 is unchanged. Independent
+ADR, and tests are retained. Writer blob `b84e9990` is unchanged. Independent
 verification of either parent is not transferred. No campaign re-sign, no
-enrollment rerun, no PostgreSQL reset, no Alpaca POST, and no LIVE path.
+enrollment rerun, no PostgreSQL reset, no Alpaca POST, and no `LIVE` path.
 This entry does not embed its own hash.
