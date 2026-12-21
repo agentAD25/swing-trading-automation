@@ -94,10 +94,13 @@ class SyntheticPaperTransport:
         return self._responder(request)
 
     def __call__(self, method: str, url: str, payload: bytes) -> Mapping[str, object]:
-        if method != "POST" or url != PAPER_ORDER_URL:
+        if type(method) is not str or type(url) is not str:
             raise GrantError("ROUTE_DENIED")
-        if PAPER_HOST not in url or LIVE_HOST in url:
-            raise GrantError("LIVE_HOST_DENIED" if LIVE_HOST in url else "HOST_DENIED")
+        host, separator, _remainder = url.removeprefix("https://").partition("/")
+        if separator != "/" or host == LIVE_HOST:
+            raise GrantError("LIVE_HOST_DENIED" if host == LIVE_HOST else "ROUTE_DENIED")
+        if host != PAPER_HOST or method != "POST" or url != PAPER_ORDER_URL:
+            raise GrantError("ROUTE_DENIED")
         body = json.loads(payload.decode("utf-8"))
         if type(body) is not dict:
             raise GrantError("REQUEST_REJECTED")

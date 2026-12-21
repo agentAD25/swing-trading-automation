@@ -7486,3 +7486,16 @@ Production `127.0.0.1:5433` records were not modified.
 
 This successor is not independently verified, not canonical, and not
 operationally activated. Predecessor receipts do not bind this tree.
+
+## 2026-12-21 — Lane 2 P0 synthetic PAPER host-equality correction
+
+Independent verifier returned `INDEPENDENT_EXACT_TREE_FAIL` for
+`0ac4618302884e04f5bea3ef53ef3e5b4e96804e` /
+`3a792ab3f385ec3b9f633f4fdb089ffea1881852`. Specified pytest, Ruff, and
+strict mypy passed, but `SyntheticPaperTransport.__call__` used
+`LIVE_HOST in url`. Because `api.alpaca.markets` is a substring of
+`paper-api.alpaca.markets`, a legitimate synthetic PAPER POST was denied as
+`LIVE_HOST_DENIED`. This correction binds that callable to exact host
+equality, matching production `authorize_production_order_route`. Historical
+Test A records were not rewritten. No LIVE contact and no actual broker POST.
+This successor is not independently verified and not canonical.

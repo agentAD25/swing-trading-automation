@@ -20,8 +20,10 @@ from swingtrade.alpaca_paper_acceptance_cli import main
 from swingtrade.alpaca_paper_campaign import LIVE_HOST, PAPER_HOST, classify_route
 from swingtrade.alpaca_paper_dispatch import (
     PAPER_ORDER_URL,
+    SyntheticPaperTransport,
     authorize_production_order_route,
     dispatch_paper_order,
+    dispatch_synthetic_paper_order,
     paper_https_order_transport,
 )
 from swingtrade.alpaca_paper_durable_recovery import (
@@ -228,6 +230,29 @@ def test_live_post_denies() -> None:
         "ORDER_DURABILITY_UNAVAILABLE",
         "LIVE_HOST_DENIED",
     }
+
+
+def test_synthetic_transport_accepts_paper_url_and_denies_live() -> None:
+    order = _order()
+    broker_id = identities(order, observed_at=_NOW)[2]
+    transport = SyntheticPaperTransport(
+        lambda request: {
+            "status": "accepted",
+            "client_order_id": request["client_order_id"],
+            "symbol": "AAPL",
+            "id": "paper-syn-1",
+            "filled_qty": "0",
+        }
+    )
+    response = dispatch_synthetic_paper_order(
+        order, broker_client_order_id=broker_id, transport=transport
+    )
+    assert response["status"] == "accepted"
+    assert len(transport.calls) == 1
+    with pytest.raises(GrantError) as live:
+        transport("POST", f"https://{LIVE_HOST}/v2/orders", b"{}")
+    assert live.value.reason == "LIVE_HOST_DENIED"
+    assert len(transport.calls) == 1
 
 
 def test_wrong_host_or_endpoint_denies(monkeypatch: pytest.MonkeyPatch) -> None:
