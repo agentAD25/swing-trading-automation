@@ -1,11 +1,19 @@
 """Bounded unattended PAPER runtime. Fail closed without standing authority.
 
 Routine orders do not prompt. Uncertain execution is never resubmitted.
-LIVE is denied. This module does not activate itself.
+LIVE is denied. Production submission stays closed until activation gates pass.
 """
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
+from swingtrade.alpaca_paper_durable_recovery import classify_restart_state
+from swingtrade.alpaca_paper_full_market_authorization import (
+    renew_standing_session,
+    require_order_entry_window,
+    require_runtime_window,
+)
 from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_premarket_readiness import evaluate_premarket_readiness
 from swingtrade.alpaca_paper_standing_authorization import (
@@ -19,9 +27,15 @@ def process_instruction(
     *,
     policy: dict[str, object] | None = None,
     submit: object | None = None,
+    now: datetime | None = None,
+    consume_classes: list[str] | None = None,
+    submission_state: str = "ABSENT",
+    daily_count: int = 0,
+    campaign_count: int = 0,
 ) -> dict[str, object]:
     """Admit one instruction under standing policy. Default submit is refused."""
 
+    current = datetime.now(UTC) if now is None else now
     if policy is None:
         readiness = evaluate_premarket_readiness()
         if readiness["status"] != "READY":
@@ -34,6 +48,7 @@ def process_instruction(
     else:
         effective = policy
     try:
+        require_runtime_window(effective, now=current)
         instruction_authorized(
             effective,
             symbol=instruction.get("symbol", ""),
@@ -42,6 +57,21 @@ def process_instruction(
             quantity=instruction.get("quantity", ""),
             limit_price=instruction.get("limit_price", ""),
         )
+        if instruction.get("live_endpoint") == "True":
+            raise GrantError("LIVE_DENIED")
+        restart = classify_restart_state(
+            consume_classes=[] if consume_classes is None else consume_classes,
+            submission_state=submission_state,
+        )
+        if restart != "RESTART_CLEAR":
+            raise GrantError(restart)
+        max_day = effective.get("max_new_per_day")
+        max_campaign = effective.get("max_new_campaign")
+        if type(max_day) is int and daily_count >= max_day:
+            raise GrantError("DAILY_CEILING_REJECTED")
+        if type(max_campaign) is int and campaign_count >= max_campaign:
+            raise GrantError("CAMPAIGN_CEILING_REJECTED")
+        require_order_entry_window(effective, now=current)
     except GrantError as error:
         return {"status": "BLOCKED", "reason": error.reason, "submit_calls": 0}
     if instruction.get("uncertain") == "True":
@@ -80,9 +110,71 @@ def process_instruction(
     return {"status": "SYNTHETIC_SUBMITTED", "reason": "SYNTHETIC", "submit_calls": 1}
 
 
-def renew_runtime_session(policy: dict[str, object]) -> str:
+def renew_runtime_session(
+    policy: dict[str, object],
+    *,
+    now: datetime | None = None,
+    session_started_at: datetime | None = None,
+) -> str:
     """Authorize session renewal only while standing policy remains effective."""
 
-    if policy.get("revoked") is not False or policy.get("emergency_disable") is not False:
-        raise GrantError("STANDING_AUTHORIZATION_REVOKED")
-    return "RUNTIME_SESSION_RENEWAL_AUTHORIZED"
+    result = renew_standing_session(
+        policy,
+        now=now,
+        session_started_at=session_started_at,
+    )
+    return result["status"]
+
+
+def issue_operational_release(
+    instruction: dict[str, str],
+    *,
+    policy: dict[str, object],
+    now: datetime | None = None,
+    delegated_ready: bool = False,
+) -> dict[str, object]:
+    """Prepare one operational release under standing authority. Does not submit."""
+
+    current = datetime.now(UTC) if now is None else now
+    try:
+        require_order_entry_window(policy, now=current)
+        instruction_authorized(
+            policy,
+            symbol=instruction.get("symbol", ""),
+            side=instruction.get("side", ""),
+            source=instruction.get("source", ""),
+            quantity=instruction.get("quantity", ""),
+            limit_price=instruction.get("limit_price", ""),
+        )
+    except GrantError as error:
+        return {"status": "BLOCKED", "reason": error.reason, "submit_calls": 0}
+    if not delegated_ready:
+        return {
+            "status": "BLOCKED",
+            "reason": "DELEGATED_SIGNER_UNAVAILABLE",
+            "submit_calls": 0,
+        }
+    return {
+        "status": "RELEASE_PREPARED",
+        "reason": "STANDING_AUTHORIZATION_EFFECTIVE",
+        "submit_calls": 0,
+        "instruction_id": instruction.get("instruction_id", ""),
+    }
+
+
+def dispatch_production_cli(
+    instruction: dict[str, str],
+    *,
+    policy: dict[str, object] | None = None,
+    submit: object | None = None,
+    now: datetime | None = None,
+) -> dict[str, object]:
+    """Dispatch one instruction. Production CLI remains closed without activation."""
+
+    if submit is None:
+        return {
+            "status": "BLOCKED",
+            "reason": "UNATTENDED_RUNTIME_NOT_ACTIVATED",
+            "submit_calls": 0,
+        }
+    return process_instruction(instruction, policy=policy, submit=submit, now=now)

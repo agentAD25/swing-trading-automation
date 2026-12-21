@@ -7187,3 +7187,28 @@ This successor is not canonical and is not operationally activated.
 Unattended PAPER execution requires accepted ADR-0017, signed standing
 authorization, custody enrollment, independent verification, and Lane 1
 integration.
+
+## 2026-12-21 — Full-market unattended PAPER runtime successor
+
+### Scope
+
+Monday recovery r1 stopped at `PRIOR_RELEASE_CONSUMPTION` because the
+durable query counted every `paper_release_consume` row. This isolated
+successor adds calendar-aware standing authorization, a bounded
+delegated signer, durable recovery classification, credential
+enrollment hooks, and premarket usability probes. The protected Test A
+checkout was not modified. ADR-0017 remains Proposed.
+
+### Evidence
+
+Focused tests cover calendar windows, session renewal, historical
+recovery classification, replay refusal, unknown submission no-retry,
+ceilings, LIVE refusal, delegated-signer revocation, and readiness with
+`SUBMIT_CALLS=0`. Disposable PostgreSQL on `127.0.0.1:55433` is used
+only when explicitly granted. Windows 5433 was not queried. No Alpaca
+POST.
+
+### Readiness
+
+This successor is not canonical and is not operationally activated.
+

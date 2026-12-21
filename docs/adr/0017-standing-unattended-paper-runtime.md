@@ -14,11 +14,13 @@ signing currently prompts for the Alpaca PAPER Signing Key Passphrase, and
 the application runtime currently prompts for the PostgreSQL Application
 Runtime Password. On 2026-12-21 the Test A packet prepared a valid unsigned
 release and then stopped at `PASSPHRASE_REJECTED` with `SUBMIT_CALLS=0`.
+A later recovery packet stopped because durable inspection counted every
+`paper_release_consume` row, including historical acceptance-test records.
 
 The operator has identified repeated interactive passphrases, database
-password prompts, authorization phrases, and market-open intervention as
-incompatible with an automated trading service. General development approval
-is not economic authority.
+password prompts, authorization phrases, market-open intervention, and
+incorrect historical-state classification as incompatible with an automated
+trading service. General development approval is not economic authority.
 
 ## Safety impact
 
@@ -35,10 +37,12 @@ custody are all effective.
 Keep the operator root signing key offline. Install a signed standing policy
 that binds PAPER host, account, instruments, sources, directions, quantity,
 notional, exposure, daily and campaign limits, order type, time-in-force,
-session windows, freshness, expiration, revocation, and emergency disable.
-Give the runtime a bounded delegated signer and Windows custody for the
-PostgreSQL Application Runtime Password. Fail closed when custody, policy,
-or evidence is missing.
+market-calendar windows, freshness, expiration, revocation, and emergency
+disable. Give the runtime a bounded delegated signer and Windows custody for
+the PostgreSQL Application Runtime Password. Renew short-lived runtime
+sessions under that standing policy. Classify durable recovery by exact
+operational identity. Fail closed when custody, policy, calendar, or
+evidence is missing.
 
 ### Option B
 
