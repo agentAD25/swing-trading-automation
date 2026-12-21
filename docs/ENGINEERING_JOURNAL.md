@@ -7499,3 +7499,13 @@ strict mypy passed, but `SyntheticPaperTransport.__call__` used
 equality, matching production `authorize_production_order_route`. Historical
 Test A records were not rewritten. No LIVE contact and no actual broker POST.
 This successor is not independently verified and not canonical.
+
+## 2026-12-21 — Lane 1 PR #179 exact P0 production-execution remediation integration
+
+Operator decision `LANE1_PR179_P0_PRODUCTION_EXECUTION_REMEDIATION_EXACT_INTEGRATION_AUTHORIZED` authorized one non-forced fast-forward of independently certified successor `0e74ea5cc4c2d2ee728e421da1d9646930210c61`, tree `e72ba4e79de9c270f0ad5c95e9a0e5aa214d0aae`, onto then-canonical main `f76ae6296b342573cdc837a91408bbe35987eef6`, tree `caa6475accc1f0212d9b79d18a5a1ac6959f044c`.
+
+Independent verifier `9f06be5d-52cd-4edd-8e63-e4f881a28c8e` returned `INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. Reported outcomes: pytest 180 passed, 1 skipped; Ruff PASS; strict mypy PASS. The skip remains a skip. Failed predecessor `0ac4618302884e04f5bea3ef53ef3e5b4e96804e` / `3a792ab3f385ec3b9f633f4fdb089ffea1881852` remains `INDEPENDENT_EXACT_TREE_FAIL` and was excluded.
+
+Command: `git push origin 0e74ea5cc4c2d2ee728e421da1d9646930210c61:refs/heads/main`. Result: `f76ae62..0e74ea5`. GitHub-predicted merge SHA `55de3d4203e93b6fe1438d8042208a3c9e48d42e` was not used. After push, `origin/main`, GitHub `refs/heads/main`, and GitHub `commits/main` agreed at `0e74ea5c` / `e72ba4e7`. GitHub PR #179 is `MERGED` at `2026-12-21T20:49:03Z` with `merge_commit_sha` equal to the certified SHA. Writer blob remains `b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`.
+
+The GitHub PR description checklist naming independent verification of `0ac46183` is stale and was not used as certification evidence. This journal entry is coordinator evidence on a descendant of the certified tree. That descendant is not independently source-certified and is not canonical `main`. Source integration is not operational PAPER activation, not replacement Test A, not Test B admission, and not `LIVE`. No broker order, LIVE contact, credential retrieval, or protected-checkout modification was performed.

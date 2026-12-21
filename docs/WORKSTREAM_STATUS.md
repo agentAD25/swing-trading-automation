@@ -5,6 +5,22 @@ Conversation claims are never authoritative by themselves. Resolve conflicts
 using `docs/INTEGRATION_PROTOCOL.md` and the operating hierarchy in
 `docs/WORKSTREAM_OWNERSHIP.md`.
 
+PR #179 exact P0 production-execution remediation integration, 2026-12-21.
+Operator decision
+`LANE1_PR179_P0_PRODUCTION_EXECUTION_REMEDIATION_EXACT_INTEGRATION_AUTHORIZED`
+authorized the non-forced fast-forward of
+`0e74ea5cc4c2d2ee728e421da1d9646930210c61`, tree
+`e72ba4e79de9c270f0ad5c95e9a0e5aa214d0aae`, onto then-canonical main
+`f76ae6296b342573cdc837a91408bbe35987eef6`. Independent verifier
+`9f06be5d-52cd-4edd-8e63-e4f881a28c8e` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that SHA/tree only. GitHub `main`
+fast-forwarded `f76ae62..0e74ea5`. GitHub PR #179 is `MERGED` with
+`merge_commit_sha` equal to that SHA. Failed predecessor `0ac46183` /
+`3a792ab3` remains ineligible. Writer blob `b84e9990` is canonical. This
+attestation descendant is not independently source-certified and is not
+canonical `main`. Source integration is not operational activation and
+does not authorize `LIVE`. This descendant cannot embed its own hash.
+
 PR #165 exact atomic-writer integration and PR #166 reconciliation
 record, 2026-12-20. Operator decision
 `LANE1_PR165_ATOMIC_WRITER_EXACT_INTEGRATION_AUTHORIZED` authorized the
