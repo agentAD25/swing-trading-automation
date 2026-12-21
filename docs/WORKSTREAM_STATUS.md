@@ -5,6 +5,26 @@ Conversation claims are never authoritative by themselves. Resolve conflicts
 using `docs/INTEGRATION_PROTOCOL.md` and the operating hierarchy in
 `docs/WORKSTREAM_OWNERSHIP.md`.
 
+PR #174 exact lost-key standing PAPER service integration record,
+2026-12-21. Operator decision
+`OPERATOR_LANE2_LOST_KEY_STANDING_PAPER_SERVICE_AUTHORIZED` authorized
+the non-forced fast-forward of
+`b87a12ba3dbad2cf1ca80d304dd2e25721c3accf`, tree
+`5d0c9416b8a6828a4fc4c6a26d5b0788677e0780`, onto then-canonical main
+`cdb9cbc39a823956f5cd57da19c91fc903ff39cb`. Independent verifier
+`6668477e-2fe5-4ea8-85de-69955c46c3ab` returned
+`INDEPENDENT_EXACT_TREE_PASS`. GitHub `main` fast-forwarded
+`cdb9cbc..b87a12ba`. GitHub-predicted `8b09366f` was not used. GitHub
+PR #174 is `MERGED` at that SHA. Writer blob `b84e9990` is unchanged.
+`DEP-DB-005` remains historically accepted at `8257bda5` / `8791a68f`
+and was not rerun. Predecessor receipts at `cdb9cbc` do not bind this
+successor. Protected predecessor checkout
+`D:\SwingTrade\lane2-final-acceptance-v3` remains `cdb9cbc`. Lane 2
+one-time replacement-root enrollment is released against this exact
+integrated identity and is not spent. ADR-0017 and ADR-0018 files
+remain Proposed; local Operator Option A is independently effective.
+This descendant cannot embed its own hash.
+
 PR #165 exact atomic-writer integration and PR #166 reconciliation
 record, 2026-12-20. Operator decision
 `LANE1_PR165_ATOMIC_WRITER_EXACT_INTEGRATION_AUTHORIZED` authorized the

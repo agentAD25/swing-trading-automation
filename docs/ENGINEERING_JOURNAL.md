@@ -7240,3 +7240,27 @@ This successor is not canonical and is not operationally activated.
 Lost-key recovery requires the consolidated Operator decision,
 independent verification, and Lane 1 integration.
 
+## 2026-12-21 — Lane 1 PR #174 exact canonical integration
+
+Operator decision `OPERATOR_LANE2_LOST_KEY_STANDING_PAPER_SERVICE_AUTHORIZED`
+authorized one non-forced fast-forward of
+`b87a12ba3dbad2cf1ca80d304dd2e25721c3accf`, tree
+`5d0c9416b8a6828a4fc4c6a26d5b0788677e0780`, onto then-canonical main
+`cdb9cbc39a823956f5cd57da19c91fc903ff39cb`. Protected local decision
+SHA-256 `18340E6BE8BFAA838DBAD8E59FBBD6953E0D444C317AB95266B2A5E9BB9B5978`.
+Independent verifier `6668477e-2fe5-4ea8-85de-69955c46c3ab` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that commit and tree only. Isolated
+worktree `D:\SwingTrade\lane1-pr174-integrate` fast-forwarded
+`cdb9cbc..b87a12ba` with `git merge --ff-only` and
+`git push origin HEAD:main`. GitHub-predicted `8b09366f` was not used.
+Local HEAD, `origin/main`, `git ls-remote`, GitHub `git/ref/heads/main`,
+and GitHub `commits/main` agree on `b87a12ba` / `5d0c9416`. GitHub PR
+#174 is `MERGED` at `2026-12-21T16:05:43Z` with `merge_commit_sha`
+equal to that SHA. Writer blob `b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`
+is unchanged. `DEP-DB-005` was not rerun. Predecessor checkout
+`D:\SwingTrade\lane2-final-acceptance-v3` remains `cdb9cbc` / `cf30d66b`
+and was not modified. Lane 2 one-time enrollment is released against
+this exact identity. Replacement public-key pin is a later exact-source
+integration. No PostgreSQL mutation, credential enrollment, Gmail poll,
+or PAPER POST by Lane 1. This entry does not embed its own hash.
+
