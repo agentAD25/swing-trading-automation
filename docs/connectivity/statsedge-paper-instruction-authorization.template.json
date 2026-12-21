@@ -1,0 +1,19 @@
+{
+  "campaign_id": "",
+  "content_digest": "",
+  "decision": "LANE3_STATSEDGE_PAPER_INSTRUCTION_NOT_YET_EFFECTIVE",
+  "direction": "",
+  "economic_policy": "OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_AUTHORIZED",
+  "entry": "",
+  "expires_at": 0,
+  "instrument": "",
+  "instruction_id": "",
+  "max_notional": "500",
+  "order_type": "LIMIT",
+  "quantity": "1",
+  "received_at": 0,
+  "revoked": false,
+  "signal_at": 0,
+  "source_fingerprint": "",
+  "time_in_force": "DAY"
+}

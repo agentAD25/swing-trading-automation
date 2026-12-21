@@ -7078,6 +7078,58 @@ remains in TEMP.
 This entry does not embed its own hash. No Alpaca POST, LIVE,
 Windows 5433 mutation, DELETE grant, or ceiling change.
 
+## 2026-12-21 — Lane 3 fail-closed PAPER economic admission and authenticated Test B handoff
+
+Parent canonical main remains frozen at
+`cdb9cbc39a823956f5cd57da19c91fc903ff39cb`, tree
+`cf30d66bebd7e97d391b471c21af25e8e6516bb8`, while Test A receipts
+depend on that identity. Isolated worktree
+`D:\swing-trading-automation-lane3-testb-economic-handoff` branch
+`cursor/lane3-statsedge-paper-economic-handoff`. Production Windows
+checkout `D:\swing-trading-automation` stayed detached at `29bc355`.
+
+Monday Gmail evidence at 09:09 ET: scheduled poll 06:00:02 ET exit 0,
+`GMAIL_IDEMPOTENT_REPLAY_PASS`, `message_count=0`, `skipped=15`,
+resume absent, research-store mtime 2026-12-12, budget day
+2026-12-21 with 2/20 tokens and 11/50 GETs. Next poll 10:00 ET.
+No authentic current complete StatsEdge instruction.
+
+Lane 2 PR #169 head `3a00562b648c785528d372623d403c7f4f3aff3d`
+consumes `FORWARD_TEST_B_HANDOFF` via `LANE2_STATSEDGE_HANDOFF_PATH`.
+Inspection packets still emit `quantity=NONE`. This descendant adds
+fail-closed Lane 3 economic admission, an inert public JSON,
+instruction-grant template, and HMAC-sealed publication that
+materializes the accepted packet schema. ADR-0017 remains Proposed.
+`economic_admission_accepted()` stays False on the inert record.
+Gmail pilot and standing JSON blobs are unchanged. No Gmail call,
+PostgreSQL write, Alpaca POST, or LIVE path.
+
+Focused offline tests:
+`python -m pytest tests/unit/test_statsedge_economic_admission.py tests/unit/test_statsedge_authenticated_handoff.py`
+22 passed. Ruff pass. mypy `--strict` pass on the three new modules.
+This entry does not embed its own hash.
+
+## 2026-12-21 — Lane 3 pending-before-admission recovery on PR #173
+
+Successor of independently verified PR #173
+`73b15d85398167b3a55abd7d5ead1cac92554300` /
+`7047e84530e3b626a25ba00c909728e97199c152`. Isolated worktree
+`D:\swing-trading-automation-lane3-e2e`. Frozen main and Windows Gmail
+checkout were not modified.
+
+Defect: a complete current instruction acquired while
+`admission_effective` is false skipped without pending, then the Gmail
+checkpoint advanced. Later Dual S+A could not recover it without a
+mailbox reread. Publication now HMAC-pends that class of instruction
+when a publication key exists. Flush still requires effective admission
+and a matching grant. Expired admission windows and amended/historical
+records are dropped and are not revived.
+
+Focused tests
+`tests/unit/test_statsedge_poll_handoff_e2e.py` plus authenticated
+handoff: 22 passed. No Gmail call, PostgreSQL write, Alpaca POST, or
+LIVE path. This entry does not embed its own hash.
+
 ## 2026-12-21 — Lane 2 StatsEdge public CLI consumer and maintenance
 
 ### Scope
@@ -7240,3 +7292,74 @@ This successor is not canonical and is not operationally activated.
 Lost-key recovery requires the consolidated Operator decision,
 independent verification, and Lane 1 integration.
 
+## 2026-12-21 — Lane 3 poll-once publication wiring on combined #169+#170
+
+Isolated worktree `D:\swing-trading-automation-lane3-e2e` branch
+`cursor/lane3-statsedge-e2e-pipeline`. History-preserving merge
+`9b161bb56c67b58901a122dcbc67237d09942b7e` parents certified PR #170
+`6c21ffe32eb57ce27ffa7fdc3b8078f6f6c62211` and PR #169
+`3a00562b648c785528d372623d403c7f4f3aff3d`. Frozen origin/main
+`cdb9cbc` / `cf30d66` and Windows checkout `29bc355` were not modified.
+PR #171 is not included.
+
+`ResearchCandidateStore.deliver` now calls `publish_from_acquired` after
+same-run inspection and before checkpoint. `_run_local_windows_readonly`
+flushes pending
+publications before `execute_trusted_runtime`. Envelope write precedes
+the replay ledger so a crash cannot checkpoint a published-but-missing
+file. `HANDOFF_DUPLICATE` rematerializes. Inert admission or a missing
+publication key skips. An authorized hard failure raises into research
+delivery so the Gmail checkpoint does not advance. HMAC pending records
+hold privacy-minimized complete instructions until a matching grant
+arrives, without a mailbox reread. Publication never opens
+`grant-key.bin`. LONG maps to BUY; limit prices are parsed, not
+invented.
+
+Injected offline E2E
+`tests/unit/test_statsedge_poll_handoff_e2e.py` covers synthetic
+authenticated AAPL exact-buy through the poll inspect hook, Lane 2
+`load_statsedge_for_public_cli`, `consume_executable_statsedge`, an
+isolated durable receipt, injected PAPER transport, replay refusal,
+pending restart, missing/expired grants, and LIVE rejection. Ruff and
+mypy `--strict` pass on the handoff modules. Gmail pilot blob remains
+`4a193800011f69a96f943a51f75b4627fe8a443a`. Standing JSON blob remains
+`5010ea6d5269c234c2e83efc0e920c7a9e352321`. No Gmail call, PostgreSQL
+write, Alpaca POST, or LIVE path.
+
+This entry does not embed its own hash.
+
+## 2026-12-21 — Lane 3 pending-before-admission recovery on PR #173
+
+Successor of independently verified PR #173
+`73b15d85398167b3a55abd7d5ead1cac92554300` /
+`7047e84530e3b626a25ba00c909728e97199c152`. Isolated worktree
+`D:\swing-trading-automation-lane3-e2e`. Frozen main and Windows Gmail
+checkout were not modified.
+
+Defect: a complete current instruction acquired while
+`admission_effective` is false skipped without pending, then the Gmail
+checkpoint advanced. Later Dual S+A could not recover it without a
+mailbox reread. Publication now HMAC-pends that class of instruction
+when a publication key exists. Flush still requires effective admission
+and a matching grant. Expired admission windows and amended/historical
+records are dropped and are not revived.
+
+Focused tests
+`tests/unit/test_statsedge_poll_handoff_e2e.py` plus authenticated
+handoff: 22 passed. No Gmail call, PostgreSQL write, Alpaca POST, or
+LIVE path. This entry does not embed its own hash.
+
+## 2026-12-21 — Lane 1 post-174 Lane 3 E2E history-preserving reconciliation
+
+Coordinator-owned `--no-ff` merge of independently verified Lane 3
+source `ff057071e68962622de975d1ab79318ee6df6ceb` /
+`79645205ddba27881d4e93cd8ca743637cd693ae` onto canonical PR #174
+`b87a12ba3dbad2cf1ca80d304dd2e25721c3accf` /
+`5d0c9416b8a6828a4fc4c6a26d5b0788677e0780`. Conflicts were limited to
+`docs/CURRENT_STATE.md` and `docs/ENGINEERING_JOURNAL.md`. Executable
+Lane 2 recovery source and writer blob `b84e9990` were kept. Lane 3
+pending-before-admission and publication path were kept. Duplicate
+ADR-0017 filenames remain distinct Proposed identities. Economic
+admission stays `LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_NOT_YET_EFFECTIVE`.
+This descendant is not canonical `main`. Independent verification of
+either parent is not transferred. This entry does not embed its own hash.
