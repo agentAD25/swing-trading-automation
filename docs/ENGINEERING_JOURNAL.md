@@ -7131,3 +7131,31 @@ queried. Protected Test A checkout, packet, and receipts were not modified.
 This successor is not canonical. Independent verification of the prior
 `dc80887` tree does not transfer. `economic_admission_accepted()` remains
 False.
+
+## 2026-12-21 — StatsEdge operational-release prepare identity
+
+### Scope
+
+Track B release prepare used `approved_test_order()`, so the signed
+economic digest named DIRECT_AAPL / `direct_aapl`. Production consume
+uses `consume_executable_statsedge` with track STATSEDGE and the
+instruction provenance. That mismatch is `RELEASE_ECONOMICS_MISMATCH`
+and is a Test B deployment blocker. Prepare now loads the captured
+handoff, requires the same instruction identity, and binds the
+executable StatsEdge order. Missing handoff, closed admission, or a
+limit-price mismatch still fails closed. Lane 3 source was not edited.
+Economic admission was not opened.
+
+### Evidence
+
+Focused operational-release tests cover digest inequality against the
+direct AAPL identity, STATSEDGE prepare digest equality, and absent
+handoff refusal. Runtime pytest was not run against real credentials.
+Windows 5433 was not queried. The running Test A packet, protected
+checkout, and receipts were not modified.
+
+### Readiness
+
+This successor is not canonical. Independent verification of `932ff5d`
+does not transfer to this remediation. `economic_admission_accepted()`
+remains False. Do not integrate before Test A reconciliation.
