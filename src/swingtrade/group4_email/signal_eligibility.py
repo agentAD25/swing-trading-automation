@@ -165,9 +165,11 @@ class SignalEligibility:
 
 
 def economic_admission_accepted() -> bool:
-    """StatsEdge mail has no accepted path to an OrderIntent."""
+    """True only after the Lane 3 PAPER economic-admission grant is effective."""
 
-    return False
+    from swingtrade.statsedge_economic_admission import economic_admission_effective
+
+    return economic_admission_effective() is True
 
 
 def production_forward_intake_enabled(*args: object, **kwargs: object) -> bool:

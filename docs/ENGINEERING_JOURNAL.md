@@ -7077,3 +7077,34 @@ remains in TEMP.
 
 This entry does not embed its own hash. No Alpaca POST, LIVE,
 Windows 5433 mutation, DELETE grant, or ceiling change.
+
+## 2026-12-21 — Lane 3 fail-closed PAPER economic admission and authenticated Test B handoff
+
+Parent canonical main remains frozen at
+`cdb9cbc39a823956f5cd57da19c91fc903ff39cb`, tree
+`cf30d66bebd7e97d391b471c21af25e8e6516bb8`, while Test A receipts
+depend on that identity. Isolated worktree
+`D:\swing-trading-automation-lane3-testb-economic-handoff` branch
+`cursor/lane3-statsedge-paper-economic-handoff`. Production Windows
+checkout `D:\swing-trading-automation` stayed detached at `29bc355`.
+
+Monday Gmail evidence at 09:09 ET: scheduled poll 06:00:02 ET exit 0,
+`GMAIL_IDEMPOTENT_REPLAY_PASS`, `message_count=0`, `skipped=15`,
+resume absent, research-store mtime 2026-12-12, budget day
+2026-12-21 with 2/20 tokens and 11/50 GETs. Next poll 10:00 ET.
+No authentic current complete StatsEdge instruction.
+
+Lane 2 PR #169 head `3a00562b648c785528d372623d403c7f4f3aff3d`
+consumes `FORWARD_TEST_B_HANDOFF` via `LANE2_STATSEDGE_HANDOFF_PATH`.
+Inspection packets still emit `quantity=NONE`. This descendant adds
+fail-closed Lane 3 economic admission, an inert public JSON,
+instruction-grant template, and HMAC-sealed publication that
+materializes the accepted packet schema. ADR-0017 remains Proposed.
+`economic_admission_accepted()` stays False on the inert record.
+Gmail pilot and standing JSON blobs are unchanged. No Gmail call,
+PostgreSQL write, Alpaca POST, or LIVE path.
+
+Focused offline tests:
+`python -m pytest tests/unit/test_statsedge_economic_admission.py tests/unit/test_statsedge_authenticated_handoff.py`
+22 passed. Ruff pass. mypy `--strict` pass on the three new modules.
+This entry does not embed its own hash.
