@@ -18,6 +18,7 @@ from typing import Any
 from swingtrade.alpaca_paper_grant import (
     PRODUCTION_PUBLIC_EXPONENT,
     PRODUCTION_PUBLIC_MODULUS,
+    SUPERSEDED_PUBLIC_MODULUS,
     GrantError,
     program_data_directory,
     split_bundle,
@@ -470,6 +471,25 @@ def publication_root() -> Path:
     """Fixed installed campaign directory. Callers cannot choose another path."""
 
     return program_data_directory() / "swing-trading" / "alpaca-paper-account-read"
+
+
+def verify_historical_campaign(
+    grant_blob: bytes,
+    revocation_blob: bytes,
+    *,
+    observed_sid: str,
+    now: datetime,
+) -> VerifiedCampaign:
+    """Verify one historically signed campaign against the superseded root."""
+
+    return load_verified_campaign(
+        grant_blob,
+        revocation_blob,
+        SUPERSEDED_PUBLIC_MODULUS,
+        PRODUCTION_PUBLIC_EXPONENT,
+        observed_sid=observed_sid,
+        now=now,
+    )
 
 
 def inspect_installed_publication() -> tuple[str, str]:

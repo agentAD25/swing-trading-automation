@@ -79,7 +79,7 @@ def test_approved_modulus_rejects_the_synthetic_signer() -> None:
     assert PRODUCTION_PUBLIC_MODULUS.bit_length() == 3072
     assert PRODUCTION_PUBLIC_EXPONENT == 65537
     digest = hashlib.sha256(str(PRODUCTION_PUBLIC_MODULUS).encode("ascii")).hexdigest()
-    assert digest == "82f1929fc0a1d785aadb95b56b0b65698141e82dbd537b10b4d413f909e81a88"
+    assert digest == "e831ab54ce6084e4619e599c5d6a0a2ca64eb27ff8716c8763221faaf8451a02"
     assert PRODUCTION_PUBLIC_MODULUS != MODULUS
     payload, signature, revocation_payload, revocation_signature = _signed()
     with pytest.raises(GrantError) as caught:

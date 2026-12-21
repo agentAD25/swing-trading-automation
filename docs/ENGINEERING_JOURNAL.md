@@ -7379,3 +7379,50 @@ ADR-0017 filenames remain distinct Proposed identities. Economic
 admission stays `LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_NOT_YET_EFFECTIVE`.
 This descendant is not canonical `main`. Independent verification of
 either parent is not transferred. This entry does not embed its own hash.
+
+## 2026-12-21 — Replacement trust-root pin successor
+
+### Scope
+
+Attended enrollment completed. This successor pins the attested
+replacement public identity and retains the superseded modulus for
+historical verification only. Lane 3 source on `70e20d19` is preserved.
+Writer blob `b84e9990` is unchanged. Campaign identity and counters are
+unchanged.
+
+### Evidence
+
+Enrollment artifacts matched fingerprint
+`fe27e3b27e4d4aca07a80b76336784813d7cdbb017ecc5defcd6123826e303c3`.
+The installed `paper-campaign-1` publication still verifies against the
+superseded modulus and is rejected by the replacement pin with
+`GRANT_SIGNATURE_INVALID`. Focused tests were 157 passed, 1 skipped
+(`FINAL_WRITER_RECOVERY_PRESENT`). The skip is not a pass. Ruff passed.
+Strict mypy reported no issues in the three changed source modules.
+No enrollment rerun. No original password retry. No Alpaca POST.
+
+### Readiness
+
+This successor is not canonical and is not operationally activated.
+
+## 2026-12-21 — Lane 3 Dual S+A economic-admission reconciliation onto trust-root main
+
+History-preserving merge of independently verified authorization A
+`c313d6769c9ffe6b70eb26b40388ad996293e471` /
+`3c2635564f8b1e67b1d57e13ab784a0fd4870df7` onto canonical main
+`41d92a97e6ad9fed4daa9e25e3792bd879552c93` /
+`e81ac2f1a80a82be6866bdf5b8d3614904440a61`. Conflicts were limited to
+`docs/CURRENT_STATE.md`. The public economic-admission JSON still names
+certified executable source `70e20d19` / `ba43bac2` and does not bind
+this combined tree. Lane 2 replacement trust-root pin is kept. Lane 3
+ADR-0017 Option A remains Accepted. Independent verification of either
+parent is not transferred. Instruction grants stay unfilled. Focused
+offline tests were 51 passed, 0 failed, 0 skipped
+(`test_statsedge_economic_admission.py`,
+`test_statsedge_poll_handoff_e2e.py`,
+`test_statsedge_authenticated_handoff.py`,
+`test_alpaca_paper_replacement_pin.py`,
+`test_alpaca_paper_statsedge_consumer.py`). Ruff passed. Strict mypy
+passed on the five touched source modules. No Gmail poll, PostgreSQL
+write, Alpaca POST, Windows checkout mutation, or LIVE path. This entry
+does not embed its own hash.
