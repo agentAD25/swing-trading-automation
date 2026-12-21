@@ -44,21 +44,10 @@ _PACKET_REQUIRED = (
 )
 
 
-def discover_retained_research() -> dict[str, object]:
-    """Classify retained research without treating any row as executable."""
+def classify_retained_research_text(rendered: str) -> dict[str, object]:
+    """Classify already-rendered research text. This never reads a grant key."""
 
     records: list[Mapping[str, object]] = []
-    try:
-        from swingtrade.gmail_local_connect import inspect_local_research_records
-
-        rendered = inspect_local_research_records()
-    except Exception:
-        return {
-            "discovery": "RETAINED_RESEARCH_UNAVAILABLE",
-            "symbols": [],
-            "executable_count": 0,
-            "records": 0,
-        }
     symbols: list[str] = []
     current: dict[str, str] = {}
     in_record = False
@@ -104,6 +93,21 @@ def discover_retained_research() -> dict[str, object]:
         "symbols": symbols,
         "executable_count": executable,
         "records": len(records),
+    }
+
+
+def discover_retained_research() -> dict[str, object]:
+    """Discover retained research without reading Gmail grant-key bytes.
+
+    HMAC inspection belongs to Lane 3 and requires the local grant key.
+    Lane 2 records that dependency and does not open the key file.
+    """
+
+    return {
+        "discovery": "RETAINED_RESEARCH_INSPECTION_REQUIRES_LANE3",
+        "symbols": [],
+        "executable_count": 0,
+        "records": 0,
     }
 
 

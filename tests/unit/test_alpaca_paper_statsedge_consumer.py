@@ -14,6 +14,7 @@ from swingtrade.alpaca_paper_lifecycle import (
     instruction_identity,
 )
 from swingtrade.alpaca_paper_statsedge_consumer import (
+    classify_retained_research_text,
     discover_retained_research,
     instruction_from_forward_handoff,
     load_statsedge_for_public_cli,
@@ -57,9 +58,7 @@ def test_missing_handoff_is_absent() -> None:
     assert load_statsedge_for_public_cli() is None
 
 
-def test_discovery_ignores_header_and_does_not_assume_aapl(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_discovery_ignores_header_and_does_not_assume_aapl() -> None:
     rendered = "\n".join(
         [
             "NO_ORDER_RESEARCH_CANDIDATES",
@@ -81,15 +80,27 @@ def test_discovery_ignores_header_and_does_not_assume_aapl(
             "NO_ORDER_RESEARCH_CANDIDATES",
         ]
     )
-    monkeypatch.setattr(
-        "swingtrade.gmail_local_connect.inspect_local_research_records",
-        lambda: rendered,
-    )
-    discovery = discover_retained_research()
+    discovery = classify_retained_research_text(rendered)
     assert discovery["records"] == 2
     assert discovery["symbols"] == ["MRNA", "PDF", "PYPL", "NTRA"]
     assert discovery["executable_count"] == 0
     assert "AAPL" not in discovery["symbols"]
+
+
+def test_production_discovery_does_not_read_gmail_grant_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def denied() -> str:
+        raise AssertionError("GMAIL_GRANT_KEY_READ")
+
+    monkeypatch.setattr(
+        "swingtrade.gmail_local_connect.inspect_local_research_records",
+        denied,
+    )
+    discovery = discover_retained_research()
+    assert discovery["discovery"] == "RETAINED_RESEARCH_INSPECTION_REQUIRES_LANE3"
+    assert discovery["executable_count"] == 0
+    assert discovery["symbols"] == []
 
 
 def test_incomplete_packet_is_rejected() -> None:

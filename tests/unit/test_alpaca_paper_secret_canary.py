@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from tests.integration.alpaca_paper_attempt_postgres import (
     classify_connect_failure,
     redact_secret_text,
@@ -38,6 +40,30 @@ def test_runtime_connect_error_hides_canary() -> None:
 def test_classify_connect_failure_hides_canary() -> None:
     error = RuntimeError(f"password authentication failed for user {_CANARY}")
     assert _CANARY not in classify_connect_failure(error)
+
+
+def test_track_b_cli_discovery_does_not_read_gmail_grant_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from swingtrade.alpaca_paper_acceptance_cli import classify_operational_sitting
+    from tests.unit.test_alpaca_paper_final_combined_acceptance import _cli_env
+    from tests.unit.test_alpaca_paper_lifecycle import _NOW
+
+    def denied() -> str:
+        raise AssertionError("GMAIL_GRANT_KEY_READ")
+
+    monkeypatch.setattr(
+        "swingtrade.gmail_local_connect.inspect_local_research_records",
+        denied,
+    )
+    _cli_env(monkeypatch, track="B")
+    code, lines = classify_operational_sitting(now=_NOW)
+    text = "\n".join(lines)
+    assert code == 2
+    assert "RETAINED_RESEARCH_INSPECTION_REQUIRES_LANE3" in text
+    assert "STATSEDGE_EXECUTABLE_HANDOFF_ABSENT" in text
+    assert "SUBMIT_CALLS=0" in text
+    assert "GMAIL_GRANT_KEY_READ" not in text
 
 
 def test_junit_failures_redact_canary(tmp_path: Path) -> None:
