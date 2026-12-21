@@ -1,0 +1,109 @@
+"""Unattended production dispatch. Attended Track A CLI is not the runtime path."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from swingtrade.alpaca_paper_grant import GrantError
+from swingtrade.alpaca_paper_production_runtime import (
+    classify_unattended_sitting,
+    dispatch_production,
+    issue_unattended_operational_release,
+)
+
+_SRC = Path(__file__).resolve().parents[2] / "src" / "swingtrade"
+_NOW = datetime(2026, 12, 21, 18, 0, tzinfo=UTC)
+
+
+def test_production_runtime_does_not_reenter_attended_cli() -> None:
+    source = (_SRC / "alpaca_paper_production_runtime.py").read_text(encoding="utf-8")
+    assert "classify_unattended_sitting(" in source
+    assert "classify_operational_sitting()" not in source
+    assert 'os.environ["LANE2_UNATTENDED_RUNTIME"] = "1"' in source
+    assert "issue_unattended_operational_release(" in source
+
+
+def test_unattended_sitting_refuses_historical_test_a() -> None:
+    with pytest.raises(GrantError) as caught:
+        classify_unattended_sitting(
+            {
+                "instruction_id": "direct_aapl_test_a",
+                "symbol": "AAPL",
+                "side": "BUY",
+                "source": "DIRECT_AAPL",
+                "quantity": "1",
+                "limit_price": "338",
+            },
+            now=_NOW,
+            session_status="SESSION_ALREADY_CURRENT",
+        )
+    assert caught.value.reason == "HISTORICAL_TEST_A_QUARANTINED"
+
+
+def test_unattended_release_issuance_refuses_historical_test_a() -> None:
+    with pytest.raises(GrantError) as caught:
+        issue_unattended_operational_release(
+            {
+                "instruction_id": "direct_aapl_test_a",
+                "symbol": "AAPL",
+                "side": "BUY",
+                "quantity": "1",
+                "limit_price": "338",
+            }
+        )
+    assert caught.value.reason == "HISTORICAL_TEST_A_QUARANTINED"
+
+
+def test_activate_only_does_not_require_order_entry_window_in_source() -> None:
+    source = (_SRC / "alpaca_paper_production_runtime.py").read_text(encoding="utf-8")
+    assert "if not activate_only:" in source
+    assert "require_order_entry_window(effective, now=current)" in source
+
+
+def test_scheduled_entry_is_activate_only() -> None:
+    source = (_SRC / "alpaca_paper_production_runtime.py").read_text(encoding="utf-8")
+    assert 'activate_only": "True"' in source
+    assert "direct_aapl_test_a" in source
+    result = dispatch_production(
+        {
+            "symbol": "AAPL",
+            "side": "BUY",
+            "source": "DIRECT_AAPL",
+            "quantity": "1",
+            "limit_price": "338",
+            "host": "paper-api.alpaca.markets",
+            "instruction_id": "direct_aapl_test_a",
+        }
+    )
+    assert result["submit_calls"] == 0
+    assert result["live"] == "DENIED"
+
+
+def test_unattended_dispatch_loads_durable_consume_classes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = (_SRC / "alpaca_paper_production_runtime.py").read_text(encoding="utf-8")
+    assert "inspect_durable_consume_classes()" in source
+    monkeypatch.setenv("LANE2_UNATTENDED_RUNTIME", "1")
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_production_runtime.inspect_durable_consume_classes",
+        lambda: ["A", "A", "A", "A", "H"],
+    )
+    result = dispatch_production(
+        {
+            "symbol": "AAPL",
+            "side": "BUY",
+            "source": "DIRECT_AAPL",
+            "quantity": "1",
+            "limit_price": "338",
+            "host": "paper-api.alpaca.markets",
+            "instruction_id": "unattended_activate_only",
+            "activate_only": "True",
+        }
+    )
+    assert result["submit_calls"] == 0
+    assert result["live"] == "DENIED"
+    assert result["reason"] != "HISTORICAL_TEST_A_QUARANTINED"

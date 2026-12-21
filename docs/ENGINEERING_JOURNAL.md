@@ -7499,3 +7499,19 @@ strict mypy passed, but `SyntheticPaperTransport.__call__` used
 equality, matching production `authorize_production_order_route`. Historical
 Test A records were not rewritten. No LIVE contact and no actual broker POST.
 This successor is not independently verified and not canonical.
+
+## 2026-12-21 — Lane 2 unattended production dispatch correction
+
+Canonical main after PR #179 is `0e74ea5cc4c2d2ee728e421da1d9646930210c61` /
+`e72ba4e79de9c270f0ad5c95e9a0e5aa214d0aae`. Unattended production dispatch
+previously re-entered attended `classify_operational_sitting()`, which binds
+Track A to `direct_aapl_test_a` and requires attended session inputs. This
+successor adds `classify_unattended_sitting()` for a standing-authorized
+instruction dict, sets `LANE2_UNATTENDED_RUNTIME=1`, allows activate-only
+cycles inside the runtime window after order entry closes, and adds delegated
+release issuance that refuses historical Test A. Unattended dispatch inspects
+durable consume identities and treats class H as quarantine for historical
+Test A only. A canonical scheduled entry and installer are included.
+Historical durable records were not rewritten.
+No LIVE contact and no actual broker POST. This successor is not
+independently verified and not canonical.

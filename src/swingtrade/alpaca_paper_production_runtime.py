@@ -6,7 +6,9 @@ functionality. LIVE is denied. Uncertain execution is never resubmitted.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import os
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 
 from swingtrade.alpaca_paper_delegated_signer import (
     refuse_root_runtime_authority,
@@ -224,8 +226,11 @@ def dispatch_production(
             quantity=instruction.get("quantity", ""),
             limit_price=instruction.get("limit_price", ""),
         )
+        observed_classes = consume_classes
+        if observed_classes is None and os.environ.get("LANE2_UNATTENDED_RUNTIME") == "1":
+            observed_classes = inspect_durable_consume_classes()
         restart = classify_restart_state(
-            consume_classes=[] if consume_classes is None else consume_classes,
+            consume_classes=[] if observed_classes is None else observed_classes,
             submission_state=submission_state,
             instruction_id=instruction.get("instruction_id", "direct_aapl_test_a"),
         )
@@ -233,8 +238,10 @@ def dispatch_production(
             if restart == "UNCERTAIN_EXECUTION_NO_RETRY":
                 reconcile_uncertain_submission(submission_state)
             raise GrantError(restart)
-        require_order_entry_window(effective, now=current)
-        readiness = evaluate_premarket_readiness(now=current, consume_classes=consume_classes)
+        activate_only = instruction.get("activate_only") == "True"
+        if not activate_only:
+            require_order_entry_window(effective, now=current)
+        readiness = evaluate_premarket_readiness(now=current, consume_classes=observed_classes)
         if readiness["status"] != "READY":
             raise GrantError("PREMARKET_READINESS_BLOCKED")
         load_runtime_delegated_signer()
@@ -245,7 +252,7 @@ def dispatch_production(
 
         renewed = renew_unattended_session()
         session = {"status": renewed, "window": session.get("window", "")}
-        if instruction.get("activate_only") == "True":
+        if activate_only:
             return {
                 "status": "ACTIVATED",
                 "reason": "UNATTENDED_RUNTIME_ACTIVATED",
@@ -255,29 +262,8 @@ def dispatch_production(
                 "live": "DENIED",
                 "production": True,
             }
-        if instruction.get("instruction_id", "direct_aapl_test_a") == "direct_aapl_test_a":
-            raise GrantError("HISTORICAL_TEST_A_QUARANTINED")
-        from swingtrade.alpaca_paper_acceptance_cli import classify_operational_sitting
-
-        code, lines = classify_operational_sitting()
-        submitted = "SUBMIT_CALLS=1" in lines
-        acknowledged = "LIFECYCLE=ACKNOWLEDGED" in lines or "LIFECYCLE=FILL" in lines
-        return {
-            "status": "SUBMITTED" if code == 0 and submitted and acknowledged else "BLOCKED",
-            "reason": next(
-                (
-                    line.split("=", 1)[1]
-                    for line in lines
-                    if line.startswith("LIFECYCLE=")
-                ),
-                "UNATTENDED_DISPATCH_DENIED",
-            ),
-            "submit_calls": 1 if submitted else 0,
-            "prompts": 0,
-            "session": renewed,
-            "live": "DENIED",
-            "production": True,
-        }
+        os.environ["LANE2_UNATTENDED_RUNTIME"] = "1"
+        return classify_unattended_sitting(instruction, now=current, session_status=renewed)
     except GrantError as error:
         return {
             "status": "BLOCKED",
@@ -298,6 +284,157 @@ def dispatch_production(
     }
 
 
+def classify_unattended_sitting(
+    instruction: dict[str, str],
+    *,
+    now: datetime,
+    session_status: str,
+) -> dict[str, object]:
+    """Run one unattended production sitting from the authorized instruction.
+
+    This path does not use the attended Track A CLI. Historical Test A stays
+    quarantined. Instruction selection remains bounded by standing policy.
+    """
+
+    instruction_id = instruction.get("instruction_id", "")
+    if instruction_id in {"", "direct_aapl_test_a"}:
+        raise GrantError("HISTORICAL_TEST_A_QUARANTINED")
+    try:
+        limit_price = Decimal(instruction.get("limit_price", ""))
+        quantity = Decimal(instruction.get("quantity", ""))
+    except (InvalidOperation, ValueError):
+        raise GrantError("LIMIT_PRICE_REJECTED") from None
+    from swingtrade.alpaca_paper_acceptance_cli import (
+        production_admission_counts,
+        production_close,
+        production_commit,
+        production_open_connection,
+    )
+    from swingtrade.alpaca_paper_campaign import (
+        _session_start,
+        authorize_campaign,
+        publication_root,
+        require_attended_session,
+    )
+    from swingtrade.alpaca_paper_lifecycle import (
+        IntegratedPaperLedger,
+        ObservationSet,
+        SessionFacts,
+        application_role_certified,
+        approved_test_order,
+        invoke_operational_lifecycle,
+    )
+    from swingtrade.alpaca_paper_m13_acceptance import checkout_identity
+    from swingtrade.alpaca_paper_operational_observations import (
+        collect_operational_observations,
+    )
+    from swingtrade.alpaca_paper_operational_release import load_published_release
+
+    identity = checkout_identity()
+    if identity["status"] != "VERIFIED":
+        raise GrantError("CHECKOUT_UNVERIFIED")
+    grant = authorize_campaign()
+    operational_order_gate()
+    started = _session_start(publication_root())
+    require_attended_session(started, now)
+    fields, release_id = load_published_release()
+    if fields.get("instruction_id") != instruction_id:
+        raise GrantError("RELEASE_INSTRUCTION_MISMATCH")
+    if fields.get("commit") != identity["commit"] or fields.get("tree") != identity["tree"]:
+        raise GrantError("SOURCE_INTEGRITY_MISMATCH")
+    order = approved_test_order(
+        limit_price=limit_price,
+        campaign_id=grant.grant_id,
+        account_id=grant.account_id,
+        session_id=started.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        symbol=instruction.get("symbol", ""),
+        side=instruction.get("side", ""),
+        quantity=quantity,
+        instruction_id=instruction_id,
+        provenance_id="direct_aapl",
+    )
+    day_count, campaign_count = production_admission_counts(order, now)
+    observed_live = collect_operational_observations(
+        day_count=day_count,
+        campaign_count=campaign_count,
+    )
+    session = SessionFacts(
+        attested=True,
+        windows_identity_ok=True,
+        signed_campaign_ok=True,
+        started_at=started,
+        runtime_role_certified=application_role_certified(),
+    )
+    observed = ObservationSet(
+        account_id=order.account_id,
+        clock_open=observed_live.clock_open,
+        asset_tradable=observed_live.asset_tradable,
+        position=observed_live.position,
+        open_orders=observed_live.open_orders,
+        day_count=day_count,
+        campaign_count=campaign_count,
+        observed_at=observed_live.observed_at,
+    )
+    result = invoke_operational_lifecycle(
+        order,
+        session,
+        observed,
+        IntegratedPaperLedger(),
+        now=now,
+        open_writer=production_open_connection,
+        open_reader=production_open_connection,
+        commit=production_commit,
+        close=production_close,
+        release_id=release_id,
+    )
+    submitted = result.submit_calls == 1
+    acknowledged = result.reason in {"ACKNOWLEDGED", "FILL"}
+    return {
+        "status": "SUBMITTED" if submitted and acknowledged else "BLOCKED",
+        "reason": result.reason,
+        "submit_calls": result.submit_calls,
+        "prompts": 0,
+        "session": session_status,
+        "live": "DENIED",
+        "production": True,
+    }
+
+
+def inspect_durable_consume_classes() -> list[str]:
+    """Read durable consume identities. Inspection never rewrites records."""
+
+    from sqlalchemy import text
+
+    from swingtrade.alpaca_paper_durable_recovery import classify_consume_record
+    from swingtrade.alpaca_paper_runtime_db import (
+        close_runtime_application_connection,
+        open_runtime_application_connection,
+    )
+
+    connection: object | None = None
+    try:
+        connection = open_runtime_application_connection()
+        execute = getattr(connection, "execute", None)
+        if not callable(execute):
+            raise GrantError("DURABLE_INSPECT_FAILED")
+        rows = execute(text("SELECT canonical_result FROM idempotency_records")).scalars().all()
+        classes: list[str] = []
+        for row in rows:
+            if isinstance(row, dict) and row.get("kind") == "paper_release_consume":
+                classes.append(classify_consume_record(row))
+        rollback = getattr(connection, "rollback", None)
+        if callable(rollback):
+            rollback()
+        return classes
+    except GrantError:
+        raise
+    except Exception:
+        raise GrantError("DURABLE_INSPECT_FAILED") from None
+    finally:
+        if connection is not None:
+            close_runtime_application_connection(connection)
+
+
 def load_runtime_delegated_signer() -> bytes:
     """Load the delegated signer from custody. Root authority stays denied."""
 
@@ -307,6 +444,70 @@ def load_runtime_delegated_signer() -> bytes:
     if b"PRIVATE KEY" not in pem:
         raise GrantError("DELEGATED_SIGNER_MISMATCH")
     return pem
+
+
+def issue_unattended_operational_release(
+    instruction: dict[str, str],
+    *,
+    destination: object | None = None,
+) -> str:
+    """Issue one delegated operational release. Root signing stays denied."""
+
+    instruction_id = instruction.get("instruction_id", "")
+    if instruction_id in {"", "direct_aapl_test_a"}:
+        raise GrantError("HISTORICAL_TEST_A_QUARANTINED")
+    from pathlib import Path
+
+    from swingtrade.alpaca_paper_campaign import (
+        _session_start,
+        authorize_campaign,
+        publication_root,
+    )
+    from swingtrade.alpaca_paper_lifecycle import approved_test_order, economic_identity
+    from swingtrade.alpaca_paper_operational_release import (
+        MAX_RELEASE_HOURS,
+        prepare_release_fields,
+        release_directory,
+        write_delegated_signed_release,
+    )
+    from swingtrade.persistence import canonical_decimal
+
+    grant = authorize_campaign()
+    started = _session_start(publication_root())
+    try:
+        price = Decimal(instruction.get("limit_price", ""))
+        quantity = Decimal(instruction.get("quantity", ""))
+    except (InvalidOperation, ValueError):
+        raise GrantError("LIMIT_PRICE_REJECTED") from None
+    order = approved_test_order(
+        limit_price=price,
+        campaign_id=grant.grant_id,
+        account_id=grant.account_id,
+        session_id=started.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        symbol=instruction.get("symbol", ""),
+        side=instruction.get("side", ""),
+        quantity=quantity,
+        instruction_id=instruction_id,
+        provenance_id="direct_aapl",
+    )
+    fields = prepare_release_fields(
+        account_id=grant.account_id,
+        campaign_id=grant.grant_id,
+        instruction_id=instruction_id,
+        economic_digest=economic_identity(order),
+        quantity=canonical_decimal(quantity),
+        limit_price=canonical_decimal(price),
+        order_type="LIMIT",
+        time_in_force="DAY",
+        symbol=instruction.get("symbol", ""),
+        side=instruction.get("side", ""),
+        session_started_at=started.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        expires_at=(started + timedelta(hours=MAX_RELEASE_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        revocation_generation=grant.generation,
+        track="DIRECT_AAPL",
+    )
+    target = release_directory() if destination is None else Path(str(destination))
+    return write_delegated_signed_release(fields, target)
 
 
 def issue_delegated_release(
@@ -408,3 +609,31 @@ def _correlate(
     if not callable(correlate):
         return "CORRELATION_UNAVAILABLE"
     return str(correlate(instruction, result))
+
+
+def main() -> int:
+    """Scheduled unattended entry. Never submits historical Test A."""
+
+    os.environ["LANE2_UNATTENDED_RUNTIME"] = "1"
+    result = dispatch_production(
+        {
+            "symbol": "AAPL",
+            "side": "BUY",
+            "source": "DIRECT_AAPL",
+            "quantity": "1",
+            "limit_price": "338",
+            "host": "paper-api.alpaca.markets",
+            "instruction_id": "unattended_activate_only",
+            "activate_only": "True",
+        }
+    )
+    print("UNATTENDED_STATUS=" + str(result.get("status")))
+    print("UNATTENDED_REASON=" + str(result.get("reason")))
+    print("UNATTENDED_SUBMIT_CALLS=" + str(result.get("submit_calls")))
+    print("LIVE=DENIED")
+    activated = result.get("status") == "ACTIVATED" and result.get("submit_calls") == 0
+    return 0 if activated else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

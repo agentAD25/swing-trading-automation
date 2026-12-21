@@ -184,6 +184,60 @@ def prepare_release_fields(
     }
 
 
+def write_delegated_signed_release(
+    fields: dict[str, object],
+    destination: Path,
+) -> str:
+    """Sign one release with the delegated runtime key only."""
+
+    from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey, RSAPublicNumbers
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+    from swingtrade.alpaca_paper_delegated_signer import (
+        sign_operational_release,
+        verify_delegation,
+    )
+    from swingtrade.alpaca_paper_runtime_custody import read_delegated_signer_pem
+
+    if PRODUCTION_PUBLIC_MODULUS is None:
+        raise ReleaseError("CAMPAIGN_ANCHOR_ABSENT")
+    payload = canonical_release(fields)
+    root_public = RSAPublicNumbers(
+        PRODUCTION_PUBLIC_EXPONENT, PRODUCTION_PUBLIC_MODULUS
+    ).public_key()
+    delegation_path = (
+        Path.home()
+        / "AppData"
+        / "Local"
+        / "swing-trading"
+        / "lane2"
+        / "replacement-root"
+        / "delegation.json"
+    )
+    try:
+        document = json.loads(delegation_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        raise ReleaseError("DELEGATED_SIGNER_UNAVAILABLE") from None
+    if type(document) is not dict:
+        raise ReleaseError("DELEGATED_SIGNER_UNAVAILABLE")
+    try:
+        verify_delegation(document, root_public)
+        pem = read_delegated_signer_pem()
+        key = load_pem_private_key(pem, password=None)
+        pem = b""
+    except GrantError as error:
+        raise ReleaseError(error.reason) from None
+    if not isinstance(key, RSAPrivateKey):
+        raise ReleaseError("DELEGATED_SIGNER_MISMATCH")
+    signature = sign_operational_release(key, payload, document, root_public)
+    destination.mkdir(parents=True, exist_ok=True)
+    path = destination / BUNDLE_NAME
+    if path.exists() or path.is_symlink():
+        raise ReleaseError("BUNDLE_EXISTS")
+    path.write_bytes(b"SWTG1\n" + signature.hex().encode("ascii") + b"\n" + payload)
+    return release_id_for(payload)
+
+
 def write_signed_release(
     private_pem: bytes,
     passphrase: str,

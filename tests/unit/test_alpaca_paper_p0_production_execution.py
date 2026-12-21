@@ -496,7 +496,8 @@ def test_application_role_source_cannot_delete() -> None:
 
 def test_unattended_runtime_uses_corrected_production_dispatch_path() -> None:
     source = (_SRC / "alpaca_paper_production_runtime.py").read_text(encoding="utf-8")
-    assert "classify_operational_sitting()" in source
+    assert "classify_unattended_sitting(" in source
+    assert "classify_operational_sitting()" not in source
     assert "submit_paper_order()" not in source
     assert "HISTORICAL_TEST_A_QUARANTINED" in source
     dispatch = (_SRC / "alpaca_paper_dispatch.py").read_text(encoding="utf-8")
