@@ -16,6 +16,7 @@ from getpass import getpass
 from pathlib import Path
 from typing import cast
 
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
@@ -225,12 +226,7 @@ def load_published_release() -> tuple[dict[str, object], str]:
         payload, signature = split_bundle(path.read_bytes())
     except GrantError:
         raise GrantError("OPERATIONAL_RELEASE_UNVERIFIED") from None
-    if not verify_pkcs1_sha256(
-        payload,
-        signature,
-        PRODUCTION_PUBLIC_MODULUS,
-        PRODUCTION_PUBLIC_EXPONENT,
-    ):
+    if not _release_signature_verified(payload, signature):
         raise GrantError("OPERATIONAL_RELEASE_UNVERIFIED")
     try:
         parsed = json.loads(payload.decode("utf-8"))
@@ -405,6 +401,64 @@ def collect_attended_release_fields(
         revocation_generation=grant.generation,
         track=track,
     )
+
+
+def _release_signature_verified(payload: bytes, signature: bytes) -> bool:
+    """Accept a root signature or a currently delegated operational signature."""
+
+    if PRODUCTION_PUBLIC_MODULUS is None:
+        return False
+    if verify_pkcs1_sha256(
+        payload,
+        signature,
+        PRODUCTION_PUBLIC_MODULUS,
+        PRODUCTION_PUBLIC_EXPONENT,
+    ):
+        return True
+    try:
+        from cryptography.hazmat.primitives.asymmetric.rsa import (
+            RSAPrivateKey,
+            RSAPublicNumbers,
+        )
+        from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+        from swingtrade.alpaca_paper_delegated_signer import verify_delegation
+        from swingtrade.alpaca_paper_runtime_custody import read_delegated_signer_pem
+
+        root_public = RSAPublicNumbers(
+            PRODUCTION_PUBLIC_EXPONENT, PRODUCTION_PUBLIC_MODULUS
+        ).public_key()
+        delegation_path = (
+            Path.home()
+            / "AppData"
+            / "Local"
+            / "swing-trading"
+            / "lane2"
+            / "replacement-root"
+            / "delegation.json"
+        )
+        document = json.loads(delegation_path.read_text(encoding="utf-8"))
+        if type(document) is not dict:
+            return False
+        verify_delegation(document, root_public)
+        pem = read_delegated_signer_pem()
+        key = load_pem_private_key(pem, password=None)
+        pem = b""
+        if not isinstance(key, RSAPrivateKey):
+            return False
+        public = key.public_key()
+        public.verify(signature, payload, padding.PKCS1v15(), hashes.SHA256())
+    except (
+        OSError,
+        UnicodeError,
+        json.JSONDecodeError,
+        ValueError,
+        TypeError,
+        GrantError,
+        InvalidSignature,
+    ):
+        return False
+    return True
 
 
 def _moment(value: str) -> datetime | None:

@@ -63,16 +63,18 @@ foreach ($name in @("final-writer-consumer.json", "release-consume.json", "runti
     }
 }
 
-$secure = Read-Host -Prompt "PostgreSQL swingtrade_migrator password (127.0.0.1:5433 / swingtrade_receipt_test)" -AsSecureString
-$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-try {
-    $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
-    $env:PGPASSWORD = $plain
-} finally {
-    if ($bstr -ne [IntPtr]::Zero) {
-        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+if ([string]::IsNullOrEmpty($env:PGPASSWORD)) {
+    $secure = Read-Host -Prompt "PostgreSQL swingtrade_migrator password (127.0.0.1:5433 / swingtrade_receipt_test)" -AsSecureString
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try {
+        $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+        $env:PGPASSWORD = $plain
+    } finally {
+        if ($bstr -ne [IntPtr]::Zero) {
+            [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+        }
+        $plain = $null
     }
-    $plain = $null
 }
 
 try {

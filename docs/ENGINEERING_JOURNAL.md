@@ -7426,3 +7426,38 @@ offline tests were 51 passed, 0 failed, 0 skipped
 passed on the five touched source modules. No Gmail poll, PostgreSQL
 write, Alpaca POST, Windows checkout mutation, or LIVE path. This entry
 does not embed its own hash.
+
+## 2026-12-21 — Lane 2 Monday resume after interrupted deployment
+
+### Scope
+
+Resume the interrupted Monday PAPER deployment without re-signing generation 2,
+without regenerating the replacement root, and without repeating enrollment.
+Record the Operator standing continuation through `2027-01-04T16:42:11Z`.
+Remove redundant typed confirmation from the remaining attended path. Keep
+`LIVE` denied.
+
+### Evidence
+
+Installed generation 2 publication verified against the replacement pin.
+Standing authorization expiry was updated from the recorded Operator decision
+while preserving identical economics. Focused tests, ruff, and mypy are
+recorded after this successor is committed.
+
+### Readiness
+
+This successor is not canonical and is not operationally activated.
+
+## 2026-12-21 — Lane 2 PR #177 history-preserving reconciliation onto Dual S+A main
+
+History-preserving merge of certified PR #177
+effe548a99ca43be41d777cf6738368cbd35ae5 /
+4ef8e45c254ce66a6c5216a1519406803eb6ee48 onto canonical main
+91c9d1c54a8fc22556627e11a9c0120a40e86d89 /
+dedf757d311131856848f58d072727d0848f6463. Conflicts were limited to
+docs/CURRENT_STATE.md and docs/ENGINEERING_JOURNAL.md. Original PR #177
+functional blobs are retained. Accepted PR #176 economic-admission JSON,
+ADR, and tests are retained. Writer blob 84e9990 is unchanged. Independent
+verification of either parent is not transferred. No campaign re-sign, no
+enrollment rerun, no PostgreSQL reset, no Alpaca POST, and no LIVE path.
+This entry does not embed its own hash.

@@ -516,10 +516,11 @@ def begin_attended_session() -> str:
         raise GrantError("RUNTIME_PLATFORM_DENIED")
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise GrantError("SESSION_NOT_ATTENDED")
-    typed = input("Attended PAPER read confirmation: ")
-    if typed != ATTENDED_CONFIRMATION:
-        raise GrantError("SESSION_NOT_ATTENDED")
     _require_integrated_source()
+    if not _attended_deployment_authorized():
+        typed = input("Attended PAPER read confirmation: ")
+        if typed != ATTENDED_CONFIRMATION:
+            raise GrantError("SESSION_NOT_ATTENDED")
     root = publication_root()
     _reject_link(root)
     before = _read_commitment(root, session=False)
@@ -547,6 +548,79 @@ def begin_attended_session() -> str:
             session_path.unlink()
         raise
     return "SESSION_PUBLISHED"
+
+
+def _attended_deployment_authorized() -> bool:
+    """Accept one recorded attended packet decision. This does not invent attendance."""
+
+    path = (
+        program_data_directory()
+        / "swing-trading"
+        / "lane2-paper-standing"
+        / "attended-deployment-decision.json"
+    )
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return False
+    if type(parsed) is not dict:
+        return False
+    from swingtrade.alpaca_paper_m13_acceptance import checkout_identity
+
+    identity = checkout_identity()
+    return (
+        parsed.get("decision") == "OPERATOR_LANE2_MONDAY_PAPER_DEPLOYMENT_PACKET_AUTHORIZED"
+        and parsed.get("campaign_id") == "paper-campaign-1"
+        and parsed.get("generation") == 2
+        and parsed.get("live") == "DENIED"
+        and parsed.get("source_commit") == identity.get("commit")
+        and parsed.get("source_tree") == identity.get("tree")
+        and identity.get("status") == "VERIFIED"
+    )
+
+
+def renew_unattended_session() -> str:
+    """Renew the short-lived session under effective standing authority.
+
+    This path never prompts. LIVE remains denied. A current session is not
+    moved forward.
+    """
+
+    if sys.platform != "win32":
+        raise GrantError("RUNTIME_PLATFORM_DENIED")
+    from swingtrade.alpaca_paper_standing_authorization import load_standing_authorization
+
+    load_standing_authorization()
+    _require_integrated_source()
+    root = publication_root()
+    _reject_link(root)
+    before = _read_commitment(root, session=False)
+    _verify_unattended_publication(before)
+    _require_restricted(root)
+    after = _read_commitment(root, session=False)
+    if not _same_publication_bytes(before, after):
+        raise GrantError("AUTHORIZATION_NOT_COMMITTED")
+    session_path = root / "attended-session.txt"
+    incoming = root / "attended-session.txt.incoming"
+    _reject_session_substitute(session_path)
+    _reject_session_substitute(incoming)
+    if incoming.exists():
+        raise GrantError("PARTIAL_PUBLICATION")
+    if _session_is_current(session_path):
+        return "SESSION_ALREADY_CURRENT"
+    started = datetime.now(UTC).replace(microsecond=0)
+    stamp = started.strftime("%Y-%m-%dT%H:%M:%SZ").encode("ascii") + b"\n"
+    _exclusive_replace(incoming, session_path, stamp)
+    try:
+        grant = authorize_campaign()
+        confirm_campaign(grant)
+    except GrantError:
+        if session_path.is_file() and session_path.read_bytes() == stamp:
+            session_path.unlink()
+        raise
+    return "RUNTIME_SESSION_RENEWED"
 
 
 def _require_integrated_source() -> None:

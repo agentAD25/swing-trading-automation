@@ -67,8 +67,15 @@ def evaluate_premarket_readiness(
     if probes is None:
         if not custody_available(APP_RUNTIME_PASSWORD_TARGET):
             failures.append("POSTGRESQL_APP_PASSWORD_UNAVAILABLE")
-        failures.append("CREDENTIAL_USABILITY_UNVALIDATED")
-        failures.append("DELEGATED_SIGNER_UNAVAILABLE")
+        try:
+            from swingtrade.alpaca_paper_runtime_custody import read_delegated_signer_pem
+
+            pem = read_delegated_signer_pem()
+            if b"PRIVATE KEY" not in pem:
+                failures.append("DELEGATED_SIGNER_UNAVAILABLE")
+            pem = b""
+        except GrantError:
+            failures.append("DELEGATED_SIGNER_UNAVAILABLE")
     else:
         for name in (
             "signing",

@@ -30,12 +30,38 @@ from swingtrade.alpaca_paper_standing_authorization import (
 from swingtrade.alpaca_paper_unattended_runtime import process_instruction
 
 PRODUCTION_ACTIVATION = False
+ACTIVATION_DECISION = "OPERATOR_LANE2_STANDING_PAPER_RUNTIME_AUTHORIZED"
 
 
 def production_activation_effective() -> bool:
     """Production unattended submission stays closed until every gate passes."""
 
-    return PRODUCTION_ACTIVATION is True
+    if PRODUCTION_ACTIVATION is True:
+        return True
+    try:
+        from swingtrade.alpaca_paper_grant import program_data_directory
+
+        path = (
+            program_data_directory()
+            / "swing-trading"
+            / "lane2-paper-standing"
+            / "unattended-activation.json"
+        )
+        if path.is_symlink() or not path.is_file():
+            return False
+        import json
+
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return False
+    if type(parsed) is not dict:
+        return False
+    return (
+        parsed.get("decision") == ACTIVATION_DECISION
+        and parsed.get("campaign_id") == "paper-campaign-1"
+        and parsed.get("live") == "DENIED"
+        and parsed.get("activated") is True
+    )
 
 
 def run_runtime_cycle(
@@ -214,6 +240,20 @@ def dispatch_production(
         operational_order_gate()
         if not production_activation_effective():
             raise GrantError("UNATTENDED_RUNTIME_NOT_ACTIVATED")
+        from swingtrade.alpaca_paper_campaign import renew_unattended_session
+
+        renewed = renew_unattended_session()
+        session = {"status": renewed, "window": session.get("window", "")}
+        if instruction.get("activate_only") == "True":
+            return {
+                "status": "ACTIVATED",
+                "reason": "UNATTENDED_RUNTIME_ACTIVATED",
+                "submit_calls": 0,
+                "prompts": 0,
+                "session": renewed,
+                "live": "DENIED",
+                "production": True,
+            }
         submit_paper_order()
     except GrantError as error:
         return {

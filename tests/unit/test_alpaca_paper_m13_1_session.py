@@ -53,17 +53,51 @@ def test_noninteractive_and_wrong_phrase_do_not_write(
     _redirect(monkeypatch, tmp_path)
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
     monkeypatch.setattr("sys.stdout.isatty", lambda: False)
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign._attended_deployment_authorized",
+        lambda: False,
+    )
     with pytest.raises(GrantError) as closed:
         begin_attended_session()
     assert closed.value.reason == "SESSION_NOT_ATTENDED"
     assert not _session_path(tmp_path).exists()
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign._attended_deployment_authorized",
+        lambda: False,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_m13_acceptance.artifact_authorization",
+        lambda: "AUTHORIZED",
+    )
     monkeypatch.setattr("builtins.input", lambda _prompt: "no")
     with pytest.raises(GrantError) as declined:
         begin_attended_session()
     assert declined.value.reason == "SESSION_NOT_ATTENDED"
     assert not _session_path(tmp_path).exists()
+
+
+def test_recorded_packet_decision_publishes_without_typed_phrase(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _install(monkeypatch, tmp_path, session=None)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign._attended_deployment_authorized",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_m13_acceptance.artifact_authorization",
+        lambda: "AUTHORIZED",
+    )
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda _prompt: (_ for _ in ()).throw(AssertionError("typed confirmation")),
+    )
+    assert begin_attended_session() == "SESSION_PUBLISHED"
+    assert _session_path(tmp_path).is_file()
 
 
 def test_missing_session_publishes_the_current_clock_without_touching_bundles(
@@ -450,6 +484,10 @@ def _redirect(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 def _attend(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign._attended_deployment_authorized",
+        lambda: False,
+    )
     monkeypatch.setattr("builtins.input", lambda _prompt: ATTENDED_CONFIRMATION)
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_m13_acceptance.artifact_authorization",
