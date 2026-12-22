@@ -88,7 +88,7 @@ def test_public_record_binds_certified_source_and_is_not_an_order() -> None:
     assert document["integrated_commit"] == "70e20d191d0f0abe9a5ad12562fafc2aaee2b63a"
     assert document["integrated_tree"] == "ba43bac2403eae080eb2c6e720e96882b2f33e4c"
     assert document["verifier"] == "bc-b732869d-f252-42b2-9266-5c7954474135"
-    assert document["expires_at"] == 1_797_888_816
+    assert document["expires_at"] == 1_798_077_600
     assert document["not_before"] == 1_796_681_911
     certified = _ok(
         document,
@@ -108,7 +108,7 @@ def test_public_record_binds_certified_source_and_is_not_an_order() -> None:
         )
         is False
     )
-    assert _ok(document, now=1_797_888_816, tree=document["integrated_tree"]) is False
+    assert _ok(document, now=1_798_077_600, tree=document["integrated_tree"]) is False
     assert INERT_DECISION != ADMISSION_DECISION
 
 

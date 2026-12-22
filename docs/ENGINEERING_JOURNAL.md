@@ -3,6 +3,47 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-22 — Lane 3 Dual S+A Tuesday/Wednesday economic-admission restoration
+
+### Scope
+
+Prepare authorization descendant A for the Operator-issued StatsEdge PAPER
+economic-admission window ending `2026-12-23T21:00:00-05:00`. This entry does
+not integrate A, does not deploy Windows, and does not authorize an
+unidentified future instruction.
+
+### Starting evidence
+
+Canonical main at preparation was
+`00e79649b715985bd644e22bac55c6dcead1b693` /
+`b411dbf3ee4a90561090b64f1eaa40b7d9cb23fb`. Parent fixture successor is
+`22988fe01a4d673d21f3cafe015376522c97d698` /
+`ab1a4f7f52db607dc90d2003185c386bad759e32`. Named source S remains
+`70e20d191d0f0abe9a5ad12562fafc2aaee2b63a` /
+`ba43bac2403eae080eb2c6e720e96882b2f33e4c`. Admission source blob remains
+`da95dc08d0d2d5d7074615fda42af6bb25789715`. The previous public window
+`expires_at=1797888816` had expired, so `economic_admission_effective()` was
+False.
+
+### Change
+
+Public record `docs/connectivity/gmail-statsedge-economic-admission.json`
+keeps decision
+`OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_AUTHORIZED`, PAPER host,
+AAPL BUY 1 LIMIT DAY, `max_notional=500`, `revoked=false`, named S, and
+verifier `bc-b732869d-f252-42b2-9266-5c7954474135`. Only the expiry moves to
+`1798077600`. The public-record unit test pins the new expiry. Admission
+source Python is unchanged.
+
+### Readiness
+
+A is not independently verified and not canonical until Lane 1 exact
+integration. Admission becomes live-effective only when A is an ancestor of
+`origin/main` and the window is current. Instruction-specific Lane 3 and
+Lane 2 grants remain unfilled until an authentic current complete StatsEdge
+instruction exists. `LIVE` remains unauthorized. This entry does not embed
+its own hash.
+
 ## 2026-09-25 — Phase 1A governance bootstrap
 
 ### Scope
