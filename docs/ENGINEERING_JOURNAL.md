@@ -7597,3 +7597,41 @@ instruction-specific Operator grant. Track B still lacks an authentic
 current StatsEdge instruction and an unexpired economic-admission
 window. `LIVE` remains unauthorized. This entry does not embed its own
 hash.
+
+## 2026-12-22 — Lane 2 two-track operational fixture correction
+
+### Scope
+
+Correct stale two-track operational fixtures after canonical integration of
+`00e79649b715985bd644e22bac55c6dcead1b693`. Production freshness,
+canonical-identity, and fabricated-evidence gates are unchanged.
+
+### Starting evidence
+
+Canonical main and `origin/main` are
+`00e79649b715985bd644e22bac55c6dcead1b693` /
+`b411dbf3ee4a90561090b64f1eaa40b7d9cb23fb`. The accepted unattended runtime
+remains `829144d2e9002b6da8080663af2ce341347bbe00` /
+`4c047bc653ba29d352f12dd5fd5b6c9bc2bc3553`. After that integration,
+`test_operational_mode_rejects_candidate_as_canonical_release` and
+`test_operational_mode_rejects_fabricated_release` reached the observation
+gate and returned `FRESH_OBSERVATIONS_REQUIRED`. Those fixtures had treated
+HEAD as canonical while HEAD was not `origin/main`. Once HEAD became
+canonical, identity checks passed and the missing observation inputs failed
+closed.
+
+### Change
+
+`tests/unit/test_two_track_paper_acceptance.py` now supplies a mismatched
+canonical identity for the candidate-release denial, asserts
+`FRESH_OBSERVATIONS_REQUIRED` when the canonical tree omits observation
+inputs, and supplies synthetic observation inputs only so the fabricated
+release fixture can reach the fabricated-evidence gate. Production scripts
+and observation requirements are unchanged.
+
+### Readiness
+
+This successor is not independently verified, not canonical, and not
+installed on `D:\SwingTrade\lane2-paper-runtime`. `LIVE` remains
+unauthorized. This entry does not embed its own hash.
+

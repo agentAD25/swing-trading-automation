@@ -82,6 +82,37 @@ def test_runner_rejects_stale_identity_and_missing_track() -> None:
     assert "TRACK_SELECTION_REQUIRED" in missing.stdout
 
 
+def _origin_main() -> tuple[str, str]:
+    commit = subprocess.check_output(
+        ["git", "-C", str(ROOT), "rev-parse", "origin/main"], text=True
+    ).strip()
+    tree = subprocess.check_output(
+        ["git", "-C", str(ROOT), "rev-parse", "origin/main^{tree}"], text=True
+    ).strip()
+    return commit, tree
+
+
+def _fresh_observation_args() -> list[str]:
+    return [
+        "-ClockOpen",
+        "true",
+        "-AssetTradable",
+        "true",
+        "-Position",
+        "0",
+        "-OpenOrders",
+        "0",
+        "-DayCount",
+        "0",
+        "-CampaignCount",
+        "1",
+        "-CampaignId",
+        "paper-campaign-1",
+        "-AccountId",
+        "d83902fb-7dec-4c90-8a1f-208eec9a3274",
+    ]
+
+
 def test_operational_mode_rejects_candidate_as_canonical_release() -> None:
     commit, tree = _identity()
     result = _run(
@@ -95,9 +126,9 @@ def test_operational_mode_rejects_candidate_as_canonical_release() -> None:
             "-ExpectedTree",
             tree,
             "-CanonicalCommit",
-            commit,
+            "0" * 40,
             "-CanonicalTree",
-            tree,
+            "0" * 40,
             "-InstructionId",
             "direct_aapl_test_a",
             "-LimitPrice",
@@ -117,21 +148,12 @@ def test_operational_mode_rejects_candidate_as_canonical_release() -> None:
         ]
     )
     assert result.returncode == 1
-    assert (
-        "CANONICAL_IDENTITY_MISMATCH" in result.stdout
-        or "CANDIDATE_IS_NOT_CANONICAL_RELEASE" in result.stdout
-        or "CANONICAL_INTEGRATION_REQUIRED" in result.stdout
-    )
+    assert "CANONICAL_IDENTITY_MISMATCH" in result.stdout
 
 
-def test_operational_mode_rejects_fabricated_release() -> None:
+def test_operational_mode_requires_fresh_observations() -> None:
     commit, tree = _identity()
-    main = subprocess.check_output(
-        ["git", "-C", str(ROOT), "rev-parse", "origin/main"], text=True
-    ).strip()
-    main_tree = subprocess.check_output(
-        ["git", "-C", str(ROOT), "rev-parse", "origin/main^{tree}"], text=True
-    ).strip()
+    main, main_tree = _origin_main()
     result = _run(
         [
             "-Mode",
@@ -157,12 +179,61 @@ def test_operational_mode_rejects_fabricated_release() -> None:
             "-ObservedAt",
             "2026-12-21T15:00:00Z",
             "-PostgresEvidence",
-            "PASS",
+            "NOT_RUN",
             "-ApplicationRoleEvidence",
-            "CERTIFIED",
+            "NOT_RUN",
             "-OperationalRelease",
-            "RELEASED",
+            "DENIED",
         ]
     )
     assert result.returncode == 1
-    assert "CANDIDATE_IS_NOT_CANONICAL_RELEASE" in result.stdout
+    if commit != main or tree != main_tree:
+        assert "CANDIDATE_IS_NOT_CANONICAL_RELEASE" in result.stdout
+    else:
+        assert "FRESH_OBSERVATIONS_REQUIRED" in result.stdout
+
+
+def test_operational_mode_rejects_fabricated_release() -> None:
+    commit, tree = _identity()
+    main, main_tree = _origin_main()
+    args = [
+        "-Mode",
+        "Operational",
+        "-Track",
+        "A",
+        "-ExpectedCommit",
+        commit,
+        "-ExpectedTree",
+        tree,
+        "-CanonicalCommit",
+        main,
+        "-CanonicalTree",
+        main_tree,
+        "-InstructionId",
+        "direct_aapl_test_a",
+        "-LimitPrice",
+        "10",
+        "-AuditId",
+        "audit-a",
+        "-SessionId",
+        "sess",
+        "-ObservedAt",
+        "2026-12-21T15:00:00Z",
+        "-PostgresEvidence",
+        "PASS",
+        "-ApplicationRoleEvidence",
+        "CERTIFIED",
+        "-OperationalRelease",
+        "RELEASED",
+    ]
+    if commit == main and tree == main_tree:
+        args.extend(_fresh_observation_args())
+    result = _run(args)
+    assert result.returncode == 1
+    if commit != main or tree != main_tree:
+        assert "CANDIDATE_IS_NOT_CANONICAL_RELEASE" in result.stdout
+    else:
+        assert "FABRICATED_POSTGRES_EVIDENCE" in result.stdout or (
+            "FABRICATED_OPERATIONAL_RELEASE" in result.stdout
+        )
+        assert "FRESH_OBSERVATIONS_REQUIRED" not in result.stdout
