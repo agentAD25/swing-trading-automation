@@ -7561,3 +7561,39 @@ operationally activated. Predecessor receipts remain bound to
 `f76ae6296b342573cdc837a91408bbe35987eef6`. Historical Test A remains
 quarantined. No LIVE contact and no actual broker POST. This entry does
 not embed its own hash.
+
+## 2026-12-22 — Lane 2 successive operational-release publication
+
+### Scope
+
+Canonical main and the accepted unattended runtime remain
+`829144d2e9002b6da8080663af2ce341347bbe00` /
+`4c047bc653ba29d352f12dd5fd5b6c9bc2bc3553`. Workstation receipts remain
+bound to that identity. The published historical Test A bundle is still
+the only release file. Inspection found no accepted retirement, archival,
+or rotation mechanism. Manual one-time cleanup would preserve history
+but would still require Operator intervention between later legitimate
+orders.
+
+### Correction
+
+Publication now archives an expired or durably consumed predecessor to
+`archive/{release_id}.bundle` and keeps the original bytes. An unconsumed
+unexpired release stays `BUNDLE_EXISTS`. Instruction identities and
+release identities cannot be reused. Publication is locked and written
+through an incoming file. Restart promotes a complete incoming bundle
+and fails closed on an incomplete incoming file. Isolated tests cover
+two successive synthetic instructions through `invoke_operational_lifecycle`
+and `dispatch_paper_order`, substituting only the broker transport and
+isolated durability fixtures. Those synthetic acknowledgements are not
+broker acceptance.
+
+### Readiness
+
+This successor is not independently verified, not canonical, and not
+installed on `D:\SwingTrade\lane2-paper-runtime`. The accepted runtime
+continues activate-only cycles. Replacement Track A still requires an
+instruction-specific Operator grant. Track B still lacks an authentic
+current StatsEdge instruction and an unexpired economic-admission
+window. `LIVE` remains unauthorized. This entry does not embed its own
+hash.

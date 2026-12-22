@@ -10,6 +10,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
+import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from getpass import getpass
@@ -57,7 +60,11 @@ RELEASE_DECISION = "OPERATOR_LANE2_PAPER_ORDER_RELEASE_AUTHORIZED"
 AUTHORIZED_POST = "POST https://paper-api.alpaca.markets/v2/orders"
 RELEASE_DIRNAME = "lane2-paper-release"
 BUNDLE_NAME = "operational-release.bundle"
+ARCHIVE_DIRNAME = "archive"
+INCOMING_NAME = "operational-release.incoming"
+LOCK_NAME = "operational-release.lock"
 MAX_RELEASE_HOURS = 2
+_PUBLICATION_THREAD_LOCK = threading.Lock()
 _REQUIRED = (
     "decision",
     "commit",
@@ -187,6 +194,8 @@ def prepare_release_fields(
 def write_delegated_signed_release(
     fields: dict[str, object],
     destination: Path,
+    *,
+    consume_lookup: Callable[[str], bool] | None = None,
 ) -> str:
     """Sign one release with the delegated runtime key only."""
 
@@ -230,12 +239,12 @@ def write_delegated_signed_release(
     if not isinstance(key, RSAPrivateKey):
         raise ReleaseError("DELEGATED_SIGNER_MISMATCH")
     signature = sign_operational_release(key, payload, document, root_public)
-    destination.mkdir(parents=True, exist_ok=True)
-    path = destination / BUNDLE_NAME
-    if path.exists() or path.is_symlink():
-        raise ReleaseError("BUNDLE_EXISTS")
-    path.write_bytes(b"SWTG1\n" + signature.hex().encode("ascii") + b"\n" + payload)
-    return release_id_for(payload)
+    return _publish_release_bundle(
+        destination,
+        signature,
+        payload,
+        consume_lookup=consume_lookup,
+    )
 
 
 def write_signed_release(
@@ -243,6 +252,8 @@ def write_signed_release(
     passphrase: str,
     fields: dict[str, object],
     destination: Path,
+    *,
+    consume_lookup: Callable[[str], bool] | None = None,
 ) -> str:
     """Sign one release bundle. The private key never enters the repository."""
 
@@ -260,12 +271,12 @@ def write_signed_release(
         PRODUCTION_PUBLIC_EXPONENT,
     ):
         raise ReleaseError("OPERATIONAL_RELEASE_UNVERIFIED")
-    destination.mkdir(parents=True, exist_ok=True)
-    path = destination / BUNDLE_NAME
-    if path.exists() or path.is_symlink():
-        raise ReleaseError("BUNDLE_EXISTS")
-    path.write_bytes(b"SWTG1\n" + signature.hex().encode("ascii") + b"\n" + payload)
-    return release_id_for(payload)
+    return _publish_release_bundle(
+        destination,
+        signature,
+        payload,
+        consume_lookup=consume_lookup,
+    )
 
 
 def load_published_release() -> tuple[dict[str, object], str]:
@@ -273,25 +284,25 @@ def load_published_release() -> tuple[dict[str, object], str]:
 
     if PRODUCTION_PUBLIC_MODULUS is None:
         raise GrantError("CAMPAIGN_ANCHOR_ABSENT")
-    path = release_directory() / BUNDLE_NAME
+    destination = release_directory()
+    if destination.is_dir():
+        try:
+            with _publication_lock(destination):
+                _recover_publication(destination)
+        except ReleaseError as error:
+            raise GrantError(error.reason) from None
+    path = destination / BUNDLE_NAME
     if path.is_symlink() or not path.is_file():
         raise GrantError("OPERATIONAL_RELEASE_ABSENT")
-    try:
-        payload, signature = split_bundle(path.read_bytes())
-    except GrantError:
-        raise GrantError("OPERATIONAL_RELEASE_UNVERIFIED") from None
-    if not _release_signature_verified(payload, signature):
-        raise GrantError("OPERATIONAL_RELEASE_UNVERIFIED")
-    try:
-        parsed = json.loads(payload.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError):
-        raise GrantError("OPERATIONAL_RELEASE_UNVERIFIED") from None
-    if type(parsed) is not dict:
-        raise GrantError("OPERATIONAL_RELEASE_UNVERIFIED")
-    fields = cast(dict[str, object], parsed)
-    if canonical_release(fields) != payload:
-        raise GrantError("OPERATIONAL_RELEASE_UNVERIFIED")
-    return fields, release_id_for(payload)
+    fields, release_id, _raw = _inspect_bundle(path)
+    return fields, release_id
+
+
+def archived_release_path(release_id: str, destination: Path | None = None) -> Path:
+    """Return the archive path for one preserved historical release."""
+
+    root = release_directory() if destination is None else destination
+    return root / ARCHIVE_DIRNAME / f"{release_id}.bundle"
 
 
 def verify_signed_operational_release(
@@ -455,6 +466,248 @@ def collect_attended_release_fields(
         revocation_generation=grant.generation,
         track=track,
     )
+
+
+def _publish_release_bundle(
+    destination: Path,
+    signature: bytes,
+    payload: bytes,
+    *,
+    consume_lookup: Callable[[str], bool] | None,
+) -> str:
+    """Publish one signed release, archiving only expired or consumed predecessors."""
+
+    destination.mkdir(parents=True, exist_ok=True)
+    fields = _fields_from_payload(payload)
+    instruction_id = str(fields.get("instruction_id", ""))
+    release_id = release_id_for(payload)
+    blob = b"SWTG1\n" + signature.hex().encode("ascii") + b"\n" + payload
+    with _publication_lock(destination):
+        _recover_publication(destination)
+        _refuse_reused_identity(destination, instruction_id, release_id)
+        published = destination / BUNDLE_NAME
+        if published.exists() or published.is_symlink():
+            _retire_published_release(destination, consume_lookup=consume_lookup)
+        incoming = destination / INCOMING_NAME
+        if incoming.exists() or incoming.is_symlink():
+            raise ReleaseError("PUBLICATION_INCOMPLETE")
+        incoming.write_bytes(blob)
+        os.replace(incoming, published)
+    return release_id
+
+
+def _retire_published_release(
+    destination: Path,
+    *,
+    consume_lookup: Callable[[str], bool] | None,
+) -> None:
+    """Archive an expired or consumed published release. Never delete its bytes."""
+
+    published = destination / BUNDLE_NAME
+    fields, release_id, raw = _inspect_bundle_for_release(published)
+    expires = _moment(str(fields.get("expires_at", "")))
+    if expires is None:
+        raise ReleaseError("OPERATIONAL_RELEASE_UNVERIFIED")
+    expired = datetime.now(UTC) >= expires
+    consumed = False
+    if not expired:
+        consumed = _published_release_consumed(
+            release_id,
+            destination,
+            consume_lookup,
+        )
+    if not expired and not consumed:
+        raise ReleaseError("BUNDLE_EXISTS")
+    archive_dir = destination / ARCHIVE_DIRNAME
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    archived = archive_dir / f"{release_id}.bundle"
+    if archived.is_symlink():
+        raise ReleaseError("PATH_SUBSTITUTE")
+    if archived.exists():
+        if archived.read_bytes() != raw:
+            raise ReleaseError("ARCHIVE_CONFLICT")
+        published.unlink()
+        return
+    os.replace(published, archived)
+    if archived.read_bytes() != raw:
+        raise ReleaseError("ARCHIVE_CONFLICT")
+
+
+def _refuse_reused_identity(destination: Path, instruction_id: str, release_id: str) -> None:
+    """Refuse a repeated instruction identity or a reused release identity."""
+
+    if instruction_id == "":
+        raise ReleaseError("RELEASE_BINDING_INCOMPLETE")
+    published = destination / BUNDLE_NAME
+    if published.is_file() and not published.is_symlink():
+        fields, bound_id, _raw = _inspect_bundle_for_release(published)
+        if bound_id == release_id:
+            raise ReleaseError("RELEASE_REUSE")
+        if str(fields.get("instruction_id", "")) == instruction_id:
+            raise ReleaseError("RELEASE_INSTRUCTION_REUSE")
+    archive_dir = destination / ARCHIVE_DIRNAME
+    if not archive_dir.is_dir():
+        return
+    for path in sorted(archive_dir.glob("*.bundle")):
+        fields, bound_id, _raw = _inspect_bundle_for_release(path)
+        if bound_id == release_id or path.stem == release_id:
+            raise ReleaseError("RELEASE_REUSE")
+        if str(fields.get("instruction_id", "")) == instruction_id:
+            raise ReleaseError("RELEASE_INSTRUCTION_REUSE")
+
+
+def _published_release_consumed(
+    release_id: str,
+    destination: Path,
+    consume_lookup: Callable[[str], bool] | None,
+) -> bool:
+    """Return whether the published release is durably consumed."""
+
+    if consume_lookup is not None:
+        return consume_lookup(release_id) is True
+    if not _is_production_release_directory(destination):
+        return False
+    return _durable_release_consumed(release_id)
+
+
+def _durable_release_consumed(release_id: str) -> bool:
+    """Read consume-once state. Unknown status fails closed."""
+
+    from swingtrade.alpaca_paper_release_consume import load_release
+    from swingtrade.alpaca_paper_runtime_db import (
+        close_runtime_application_connection,
+        open_runtime_application_connection,
+    )
+
+    connection: object | None = None
+    try:
+        connection = open_runtime_application_connection()
+        return load_release(connection, release_id) is not None
+    except Exception:
+        raise ReleaseError("RELEASE_CONSUME_STATUS_UNKNOWN") from None
+    finally:
+        if connection is not None:
+            close_runtime_application_connection(connection)
+
+
+def _is_production_release_directory(destination: Path) -> bool:
+    try:
+        production = program_data_directory() / "swing-trading" / RELEASE_DIRNAME
+        return str(destination.resolve()) == str(production.resolve())
+    except OSError:
+        return False
+
+
+def _recover_publication(destination: Path) -> None:
+    """Complete or refuse a partial publication after restart."""
+
+    published = destination / BUNDLE_NAME
+    incoming = destination / INCOMING_NAME
+    if incoming.is_symlink() or published.is_symlink():
+        raise ReleaseError("PATH_SUBSTITUTE")
+    if published.is_file() and incoming.exists():
+        _inspect_bundle_for_release(published)
+        incoming.unlink()
+        return
+    if not published.exists() and incoming.is_file():
+        _inspect_bundle_for_release(incoming)
+        os.replace(incoming, published)
+
+
+class _publication_lock:
+    """Exclusive publication lock. The lock is released when the process exits."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        self.fd: int | None = None
+        self._thread_locked = False
+
+    def __enter__(self) -> _publication_lock:
+        _PUBLICATION_THREAD_LOCK.acquire()
+        self._thread_locked = True
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            path = self.directory / LOCK_NAME
+            self.fd = os.open(str(path), os.O_CREAT | os.O_RDWR)
+            if os.fstat(self.fd).st_size < 1:
+                os.write(self.fd, b"\0")
+            os.lseek(self.fd, 0, os.SEEK_SET)
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(self.fd, msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(self.fd, fcntl.LOCK_EX)
+        except OSError:
+            if self.fd is not None:
+                os.close(self.fd)
+                self.fd = None
+            if self._thread_locked:
+                _PUBLICATION_THREAD_LOCK.release()
+                self._thread_locked = False
+            raise ReleaseError("PUBLICATION_IN_PROGRESS") from None
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        try:
+            if self.fd is not None:
+                os.lseek(self.fd, 0, os.SEEK_SET)
+                if sys.platform == "win32":
+                    import msvcrt
+
+                    msvcrt.locking(self.fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(self.fd, fcntl.LOCK_UN)
+                os.close(self.fd)
+                self.fd = None
+        finally:
+            if self._thread_locked:
+                _PUBLICATION_THREAD_LOCK.release()
+                self._thread_locked = False
+
+
+def _inspect_bundle(path: Path) -> tuple[dict[str, object], str, bytes]:
+    """Signature-check one bundle. Load callers receive GrantError."""
+
+    try:
+        return _inspect_bundle_for_release(path)
+    except ReleaseError as error:
+        raise GrantError(error.reason) from None
+
+
+def _inspect_bundle_for_release(path: Path) -> tuple[dict[str, object], str, bytes]:
+    if path.is_symlink() or not path.is_file():
+        raise ReleaseError("OPERATIONAL_RELEASE_UNVERIFIED")
+    try:
+        raw = path.read_bytes()
+        payload, signature = split_bundle(raw)
+    except (OSError, GrantError):
+        raise ReleaseError("OPERATIONAL_RELEASE_UNVERIFIED") from None
+    if not _release_signature_verified(payload, signature):
+        raise ReleaseError("OPERATIONAL_RELEASE_UNVERIFIED")
+    fields = _fields_from_payload(payload)
+    return fields, release_id_for(payload), raw
+
+
+def _fields_from_payload(payload: bytes) -> dict[str, object]:
+    try:
+        parsed = json.loads(payload.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError):
+        raise ReleaseError("OPERATIONAL_RELEASE_UNVERIFIED") from None
+    if type(parsed) is not dict:
+        raise ReleaseError("OPERATIONAL_RELEASE_UNVERIFIED")
+    fields = cast(dict[str, object], parsed)
+    try:
+        canonical = canonical_release(fields)
+    except ReleaseError:
+        raise ReleaseError("OPERATIONAL_RELEASE_UNVERIFIED") from None
+    if canonical != payload:
+        raise ReleaseError("OPERATIONAL_RELEASE_UNVERIFIED")
+    return fields
 
 
 def _release_signature_verified(payload: bytes, signature: bytes) -> bool:
