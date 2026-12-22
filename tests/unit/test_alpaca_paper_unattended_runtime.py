@@ -81,7 +81,7 @@ def _policy(**overrides: object) -> dict[str, object]:
         "time_in_force": "DAY",
         "session_hours": 2,
         "instruction_freshness_seconds": 300,
-        "expires_at": "2026-12-21T22:00:00Z",
+        "expires_at": "2027-01-04T16:42:11Z",
         "revoked": False,
         "emergency_disable": False,
         "live": "DENIED",
@@ -155,11 +155,11 @@ def test_standing_authorization_refuses_wildcard_and_live(tmp_path: Path) -> Non
     path = tmp_path / "authorization.json"
     path.write_text(__import__("json").dumps(_policy(instruments=["*"])), encoding="utf-8")
     with pytest.raises(GrantError) as caught:
-        load_standing_authorization(path)
+        load_standing_authorization(path, now=_REGULAR)
     assert caught.value.reason == "UNRESTRICTED_INSTRUMENTS_DENIED"
     path.write_text(__import__("json").dumps(_policy(live="AUTHORIZED")), encoding="utf-8")
     with pytest.raises(GrantError) as live:
-        load_standing_authorization(path)
+        load_standing_authorization(path, now=_REGULAR)
     assert live.value.reason == "LIVE_DENIED"
 
 
@@ -481,7 +481,7 @@ def test_delegated_signer_and_revocation() -> None:
         root,
         delegated_public_pem=public_pem,
         campaign_id="paper-campaign-1",
-        expires_at="2026-12-21T22:00:00Z",
+        expires_at="2027-01-04T21:33:36Z",
         generation=1,
     )
     verify_delegation(document, root.public_key(), now=_REGULAR, expected_generation=1)

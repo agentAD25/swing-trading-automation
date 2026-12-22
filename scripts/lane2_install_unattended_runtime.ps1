@@ -23,10 +23,18 @@ if (-not (Test-Path -LiteralPath $Cycle)) {
     Write-Output "LANE2_UNATTENDED_INSTALL_FAIL cycle script absent"
     exit 1
 }
-$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument ("-NoProfile -ExecutionPolicy Bypass -File `"$Cycle`"") -WorkingDirectory $Root
-$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).Date.AddHours(8) -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Hours 10)
-$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
-Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
+$logDir = Join-Path $env:ProgramData "swing-trading\lane2-paper-runtime"
+$log = Join-Path $logDir "last-cycle.log"
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+$arg = "-NoProfile -ExecutionPolicy Bypass -Command `"& '$Cycle' *>&1 | Out-File -FilePath '$log' -Encoding utf8; exit `$LASTEXITCODE`""
+$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $arg -WorkingDirectory $Root
+$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At "08:00"
+$once = New-ScheduledTaskTrigger -Once -At "08:00" -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Hours 9)
+$trigger.Repetition = $once.Repetition
+$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType Interactive -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 $installed = Get-ScheduledTask -TaskName $TaskName
 Write-Output "SCHEDULED_TASK=$TaskName"
 Write-Output ("SCHEDULED_TASK_STATE=" + $installed.State)

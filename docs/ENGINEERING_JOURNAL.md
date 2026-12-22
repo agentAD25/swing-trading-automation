@@ -7515,3 +7515,49 @@ Test A only. A canonical scheduled entry and installer are included.
 Historical durable records were not rewritten.
 No LIVE contact and no actual broker POST. This successor is not
 independently verified and not canonical.
+
+## 2026-12-22 — Lane 2 Tuesday acceptance-fixture recovery
+
+### Scope
+
+Canonical main is `ff8a0e833a7b546d7b839ae78ce6ebe812b11af8` /
+`d34a127f8a1908a49243bc0eb1e7e08b58af8b9d`. The Tuesday workstation
+packet verified source and packet hashes, then failed the final writer
+PostgreSQL suite at 9 passed / 1 failed. The failed node was
+`test_final_writer_cross_day_recovery_and_unknown_commit`. After a
+synthetic acknowledged lifecycle, cross-day recovery, expired-session
+denial, and replay without resubmission, the fixture called
+`record_outcome(..., "UNKNOWN")` on the same acknowledged intent.
+`execution_ledger_paper.record_outcome` permits `ACKNOWLEDGED` only to
+`ACKNOWLEDGED` or `FILL` and raises `LEDGER_CONFLICT` otherwise. This
+is a stale acceptance fixture, not a writer defect. The writer blob
+`b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48` is unchanged.
+
+The prior independent certification of `ff8a0e8` executed unit modules
+only: 148 passed, 1 skipped. It did not execute the 21 workstation
+PostgreSQL acceptance tests. A skip is not a pass. That selection is
+why the workstation writer failure escaped certification.
+
+### Correction
+
+The acknowledged cross-day replay path is preserved. The fixture now
+asserts that `ACKNOWLEDGED` to `UNKNOWN` is rejected and that the
+acknowledged outcome remains. Genuine unknown-outcome recovery uses a
+separate synthetic intent whose transport times out, persists `UNKNOWN`,
+then asserts reconciliation without resubmission. Required coverage is
+not removed, skipped, or xfailed. The consolidated packet treats
+migrator authentication as a boolean, preserves predecessor cycle logs,
+and propagates child exit codes. The unattended installer registers the
+weekday runtime window. Two unattended-runtime unit fixtures still
+expired at `2026-12-21T22:00:00Z`; on Tuesday those fixtures failed
+before the intended wildcard, LIVE, and delegated-signer assertions.
+The fixtures now remain inside the standing campaign window. Production
+expiry checks are unchanged.
+
+### Readiness
+
+This successor is not independently verified, not canonical, and not
+operationally activated. Predecessor receipts remain bound to
+`f76ae6296b342573cdc837a91408bbe35987eef6`. Historical Test A remains
+quarantined. No LIVE contact and no actual broker POST. This entry does
+not embed its own hash.

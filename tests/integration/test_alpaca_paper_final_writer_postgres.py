@@ -761,6 +761,7 @@ def test_final_writer_cross_day_recovery_and_unknown_commit(
                 )
             assert blocked.value.reason == "CAMPAIGN_ADMISSION_UNCERTIFIED"
             return
+
         def ack(request: dict[str, str]) -> dict[str, object]:
             return {
                 "status": "accepted",
@@ -852,17 +853,42 @@ def test_final_writer_cross_day_recovery_and_unknown_commit(
         assert replay.submit_calls == 0
         writer = _open(engine)
         try:
-            ledger.record_outcome(
-                writer,
-                intent.intent_id,
-                "UNKNOWN",
-                event_id=f"unk_{uuid4().hex[:8]}",
-            )
-            writer.commit()  # type: ignore[attr-defined]
+            with pytest.raises(LedgerConflict):
+                ledger.record_outcome(
+                    writer,
+                    intent.intent_id,
+                    "UNKNOWN",
+                    event_id=f"unk_{uuid4().hex[:8]}",
+                )
         finally:
             writer.close()  # type: ignore[attr-defined]
-        unknown = run_lifecycle(
-            order,  # type: ignore[arg-type]
+        reader = _open(engine)
+        try:
+            still_acknowledged = recover_committed_lifecycle(
+                ledger, reader, intent.intent_id, str(result.digest)
+            )
+        finally:
+            reader.close()  # type: ignore[attr-defined]
+        assert getattr(still_acknowledged, "outcome", None) == "ACKNOWLEDGED"
+        unknown_order = _order(f"direct_aapl_{uuid4().hex[:12]}")
+        unknown_intent, _unknown_identity, _unknown_broker = identities(
+            unknown_order,  # type: ignore[arg-type]
+            observed_at=later,
+        )
+        created.append(unknown_intent.intent_id)
+
+        def unused_unknown(request: dict[str, str]) -> dict[str, object]:
+            return {
+                "status": "unknown",
+                "client_order_id": request["client_order_id"],
+                "symbol": "AAPL",
+                "id": "paper-final-writer-unknown",
+                "filled_qty": "0",
+            }
+
+        unknown_transport = SyntheticPaperTransport(unused_unknown, fault="timeout")
+        unknown_result = run_lifecycle(
+            unknown_order,  # type: ignore[arg-type]
             later_session,
             ObservationSet(
                 account_id=acceptance_account_id(),
@@ -880,10 +906,47 @@ def test_final_writer_cross_day_recovery_and_unknown_commit(
             open_reader=open_connection,
             commit=commit,
             close=close,
-            prior_digest=str(result.digest),
+            synthetic=unknown_transport,
+        )
+        assert unknown_result.reason == "BROKER_OUTCOME_UNKNOWN"
+        assert unknown_result.outcome == "UNKNOWN"
+        assert unknown_result.submit_calls == 1
+        assert len(unknown_transport.calls) == 1
+        reader = _open(engine)
+        try:
+            recovered_unknown = recover_committed_lifecycle(
+                ledger,
+                reader,
+                unknown_intent.intent_id,
+                str(unknown_result.digest),
+            )
+        finally:
+            reader.close()  # type: ignore[attr-defined]
+        assert getattr(recovered_unknown, "outcome", None) == "UNKNOWN"
+        unknown = run_lifecycle(
+            unknown_order,  # type: ignore[arg-type]
+            later_session,
+            ObservationSet(
+                account_id=acceptance_account_id(),
+                clock_open=True,
+                asset_tradable=True,
+                position=Decimal("0"),
+                open_orders=0,
+                day_count=0,
+                campaign_count=2,
+                observed_at=later,
+            ),
+            ledger,
+            now=later,
+            open_writer=open_connection,
+            open_reader=open_connection,
+            commit=commit,
+            close=close,
+            prior_digest=str(unknown_result.digest),
         )
         assert unknown.reason == "RECONCILE_REQUIRED"
         assert unknown.submit_calls == 0
+        assert len(unknown_transport.calls) == 1
     finally:
         cleanup(engine, created)
         engine.dispose()

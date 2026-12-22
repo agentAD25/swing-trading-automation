@@ -67,7 +67,7 @@ def _policy(**overrides: object) -> dict[str, object]:
         "time_in_force": "DAY",
         "session_hours": 2,
         "instruction_freshness_seconds": 300,
-        "expires_at": "2026-12-21T22:00:00Z",
+        "expires_at": "2027-01-04T16:42:11Z",
         "revoked": False,
         "emergency_disable": False,
         "live": "DENIED",
