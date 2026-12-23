@@ -1,0 +1,9 @@
+{
+  "activated": true,
+  "campaign_id": "paper-campaign-1",
+  "decision": "OPERATOR_LANE2_STANDING_PAPER_RUNTIME_AUTHORIZED",
+  "live": "DENIED",
+  "source_commit": "<COMBINED_COMMIT>",
+  "source_tree": "<COMBINED_TREE>",
+  "writer_blob": "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48"
+}

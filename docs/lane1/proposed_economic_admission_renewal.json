@@ -1,6 +1,4 @@
 {
-  "status": "PROPOSED_NOT_LIVE",
-  "note": "Not loaded by production_forward_intake or economic_admission_effective. Operator must select expires_at Option A (1799080931) or Option B (1798682400) via Dual S+A. Do not copy onto docs/connectivity until that descendant is independently verified.",
   "decision": "OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_AUTHORIZED",
   "expires_at": 1799080931,
   "host": "paper-api.alpaca.markets",

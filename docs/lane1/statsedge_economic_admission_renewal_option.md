@@ -84,12 +84,18 @@ is not repeated.
 
 ## Procedure
 
-Follow `docs/lane3/economic-admission-dual-sa-procedure.md`. Proposed
-inert JSON for Operator review lives at
-`docs/lane1/proposed_economic_admission_renewal.json` and is **not**
-the runtime path (`docs/connectivity/...`). Copy it onto the Dual S+A
-descendant A only after the Operator selects Option A or B and the
-independent PASS exists.
+Follow `docs/lane3/economic-admission-dual-sa-procedure.md`. Lane 3
+ADR-0017 is already Accepted, so renewal descendant A updates the
+public JSON, CURRENT_STATE, and journal only. Do not rewrite the ADR
+Decision.
+
+Proposed live-shaped JSON for Operator review lives at
+`docs/lane1/proposed_economic_admission_renewal.json`. It uses exactly
+the evaluator key set. It is **not** the runtime path
+(`docs/connectivity/...`). Copy it onto Dual S+A descendant A only
+after the Operator selects Option A or B. If Option B is selected,
+replace `expires_at` with `1798682400` before that copy. Extra keys
+would make `economic_admission_effective()` fail closed.
 
 ## Blocking effect
 

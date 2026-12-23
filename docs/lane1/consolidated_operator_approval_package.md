@@ -98,6 +98,9 @@ runtime. Leave Gmail checkout at `70e20d19` unless a later grant names
 a different executable. Intake already reads `origin/main`.
 
 Packet: `docs/lane1/consolidated_successor_deployment_packet.md`.
+Prepared activation template:
+`docs/lane1/proposed_unattended_activation_successor.json`.
+Placeholders in that template are not authorization.
 
 ## D. Non-economic terminal fill reconciliation
 

@@ -264,3 +264,27 @@ Single remaining source dependency: independently verified Lane 2
 bounded closing-order successor, then history-preserving merge onto
 `5671f68`, then a fresh independent exact-tree PASS of that combined
 tree. Parent PASS of `84f5a242` or `5671f68` does not certify it.
+
+## 12. 10:44 ET sitting — remaining coordinator corrections
+
+Re-attested at 10:44–10:47 ET. Canonical main, PR #181, runtime, Gmail
+HEAD, writer blob, intake True, and economic admission True are
+unchanged. Closing-order source is still unpublished. Scheduler
+`swing-trading-lane2-paper-runtime` is Ready; 10:45 ET cycle result 0,
+submit 0, LIVE denied, installed tree still reports `ACTIVATED`
+without `UNATTENDED_CYCLE_OUTCOME`.
+
+Coordinator corrections on this off-main branch:
+
+- Proposed renewal JSON now uses exactly the evaluator key set.
+- Close-only amendment records that extra standing keys are ignored
+  by the current loader; the envelope belongs in a sibling decision
+  JSON and in Lane 2 lifecycle checks.
+- Deployment packet now includes detached checkout, aggregator grant
+  environment values, and the successor activation template.
+- Combined CURRENT_STATE / journal text is prepared in
+  `docs/lane1/prepared_combined_documentation.md` and is not applied
+  to canonical main.
+
+Lane 3 inspection JSON remains the `70e20d19` bind. Live economic
+JSON remains `expires_at=1798077600`.

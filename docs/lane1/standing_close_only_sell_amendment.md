@@ -31,14 +31,25 @@ Add `SELL` to `directions` with close-only semantics. Do not add a
 second instrument, raise ceilings, or enable LIVE. Do not treat
 ProgramData `adr_0017 Option A accepted` as this amendment.
 
-Required additional standing fields, if the installed schema supports
-them; otherwise encode in the amendment decision JSON beside
-`authorization.json`:
+Installed `authorization.json` is loaded by
+`alpaca_paper_standing_authorization.py`. The loader requires the
+existing key set, including `directions`, and does **not** read
+`close_only_sell`, `allow_short`, `max_sell_qty`, or
+`unattended_sell`. Extra keys would be ignored, not enforced. Do not
+rely on unused keys in `authorization.json` as close-only authority.
 
-- `close_only_sell=true`
-- `allow_short=false`
-- `max_sell_qty` equals verified long, never more than `max_qty`
-- `unattended_sell=false` until E2
+After the A2 token, the standing record change is therefore:
+
+1. Add `SELL` to `directions` in `authorization.json`.
+2. Record the close-only envelope in a sibling decision JSON beside
+   `authorization.json`, not inside it:
+   - `close_only_sell=true`
+   - `allow_short=false`
+   - `max_sell_qty` equals verified long, never more than `max_qty`
+   - `unattended_sell=false` until E2
+3. Lane 2 lifecycle enforcement remains mandatory even if standing
+   `directions` contains `SELL`. Standing membership alone is not a
+   short-sale grant.
 
 ## Lifecycle requirements (Lane 2 implementation, not done here)
 

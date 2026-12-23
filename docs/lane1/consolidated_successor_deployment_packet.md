@@ -37,16 +37,22 @@ Commands are the established scripts. They are not a custom runner.
 Do not execute them in this coordinator sitting.
 
 Working directory after canonical promotion: the production Lane 2
-checkout, whose HEAD must equal the authorized combined SHA/tree.
+checkout. The install script does **not** check out the successor. The
+attended sitting must first make HEAD equal the authorized SHA/tree.
 
 ```
 cd D:\SwingTrade\lane2-paper-runtime
+git status --porcelain
 git fetch origin
+git checkout --detach <COMBINED_COMMIT>
 git rev-parse HEAD
 git rev-parse "HEAD^{tree}"
+git status --porcelain
 ```
 
-Abort unless both equal `<COMBINED_COMMIT>` / `<COMBINED_TREE>`.
+Abort unless porcelain is empty and both hashes equal
+`<COMBINED_COMMIT>` / `<COMBINED_TREE>`. Do not update
+`D:\swing-trading-automation`.
 
 Install scheduled task (already registered; `-Force` replaces in place
 if the Operator deploy token is effective):
@@ -66,24 +72,35 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\lane2_release_consum
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\lane2_runtime_app_role_acceptance.ps1 -ExpectedCommit "<COMBINED_COMMIT>" -ExpectedTree "<COMBINED_TREE>" -AuthorizationName "OPERATOR_LANE2_RUNTIME_APP_ROLE_TEST_ONLY_AUTHORIZED"
 ```
 
-Or the existing aggregator, if the Operator prefers one wrapper:
+Or the existing aggregator, if the Operator prefers one wrapper.
+That aggregator still requires ExpectedCommit/Tree **and** all three
+grant environment values equal to `1`; otherwise a sitting is
+`NOT_RUN` and the aggregator fails closed:
 
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\lane2_attended_database_acceptance.ps1
+$env:SWINGTRADE_LANE2_FINAL_WRITER_POSTGRES_GRANT = "1"
+$env:SWINGTRADE_LANE2_RELEASE_CONSUME_POSTGRES_GRANT = "1"
+$env:SWINGTRADE_LANE2_RUNTIME_APP_ROLE_GRANT = "1"
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\lane2_attended_database_acceptance.ps1 -ExpectedCommit "<COMBINED_COMMIT>" -ExpectedTree "<COMBINED_TREE>"
 ```
 
-still with ExpectedCommit/Tree equal to the named successor.
-
-Rebind `unattended-activation.json` to `<COMBINED_COMMIT>` /
-`<COMBINED_TREE>`, decision
-`OPERATOR_LANE2_STANDING_PAPER_RUNTIME_AUTHORIZED`, campaign
-`paper-campaign-1`, `activated=true`, `live=DENIED`. Do not copy the
+Rebind `C:\ProgramData\swing-trading\lane2-paper-standing\unattended-activation.json`
+from the prepared template
+`docs/lane1/proposed_unattended_activation_successor.json`, replacing
+the placeholders with the installed combined commit and tree. Keep
+decision `OPERATOR_LANE2_STANDING_PAPER_RUNTIME_AUTHORIZED`, campaign
+`paper-campaign-1`, `activated=true`, `live=DENIED`, writer blob
+`b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`. Do not copy the
 `57ab12f` record.
 
-Verify scheduler: task `\swing-trading-lane2-paper-runtime` Ready;
-`last-cycle.log` terminal `UNATTENDED_CYCLE_OUTCOME` (not the first
-`ACTIVATED` line); `LIVE=DENIED`; `SUBMIT_CALLS=0` until a later
-economic token.
+Verify scheduler: task `swing-trading-lane2-paper-runtime` Ready;
+`last-cycle.log` contains terminal `UNATTENDED_CYCLE_OUTCOME`;
+`LIVE=DENIED`; submit calls 0 until a later economic token.
+
+Observed on the current installed `57ab12f` runtime at 10:45 ET:
+task Ready, last result 0, `UNATTENDED_STATUS=ACTIVATED`,
+`UNATTENDED_SUBMIT_CALLS=0`, `LIVE=DENIED`. That installed tree does
+not emit `UNATTENDED_CYCLE_OUTCOME`. The successor must.
 
 Fill persist (submit 0) only after
 `OPERATOR_LANE2_TRACK_A_FILL_PERSIST_SUBMIT_ZERO_AUTHORIZED` and after
