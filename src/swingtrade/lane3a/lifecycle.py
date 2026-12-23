@@ -37,6 +37,7 @@ _ALLOWED: dict[ApprovalState, frozenset[ApprovalState]] = {
             ApprovalState.EXPIRED,
             ApprovalState.CANCELLED,
             ApprovalState.CONFLICT,
+            ApprovalState.REVOKED,
         }
     ),
     ApprovalState.REPLY_RECEIVED: frozenset(

@@ -187,7 +187,11 @@ def classify_trade_idea(observation: TradeIdeaObservation) -> ClassifiedTradeIde
             ("DUPLICATE_PROVIDER_MESSAGE",),
         )
     if observation.quoted_or_forwarded:
-        reasons.append("QUOTED_OR_FORWARDED_CONTENT")
+        return _closed(
+            observation,
+            IdeaClassification.REJECTED_MALFORMED,
+            ("QUOTED_OR_FORWARDED_CONTENT",),
+        )
     if observation.historical or observation.expired or not observation.current:
         return _closed(observation, IdeaClassification.REJECTED_STALE, ("HISTORICAL_OR_EXPIRED",))
     if observation.category in _NON_TRADE or observation.category == "":

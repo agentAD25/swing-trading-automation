@@ -13,8 +13,10 @@ from swingtrade.lane3a.store import InMemoryApprovalStore
 from swingtrade.lane3a.transport import MockEmailTransport
 from swingtrade.lane3a.types import ApprovalState, SendOutcome
 from swingtrade.lane3a.workflow import (
+    consume_once,
     detect_and_prepare,
     ingest_reply,
+    publish_handoff,
     reconcile_unknown_send,
     revoke,
     send_approval,
@@ -133,7 +135,7 @@ def test_invalid_token_spoof_and_quoted_history_are_rejected() -> None:
             authorized_senders=frozenset({SENDER}),
             message_id="<quoted@example.invalid>",
         )
-    assert quoted_caught.value.code == "QUOTED_APPROVAL_IGNORED"
+    assert quoted_caught.value.code in {"QUOTED_APPROVAL_IGNORED", "MALFORMED_REPLY"}
 
 
 def test_forwarded_expired_and_stale_campaign_fail_closed() -> None:
@@ -318,6 +320,66 @@ def test_concurrent_approvals_do_not_both_win() -> None:
     second.join()
     assert results.count("WIN") == 1
     assert results.count("LOSE") == 1
+
+
+def test_unapproved_handoff_and_duplicate_idea_are_refused() -> None:
+    ctx = context()
+    prepared = detect_and_prepare(observation(), ctx)
+    send_approval(prepared, ctx)
+    with pytest.raises(TradeCompletionRejected) as publish:
+        publish_handoff(
+            None,  # type: ignore[arg-type]
+            ctx,
+            prepared.record.request_id,
+        )
+    assert publish.value.code == "OPERATOR_APPROVAL_REQUIRED"
+    with pytest.raises(TradeCompletionRejected) as duplicate:
+        detect_and_prepare(observation(), ctx)
+    assert duplicate.value.code == "IDEA_ALREADY_OPEN"
+    ctx = context()
+    prepared = detect_and_prepare(observation(target_text="$12"), ctx)
+    send_approval(prepared, ctx)
+    record, instruction = ingest_reply(
+        prepared,
+        ctx,
+        raw_body=approval_body(prepared, TARGET_1="12", TARGET_2="13.00"),
+        from_header="Operator <operator@example.invalid>",
+        authenticated_sender=SENDER,
+        receiver_auth_ok=True,
+        message_id="<prov@example.invalid>",
+        source_digest=prepared.idea.source_content_digest,
+    )
+    assert instruction is not None
+    assert instruction.take_profit_targets[0].provenance.value == "STATSEDGE_SOURCE"
+    assert instruction.take_profit_targets[1].provenance.value == "OPERATOR_SUPPLIED"
+    snapshot = ctx.store.snapshot()
+    restored = InMemoryApprovalStore()
+    restored.restore(snapshot)
+    replay_ctx = context(store=restored)
+    replay, second = ingest_reply(
+        prepared,
+        replay_ctx,
+        raw_body=approval_body(prepared, TARGET_1="12", TARGET_2="13.00"),
+        from_header="Operator <operator@example.invalid>",
+        authenticated_sender=SENDER,
+        receiver_auth_ok=True,
+        message_id="<prov@example.invalid>",
+        source_digest=prepared.idea.source_content_digest,
+    )
+    assert replay.decision == "APPROVE"
+    assert second is None
+    disable_offline_test_workflow()
+    with pytest.raises(TradeCompletionRejected) as gated:
+        consume_once(
+            instruction,
+            replay_ctx,
+            prepared.record.request_id,
+            campaign_id="camp",
+            account_id="acct",
+            session_id="sess",
+        )
+    assert gated.value.code == "TRADE_COMPLETION_EMAIL_WORKFLOW_DISABLED"
+    del record
 
 
 def test_workflow_disabled_without_offline_override() -> None:

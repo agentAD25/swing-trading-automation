@@ -259,23 +259,28 @@ def ingest_reply(
 def publish_handoff(
     instruction: CompletedInstruction, context: WorkflowContext, request_id: str
 ) -> str:
+    _require_workflow()
     current = context.store.get(request_id)
     if current is None:
         raise TradeCompletionRejected("REQUEST_ABSENT")
     if current.revoked:
         raise TradeCompletionRejected("APPROVAL_REVOKED")
+    if current.decision != "APPROVE":
+        raise TradeCompletionRejected("OPERATOR_APPROVAL_REQUIRED")
     if current.state is ApprovalState.HANDOFF_CONSUMED:
         raise TradeCompletionRejected("HANDOFF_ALREADY_CONSUMED")
+    if current.state is ApprovalState.HANDOFF_READY:
+        return render_forward_packet(instruction, synthetic_authorization=True)
+    if current.state is not ApprovalState.APPROVED:
+        raise TradeCompletionRejected("OPERATOR_APPROVAL_REQUIRED")
     ready = replace(
         current,
         state=ApprovalState.HANDOFF_READY,
         handoff_published=True,
         audit=(*current.audit, "HANDOFF_READY"),
     )
-    if current.state is ApprovalState.APPROVED:
-        context.store.compare_and_set(request_id, ApprovalState.APPROVED, ready)
-    packet = render_forward_packet(instruction, synthetic_authorization=True)
-    return packet
+    context.store.compare_and_set(request_id, ApprovalState.APPROVED, ready)
+    return render_forward_packet(instruction, synthetic_authorization=True)
 
 
 def consume_once(
@@ -287,13 +292,29 @@ def consume_once(
     account_id: str,
     session_id: str,
 ) -> object:
+    _require_workflow()
     current = context.store.get(request_id)
     if current is None:
         raise TradeCompletionRejected("REQUEST_ABSENT")
     if current.revoked:
         raise TradeCompletionRejected("APPROVAL_REVOKED")
+    if current.decision != "APPROVE":
+        raise TradeCompletionRejected("OPERATOR_APPROVAL_REQUIRED")
     if current.state is ApprovalState.HANDOFF_CONSUMED:
         raise TradeCompletionRejected("HANDOFF_ALREADY_CONSUMED")
+    if current.state is ApprovalState.APPROVED:
+        publish_handoff(instruction, context, request_id)
+        current = context.store.get(request_id)
+        if current is None:
+            raise TradeCompletionRejected("REQUEST_ABSENT")
+    if current.state is not ApprovalState.HANDOFF_READY:
+        raise TradeCompletionRejected("OPERATOR_APPROVAL_REQUIRED")
+    consumed = replace(
+        current,
+        state=ApprovalState.HANDOFF_CONSUMED,
+        audit=(*current.audit, "HANDOFF_CONSUMED"),
+    )
+    context.store.compare_and_set(request_id, ApprovalState.HANDOFF_READY, consumed)
     projected = project_executable_instruction(instruction)
     order = consume_executable_statsedge(
         projected,
@@ -301,33 +322,8 @@ def consume_once(
         account_id=account_id,
         session_id=session_id,
     )
-    consumed = replace(
-        current,
-        state=ApprovalState.HANDOFF_CONSUMED,
-        audit=(*current.audit, "HANDOFF_CONSUMED"),
-    )
-    expected = (
-        ApprovalState.HANDOFF_READY
-        if current.state is ApprovalState.HANDOFF_READY
-        else current.state
-    )
-    if current.state is ApprovalState.APPROVED:
-        ready = replace(
-            current,
-            state=ApprovalState.HANDOFF_READY,
-            handoff_published=True,
-            audit=(*current.audit, "HANDOFF_READY"),
-        )
-        current = context.store.compare_and_set(request_id, ApprovalState.APPROVED, ready)
-        consumed = replace(
-            current,
-            state=ApprovalState.HANDOFF_CONSUMED,
-            audit=(*current.audit, "HANDOFF_CONSUMED"),
-        )
-        expected = ApprovalState.HANDOFF_READY
-    context.store.compare_and_set(request_id, expected, consumed)
     intent = MockOrderIntent(
-        client_order_id=instruction.idempotency_key[:48],
+        client_order_id=client_order_id(instruction),
         symbol=instruction.instrument,
         side=instruction.side,
         quantity=instruction.quantity,
@@ -381,11 +377,13 @@ def _complete_from_reply(
             price=parse_decimal(price, field="target"),
             quantity=parse_decimal(reply.quantity, field="quantity") / Decimal(len(reply.targets)),
             percent=None,
-            provenance=FieldProvenance.OPERATOR_SUPPLIED
-            if not idea.targets.present()
-            else FieldProvenance.STATSEDGE_SOURCE,
+            provenance=(
+                FieldProvenance.STATSEDGE_SOURCE
+                if idea.targets.present() and index == 0
+                else FieldProvenance.OPERATOR_SUPPLIED
+            ),
         )
-        for price in reply.targets
+        for index, price in enumerate(reply.targets)
     )
     if idea.targets.present():
         source_target = parse_decimal(idea.targets.value, field="target")
@@ -418,6 +416,12 @@ def _complete_from_reply(
         approval_expiration=valid_until,
         campaign_id=context.campaign_id,
     )
+
+
+def client_order_id(instruction: CompletedInstruction) -> str:
+    from hashlib import sha256
+
+    return "l3a_" + sha256(instruction.idempotency_key.encode("utf-8")).hexdigest()[:40]
 
 
 def _require_workflow() -> None:

@@ -121,6 +121,7 @@ def test_duplicate_provider_message() -> None:
 def test_quoted_forwarded_does_not_become_executable() -> None:
     idea = classify_trade_idea(observation(quoted_or_forwarded=True))
     assert idea.executable is False
+    assert idea.classification == IdeaClassification.REJECTED_MALFORMED.value
     assert "QUOTED_OR_FORWARDED_CONTENT" in idea.reasons
 
 

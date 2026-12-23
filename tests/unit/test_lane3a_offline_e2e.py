@@ -21,6 +21,7 @@ from swingtrade.lane3a.projection import (
 from swingtrade.lane3a.schema import ProfitTarget, complete_instruction
 from swingtrade.lane3a.types import LIVE_HOST, FieldProvenance, ProvenancedValue
 from swingtrade.lane3a.workflow import (
+    client_order_id,
     consume_once,
     detect_and_prepare,
     ingest_reply,
@@ -77,14 +78,14 @@ def test_lane3a_full_offline_e2e_acceptance() -> None:
     assert instruction.stop_loss_price == Decimal("9")
     packet = publish_handoff(instruction, ctx, prepared.record.request_id)
     projected = project_executable_instruction(instruction)
-    order = consume_executable_statsedge(
+    structural = consume_executable_statsedge(
         projected,
         campaign_id="camp",
         account_id="acct",
         session_id="sess",
     )
-    assert order.symbol == "AAPL"
-    consume_once(
+    assert structural.symbol == "AAPL"
+    order = consume_once(
         instruction,
         ctx,
         prepared.record.request_id,
@@ -92,7 +93,8 @@ def test_lane3a_full_offline_e2e_acceptance() -> None:
         account_id="acct",
         session_id="sess",
     )
-    ack = ctx.broker.reconcile(instruction.idempotency_key[:48])
+    assert order.symbol == "AAPL"
+    ack = ctx.broker.reconcile(client_order_id(instruction))
     assert ack.status == "ACCEPTED"
     assert ctx.store.events()
     assert "FORWARD_TEST_B_HANDOFF" in packet

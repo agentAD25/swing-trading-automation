@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 from swingtrade.lane3a.errors import TradeCompletionRejected
+from swingtrade.lane3a.lifecycle import transition
 from swingtrade.lane3a.types import ApprovalState, SendOutcome
 
 
@@ -61,6 +62,7 @@ class InMemoryApprovalStore:
     """Process-local test double. Crash injection leaves UNKNOWN outcomes."""
 
     records: dict[str, ApprovalRecord] = field(default_factory=dict)
+    idea_index: dict[str, str] = field(default_factory=dict)
     reply_index: dict[str, str] = field(default_factory=dict)
     idempotency: dict[str, str] = field(default_factory=dict)
     _events: list[LogicalEvent] = field(default_factory=list)
@@ -79,7 +81,19 @@ class InMemoryApprovalStore:
                 if existing.source_content_digest != record.source_content_digest:
                     raise TradeCompletionRejected("IDEA_DIGEST_CONFLICT")
                 return existing
+            prior_id = self.idea_index.get(record.idea_id)
+            if prior_id is not None:
+                prior = self.records[prior_id]
+                if prior.source_content_digest != record.source_content_digest:
+                    raise TradeCompletionRejected("IDEA_DIGEST_CONFLICT")
+                if prior.state not in {
+                    ApprovalState.CANCELLED,
+                    ApprovalState.EXPIRED,
+                    ApprovalState.REVOKED,
+                }:
+                    raise TradeCompletionRejected("IDEA_ALREADY_OPEN")
             self.records[record.request_id] = record
+            self.idea_index[record.idea_id] = record.request_id
             self._append("trade_idea", record.idea_id, "IDEA_DETECTED")
             return record
 
@@ -98,6 +112,9 @@ class InMemoryApprovalStore:
                 raise TradeCompletionRejected("REQUEST_ABSENT")
             if current.state is not expected:
                 raise TradeCompletionRejected("CONCURRENT_STATE_CONFLICT")
+            transition(
+                current.state, updated.state, reason=updated.audit[-1] if updated.audit else ""
+            )
             if self.partial_commit:
                 raise TradeCompletionRejected("PARTIAL_PERSISTENCE_FAILURE")
             if current.decision == "APPROVE" and updated.decision not in {"", "APPROVE"}:
@@ -140,6 +157,39 @@ class InMemoryApprovalStore:
     def events(self) -> tuple[LogicalEvent, ...]:
         with self._lock:
             return tuple(self._events)
+
+    def snapshot(self) -> dict[str, object]:
+        """Copy process-local state for restart simulation. Not PostgreSQL."""
+
+        with self._lock:
+            return {
+                "records": dict(self.records),
+                "idea_index": dict(self.idea_index),
+                "reply_index": dict(self.reply_index),
+                "idempotency": dict(self.idempotency),
+                "events": list(self._events),
+            }
+
+    def restore(self, snapshot: dict[str, object]) -> None:
+        """Reload a prior snapshot. This remains a non-durable test double."""
+
+        with self._lock:
+            records = snapshot["records"]
+            idea_index = snapshot["idea_index"]
+            reply_index = snapshot["reply_index"]
+            idempotency = snapshot["idempotency"]
+            events = snapshot["events"]
+            if not isinstance(records, dict) or not isinstance(idea_index, dict):
+                raise TradeCompletionRejected("SNAPSHOT_INVALID")
+            if not isinstance(reply_index, dict) or not isinstance(idempotency, dict):
+                raise TradeCompletionRejected("SNAPSHOT_INVALID")
+            if not isinstance(events, list):
+                raise TradeCompletionRejected("SNAPSHOT_INVALID")
+            self.records = dict(records)
+            self.idea_index = dict(idea_index)
+            self.reply_index = dict(reply_index)
+            self.idempotency = dict(idempotency)
+            self._events = list(events)
 
     def mark_send(
         self, request_id: str, outcome: SendOutcome, outgoing_message_id: str

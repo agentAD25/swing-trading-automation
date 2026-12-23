@@ -166,15 +166,15 @@ def _unquoted_fields(raw_body: str) -> dict[str, str]:
         if line == "":
             continue
         if _QUOTE.match(line) or _ORIGINAL.match(line) or _ON_WROTE.match(line):
-            break
+            raise TradeCompletionRejected("QUOTED_APPROVAL_IGNORED")
         if "=" not in line:
-            continue
+            raise TradeCompletionRejected("MALFORMED_REPLY")
         key, value = line.split("=", 1)
         key = key.strip()
         value = value.strip()
         if key not in _ALLOWED_KEYS:
-            continue
-        if key in fields and fields[key] != value:
+            raise TradeCompletionRejected("MALFORMED_REPLY")
+        if key in fields:
             raise TradeCompletionRejected("CONTRADICTORY_INSTRUCTIONS")
         if key == "DECISION":
             decisions += 1
