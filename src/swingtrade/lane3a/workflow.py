@@ -17,7 +17,7 @@ from swingtrade.lane3a.classification import (
 )
 from swingtrade.lane3a.composer import ApprovalEmail, compose_approval_request
 from swingtrade.lane3a.config import load_mail_identities
-from swingtrade.lane3a.decimals import parse_decimal
+from swingtrade.lane3a.decimals import canonical_decimal, parse_decimal
 from swingtrade.lane3a.errors import TradeCompletionRejected
 from swingtrade.lane3a.gate import workflow_enabled
 from swingtrade.lane3a.projection import project_executable_instruction, render_forward_packet
@@ -276,6 +276,7 @@ def ingest_reply(
         decision="APPROVE",
         economics_digest=approved_digest,
         attended_confirmed=False,
+        instruction_key=_instruction_binding_key(instruction),
         audit=(*current.audit, "APPROVED"),
     )
     approved = context.store.compare_and_set(
@@ -341,6 +342,7 @@ def publish_handoff(
     if current.decision != "APPROVE":
         raise TradeCompletionRejected("OPERATOR_APPROVAL_REQUIRED")
     _require_economic_authorization(current, context)
+    _require_instruction_binding(instruction, current, request_id)
     if current.state is ApprovalState.HANDOFF_CONSUMED:
         raise TradeCompletionRejected("HANDOFF_ALREADY_CONSUMED")
     if current.state is ApprovalState.HANDOFF_READY:
@@ -379,6 +381,7 @@ def consume_once(
     if current.decision != "APPROVE":
         raise TradeCompletionRejected("OPERATOR_APPROVAL_REQUIRED")
     _require_economic_authorization(current, context)
+    _require_instruction_binding(instruction, current, request_id)
     if current.state is ApprovalState.HANDOFF_CONSUMED:
         raise TradeCompletionRejected("HANDOFF_ALREADY_CONSUMED")
     if current.state is ApprovalState.APPROVED:
@@ -566,6 +569,41 @@ def expected_confirmation_token(
         expires_at=current.expires_at,
         campaign_id=current.campaign_id,
         approved_economics_digest=approved_economics_digest,
+    )
+
+
+def _require_instruction_binding(
+    instruction: CompletedInstruction, current: ApprovalRecord, request_id: str
+) -> None:
+    if instruction.approval_request_id != request_id:
+        raise TradeCompletionRejected("REQUEST_ID_MISMATCH")
+    if instruction.source_instruction_id != current.idea_id:
+        raise TradeCompletionRejected("SOURCE_IDENTITY_MISMATCH")
+    if instruction.source_content_digest != current.source_content_digest:
+        raise TradeCompletionRejected("CHANGED_SOURCE_DIGEST")
+    if instruction.completion_revision != current.completion_revision:
+        raise TradeCompletionRejected("REVISION_CONFLICT")
+    if (
+        current.instruction_key == ""
+        or _instruction_binding_key(instruction) != current.instruction_key
+    ):
+        raise TradeCompletionRejected("ECONOMICS_REVISION_REQUIRED")
+
+
+def _instruction_binding_key(instruction: CompletedInstruction) -> str:
+    targets = ",".join(
+        canonical_decimal(target.price) for target in instruction.take_profit_targets
+    )
+    return "|".join(
+        (
+            instruction.idempotency_key,
+            canonical_decimal(instruction.quantity),
+            canonical_decimal(instruction.entry_limit_price),
+            canonical_decimal(instruction.stop_loss_price),
+            targets,
+            instruction.entry_order_type,
+            instruction.time_in_force,
+        )
     )
 
 

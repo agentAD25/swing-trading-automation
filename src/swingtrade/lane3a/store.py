@@ -37,6 +37,7 @@ class ApprovalRecord:
     audit: tuple[str, ...]
     economics_digest: str = ""
     attended_confirmed: bool = False
+    instruction_key: str = ""
 
 
 @dataclass(frozen=True)
@@ -135,6 +136,11 @@ class InMemoryApprovalStore:
             if current.attended_confirmed and updated.economics_digest not in {
                 "",
                 current.economics_digest,
+            }:
+                raise TradeCompletionRejected("ECONOMICS_REVISION_REQUIRED")
+            if current.instruction_key and updated.instruction_key not in {
+                "",
+                current.instruction_key,
             }:
                 raise TradeCompletionRejected("ECONOMICS_REVISION_REQUIRED")
             self.records[request_id] = updated
@@ -371,4 +377,5 @@ def _record_from_dict(payload: object) -> ApprovalRecord:
         audit=tuple(str(item) for item in audit),
         economics_digest=str(payload.get("economics_digest", "")),
         attended_confirmed=bool(payload.get("attended_confirmed", False)),
+        instruction_key=str(payload.get("instruction_key", "")),
     )

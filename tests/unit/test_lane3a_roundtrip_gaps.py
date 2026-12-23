@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -101,6 +102,16 @@ def test_email_nonce_alone_cannot_publish_or_consume() -> None:
     ctx.synthetic_authorization = False
     denied = publish_handoff(instruction, ctx, prepared.record.request_id)
     assert "executable=False" in denied
+
+
+def test_mutated_instruction_cannot_use_prior_confirmation() -> None:
+    ctx, prepared, _, instruction = _approved()
+    assert instruction is not None
+    confirm_instruction(prepared, ctx, instruction)
+    mutated = replace(instruction, entry_limit_price=instruction.entry_limit_price + 1)
+    with pytest.raises(TradeCompletionRejected) as changed:
+        publish_handoff(mutated, ctx, prepared.record.request_id)
+    assert changed.value.code == "ECONOMICS_REVISION_REQUIRED"
 
 
 def test_changed_economics_require_new_confirmation() -> None:
