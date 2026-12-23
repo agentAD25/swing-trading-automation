@@ -1,0 +1,425 @@
+"""Offline Lane 3A workflow. Default gate keeps every production path closed."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from datetime import datetime
+from decimal import Decimal
+
+from swingtrade.alpaca_paper_lifecycle import consume_executable_statsedge
+from swingtrade.lane3a.broker_sim import MockOrderIntent, MockPaperBroker
+from swingtrade.lane3a.classification import (
+    ClassifiedTradeIdea,
+    TradeIdeaObservation,
+    classify_trade_idea,
+    merge_operator_value,
+)
+from swingtrade.lane3a.composer import ApprovalEmail, compose_approval_request
+from swingtrade.lane3a.decimals import parse_decimal
+from swingtrade.lane3a.errors import TradeCompletionRejected
+from swingtrade.lane3a.gate import workflow_enabled
+from swingtrade.lane3a.projection import project_executable_instruction, render_forward_packet
+from swingtrade.lane3a.reply import parse_operator_reply, verify_reply_binding
+from swingtrade.lane3a.schema import CompletedInstruction, ProfitTarget, complete_instruction
+from swingtrade.lane3a.store import ApprovalRecord, InMemoryApprovalStore
+from swingtrade.lane3a.tokens import approval_token, new_nonce, new_request_id
+from swingtrade.lane3a.transport import EmailTransport, MockEmailTransport
+from swingtrade.lane3a.types import (
+    ApprovalState,
+    FieldProvenance,
+    IdeaClassification,
+    ProvenancedValue,
+    SendOutcome,
+)
+
+
+@dataclass
+class WorkflowContext:
+    store: InMemoryApprovalStore
+    transport: EmailTransport
+    key: bytes
+    campaign_id: str
+    authorized_senders: frozenset[str]
+    now: int
+    expires_at: int
+    broker: MockPaperBroker
+
+
+@dataclass(frozen=True)
+class PreparedApproval:
+    idea: ClassifiedTradeIdea
+    record: ApprovalRecord
+    email: ApprovalEmail
+    nonce: str
+    token: str
+
+
+def detect_and_prepare(
+    observation: TradeIdeaObservation, context: WorkflowContext
+) -> PreparedApproval:
+    _require_workflow()
+    idea = classify_trade_idea(observation)
+    if idea.classification != IdeaClassification.TRADE_IDEA_NEEDS_COMPLETION.value:
+        raise TradeCompletionRejected(idea.classification)
+    request_id = new_request_id()
+    nonce = new_nonce()
+    token = approval_token(
+        context.key,
+        request_id=request_id,
+        source_instruction_id=idea.source_instruction_id,
+        source_content_digest=idea.source_content_digest,
+        completion_revision=1,
+        nonce=nonce,
+        expires_at=context.expires_at,
+        campaign_id=context.campaign_id,
+    )
+    email = compose_approval_request(
+        idea,
+        request_id=request_id,
+        nonce=nonce,
+        token=token,
+        expires_at=str(context.expires_at),
+        campaign_id=context.campaign_id,
+        completion_revision=1,
+    )
+    record = ApprovalRecord(
+        idea_id=idea.source_instruction_id,
+        request_id=request_id,
+        completion_revision=1,
+        source_content_digest=idea.source_content_digest,
+        state=ApprovalState.COMPLETION_REQUIRED,
+        send_outcome="",
+        outgoing_message_id=email.outgoing_message_id,
+        reply_id="",
+        decision="",
+        expires_at=context.expires_at,
+        nonce=nonce,
+        token=token,
+        campaign_id=context.campaign_id,
+        handoff_published=False,
+        revoked=False,
+        audit=("IDEA_DETECTED", "COMPLETION_REQUIRED"),
+    )
+    stored = context.store.put_new(record)
+    prepared = replace(
+        stored,
+        state=ApprovalState.APPROVAL_REQUEST_PREPARED,
+        audit=(*stored.audit, "APPROVAL_REQUEST_PREPARED"),
+    )
+    prepared = context.store.compare_and_set(
+        stored.request_id, ApprovalState.COMPLETION_REQUIRED, prepared
+    )
+    return PreparedApproval(idea, prepared, email, nonce, token)
+
+
+def send_approval(prepared: PreparedApproval, context: WorkflowContext) -> ApprovalRecord:
+    _require_workflow()
+    current = context.store.get(prepared.record.request_id)
+    if current is None:
+        raise TradeCompletionRejected("REQUEST_ABSENT")
+    if current.send_outcome == SendOutcome.SENT.value:
+        return current
+    if current.state is ApprovalState.SEND_UNKNOWN:
+        raise TradeCompletionRejected("SEND_UNKNOWN_REQUIRES_RECONCILIATION")
+    if current.state is ApprovalState.APPROVAL_SEND_PENDING:
+        raise TradeCompletionRejected("SEND_UNKNOWN_REQUIRES_RECONCILIATION")
+    result = context.transport.send(prepared.email)
+    return context.store.mark_send(
+        prepared.record.request_id, result.outcome, prepared.email.outgoing_message_id
+    )
+
+
+def reconcile_unknown_send(
+    request_id: str, context: WorkflowContext, transport: MockEmailTransport
+) -> ApprovalRecord:
+    current = context.store.get(request_id)
+    if current is None:
+        raise TradeCompletionRejected("REQUEST_ABSENT")
+    if current.state is not ApprovalState.SEND_UNKNOWN:
+        return current
+    result = transport.reconcile(current.outgoing_message_id)
+    if result.outcome is SendOutcome.UNKNOWN:
+        raise TradeCompletionRejected("SEND_UNKNOWN_REQUIRES_RECONCILIATION")
+    sent = replace(
+        current,
+        state=ApprovalState.APPROVAL_SENT,
+        send_outcome=SendOutcome.SENT.value,
+        audit=(*current.audit, "SEND_RECONCILED"),
+    )
+    sent = context.store.compare_and_set(request_id, ApprovalState.SEND_UNKNOWN, sent)
+    awaiting = replace(
+        sent,
+        state=ApprovalState.AWAITING_OPERATOR_REPLY,
+        audit=(*sent.audit, "AWAITING_OPERATOR_REPLY"),
+    )
+    return context.store.compare_and_set(request_id, ApprovalState.APPROVAL_SENT, awaiting)
+
+
+def ingest_reply(
+    prepared: PreparedApproval,
+    context: WorkflowContext,
+    *,
+    raw_body: str,
+    from_header: str,
+    authenticated_sender: str,
+    receiver_auth_ok: bool,
+    message_id: str,
+    source_digest: str,
+) -> tuple[ApprovalRecord, CompletedInstruction | None]:
+    _require_workflow()
+    current = context.store.get(prepared.record.request_id)
+    if current is None:
+        raise TradeCompletionRejected("REQUEST_ABSENT")
+    if current.revoked or current.state is ApprovalState.REVOKED:
+        raise TradeCompletionRejected("APPROVAL_REVOKED")
+    if context.now >= current.expires_at or current.state is ApprovalState.EXPIRED:
+        raise TradeCompletionRejected("APPROVAL_EXPIRED")
+    if source_digest != current.source_content_digest:
+        raise TradeCompletionRejected("CHANGED_SOURCE_DIGEST")
+    replay = context.store.remember_reply(message_id, current.request_id)
+    if replay == "REPLAY":
+        stored = context.store.get(current.request_id)
+        if stored is None:
+            raise TradeCompletionRejected("REQUEST_ABSENT")
+        return stored, None
+    received = replace(
+        current,
+        state=ApprovalState.REPLY_RECEIVED,
+        reply_id=message_id,
+        audit=(*current.audit, "REPLY_RECEIVED"),
+    )
+    if current.state is ApprovalState.AWAITING_OPERATOR_REPLY:
+        current = context.store.compare_and_set(
+            current.request_id, ApprovalState.AWAITING_OPERATOR_REPLY, received
+        )
+    elif current.state is ApprovalState.REPLY_REJECTED:
+        current = context.store.compare_and_set(
+            current.request_id, ApprovalState.REPLY_REJECTED, received
+        )
+    else:
+        raise TradeCompletionRejected("ILLEGAL_TRANSITION")
+    try:
+        reply = parse_operator_reply(
+            raw_body,
+            from_header=from_header,
+            authenticated_sender=authenticated_sender,
+            receiver_auth_ok=receiver_auth_ok,
+            authorized_senders=context.authorized_senders,
+            message_id=message_id,
+        )
+        verify_reply_binding(
+            reply,
+            request_id=current.request_id,
+            source_instruction_id=prepared.idea.source_instruction_id,
+            source_content_digest=current.source_content_digest,
+            completion_revision=current.completion_revision,
+            nonce=current.nonce,
+            expected_token=current.token,
+            campaign_id=context.campaign_id,
+            expires_at=current.expires_at,
+            now=context.now,
+            expected_symbol=prepared.idea.instrument.value,
+            expected_side=prepared.idea.side.value,
+        )
+    except TradeCompletionRejected:
+        rejected = replace(
+            current,
+            state=ApprovalState.REPLY_REJECTED,
+            audit=(*current.audit, "REPLY_REJECTED"),
+        )
+        context.store.compare_and_set(current.request_id, ApprovalState.REPLY_RECEIVED, rejected)
+        raise
+    if reply.decision == "REJECT":
+        cancelled = replace(
+            current,
+            state=ApprovalState.CANCELLED,
+            decision="REJECT",
+            audit=(*current.audit, "OPERATOR_REJECTED"),
+        )
+        stored = context.store.compare_and_set(
+            current.request_id, ApprovalState.REPLY_RECEIVED, cancelled
+        )
+        return stored, None
+    instruction = _complete_from_reply(prepared.idea, reply, current, context)
+    approved = replace(
+        current,
+        state=ApprovalState.APPROVED,
+        decision="APPROVE",
+        audit=(*current.audit, "APPROVED"),
+    )
+    approved = context.store.compare_and_set(
+        current.request_id, ApprovalState.REPLY_RECEIVED, approved
+    )
+    context.store.remember_idempotency(
+        instruction.idempotency_key, instruction.source_content_digest
+    )
+    return approved, instruction
+
+
+def publish_handoff(
+    instruction: CompletedInstruction, context: WorkflowContext, request_id: str
+) -> str:
+    current = context.store.get(request_id)
+    if current is None:
+        raise TradeCompletionRejected("REQUEST_ABSENT")
+    if current.revoked:
+        raise TradeCompletionRejected("APPROVAL_REVOKED")
+    if current.state is ApprovalState.HANDOFF_CONSUMED:
+        raise TradeCompletionRejected("HANDOFF_ALREADY_CONSUMED")
+    ready = replace(
+        current,
+        state=ApprovalState.HANDOFF_READY,
+        handoff_published=True,
+        audit=(*current.audit, "HANDOFF_READY"),
+    )
+    if current.state is ApprovalState.APPROVED:
+        context.store.compare_and_set(request_id, ApprovalState.APPROVED, ready)
+    packet = render_forward_packet(instruction, synthetic_authorization=True)
+    return packet
+
+
+def consume_once(
+    instruction: CompletedInstruction,
+    context: WorkflowContext,
+    request_id: str,
+    *,
+    campaign_id: str,
+    account_id: str,
+    session_id: str,
+) -> object:
+    current = context.store.get(request_id)
+    if current is None:
+        raise TradeCompletionRejected("REQUEST_ABSENT")
+    if current.revoked:
+        raise TradeCompletionRejected("APPROVAL_REVOKED")
+    if current.state is ApprovalState.HANDOFF_CONSUMED:
+        raise TradeCompletionRejected("HANDOFF_ALREADY_CONSUMED")
+    projected = project_executable_instruction(instruction)
+    order = consume_executable_statsedge(
+        projected,
+        campaign_id=campaign_id,
+        account_id=account_id,
+        session_id=session_id,
+    )
+    consumed = replace(
+        current,
+        state=ApprovalState.HANDOFF_CONSUMED,
+        audit=(*current.audit, "HANDOFF_CONSUMED"),
+    )
+    expected = (
+        ApprovalState.HANDOFF_READY
+        if current.state is ApprovalState.HANDOFF_READY
+        else current.state
+    )
+    if current.state is ApprovalState.APPROVED:
+        ready = replace(
+            current,
+            state=ApprovalState.HANDOFF_READY,
+            handoff_published=True,
+            audit=(*current.audit, "HANDOFF_READY"),
+        )
+        current = context.store.compare_and_set(request_id, ApprovalState.APPROVED, ready)
+        consumed = replace(
+            current,
+            state=ApprovalState.HANDOFF_CONSUMED,
+            audit=(*current.audit, "HANDOFF_CONSUMED"),
+        )
+        expected = ApprovalState.HANDOFF_READY
+    context.store.compare_and_set(request_id, expected, consumed)
+    intent = MockOrderIntent(
+        client_order_id=instruction.idempotency_key[:48],
+        symbol=instruction.instrument,
+        side=instruction.side,
+        quantity=instruction.quantity,
+        limit_price=instruction.entry_limit_price,
+        host=instruction.host,
+    )
+    context.broker.submit(intent)
+    return order
+
+
+def revoke(request_id: str, context: WorkflowContext) -> ApprovalRecord:
+    current = context.store.get(request_id)
+    if current is None:
+        raise TradeCompletionRejected("REQUEST_ABSENT")
+    revoked = replace(
+        current,
+        state=ApprovalState.REVOKED,
+        revoked=True,
+        audit=(*current.audit, "REVOKED"),
+    )
+    return context.store.compare_and_set(request_id, current.state, revoked)
+
+
+def _complete_from_reply(
+    idea: ClassifiedTradeIdea,
+    reply: object,
+    current: ApprovalRecord,
+    context: WorkflowContext,
+) -> CompletedInstruction:
+    from swingtrade.lane3a.reply import OperatorReply
+
+    if not isinstance(reply, OperatorReply):
+        raise TradeCompletionRejected("MALFORMED_REPLY")
+    quantity = merge_operator_value(idea.quantity, reply.quantity, field="quantity")
+    entry = merge_operator_value(idea.entry, reply.entry_limit, field="entry_limit_price")
+    stop = merge_operator_value(idea.stop, reply.stop_loss, field="stop_loss_price")
+    order_type = merge_operator_value(idea.order_type, reply.order_type, field="entry_order_type")
+    tif = merge_operator_value(idea.time_in_force, reply.time_in_force, field="time_in_force")
+    side = (
+        idea.side
+        if idea.side.present()
+        else ProvenancedValue(reply.side, FieldProvenance.OPERATOR_SUPPLIED)
+    )
+    instrument = (
+        idea.instrument
+        if idea.instrument.present()
+        else ProvenancedValue(reply.symbol, FieldProvenance.OPERATOR_SUPPLIED)
+    )
+    targets = tuple(
+        ProfitTarget(
+            price=parse_decimal(price, field="target"),
+            quantity=parse_decimal(reply.quantity, field="quantity") / Decimal(len(reply.targets)),
+            percent=None,
+            provenance=FieldProvenance.OPERATOR_SUPPLIED
+            if not idea.targets.present()
+            else FieldProvenance.STATSEDGE_SOURCE,
+        )
+        for price in reply.targets
+    )
+    if idea.targets.present():
+        source_target = parse_decimal(idea.targets.value, field="target")
+        reply_target = parse_decimal(reply.targets[0], field="target")
+        if source_target != reply_target:
+            raise TradeCompletionRejected("SOURCE_VALUE_OVERWRITE_DENIED")
+    valid_until = datetime.fromisoformat(reply.valid_until)
+    return complete_instruction(
+        source_instruction_id=idea.source_instruction_id,
+        source_content_digest=idea.source_content_digest,
+        source_fingerprint=idea.source_fingerprint,
+        source_received_at=idea.source_received_at,
+        source_signal_at=idea.source_signal_at,
+        approval_request_id=current.request_id,
+        completion_revision=current.completion_revision,
+        instrument=instrument,
+        side=side,
+        quantity=quantity,
+        entry_order_type=order_type,
+        entry_limit_price=entry,
+        time_in_force=tif,
+        entry_valid_until=valid_until,
+        max_notional=Decimal("500"),
+        stop_loss_price=stop,
+        stop_trigger_type="LAST",
+        targets=targets,
+        time_rules=(),
+        economic_authorization_ref="SYNTHETIC_OFFLINE_AUTHORIZATION",
+        approval_identity=current.request_id,
+        approval_expiration=valid_until,
+        campaign_id=context.campaign_id,
+    )
+
+
+def _require_workflow() -> None:
+    if not workflow_enabled():
+        raise TradeCompletionRejected("TRADE_COMPLETION_EMAIL_WORKFLOW_DISABLED")
