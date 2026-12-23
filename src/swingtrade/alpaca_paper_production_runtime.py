@@ -263,6 +263,10 @@ def dispatch_production(
                 "production": True,
             }
         os.environ["LANE2_UNATTENDED_RUNTIME"] = "1"
+        if instruction.get("source") == "STATSEDGE":
+            return classify_unattended_statsedge_sitting(
+                instruction, now=current, session_status=renewed
+            )
         return classify_unattended_sitting(instruction, now=current, session_status=renewed)
     except GrantError as error:
         return {
@@ -400,6 +404,147 @@ def classify_unattended_sitting(
     }
 
 
+def discover_unattended_statsedge_instruction() -> dict[str, str] | None:
+    """Discover one authentic published StatsEdge instruction. Never polls Gmail."""
+
+    from swingtrade.alpaca_paper_statsedge_consumer import load_statsedge_for_public_cli
+
+    loaded = load_statsedge_for_public_cli()
+    if loaded is None:
+        return None
+    return {
+        "symbol": loaded.symbol,
+        "side": loaded.side,
+        "source": "STATSEDGE",
+        "quantity": format(loaded.quantity, "f"),
+        "limit_price": format(loaded.limit_price, "f"),
+        "host": "paper-api.alpaca.markets",
+        "instruction_id": loaded.instruction_id,
+        "activate_only": "False",
+    }
+
+
+def classify_unattended_statsedge_sitting(
+    instruction: dict[str, str],
+    *,
+    now: datetime,
+    session_status: str,
+) -> dict[str, object]:
+    """Run one unattended StatsEdge sitting from the published authentic handoff.
+
+    Research records stay ineligible. Historical Test A stays quarantined.
+    Missing grant, release, or identity match fails closed.
+    """
+
+    instruction_id = instruction.get("instruction_id", "")
+    if instruction_id in {"", "direct_aapl_test_a"}:
+        raise GrantError("HISTORICAL_TEST_A_QUARANTINED")
+    from swingtrade.alpaca_paper_acceptance_cli import (
+        production_admission_counts,
+        production_close,
+        production_commit,
+        production_open_connection,
+    )
+    from swingtrade.alpaca_paper_campaign import (
+        _session_start,
+        authorize_campaign,
+        publication_root,
+        require_attended_session,
+    )
+    from swingtrade.alpaca_paper_lifecycle import (
+        IntegratedPaperLedger,
+        ObservationSet,
+        SessionFacts,
+        application_role_certified,
+        consume_executable_statsedge,
+        invoke_operational_lifecycle,
+    )
+    from swingtrade.alpaca_paper_m13_acceptance import checkout_identity
+    from swingtrade.alpaca_paper_operational_observations import (
+        collect_operational_observations,
+    )
+    from swingtrade.alpaca_paper_operational_release import load_published_release
+    from swingtrade.alpaca_paper_statsedge_consumer import load_statsedge_for_public_cli
+
+    identity = checkout_identity()
+    if identity["status"] != "VERIFIED":
+        raise GrantError("CHECKOUT_UNVERIFIED")
+    grant = authorize_campaign()
+    operational_order_gate()
+    started = _session_start(publication_root())
+    require_attended_session(started, now)
+    loaded = load_statsedge_for_public_cli()
+    if loaded is None:
+        raise GrantError("STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
+    if loaded.instruction_id != instruction_id:
+        raise GrantError("RELEASE_INSTRUCTION_MISMATCH")
+    order = consume_executable_statsedge(
+        loaded,
+        campaign_id=grant.grant_id,
+        account_id=grant.account_id,
+        session_id=started.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
+    try:
+        fields, release_id = load_published_release()
+    except GrantError:
+        issue_unattended_operational_release(instruction)
+        fields, release_id = load_published_release()
+    if fields.get("instruction_id") != instruction_id:
+        issue_unattended_operational_release(instruction)
+        fields, release_id = load_published_release()
+    if fields.get("instruction_id") != instruction_id:
+        raise GrantError("RELEASE_INSTRUCTION_MISMATCH")
+    if fields.get("commit") != identity["commit"] or fields.get("tree") != identity["tree"]:
+        raise GrantError("SOURCE_INTEGRITY_MISMATCH")
+    if fields.get("track") not in {"STATSEDGE", "B"}:
+        raise GrantError("TRACK_SELECTION_REQUIRED")
+    day_count, campaign_count = production_admission_counts(order, now)
+    observed_live = collect_operational_observations(
+        day_count=day_count,
+        campaign_count=campaign_count,
+    )
+    session = SessionFacts(
+        attested=True,
+        windows_identity_ok=True,
+        signed_campaign_ok=True,
+        started_at=started,
+        runtime_role_certified=application_role_certified(),
+    )
+    observed = ObservationSet(
+        account_id=order.account_id,
+        clock_open=observed_live.clock_open,
+        asset_tradable=observed_live.asset_tradable,
+        position=observed_live.position,
+        open_orders=observed_live.open_orders,
+        day_count=day_count,
+        campaign_count=campaign_count,
+        observed_at=observed_live.observed_at,
+    )
+    result = invoke_operational_lifecycle(
+        order,
+        session,
+        observed,
+        IntegratedPaperLedger(),
+        now=now,
+        open_writer=production_open_connection,
+        open_reader=production_open_connection,
+        commit=production_commit,
+        close=production_close,
+        release_id=release_id,
+    )
+    submitted = result.submit_calls == 1
+    acknowledged = result.reason in {"ACKNOWLEDGED", "FILL"}
+    return {
+        "status": "SUBMITTED" if submitted and acknowledged else "BLOCKED",
+        "reason": result.reason,
+        "submit_calls": result.submit_calls,
+        "prompts": 0,
+        "session": session_status,
+        "live": "DENIED",
+        "production": True,
+    }
+
+
 def inspect_durable_consume_classes() -> list[str]:
     """Read durable consume identities. Inspection never rewrites records."""
 
@@ -463,7 +608,11 @@ def issue_unattended_operational_release(
         authorize_campaign,
         publication_root,
     )
-    from swingtrade.alpaca_paper_lifecycle import approved_test_order, economic_identity
+    from swingtrade.alpaca_paper_lifecycle import (
+        approved_test_order,
+        consume_executable_statsedge,
+        economic_identity,
+    )
     from swingtrade.alpaca_paper_operational_release import (
         MAX_RELEASE_HOURS,
         prepare_release_fields,
@@ -474,22 +623,47 @@ def issue_unattended_operational_release(
 
     grant = authorize_campaign()
     started = _session_start(publication_root())
-    try:
-        price = Decimal(instruction.get("limit_price", ""))
-        quantity = Decimal(instruction.get("quantity", ""))
-    except (InvalidOperation, ValueError):
-        raise GrantError("LIMIT_PRICE_REJECTED") from None
-    order = approved_test_order(
-        limit_price=price,
-        campaign_id=grant.grant_id,
-        account_id=grant.account_id,
-        session_id=started.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        symbol=instruction.get("symbol", ""),
-        side=instruction.get("side", ""),
-        quantity=quantity,
-        instruction_id=instruction_id,
-        provenance_id="direct_aapl",
-    )
+    session_id = started.strftime("%Y-%m-%dT%H:%M:%SZ")
+    source = instruction.get("source", "DIRECT_AAPL")
+    if source == "STATSEDGE":
+        from swingtrade.alpaca_paper_statsedge_consumer import load_statsedge_for_public_cli
+
+        loaded = load_statsedge_for_public_cli()
+        if loaded is None:
+            raise GrantError("STATSEDGE_EXECUTABLE_HANDOFF_ABSENT")
+        if loaded.instruction_id != instruction_id:
+            raise GrantError("RELEASE_INSTRUCTION_MISMATCH")
+        order = consume_executable_statsedge(
+            loaded,
+            campaign_id=grant.grant_id,
+            account_id=grant.account_id,
+            session_id=session_id,
+        )
+        price = order.limit_price
+        quantity = order.quantity
+        track = "STATSEDGE"
+        symbol = order.symbol
+        side = order.side
+    else:
+        try:
+            price = Decimal(instruction.get("limit_price", ""))
+            quantity = Decimal(instruction.get("quantity", ""))
+        except (InvalidOperation, ValueError):
+            raise GrantError("LIMIT_PRICE_REJECTED") from None
+        order = approved_test_order(
+            limit_price=price,
+            campaign_id=grant.grant_id,
+            account_id=grant.account_id,
+            session_id=session_id,
+            symbol=instruction.get("symbol", ""),
+            side=instruction.get("side", ""),
+            quantity=quantity,
+            instruction_id=instruction_id,
+            provenance_id="direct_aapl",
+        )
+        track = "DIRECT_AAPL"
+        symbol = instruction.get("symbol", "")
+        side = instruction.get("side", "")
     fields = prepare_release_fields(
         account_id=grant.account_id,
         campaign_id=grant.grant_id,
@@ -499,12 +673,12 @@ def issue_unattended_operational_release(
         limit_price=canonical_decimal(price),
         order_type="LIMIT",
         time_in_force="DAY",
-        symbol=instruction.get("symbol", ""),
-        side=instruction.get("side", ""),
-        session_started_at=started.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        symbol=symbol,
+        side=side,
+        session_started_at=session_id,
         expires_at=(started + timedelta(hours=MAX_RELEASE_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         revocation_generation=grant.generation,
-        track="DIRECT_AAPL",
+        track=track,
     )
     target = release_directory() if destination is None else Path(str(destination))
     return write_delegated_signed_release(fields, target)
@@ -632,7 +806,30 @@ def main() -> int:
     print("UNATTENDED_SUBMIT_CALLS=" + str(result.get("submit_calls")))
     print("LIVE=DENIED")
     activated = result.get("status") == "ACTIVATED" and result.get("submit_calls") == 0
-    return 0 if activated else 1
+    if not activated:
+        return 1
+    try:
+        discovered = discover_unattended_statsedge_instruction()
+    except GrantError as error:
+        print("UNATTENDED_STATUS=BLOCKED")
+        print("UNATTENDED_REASON=" + error.reason)
+        print("UNATTENDED_SUBMIT_CALLS=0")
+        print("LIVE=DENIED")
+        return 1
+    if discovered is None:
+        return 0
+    consumed = dispatch_production(discovered)
+    print("UNATTENDED_STATUS=" + str(consumed.get("status")))
+    print("UNATTENDED_REASON=" + str(consumed.get("reason")))
+    print("UNATTENDED_SUBMIT_CALLS=" + str(consumed.get("submit_calls")))
+    print("LIVE=DENIED")
+    submitted = consumed.get("status") == "SUBMITTED" and consumed.get("submit_calls") == 1
+    blocked_clear = consumed.get("status") == "BLOCKED" and consumed.get("submit_calls") == 0
+    if submitted:
+        return 0
+    if blocked_clear:
+        return 1
+    return 1
 
 
 if __name__ == "__main__":

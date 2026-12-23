@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import time
 from decimal import Decimal
 from pathlib import Path
 
@@ -48,6 +50,7 @@ def _packet(**overrides: str) -> str:
         "broker_submission": "True",
         "executable": "True",
         "order_intent": "NONE",
+        "source_fingerprint": "c" * 64,
     }
     fields.update(overrides)
     lines = [FORWARD_HANDOFF_BANNER]
@@ -56,7 +59,38 @@ def _packet(**overrides: str) -> str:
     return "\n".join(lines)
 
 
-def test_missing_handoff_is_absent() -> None:
+def _write_grant(directory: Path, **overrides: object) -> Path:
+    now = int(time.time())
+    document: dict[str, object] = {
+        "campaign_id": "OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED",
+        "content_digest": "b" * 64,
+        "decision": "OPERATOR_LANE3_STATSEDGE_PAPER_INSTRUCTION_AUTHORIZED",
+        "direction": "BUY",
+        "economic_policy": "OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_AUTHORIZED",
+        "entry": "10",
+        "expires_at": now + 3600,
+        "instrument": "AAPL",
+        "instruction_id": "statsedge_instruction_01",
+        "max_notional": "500",
+        "order_type": "LIMIT",
+        "quantity": "1",
+        "received_at": now - 10,
+        "revoked": False,
+        "signal_at": now - 20,
+        "source_fingerprint": "c" * 64,
+        "time_in_force": "DAY",
+    }
+    document.update(overrides)
+    path = directory / "instruction-grant.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
+
+
+def test_missing_handoff_is_absent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("LANE3_STATSEDGE_HANDOFF_ROOT", str(tmp_path))
+    monkeypatch.delenv("LANE2_STATSEDGE_HANDOFF_PATH", raising=False)
     assert load_statsedge_for_public_cli() is None
 
 
@@ -65,6 +99,7 @@ def test_captured_handoff_file_is_loaded(
 ) -> None:
     path = tmp_path / "authentic-forward-handoff.txt"
     path.write_text(_packet(), encoding="utf-8")
+    _write_grant(tmp_path)
     monkeypatch.setenv("LANE2_STATSEDGE_HANDOFF_PATH", str(path))
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_statsedge_consumer.economic_admission_accepted",
@@ -74,6 +109,53 @@ def test_captured_handoff_file_is_loaded(
     assert instruction is not None
     assert instruction.instruction_id == "statsedge_instruction_01"
     assert instruction.symbol == "AAPL"
+
+
+def test_captured_handoff_without_grant_is_denied(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = tmp_path / "authentic-forward-handoff.txt"
+    path.write_text(_packet(), encoding="utf-8")
+    monkeypatch.setenv("LANE2_STATSEDGE_HANDOFF_PATH", str(path))
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_statsedge_consumer.economic_admission_accepted",
+        lambda: True,
+    )
+    with pytest.raises(GrantError) as caught:
+        load_statsedge_for_public_cli()
+    assert caught.value.reason == "INSTRUCTION_GRANT_DENIED"
+
+
+def test_expired_instruction_grant_is_denied(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = tmp_path / "authentic-forward-handoff.txt"
+    path.write_text(_packet(), encoding="utf-8")
+    _write_grant(tmp_path, expires_at=int(time.time()) - 1)
+    monkeypatch.setenv("LANE2_STATSEDGE_HANDOFF_PATH", str(path))
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_statsedge_consumer.economic_admission_accepted",
+        lambda: True,
+    )
+    with pytest.raises(GrantError) as caught:
+        load_statsedge_for_public_cli()
+    assert caught.value.reason == "INSTRUCTION_GRANT_DENIED"
+
+
+def test_instruction_identity_mismatch_is_denied(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = tmp_path / "authentic-forward-handoff.txt"
+    path.write_text(_packet(), encoding="utf-8")
+    _write_grant(tmp_path, instruction_id="other_instruction")
+    monkeypatch.setenv("LANE2_STATSEDGE_HANDOFF_PATH", str(path))
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_statsedge_consumer.economic_admission_accepted",
+        lambda: True,
+    )
+    with pytest.raises(GrantError) as caught:
+        load_statsedge_for_public_cli()
+    assert caught.value.reason == "INSTRUCTION_GRANT_DENIED"
 
 
 def test_missing_captured_handoff_file_is_absent(
@@ -170,7 +252,13 @@ def test_non_aapl_discovery_requires_campaign_extension() -> None:
     assert caught.value.reason == "CAMPAIGN_EXTENSION_REQUIRED"
 
 
-def test_closed_economic_admission_is_preserved() -> None:
+def test_closed_economic_admission_is_preserved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_statsedge_consumer.economic_admission_accepted",
+        lambda: False,
+    )
     with pytest.raises(GrantError) as caught:
         instruction_from_forward_handoff(_packet())
     assert caught.value.reason == "ECONOMIC_ADMISSION_DENIED"
@@ -219,8 +307,10 @@ def test_synthetic_admission_can_build_existing_instruction_schema(
 
 
 def test_public_cli_track_b_without_handoff_submits_zero(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    monkeypatch.setenv("LANE3_STATSEDGE_HANDOFF_ROOT", str(tmp_path))
+    monkeypatch.delenv("LANE2_STATSEDGE_HANDOFF_PATH", raising=False)
     _cli_env(monkeypatch, track="B")
     code, lines = classify_operational_sitting(now=_NOW)
     text = "\n".join(lines)
@@ -231,9 +321,15 @@ def test_public_cli_track_b_without_handoff_submits_zero(
 
 
 def test_public_cli_closed_admission_packet_submits_zero(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    monkeypatch.setenv("LANE3_STATSEDGE_HANDOFF_ROOT", str(tmp_path))
+    monkeypatch.delenv("LANE2_STATSEDGE_HANDOFF_PATH", raising=False)
     _cli_env(monkeypatch, track="B")
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_statsedge_consumer.economic_admission_accepted",
+        lambda: False,
+    )
     monkeypatch.setattr(
         "swingtrade.group4_email.signal_eligibility.drain_forward_handoffs",
         lambda: (_packet(),),

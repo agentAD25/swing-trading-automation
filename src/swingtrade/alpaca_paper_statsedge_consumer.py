@@ -9,6 +9,7 @@ ingestion.
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -22,6 +23,10 @@ from swingtrade.alpaca_paper_order_sim import MAX_QTY, SYMBOL
 from swingtrade.group4_email.signal_eligibility import (
     FORWARD_HANDOFF_BANNER,
     economic_admission_accepted,
+)
+from swingtrade.statsedge_instruction_grant import (
+    evaluate_instruction_grant,
+    load_instruction_grant,
 )
 
 _PACKET_REQUIRED = (
@@ -212,6 +217,67 @@ def load_captured_handoff_file(path: str) -> str:
     return packet
 
 
+def published_handoff_path() -> str:
+    """Return the established Lane 3 plaintext handoff path. Never polls Gmail."""
+
+    captured = os.environ.get("LANE2_STATSEDGE_HANDOFF_PATH", "")
+    if type(captured) is str and captured != "":
+        return captured
+    try:
+        from swingtrade.statsedge_authenticated_handoff import default_handoff_root
+
+        candidate = default_handoff_root() / "forward-test-b-handoff.txt"
+    except Exception:
+        return ""
+    if candidate.is_symlink() or not candidate.is_file():
+        return ""
+    return str(candidate)
+
+
+def _instruction_grant_path(handoff_path: str) -> Path:
+    named = os.environ.get("LANE3_STATSEDGE_INSTRUCTION_GRANT_PATH", "")
+    if type(named) is str and named != "":
+        return Path(named)
+    if handoff_path:
+        return Path(handoff_path).parent / "instruction-grant.json"
+    from swingtrade.statsedge_authenticated_handoff import default_handoff_root
+
+    return default_handoff_root() / "instruction-grant.json"
+
+
+def require_published_instruction_grant(
+    packet: str,
+    instruction: ExecutableStatsEdgeInstruction,
+    *,
+    handoff_path: str = "",
+    now: int | None = None,
+) -> None:
+    """Refuse a packet that is not bound to one current instruction grant."""
+
+    fields = parse_forward_handoff_packet(packet)
+    fingerprint = fields.get("source_fingerprint", "")
+    path = _instruction_grant_path(handoff_path)
+    if path.is_symlink() or not path.is_file():
+        raise GrantError("INSTRUCTION_GRANT_DENIED")
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        raise GrantError("INSTRUCTION_GRANT_DENIED") from None
+    document = load_instruction_grant(raw)
+    current = int(time.time()) if now is None else now
+    if not evaluate_instruction_grant(
+        document,
+        now=current,
+        instruction_id=instruction.instruction_id,
+        content_digest=instruction.provenance_id,
+        source_fingerprint=fingerprint,
+        instrument=instruction.symbol,
+        direction=instruction.side,
+        entry=fields.get("entry", ""),
+    ):
+        raise GrantError("INSTRUCTION_GRANT_DENIED")
+
+
 def load_statsedge_for_public_cli(
     packet: str | None = None,
 ) -> ExecutableStatsEdgeInstruction | None:
@@ -221,25 +287,39 @@ def load_statsedge_for_public_cli(
     Absent executable packets stay absent. Economic admission stays closed
     until the accepted Operator decision exists. A captured packet file is
     the cross-process handoff. In-process drain remains the same-run path.
+    Instruction-specific grant mismatch fails closed.
     """
 
+    handoff_path = ""
     if packet is None:
         captured = os.environ.get("LANE2_STATSEDGE_HANDOFF_PATH", "")
         if type(captured) is str and captured != "":
+            handoff_path = captured
             packet = load_captured_handoff_file(captured)
         else:
-            packets: tuple[str, ...] = ()
-            try:
-                from swingtrade.group4_email.signal_eligibility import (
-                    drain_forward_handoffs,
-                )
+            published = published_handoff_path()
+            if published:
+                handoff_path = published
+                packet = load_captured_handoff_file(published)
+            else:
+                packets: tuple[str, ...] = ()
+                try:
+                    from swingtrade.group4_email.signal_eligibility import (
+                        drain_forward_handoffs,
+                    )
 
-                packets = drain_forward_handoffs()
-            except Exception:
-                packets = ()
-            if not packets:
-                return None
-            if len(packets) != 1:
-                raise GrantError("INSTRUCTION_INCOMPLETE")
-            packet = packets[0]
-    return instruction_from_forward_handoff(packet)
+                    packets = drain_forward_handoffs()
+                except Exception:
+                    packets = ()
+                if not packets:
+                    return None
+                if len(packets) != 1:
+                    raise GrantError("INSTRUCTION_INCOMPLETE")
+                packet = packets[0]
+    instruction = instruction_from_forward_handoff(packet)
+    require_published_instruction_grant(
+        packet,
+        instruction,
+        handoff_path=handoff_path,
+    )
+    return instruction

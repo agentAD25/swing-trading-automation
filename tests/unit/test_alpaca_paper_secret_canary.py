@@ -43,7 +43,7 @@ def test_classify_connect_failure_hides_canary() -> None:
 
 
 def test_track_b_cli_discovery_does_not_read_gmail_grant_key(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from swingtrade.alpaca_paper_acceptance_cli import classify_operational_sitting
     from tests.unit.test_alpaca_paper_final_combined_acceptance import _cli_env
@@ -56,6 +56,8 @@ def test_track_b_cli_discovery_does_not_read_gmail_grant_key(
         "swingtrade.gmail_local_connect.inspect_local_research_records",
         denied,
     )
+    monkeypatch.setenv("LANE3_STATSEDGE_HANDOFF_ROOT", str(tmp_path))
+    monkeypatch.delenv("LANE2_STATSEDGE_HANDOFF_PATH", raising=False)
     _cli_env(monkeypatch, track="B")
     code, lines = classify_operational_sitting(now=_NOW)
     text = "\n".join(lines)

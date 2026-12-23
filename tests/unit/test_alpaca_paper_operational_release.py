@@ -446,6 +446,7 @@ def test_statsedge_prepare_requires_authentic_handoff(
         lambda: Path("."),
     )
     monkeypatch.delenv("LANE2_STATSEDGE_HANDOFF_PATH", raising=False)
+    monkeypatch.setenv("LANE3_STATSEDGE_HANDOFF_ROOT", str(Path(".")))
     with pytest.raises(ReleaseError) as caught:
         collect_attended_release_fields(
             limit_price="10",

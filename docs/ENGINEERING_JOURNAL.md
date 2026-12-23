@@ -3,6 +3,43 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-23 — Lane 2 unattended StatsEdge consumption wiring
+
+### Scope
+
+Connect the accepted StatsEdge consumer and instruction-grant checks to the
+scheduled production runtime on an isolated Lane 2 branch. This entry does
+not integrate the candidate, does not overwrite successor receipts, and does
+not submit a PAPER order.
+
+### Starting evidence
+
+Canonical main and installed runtime were
+`57ab12f8985c597495299def119fbb929d4784f3` /
+`33306e96e3bb1a18639eebea0274842bc16d4457`. Successor receipts were
+`EVIDENCE_BOUND`. The 08:07 ET scheduled cycle was `ACTIVATED` with
+`UNATTENDED_SUBMIT_CALLS=0`. Forward intake was False. No authentic
+plaintext handoff or instruction grant was present.
+
+### Change
+
+`main()` still activates first. A no-signal cycle remains submit 0. When an
+authentic granted handoff exists, the runtime dispatches the existing
+StatsEdge lifecycle. Track A replacement is not auto-submitted from the
+standing continuity limit.
+
+### Verification
+
+Offline unit suites covering unattended dispatch, StatsEdge consumer, Track B
+public CLI, poll-to-handoff, operational release, secret canary, combined
+acceptance, P0 production execution, and release rotation: 122 passed.
+Two-track runner tests require a clean tree and were re-run after commit.
+
+### Non-effects
+
+Installed runtime `D:\SwingTrade\lane2-paper-runtime` was not modified.
+`LIVE` remains denied. Historical Test A remains quarantined.
+
 ## 2026-12-22 — Lane 3 Dual S+A Tuesday/Wednesday economic-admission restoration
 
 ### Scope

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import time
 from pathlib import Path
 
 import pytest
@@ -150,6 +152,33 @@ def _source_of(message: object) -> object:
 def _consume(
     monkeypatch: pytest.MonkeyPatch, path: Path, transport: InjectedPaperTransport
 ) -> object:
+    packet = path.read_text(encoding="utf-8")
+    fields = dict(
+        line.split("=", 1) for line in packet.splitlines() if "=" in line
+    )
+    now = int(time.time())
+    grant = {
+        "campaign_id": "OPERATOR_LANE2_ALPACA_PAPER_VALIDATION_CAMPAIGN_AUTHORIZED",
+        "content_digest": fields["content_digest"],
+        "decision": INSTRUCTION_DECISION,
+        "direction": fields["side"],
+        "economic_policy": "OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_AUTHORIZED",
+        "entry": fields["entry"],
+        "expires_at": now + 3600,
+        "instrument": fields["instrument"],
+        "instruction_id": fields["candidate_id"],
+        "max_notional": "500",
+        "order_type": "LIMIT",
+        "quantity": "1",
+        "received_at": now - 10,
+        "revoked": False,
+        "signal_at": now - 20,
+        "source_fingerprint": fields["source_fingerprint"],
+        "time_in_force": "DAY",
+    }
+    (path.parent / "instruction-grant.json").write_text(
+        json.dumps(grant), encoding="utf-8"
+    )
     monkeypatch.setenv("LANE2_STATSEDGE_HANDOFF_PATH", str(path))
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_statsedge_consumer.economic_admission_accepted",

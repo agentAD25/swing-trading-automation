@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import tempfile
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -13,7 +15,15 @@ from swingtrade.alpaca_paper_release_consume import MemoryReleaseStore
 from tests.unit.test_alpaca_paper_final_combined_acceptance import _cli_env, _statsedge
 from tests.unit.test_alpaca_paper_lifecycle import _NOW, Connections, MemoryLedger
 from tests.unit.test_alpaca_paper_public_cli_e2e import _bind_positive_path
-from tests.unit.test_alpaca_paper_statsedge_consumer import _packet
+from tests.unit.test_alpaca_paper_statsedge_consumer import _packet, _write_grant
+
+
+def _install_synthetic_grant(monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = Path(tempfile.mkdtemp())
+    monkeypatch.setenv("LANE3_STATSEDGE_HANDOFF_ROOT", str(root))
+    monkeypatch.delenv("LANE2_STATSEDGE_HANDOFF_PATH", raising=False)
+    _write_grant(root)
+    return root
 
 
 def _bind_track_b_positive(
@@ -37,6 +47,7 @@ def _bind_track_b_positive(
         dispatch=dispatch,
     )
     monkeypatch.setenv("LANE2_TRACK", "B")
+    _install_synthetic_grant(monkeypatch)
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_statsedge_consumer.economic_admission_accepted",
         lambda: True,
@@ -60,6 +71,7 @@ def test_track_b_consumer_packet_reaches_public_cli_once(
     links = Connections(ledger)
     calls = _bind_positive_path(monkeypatch, ledger=ledger, store=store, links=links)
     monkeypatch.setenv("LANE2_TRACK", "B")
+    _install_synthetic_grant(monkeypatch)
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_statsedge_consumer.economic_admission_accepted",
         lambda: True,

@@ -371,8 +371,10 @@ def test_production_cli_cannot_activate_synthetic_from_environment(
 
 
 def test_track_b_cli_consumes_synthetic_instruction_only_when_passed(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    monkeypatch.setenv("LANE3_STATSEDGE_HANDOFF_ROOT", str(tmp_path))
+    monkeypatch.delenv("LANE2_STATSEDGE_HANDOFF_PATH", raising=False)
     _cli_env(monkeypatch, track="B")
     denied_code, denied_lines = classify_operational_sitting(now=_NOW)
     denied = "\n".join(denied_lines)
@@ -684,8 +686,10 @@ def test_public_cli_main_track_a_stays_closed_without_synthetic_flag(
 
 
 def test_public_cli_main_track_b_requires_authentic_instruction(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
+    monkeypatch.setenv("LANE3_STATSEDGE_HANDOFF_ROOT", str(tmp_path))
+    monkeypatch.delenv("LANE2_STATSEDGE_HANDOFF_PATH", raising=False)
     _fresh_cli_env(monkeypatch, track="B")
     monkeypatch.setenv("LANE2_INSTRUCTION_ID", "statsedge_instruction_01")
     code = main()

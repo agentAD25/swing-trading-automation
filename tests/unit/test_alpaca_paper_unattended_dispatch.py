@@ -10,8 +10,11 @@ import pytest
 from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_production_runtime import (
     classify_unattended_sitting,
+    classify_unattended_statsedge_sitting,
+    discover_unattended_statsedge_instruction,
     dispatch_production,
     issue_unattended_operational_release,
+    main,
 )
 
 _SRC = Path(__file__).resolve().parents[2] / "src" / "swingtrade"
@@ -66,7 +69,10 @@ def test_activate_only_does_not_require_order_entry_window_in_source() -> None:
 def test_scheduled_entry_is_activate_only() -> None:
     source = (_SRC / "alpaca_paper_production_runtime.py").read_text(encoding="utf-8")
     assert 'activate_only": "True"' in source
+    assert "discover_unattended_statsedge_instruction()" in source
+    assert "classify_unattended_statsedge_sitting(" in source
     assert "direct_aapl_test_a" in source
+    assert 'instruction_id": "direct_aapl_replacement_01"' not in source
     result = dispatch_production(
         {
             "symbol": "AAPL",
@@ -107,3 +113,116 @@ def test_unattended_dispatch_loads_durable_consume_classes(
     assert result["submit_calls"] == 0
     assert result["live"] == "DENIED"
     assert result["reason"] != "HISTORICAL_TEST_A_QUARANTINED"
+
+
+def test_no_signal_discovery_is_absent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("LANE3_STATSEDGE_HANDOFF_ROOT", str(tmp_path))
+    monkeypatch.delenv("LANE2_STATSEDGE_HANDOFF_PATH", raising=False)
+    assert discover_unattended_statsedge_instruction() is None
+
+
+def test_unattended_statsedge_sitting_refuses_historical_test_a() -> None:
+    with pytest.raises(GrantError) as caught:
+        classify_unattended_statsedge_sitting(
+            {
+                "instruction_id": "direct_aapl_test_a",
+                "symbol": "AAPL",
+                "side": "BUY",
+                "source": "STATSEDGE",
+                "quantity": "1",
+                "limit_price": "10",
+            },
+            now=_NOW,
+            session_status="SESSION_ALREADY_CURRENT",
+        )
+    assert caught.value.reason == "HISTORICAL_TEST_A_QUARANTINED"
+
+
+def test_main_no_signal_cycle_stays_activated(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_production_runtime.dispatch_production",
+        lambda _instruction: {
+            "status": "ACTIVATED",
+            "reason": "UNATTENDED_RUNTIME_ACTIVATED",
+            "submit_calls": 0,
+            "live": "DENIED",
+        },
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_production_runtime.discover_unattended_statsedge_instruction",
+        lambda: None,
+    )
+    assert main() == 0
+    text = capsys.readouterr().out
+    assert "UNATTENDED_STATUS=ACTIVATED" in text
+    assert "UNATTENDED_SUBMIT_CALLS=0" in text
+    assert "LIVE=DENIED" in text
+
+
+def test_main_synthetic_instruction_uses_production_dispatch(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: list[dict[str, str]] = []
+
+    def _dispatch(instruction: dict[str, str]) -> dict[str, object]:
+        seen.append(instruction)
+        if instruction.get("activate_only") == "True":
+            return {
+                "status": "ACTIVATED",
+                "reason": "UNATTENDED_RUNTIME_ACTIVATED",
+                "submit_calls": 0,
+                "live": "DENIED",
+            }
+        return {
+            "status": "BLOCKED",
+            "reason": "ORDER_ENTRY_WINDOW_CLOSED",
+            "submit_calls": 0,
+            "live": "DENIED",
+        }
+
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_production_runtime.dispatch_production",
+        _dispatch,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_production_runtime.discover_unattended_statsedge_instruction",
+        lambda: {
+            "symbol": "AAPL",
+            "side": "BUY",
+            "source": "STATSEDGE",
+            "quantity": "1",
+            "limit_price": "10",
+            "host": "paper-api.alpaca.markets",
+            "instruction_id": "statsedge_instruction_01",
+            "activate_only": "False",
+        },
+    )
+    assert main() == 1
+    text = capsys.readouterr().out
+    assert seen[1]["source"] == "STATSEDGE"
+    assert seen[1]["instruction_id"] == "statsedge_instruction_01"
+    assert "UNATTENDED_SUBMIT_CALLS=0" in text
+    assert "LIVE=DENIED" in text
+    assert "api.alpaca.markets" not in text.replace("paper-api.alpaca.markets", "")
+
+
+def test_live_host_is_denied_on_unattended_dispatch() -> None:
+    result = dispatch_production(
+        {
+            "symbol": "AAPL",
+            "side": "BUY",
+            "source": "STATSEDGE",
+            "quantity": "1",
+            "limit_price": "10",
+            "host": "api.alpaca.markets",
+            "instruction_id": "statsedge_instruction_01",
+        }
+    )
+    assert result["status"] == "BLOCKED"
+    assert result["reason"] == "LIVE_DENIED"
+    assert result["submit_calls"] == 0
+    assert result["live"] == "DENIED"
