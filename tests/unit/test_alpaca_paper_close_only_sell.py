@@ -31,7 +31,10 @@ from swingtrade.alpaca_paper_lifecycle import (
 from swingtrade.alpaca_paper_production_runtime import dispatch_production
 from swingtrade.alpaca_paper_release_consume import MemoryReleaseStore
 from swingtrade.alpaca_paper_standing_authorization import instruction_authorized
-from swingtrade.alpaca_paper_unattended_runtime import process_instruction
+from swingtrade.alpaca_paper_unattended_runtime import (
+    issue_operational_release,
+    process_instruction,
+)
 from tests.unit.test_alpaca_paper_lifecycle import (
     _NOW,
     Connections,
@@ -342,6 +345,15 @@ def test_unattended_sell_is_refused_even_if_directions_include_sell() -> None:
     )
     assert production["reason"] == "UNATTENDED_SELL_DENIED"
     assert production["submit_calls"] == 0
+    prepared = issue_operational_release(
+        _instruction(side="SELL", instruction_id="direct_aapl_replacement_01"),
+        policy=policy,
+        now=_NOW,
+        delegated_ready=True,
+    )
+    assert prepared["reason"] == "UNATTENDED_SELL_DENIED"
+    assert prepared["submit_calls"] == 0
+    assert prepared["status"] == "BLOCKED"
 
 
 def test_historical_direct_aapl_quarantine_blocks_close() -> None:

@@ -150,6 +150,9 @@ def issue_operational_release(
             quantity=instruction.get("quantity", ""),
             limit_price=instruction.get("limit_price", ""),
         )
+        from swingtrade.alpaca_paper_close_only import refuse_unattended_sell
+
+        refuse_unattended_sell(instruction.get("side", ""))
     except GrantError as error:
         return {"status": "BLOCKED", "reason": error.reason, "submit_calls": 0}
     if not delegated_ready:
