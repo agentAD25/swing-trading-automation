@@ -1,13 +1,15 @@
 # Final Lane 2 source-bound deployment handoff
 
-- Status: Released to Lane 2. Not canonical. Not installed. Not
-  operationally activated. Zero PAPER submissions in this sitting.
+- Status: Exact integration complete. Released to Lane 2 for attended
+  deployment. Not installed. Not operationally activated. Zero PAPER
+  submissions in this sitting.
 - Date: 2026-12-23
 - Classification:
-  `LANE1_COMBINED_PR181_PR183_INDEPENDENTLY_VERIFIED_EXACT_GRANT_PENDING`
-- Canonical main remains `5671f686d277931a99350ad1118537960ffeadc4` /
-  `d0ad3ea8a1e33478c7aed51d0a32e74408cac632` until the Operator names
-  the combined SHA below.
+  `LANE1_COMBINED_F4448C8_EXACT_INTEGRATION_COMPLETE_LANE2_DEPLOYMENT_RELEASED`
+- Canonical main is now `f4448c8f5f73db4b38286a3e72d80dd060a08888` /
+  `b35028de76cf681fc75a48742b772dbffcffa866`.
+- StatsEdge economic-admission renewal Option A is evaluator-effective
+  on `origin/main` through `expires_at=1799080931`.
 - `LIVE` remains unauthorized.
 
 Reuse `docs/lane1/consolidated_successor_deployment_packet.md` and
@@ -47,10 +49,13 @@ install `f936306`, `2f62447`, `5671f68`, `84f5a242`, `b028369`, or
 - Accepted writer blob
   `b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`.
 - Eligibility blob `f6200ba620fec969f3a26a371f916c777fa8e0d8`.
-- Operator-selected Dual S+A Option A JSON blob
+- Dual S+A Option A JSON blob
   `26f62422f82b673273343d2d2c3fe92f01cfdad9`,
-  `expires_at=1799080931` (`2027-01-04T16:42:11Z`). Live on
-  `origin/main` only after exact integration of this descendant.
+  `expires_at=1799080931` (`2027-01-04T16:42:11Z`), now an ancestor of
+  `origin/main`. Evaluator `economic_admission_effective()` is True.
+  Operator decision
+  `OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_WINDOW_RENEWED`
+  is recorded separately from the integration token.
 - Lane 3 ADR-0017 Accepted. Lane 2 ADR-0017 remains Proposed.
 
 ## Current protected checkouts (do not move in this packet)
@@ -74,18 +79,13 @@ evidence.
 
 ## Gate order (do not skip)
 
-1. Operator issues
-   `LANE1_COMBINED_PAPER_SUCCESSOR_EXACT_INTEGRATION_AUTHORIZED`
-   naming `f4448c8f5f73db4b38286a3e72d80dd060a08888` /
-   `b35028de76cf681fc75a48742b772dbffcffa866`, verifier
-   `2e4121d6-8dc0-4c2f-bf3c-e82852adfcda`, and
-   `INDEPENDENT_EXACT_TREE_PASS`. Mechanism: one non-forced
-   fast-forward onto then-canonical main `5671f686`. GitHub
-   predicted merge SHAs are forbidden. Lane 1 executes that
-   fast-forward. Lane 2 does not merge main.
-2. After `f4448c8` is an ancestor of `origin/main`, Operator issues
-   deploy and source-exact reactivation tokens in section C of the
-   approval package.
+1. Done. Operator issued
+   `LANE1_COMBINED_PAPER_SUCCESSOR_EXACT_INTEGRATION_AUTHORIZED`.
+   GitHub `main` fast-forwarded `5671f686..f4448c8`. Lane 2 does not
+   merge main.
+2. Operator issues deploy and source-exact reactivation tokens in
+   section C of the approval package before any runtime checkout
+   change.
 3. Lane 2 installs this exact SHA on
    `D:\SwingTrade\lane2-paper-runtime` using the existing scripts
    in the consolidated successor packet. Abort unless HEAD and
@@ -98,7 +98,7 @@ evidence.
 
 ## Existing scripts (do not invent a runner)
 
-After step 1 is an ancestor of `origin/main`:
+After step 2 tokens are effective:
 
 ```
 cd D:\SwingTrade\lane2-paper-runtime
@@ -128,8 +128,7 @@ using those same hashes. Do not copy the `57ab12f` record.
 
 ## Prohibitions
 
-- Do not run this packet before step 1 is an ancestor of
-  `origin/main` and the deploy token is effective.
+- Do not run this packet before the deploy token is effective.
 - Do not submit PAPER or LIVE orders in this handoff.
 - Do not create a second production scheduler.
 - Do not poll Gmail.
