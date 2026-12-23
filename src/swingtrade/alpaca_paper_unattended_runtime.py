@@ -57,6 +57,9 @@ def process_instruction(
             quantity=instruction.get("quantity", ""),
             limit_price=instruction.get("limit_price", ""),
         )
+        from swingtrade.alpaca_paper_close_only import refuse_unattended_sell
+
+        refuse_unattended_sell(instruction.get("side", ""))
         if instruction.get("live_endpoint") == "True":
             raise GrantError("LIVE_DENIED")
         restart = classify_restart_state(

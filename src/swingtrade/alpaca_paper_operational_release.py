@@ -369,8 +369,26 @@ def verify_signed_operational_release(
         return "RELEASE_ECONOMICS_MISMATCH"
     if fields.get("symbol") != SYMBOL or order.symbol != SYMBOL:
         return "UNSUPPORTED_SYMBOL"
-    if fields.get("side") != "BUY" or order.side != "BUY":
+    if fields.get("side") != order.side or order.side not in {"BUY", "SELL"}:
         return "ECONOMIC_BOUNDARY_REJECTED"
+    if order.side == "SELL":
+        from swingtrade.alpaca_paper_close_only import (
+            load_attended_close_grant,
+            require_attended_close_authority,
+        )
+
+        try:
+            grant_close = load_attended_close_grant(now=now)
+            require_attended_close_authority(
+                attended=True,
+                instruction_id=order.instruction_id,
+                parent_instruction_id=str(grant_close.get("parent_instruction_id") or ""),
+                account_id=order.account_id,
+                campaign_id=order.campaign_id,
+                now=now,
+            )
+        except GrantError as error:
+            return error.reason
     if fields.get("quantity") != canonical_decimal(MAX_QTY):
         return "QUANTITY_REJECTED"
     if fields.get("order_type") != "LIMIT" or fields.get("time_in_force") != "DAY":
@@ -391,7 +409,7 @@ def verify_signed_operational_release(
         return "SESSION_UNATTESTED"
     if now >= expires or expires - started > timedelta(hours=MAX_RELEASE_HOURS):
         return "OPERATIONAL_RELEASE_EXPIRED"
-    if fields.get("track") not in {"DIRECT_AAPL", "STATSEDGE", "A", "B"}:
+    if fields.get("track") not in {"DIRECT_AAPL", "STATSEDGE", "A", "B", "C", "CLOSE"}:
         return "TRACK_SELECTION_REQUIRED"
     return "OPERATIONAL_RELEASE_VERIFIED"
 
@@ -443,14 +461,16 @@ def collect_attended_release_fields(
         if order.limit_price != price:
             raise ReleaseError("LIMIT_PRICE_REJECTED")
     else:
+        side = "SELL" if track in {"C", "CLOSE"} else "BUY"
         order = approved_test_order(
             limit_price=price,
             campaign_id=grant.grant_id,
             account_id=grant.account_id,
             session_id=session_id,
             instruction_id=instruction_id,
+            side=side,
         )
-    return prepare_release_fields(
+    fields = prepare_release_fields(
         account_id=grant.account_id,
         campaign_id=grant.grant_id,
         instruction_id=instruction_id,
@@ -460,12 +480,13 @@ def collect_attended_release_fields(
         order_type="LIMIT",
         time_in_force="DAY",
         symbol=SYMBOL,
-        side="BUY",
+        side=order.side,
         session_started_at=started.strftime("%Y-%m-%dT%H:%M:%SZ"),
         expires_at=expires.strftime("%Y-%m-%dT%H:%M:%SZ"),
         revocation_generation=grant.generation,
-        track=track,
+        track="DIRECT_AAPL" if track in {"C", "CLOSE"} else track,
     )
+    return fields
 
 
 def _publish_release_bundle(

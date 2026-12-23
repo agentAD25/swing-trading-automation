@@ -142,10 +142,12 @@ def build_paper_order_request(
         raise GrantError("HOST_DENIED" if order.host != PAPER_HOST else "UNSUPPORTED_SYMBOL")
     if broker_client_order_id == "" or not broker_client_order_id.startswith("lane2"):
         raise GrantError("CLIENT_ORDER_ID_REJECTED")
+    if order.side not in {"BUY", "SELL"}:
+        raise GrantError("SHORT_SALE_DENIED")
     return {
         "symbol": order.symbol,
         "qty": canonical_decimal(order.quantity),
-        "side": "buy",
+        "side": "sell" if order.side == "SELL" else "buy",
         "type": "limit",
         "time_in_force": "day",
         "limit_price": canonical_decimal(order.limit_price),

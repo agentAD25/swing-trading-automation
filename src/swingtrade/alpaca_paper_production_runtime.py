@@ -163,6 +163,9 @@ def run_runtime_cycle(
             quantity=instruction.get("quantity", ""),
             limit_price=instruction.get("limit_price", ""),
         )
+        from swingtrade.alpaca_paper_close_only import refuse_unattended_sell
+
+        refuse_unattended_sell(instruction.get("side", ""))
         restart = classify_restart_state(
             consume_classes=[] if consume_classes is None else consume_classes,
             submission_state=submission_state,
@@ -291,6 +294,9 @@ def dispatch_production(
             quantity=instruction.get("quantity", ""),
             limit_price=instruction.get("limit_price", ""),
         )
+        from swingtrade.alpaca_paper_close_only import refuse_unattended_sell
+
+        refuse_unattended_sell(instruction.get("side", ""))
         observed_classes = consume_classes
         if observed_classes is None and os.environ.get("LANE2_UNATTENDED_RUNTIME") == "1":
             observed_classes = inspect_durable_consume_classes()
@@ -368,6 +374,9 @@ def classify_unattended_sitting(
     instruction_id = instruction.get("instruction_id", "")
     if instruction_id in {"", "direct_aapl_test_a"}:
         raise GrantError("HISTORICAL_TEST_A_QUARANTINED")
+    from swingtrade.alpaca_paper_close_only import refuse_unattended_sell
+
+    refuse_unattended_sell(instruction.get("side", ""))
     try:
         limit_price = Decimal(instruction.get("limit_price", ""))
         quantity = Decimal(instruction.get("quantity", ""))
@@ -504,6 +513,9 @@ def classify_unattended_statsedge_sitting(
     instruction_id = instruction.get("instruction_id", "")
     if instruction_id in {"", "direct_aapl_test_a"}:
         raise GrantError("HISTORICAL_TEST_A_QUARANTINED")
+    from swingtrade.alpaca_paper_close_only import refuse_unattended_sell
+
+    refuse_unattended_sell(instruction.get("side", ""))
     from swingtrade.alpaca_paper_acceptance_cli import (
         production_admission_counts,
         production_close,
@@ -666,6 +678,9 @@ def issue_unattended_operational_release(
     instruction_id = instruction.get("instruction_id", "")
     if instruction_id in {"", "direct_aapl_test_a"}:
         raise GrantError("HISTORICAL_TEST_A_QUARANTINED")
+    from swingtrade.alpaca_paper_close_only import refuse_unattended_sell
+
+    refuse_unattended_sell(instruction.get("side", ""))
     from pathlib import Path
 
     from swingtrade.alpaca_paper_campaign import (

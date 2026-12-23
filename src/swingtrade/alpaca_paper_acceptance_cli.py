@@ -160,6 +160,7 @@ def classify_operational_sitting(
     close: object | None = None,
     synthetic: object | None = None,
     statsedge: ExecutableStatsEdgeInstruction | None = None,
+    close_context: object | None = None,
 ) -> tuple[int, list[str]]:
     """Classify one operational sitting. Production defaults never submit an order."""
 
@@ -262,6 +263,14 @@ def classify_operational_sitting(
         lines.append("TEST_B_HANDOFF_LOADED")
     if track != "B" and (instruction_id == "" or _env("LANE2_LIMIT_PRICE") == ""):
         lines.append("TEST_A_DENIED INSTRUCTION_AND_PRICE_REQUIRED")
+        return 1, lines
+    if track == "C" and _env("LANE2_PARENT_INSTRUCTION_ID") in {"", "direct_aapl_test_a"}:
+        lines.append("CLOSE_DENIED PARENT_INSTRUCTION_REQUIRED")
+        lines.append("SUBMIT_CALLS=0")
+        return 1, lines
+    if track == "C" and instruction_id == "direct_aapl_test_a":
+        lines.append("TWO_TRACK_DENIED HISTORICAL_TEST_A_QUARANTINED")
+        lines.append("SUBMIT_CALLS=0")
         return 1, lines
     release_id = ""
     campaign_id = _env("LANE2_CAMPAIGN_ID")
@@ -367,7 +376,82 @@ def classify_operational_sitting(
             account_id=account_id,
             session_id=session_id,
             instruction_id=instruction_id,
+            side="SELL" if track == "C" else "BUY",
         )
+        if track == "C":
+            from swingtrade.alpaca_paper_close_only import (
+                CloseContext,
+                load_attended_close_grant,
+                load_close_only_envelope,
+                recover_close_context,
+            )
+
+            parent_id = _env("LANE2_PARENT_INSTRUCTION_ID")
+            if close_context is None:
+                if production:
+                    try:
+                        load_close_only_envelope(now=current)
+                        grant_close = load_attended_close_grant(now=current)
+                    except GrantError as error:
+                        lines.append(f"CLOSE_DENIED {error.reason}")
+                        lines.append("SUBMIT_CALLS=0")
+                        return 2, lines
+                    if grant_close.get("instruction_id") != instruction_id:
+                        lines.append("CLOSE_DENIED RELEASE_INSTRUCTION_MISMATCH")
+                        lines.append("SUBMIT_CALLS=0")
+                        return 1, lines
+                    parent_order = approved_test_order(
+                        limit_price=limit_price,
+                        campaign_id=campaign_id,
+                        account_id=account_id,
+                        session_id=session_id,
+                        instruction_id=parent_id,
+                    )
+                    reader_factory = (
+                        open_reader
+                        if callable(open_reader)
+                        else production_open_connection
+                    )
+                    reader = reader_factory()
+                    prior_orders = []
+                    for prior_id in _env("LANE2_PRIOR_CLOSE_INSTRUCTION_IDS").split(","):
+                        prior_id = prior_id.strip()
+                        if prior_id == "":
+                            continue
+                        prior_orders.append(
+                            approved_test_order(
+                                limit_price=limit_price,
+                                campaign_id=campaign_id,
+                                account_id=account_id,
+                                session_id=session_id,
+                                instruction_id=prior_id,
+                                side="SELL",
+                            )
+                        )
+                    try:
+                        close_context = recover_close_context(
+                            ledger=ledger or IntegratedPaperLedger(),
+                            reader=reader,
+                            parent_order=parent_order,
+                            close_order=order,
+                            prior_close_orders=tuple(prior_orders),
+                            attended=True,
+                            amendment_ok=True,
+                            attended_grant_ok=True,
+                        )
+                    finally:
+                        closer = close if close is not None else production_close
+                        if production:
+                            closer(reader)  # type: ignore[operator]
+                else:
+                    lines.append("CLOSE_DENIED CLOSE_CONTEXT_REQUIRED")
+                    lines.append("SUBMIT_CALLS=0")
+                    return 1, lines
+            if type(close_context) is not CloseContext:
+                lines.append("CLOSE_DENIED CLOSE_CONTEXT_REQUIRED")
+                lines.append("SUBMIT_CALLS=0")
+                return 1, lines
+            lines.append("CLOSE_ONLY_TRACK=ATTENDED")
     if production:
         try:
             day_count, campaign_count = production_admission_counts(order, observed_moment)
@@ -434,10 +518,10 @@ def classify_operational_sitting(
         )
     )
     lines.append("LIFECYCLE_ENTRY=invoke_operational_lifecycle")
-    writer_factory = open_writer or production_open_connection
-    reader_factory = open_reader or production_open_connection
-    commit_factory = commit or production_commit
-    close_factory = close if close is not None else (production_close if production else None)
+    writer_factory = open_writer if callable(open_writer) else production_open_connection
+    reader_factory = open_reader if callable(open_reader) else production_open_connection
+    commit_factory = commit if callable(commit) else production_commit
+    close_factory = close if callable(close) else (production_close if production else None)
     try:
         result = invoke_operational_lifecycle(
             order,
@@ -445,12 +529,14 @@ def classify_operational_sitting(
             observed,
             ledger or IntegratedPaperLedger(),
             now=current,
-            open_writer=writer_factory,  # type: ignore[arg-type]
-            open_reader=reader_factory,  # type: ignore[arg-type]
-            commit=commit_factory,  # type: ignore[arg-type]
-            close=close_factory,  # type: ignore[arg-type]
+            open_writer=writer_factory,
+            open_reader=reader_factory,
+            commit=commit_factory,
+            close=close_factory,
+
             synthetic=synthetic,
             release_id=release_id,
+            close_context=close_context,
         )
         lines.append(f"LIFECYCLE={result.reason}")
         lines.append(f"SUBMIT_CALLS={result.submit_calls}")
@@ -530,7 +616,7 @@ def main() -> int:
         require_checkout_imports()
         if os.environ.get("LANE2_OFFLINE_MATRIX", "") == "1":
             track = _env("LANE2_TRACK")
-            if track not in {"A", "B"}:
+            if track not in {"A", "B", "C"}:
                 print("TWO_TRACK_DENIED TRACK_SELECTION_REQUIRED")
                 return 1
             for line in offline_readiness_matrix(track):

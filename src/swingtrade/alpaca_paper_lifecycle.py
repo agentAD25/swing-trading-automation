@@ -494,6 +494,8 @@ def consume_executable_statsedge(
         raise GrantError("INSTRUCTION_INCOMPLETE")
     if instruction.symbol != SYMBOL:
         raise GrantError("CAMPAIGN_EXTENSION_REQUIRED")
+    if instruction.side != "BUY":
+        raise GrantError("UNATTENDED_SELL_DENIED")
     order = ApprovedOrder(
         symbol=instruction.symbol,
         side=instruction.side,
@@ -746,7 +748,14 @@ def require_prerequisites(
         raise GrantError("OPEN_ORDER_LIMIT")
     if observed.day_count >= MAX_NEW_PER_DAY or observed.campaign_count >= MAX_NEW_CAMPAIGN:
         raise GrantError("RISK_LIMIT_EXHAUSTED")
-    if observed.position + order.quantity > MAX_POSITION:
+    if order.side == "SELL":
+        if observed.position <= 0:
+            raise GrantError("ZERO_AVAILABLE_LONG")
+        if order.quantity > observed.position:
+            raise GrantError("OVERSELL_DENIED")
+        if observed.open_orders > 0:
+            raise GrantError("PENDING_CLOSE")
+    elif observed.position + order.quantity > MAX_POSITION:
         raise GrantError("POSITION_LIMIT")
     if order.quantity * order.limit_price > MAX_NOTIONAL:
         raise GrantError("NOTIONAL_LIMIT")
@@ -865,6 +874,7 @@ def run_lifecycle(
     synthetic: object | None = None,
     release_id: str = "",
     release_store: object | None = None,
+    close_context: object | None = None,
 ) -> LifecycleResult:
     """Persist, confirm, and dispatch only through an authorized or synthetic boundary."""
 
@@ -894,6 +904,14 @@ def run_lifecycle(
                 False,
             )
         require_prerequisites(order, session, observed, now=now)
+        if order.side == "SELL":
+            _require_close_only_sell(
+                order,
+                observed,
+                now=now,
+                synthetic=synthetic,
+                close_context=close_context,
+            )
         if synthetic is None:
             authorize_campaign()
         if prior_digest is not None:
@@ -1101,7 +1119,7 @@ def run_lifecycle(
                         "client_order_id": broker_id,
                         "symbol": order.symbol,
                         "qty": canonical_decimal(order.quantity),
-                        "side": "buy",
+                        "side": "sell" if order.side == "SELL" else "buy",
                         "type": "limit",
                         "time_in_force": "day",
                         "limit_price": canonical_decimal(order.limit_price),
@@ -1282,6 +1300,7 @@ def invoke_operational_lifecycle(
     synthetic: object | None = None,
     release_id: str = "",
     release_store: object | None = None,
+    close_context: object | None = None,
 ) -> LifecycleResult:
     """Operational CLI entry. Production callers never pass a synthetic boundary."""
 
@@ -1300,6 +1319,7 @@ def invoke_operational_lifecycle(
         synthetic=synthetic,
         release_id=release_id,
         release_store=release_store,
+        close_context=close_context,
     )
 
 
@@ -1673,7 +1693,8 @@ def reconcile_acknowledged_fill(
             raise GrantError("BROKER_IDENTITY_CONFLICT")
         if stored_broker and broker_order_id and stored_broker != broker_order_id:
             raise GrantError("BROKER_IDENTITY_CONFLICT")
-        if symbol not in {None, order.symbol} or side not in {None, "buy", "BUY"}:
+        expected_sides = {None, "sell", "SELL"} if order.side == "SELL" else {None, "buy", "BUY"}
+        if symbol not in {None, order.symbol} or side not in expected_sides:
             raise GrantError("BROKER_IDENTITY_CONFLICT")
         if qty is not None and Decimal(str(qty)) != order.quantity:
             raise GrantError("BROKER_IDENTITY_CONFLICT")
@@ -2081,6 +2102,43 @@ def _record(
     _commit(commit, writer)
 
 
+def _require_close_only_sell(
+    order: ApprovedOrder,
+    observed: ObservationSet,
+    *,
+    now: datetime,
+    synthetic: object | None,
+    close_context: object | None,
+) -> None:
+    """Bind attended close-only authority and campaign-owned inventory."""
+
+    from swingtrade.alpaca_paper_close_only import (
+        CloseContext,
+        require_attended_close_authority,
+        require_close_inventory,
+    )
+
+    if type(close_context) is not CloseContext:
+        raise GrantError("CLOSE_CONTEXT_REQUIRED")
+    context = close_context
+    require_attended_close_authority(
+        attended=context.attended,
+        instruction_id=order.instruction_id,
+        parent_instruction_id=context.parent_instruction_id,
+        account_id=order.account_id,
+        campaign_id=order.campaign_id,
+        now=now,
+        synthetic=synthetic,
+        close_context=context,
+    )
+    require_close_inventory(
+        sale_quantity=order.quantity,
+        observed_position=observed.position,
+        open_orders=observed.open_orders,
+        context=context,
+    )
+
+
 def _require_terms(order: ApprovedOrder) -> None:
     if order.identity_algorithm != IDENTITY_ALGORITHM:
         raise GrantError("IDENTITY_ALGORITHM_REJECTED")
@@ -2094,7 +2152,7 @@ def _require_terms(order: ApprovedOrder) -> None:
         raise GrantError("PROVENANCE_REJECTED")
     if order.symbol != SYMBOL:
         raise GrantError("UNSUPPORTED_SYMBOL")
-    if order.side != "BUY":
+    if order.side not in {"BUY", "SELL"}:
         raise GrantError("SHORT_SALE_DENIED")
     if order.quantity != MAX_QTY:
         raise GrantError("QUANTITY_REJECTED")
