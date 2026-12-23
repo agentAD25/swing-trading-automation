@@ -1,0 +1,19 @@
+{
+  "status": "PROPOSED_NOT_LIVE",
+  "note": "Not loaded by production_forward_intake or economic_admission_effective. Operator must select expires_at Option A (1799080931) or Option B (1798682400) via Dual S+A. Do not copy onto docs/connectivity until that descendant is independently verified.",
+  "decision": "OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_AUTHORIZED",
+  "expires_at": 1799080931,
+  "host": "paper-api.alpaca.markets",
+  "instrument": "AAPL",
+  "integrated_commit": "70e20d191d0f0abe9a5ad12562fafc2aaee2b63a",
+  "integrated_tree": "ba43bac2403eae080eb2c6e720e96882b2f33e4c",
+  "max_notional": "500",
+  "not_before": 1796681911,
+  "order_type": "LIMIT",
+  "quantity": "1",
+  "revoked": false,
+  "scope": "alpaca-paper-one-share-limit-day-buy",
+  "side": "BUY",
+  "time_in_force": "DAY",
+  "verifier": "bc-b732869d-f252-42b2-9266-5c7954474135"
+}
