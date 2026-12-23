@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
@@ -591,20 +593,70 @@ def _require_instruction_binding(
 
 
 def _instruction_binding_key(instruction: CompletedInstruction) -> str:
-    targets = ",".join(
-        canonical_decimal(target.price) for target in instruction.take_profit_targets
-    )
-    return "|".join(
-        (
-            instruction.idempotency_key,
-            canonical_decimal(instruction.quantity),
-            canonical_decimal(instruction.entry_limit_price),
-            canonical_decimal(instruction.stop_loss_price),
-            targets,
-            instruction.entry_order_type,
-            instruction.time_in_force,
-        )
-    )
+    """Hash every completed-instruction field. Copied identity strings are not trusted."""
+
+    payload = {
+        "schema_version": instruction.schema_version,
+        "source_instruction_id": instruction.source_instruction_id,
+        "source_content_digest": instruction.source_content_digest,
+        "source_fingerprint": instruction.source_fingerprint,
+        "source_received_at": instruction.source_received_at.isoformat(),
+        "source_signal_at": (
+            None
+            if instruction.source_signal_at is None
+            else instruction.source_signal_at.isoformat()
+        ),
+        "approval_request_id": instruction.approval_request_id,
+        "completion_revision": instruction.completion_revision,
+        "instrument": instruction.instrument,
+        "side": instruction.side,
+        "quantity": canonical_decimal(instruction.quantity),
+        "entry_order_type": instruction.entry_order_type,
+        "entry_limit_price": canonical_decimal(instruction.entry_limit_price),
+        "time_in_force": instruction.time_in_force,
+        "entry_valid_until": instruction.entry_valid_until.isoformat(),
+        "max_notional": canonical_decimal(instruction.max_notional),
+        "stop_loss_price": canonical_decimal(instruction.stop_loss_price),
+        "stop_trigger_type": instruction.stop_trigger_type,
+        "take_profit_targets": [
+            {
+                "price": canonical_decimal(target.price),
+                "quantity": (
+                    None if target.quantity is None else canonical_decimal(target.quantity)
+                ),
+                "percent": None if target.percent is None else canonical_decimal(target.percent),
+                "provenance": target.provenance.value,
+            }
+            for target in instruction.take_profit_targets
+        ],
+        "maximum_position_risk": (
+            None
+            if instruction.maximum_position_risk is None
+            else canonical_decimal(instruction.maximum_position_risk)
+        ),
+        "maximum_holding_period": instruction.maximum_holding_period,
+        "time_rules": [
+            {
+                "kind": rule.kind.value,
+                "instant": None if rule.instant is None else rule.instant.isoformat(),
+                "session_date": rule.session_date,
+                "condition": rule.condition,
+                "provenance": rule.provenance.value,
+            }
+            for rule in instruction.time_rules
+        ],
+        "environment": instruction.environment,
+        "host": instruction.host,
+        "economic_authorization_ref": instruction.economic_authorization_ref,
+        "approval_identity": instruction.approval_identity,
+        "approval_expiration": instruction.approval_expiration.isoformat(),
+        "campaign_id": instruction.campaign_id,
+        "instruction_status": instruction.instruction_status,
+        "idempotency_key": instruction.idempotency_key,
+        "field_provenance": [list(item) for item in instruction.field_provenance],
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _require_economic_authorization(current: ApprovalRecord, context: WorkflowContext) -> None:

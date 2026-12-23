@@ -112,6 +112,31 @@ def test_mutated_instruction_cannot_use_prior_confirmation() -> None:
     with pytest.raises(TradeCompletionRejected) as changed:
         publish_handoff(mutated, ctx, prepared.record.request_id)
     assert changed.value.code == "ECONOMICS_REVISION_REQUIRED"
+    for field, value in (
+        ("instrument", "MSFT"),
+        ("side", "SELL"),
+        ("host", "api.alpaca.markets"),
+        ("campaign_id", "OTHER"),
+        ("stop_trigger_type", "BID"),
+    ):
+        mutated = replace(instruction, **{field: value})
+        with pytest.raises(TradeCompletionRejected) as rejected:
+            publish_handoff(mutated, ctx, prepared.record.request_id)
+        assert rejected.value.code == "ECONOMICS_REVISION_REQUIRED"
+    later = replace(
+        instruction,
+        entry_valid_until=instruction.entry_valid_until.replace(day=29),
+    )
+    with pytest.raises(TradeCompletionRejected) as validity:
+        consume_once(
+            later,
+            ctx,
+            prepared.record.request_id,
+            campaign_id="camp",
+            account_id="acct",
+            session_id="sess",
+        )
+    assert validity.value.code == "ECONOMICS_REVISION_REQUIRED"
 
 
 def test_changed_economics_require_new_confirmation() -> None:
