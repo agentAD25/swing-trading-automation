@@ -6,9 +6,13 @@ functionality. LIVE is denied. Uncertain execution is never resubmitted.
 
 from __future__ import annotations
 
+import json
 import os
+import sys
+import threading
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from typing import BinaryIO
 
 from swingtrade.alpaca_paper_delegated_signer import (
     refuse_root_runtime_authority,
@@ -32,13 +36,79 @@ from swingtrade.alpaca_paper_unattended_runtime import process_instruction
 
 PRODUCTION_ACTIVATION = False
 ACTIVATION_DECISION = "OPERATOR_LANE2_STANDING_PAPER_RUNTIME_AUTHORIZED"
+ACTIVATION_CAMPAIGN_ID = "paper-campaign-1"
+ACTIVATION_RUNTIME = "lane2-paper-standing"
+CYCLE_ACTIVATE_ONLY = "ACTIVATE_ONLY_NO_SUBMISSION"
+CYCLE_BLOCKED = "BLOCKED"
+CYCLE_SUBMITTED = "SUBMITTED"
+CYCLE_UNCERTAIN = "UNCERTAIN_NO_RETRY"
+CYCLE_CONCURRENT = "CONCURRENT_CYCLE_BLOCKED"
+CYCLE_CONTRADICTION = "CYCLE_STATUS_CONTRADICTION"
+CYCLE_LOCK_NAME = "unattended-cycle.lock"
+_UNCERTAIN_REASONS = frozenset(
+    {
+        "UNCERTAIN_EXECUTION_NO_RETRY",
+        "BROKER_OUTCOME_UNKNOWN",
+        "UNKNOWN_SUBMISSION",
+    }
+)
+_SUBMITTED_REASONS = frozenset({"ACKNOWLEDGED", "FILL"})
+_CYCLE_THREAD_LOCK = threading.Lock()
+
+
+def _sha40(value: object) -> bool:
+    return (
+        type(value) is str
+        and len(value) == 40
+        and all(character in "0123456789abcdef" for character in value)
+    )
+
+
+def installed_source_identity() -> dict[str, str] | None:
+    """Read the installed executable identity. Environment values are not used."""
+
+    from swingtrade.alpaca_paper_m13_acceptance import checkout_identity
+
+    identity = checkout_identity()
+    commit = identity.get("commit", "")
+    tree = identity.get("tree", "")
+    if identity.get("status") != "VERIFIED":
+        return None
+    if not _sha40(commit) or not _sha40(tree):
+        return None
+    return {"commit": commit, "tree": tree}
 
 
 def production_activation_effective() -> bool:
-    """Production unattended submission stays closed until every gate passes."""
+    """Production unattended submission stays closed until every gate passes.
 
-    if PRODUCTION_ACTIVATION is True:
-        return True
+    A prior source-bound activation record cannot authorize a different
+    installed executable. ``PRODUCTION_ACTIVATION`` is never a grant.
+    """
+
+    identity = installed_source_identity()
+    if identity is None:
+        return False
+    parsed = _load_unattended_activation_record()
+    if parsed is None:
+        return False
+    commit = parsed.get("source_commit")
+    tree = parsed.get("source_tree")
+    runtime = parsed.get("runtime", ACTIVATION_RUNTIME)
+    return (
+        parsed.get("decision") == ACTIVATION_DECISION
+        and parsed.get("campaign_id") == ACTIVATION_CAMPAIGN_ID
+        and parsed.get("live") == "DENIED"
+        and parsed.get("activated") is True
+        and runtime == ACTIVATION_RUNTIME
+        and _sha40(commit)
+        and _sha40(tree)
+        and commit == identity["commit"]
+        and tree == identity["tree"]
+    )
+
+
+def _load_unattended_activation_record() -> dict[str, object] | None:
     try:
         from swingtrade.alpaca_paper_grant import program_data_directory
 
@@ -49,20 +119,13 @@ def production_activation_effective() -> bool:
             / "unattended-activation.json"
         )
         if path.is_symlink() or not path.is_file():
-            return False
-        import json
-
+            return None
         parsed = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, ValueError):
-        return False
+        return None
     if type(parsed) is not dict:
-        return False
-    return (
-        parsed.get("decision") == ACTIVATION_DECISION
-        and parsed.get("campaign_id") == "paper-campaign-1"
-        and parsed.get("live") == "DENIED"
-        and parsed.get("activated") is True
-    )
+        return None
+    return parsed
 
 
 def run_runtime_cycle(
@@ -785,11 +848,206 @@ def _correlate(
     return str(correlate(instruction, result))
 
 
-def main() -> int:
-    """Scheduled unattended entry. Never submits historical Test A."""
+class UnattendedCycleLock:
+    """Exclusive scheduled-cycle lock. A second invocation fails closed."""
 
-    os.environ["LANE2_UNATTENDED_RUNTIME"] = "1"
-    result = dispatch_production(
+    def __init__(self) -> None:
+        self._handle: BinaryIO | None = None
+        self._thread_locked = False
+
+    def acquire(self) -> None:
+        from swingtrade.alpaca_paper_grant import program_data_directory
+
+        if not _CYCLE_THREAD_LOCK.acquire(blocking=False):
+            raise GrantError("CONCURRENT_UNATTENDED_CYCLE")
+        self._thread_locked = True
+        try:
+            directory = program_data_directory() / "swing-trading" / ACTIVATION_RUNTIME
+            directory.mkdir(parents=True, exist_ok=True)
+            path = directory / CYCLE_LOCK_NAME
+            handle = path.open("a+b")
+            handle.seek(0)
+            if handle.tell() == 0 and os.fstat(handle.fileno()).st_size < 1:
+                handle.write(b"\0")
+                handle.flush()
+                handle.seek(0)
+            _lock_handle(handle, blocking=False)
+        except GrantError:
+            self.release()
+            raise
+        except OSError:
+            self.release()
+            raise GrantError("CONCURRENT_UNATTENDED_CYCLE") from None
+        self._handle = handle
+
+    def release(self) -> None:
+        handle = self._handle
+        self._handle = None
+        try:
+            if handle is not None:
+                try:
+                    handle.seek(0)
+                    _unlock_handle(handle)
+                except OSError:
+                    pass
+                handle.close()
+        finally:
+            if self._thread_locked:
+                _CYCLE_THREAD_LOCK.release()
+                self._thread_locked = False
+
+
+def _lock_handle(handle: BinaryIO, *, blocking: bool) -> None:
+    fileno = handle.fileno()
+    if sys.platform == "win32":
+        import msvcrt
+
+        mode = msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK
+        msvcrt.locking(fileno, mode, 1)
+        return
+    import fcntl
+
+    flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
+    fcntl.flock(fileno, flags)
+
+
+def _unlock_handle(handle: BinaryIO) -> None:
+    fileno = handle.fileno()
+    if sys.platform == "win32":
+        import msvcrt
+
+        msvcrt.locking(fileno, msvcrt.LK_UNLCK, 1)
+        return
+    import fcntl
+
+    fcntl.flock(fileno, fcntl.LOCK_UN)
+
+
+def classify_scheduled_cycle_outcome(
+    *,
+    activation: dict[str, object],
+    discovery_error: str | None = None,
+    discovered: dict[str, str] | None = None,
+    consumed: dict[str, object] | None = None,
+) -> tuple[str, dict[str, object]]:
+    """Return one terminal cycle outcome. Activation is never order consumption."""
+
+    if not _activated_without_submit(activation):
+        return _activation_failure_outcome(activation)
+    if discovery_error is not None:
+        return (
+            CYCLE_BLOCKED,
+            {
+                "status": "BLOCKED",
+                "reason": discovery_error,
+                "submit_calls": 0,
+                "live": "DENIED",
+            },
+        )
+    if discovered is None:
+        return (CYCLE_ACTIVATE_ONLY, activation)
+    if consumed is None:
+        return (
+            CYCLE_BLOCKED,
+            {
+                "status": "BLOCKED",
+                "reason": "UNATTENDED_CONSUMPTION_ABSENT",
+                "submit_calls": 0,
+                "live": "DENIED",
+            },
+        )
+    if _submitted_from_broker_evidence(consumed):
+        return (CYCLE_SUBMITTED, consumed)
+    reason = str(consumed.get("reason", ""))
+    submits = consumed.get("submit_calls")
+    if consumed.get("status") == "BLOCKED" and submits == 0:
+        if reason in _UNCERTAIN_REASONS:
+            return (CYCLE_UNCERTAIN, consumed)
+        return (CYCLE_BLOCKED, consumed)
+    uncertain_reason = reason if reason in _UNCERTAIN_REASONS else "UNCERTAIN_EXECUTION_NO_RETRY"
+    return (
+        CYCLE_UNCERTAIN,
+        {
+            "status": "BLOCKED",
+            "reason": uncertain_reason,
+            "submit_calls": 0,
+            "live": "DENIED",
+        },
+    )
+
+
+def emit_unattended_cycle_report(outcome: str, result: dict[str, object]) -> int:
+    """Print one terminal cycle report. Exit code matches the outcome."""
+
+    status = str(result.get("status", "BLOCKED"))
+    reason = str(result.get("reason", "UNATTENDED_CYCLE_FAILED"))
+    submits = result.get("submit_calls", 0)
+    live = str(result.get("live", "DENIED"))
+    if live != "DENIED":
+        outcome = CYCLE_CONTRADICTION
+        status = "BLOCKED"
+        reason = "LIVE_DENIED"
+        submits = 0
+        live = "DENIED"
+    exit_code = _cycle_exit_code(outcome)
+    if not _outcome_matches_result(outcome, status, submits, exit_code):
+        outcome = CYCLE_CONTRADICTION
+        exit_code = 1
+        if status == "SUBMITTED" and submits != 1:
+            status = "BLOCKED"
+            reason = "CYCLE_STATUS_CONTRADICTION"
+            submits = 0
+    print("UNATTENDED_CYCLE_OUTCOME=" + outcome)
+    print("UNATTENDED_STATUS=" + status)
+    print("UNATTENDED_REASON=" + reason)
+    print("UNATTENDED_SUBMIT_CALLS=" + str(submits))
+    print("LIVE=" + live)
+    return exit_code
+
+
+def _activated_without_submit(result: dict[str, object]) -> bool:
+    return result.get("status") == "ACTIVATED" and result.get("submit_calls") == 0
+
+
+def _submitted_from_broker_evidence(result: dict[str, object]) -> bool:
+    return (
+        result.get("status") == "SUBMITTED"
+        and result.get("submit_calls") == 1
+        and str(result.get("reason", "")) in _SUBMITTED_REASONS
+    )
+
+
+def _activation_failure_outcome(activation: dict[str, object]) -> tuple[str, dict[str, object]]:
+    reason = str(activation.get("reason", ""))
+    if reason in _UNCERTAIN_REASONS:
+        return (CYCLE_UNCERTAIN, activation)
+    return (CYCLE_BLOCKED, activation)
+
+
+def _cycle_exit_code(outcome: str) -> int:
+    if outcome in {CYCLE_ACTIVATE_ONLY, CYCLE_SUBMITTED}:
+        return 0
+    return 1
+
+
+def _outcome_matches_result(outcome: str, status: str, submits: object, exit_code: int) -> bool:
+    if outcome == CYCLE_ACTIVATE_ONLY:
+        return status == "ACTIVATED" and submits == 0 and exit_code == 0
+    if outcome == CYCLE_SUBMITTED:
+        return status == "SUBMITTED" and submits == 1 and exit_code == 0
+    if outcome == CYCLE_BLOCKED:
+        return status == "BLOCKED" and submits == 0 and exit_code == 1
+    if outcome == CYCLE_UNCERTAIN:
+        return status != "SUBMITTED" and submits == 0 and exit_code == 1
+    if outcome == CYCLE_CONCURRENT:
+        return status == "BLOCKED" and submits == 0 and exit_code == 1
+    return False
+
+
+def run_scheduled_cycle() -> int:
+    """Run one scheduled cycle and emit one terminal outcome."""
+
+    activation = dispatch_production(
         {
             "symbol": "AAPL",
             "side": "BUY",
@@ -801,35 +1059,58 @@ def main() -> int:
             "activate_only": "True",
         }
     )
-    print("UNATTENDED_STATUS=" + str(result.get("status")))
-    print("UNATTENDED_REASON=" + str(result.get("reason")))
-    print("UNATTENDED_SUBMIT_CALLS=" + str(result.get("submit_calls")))
-    print("LIVE=DENIED")
-    activated = result.get("status") == "ACTIVATED" and result.get("submit_calls") == 0
-    if not activated:
-        return 1
+    if not _activated_without_submit(activation):
+        outcome, terminal = classify_scheduled_cycle_outcome(activation=activation)
+        return emit_unattended_cycle_report(outcome, terminal)
     try:
         discovered = discover_unattended_statsedge_instruction()
     except GrantError as error:
-        print("UNATTENDED_STATUS=BLOCKED")
-        print("UNATTENDED_REASON=" + error.reason)
-        print("UNATTENDED_SUBMIT_CALLS=0")
-        print("LIVE=DENIED")
-        return 1
+        outcome, terminal = classify_scheduled_cycle_outcome(
+            activation=activation,
+            discovery_error=error.reason,
+        )
+        return emit_unattended_cycle_report(outcome, terminal)
     if discovered is None:
-        return 0
+        outcome, terminal = classify_scheduled_cycle_outcome(
+            activation=activation,
+            discovered=None,
+        )
+        return emit_unattended_cycle_report(outcome, terminal)
     consumed = dispatch_production(discovered)
-    print("UNATTENDED_STATUS=" + str(consumed.get("status")))
-    print("UNATTENDED_REASON=" + str(consumed.get("reason")))
-    print("UNATTENDED_SUBMIT_CALLS=" + str(consumed.get("submit_calls")))
-    print("LIVE=DENIED")
-    submitted = consumed.get("status") == "SUBMITTED" and consumed.get("submit_calls") == 1
-    blocked_clear = consumed.get("status") == "BLOCKED" and consumed.get("submit_calls") == 0
-    if submitted:
-        return 0
-    if blocked_clear:
-        return 1
-    return 1
+    outcome, terminal = classify_scheduled_cycle_outcome(
+        activation=activation,
+        discovered=discovered,
+        consumed=consumed,
+    )
+    return emit_unattended_cycle_report(outcome, terminal)
+
+
+def main() -> int:
+    """Scheduled unattended entry. Never submits historical Test A."""
+
+    os.environ["LANE2_UNATTENDED_RUNTIME"] = "1"
+    lock = UnattendedCycleLock()
+    try:
+        lock.acquire()
+    except GrantError as error:
+        outcome = (
+            CYCLE_CONCURRENT
+            if error.reason == "CONCURRENT_UNATTENDED_CYCLE"
+            else CYCLE_BLOCKED
+        )
+        return emit_unattended_cycle_report(
+            outcome,
+            {
+                "status": "BLOCKED",
+                "reason": error.reason,
+                "submit_calls": 0,
+                "live": "DENIED",
+            },
+        )
+    try:
+        return run_scheduled_cycle()
+    finally:
+        lock.release()
 
 
 if __name__ == "__main__":

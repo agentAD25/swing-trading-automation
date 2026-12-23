@@ -21,6 +21,15 @@ _SRC = Path(__file__).resolve().parents[2] / "src" / "swingtrade"
 _NOW = datetime(2026, 12, 21, 18, 0, tzinfo=UTC)
 
 
+def _isolate_cycle_lock(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("LANE2_UNATTENDED_RUNTIME", "1")
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_grant.program_data_directory",
+        lambda: tmp_path,
+    )
+    (tmp_path / "swing-trading" / "lane2-paper-standing").mkdir(parents=True)
+
+
 def test_production_runtime_does_not_reenter_attended_cli() -> None:
     source = (_SRC / "alpaca_paper_production_runtime.py").read_text(encoding="utf-8")
     assert "classify_unattended_sitting(" in source
@@ -141,8 +150,11 @@ def test_unattended_statsedge_sitting_refuses_historical_test_a() -> None:
 
 
 def test_main_no_signal_cycle_stays_activated(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
+    _isolate_cycle_lock(monkeypatch, tmp_path)
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_production_runtime.dispatch_production",
         lambda _instruction: {
@@ -158,13 +170,18 @@ def test_main_no_signal_cycle_stays_activated(
     )
     assert main() == 0
     text = capsys.readouterr().out
+    assert text.count("UNATTENDED_CYCLE_OUTCOME=") == 1
+    assert text.count("UNATTENDED_STATUS=") == 1
+    assert "UNATTENDED_CYCLE_OUTCOME=ACTIVATE_ONLY_NO_SUBMISSION" in text
     assert "UNATTENDED_STATUS=ACTIVATED" in text
     assert "UNATTENDED_SUBMIT_CALLS=0" in text
     assert "LIVE=DENIED" in text
 
 
 def test_main_synthetic_instruction_uses_production_dispatch(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     seen: list[dict[str, str]] = []
 
@@ -184,6 +201,7 @@ def test_main_synthetic_instruction_uses_production_dispatch(
             "live": "DENIED",
         }
 
+    _isolate_cycle_lock(monkeypatch, tmp_path)
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_production_runtime.dispatch_production",
         _dispatch,
@@ -205,6 +223,11 @@ def test_main_synthetic_instruction_uses_production_dispatch(
     text = capsys.readouterr().out
     assert seen[1]["source"] == "STATSEDGE"
     assert seen[1]["instruction_id"] == "statsedge_instruction_01"
+    assert text.count("UNATTENDED_CYCLE_OUTCOME=") == 1
+    assert text.count("UNATTENDED_STATUS=") == 1
+    assert "UNATTENDED_CYCLE_OUTCOME=BLOCKED" in text
+    assert "UNATTENDED_STATUS=BLOCKED" in text
+    assert "UNATTENDED_STATUS=ACTIVATED" not in text
     assert "UNATTENDED_SUBMIT_CALLS=0" in text
     assert "LIVE=DENIED" in text
     assert "api.alpaca.markets" not in text.replace("paper-api.alpaca.markets", "")

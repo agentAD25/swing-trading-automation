@@ -56,3 +56,23 @@ unresolved.
 Until this ADR is accepted and the named gates pass, unattended submission
 stays closed. Campaign identity, counters, consumed releases, and historical
 receipts are preserved. Trust-root rotation is a separate Operator procedure.
+
+## Validation and rollback
+
+Option A, if later accepted, is source-exact. An
+`unattended-activation.json` record is effective only when trusted
+`checkout_identity()` matches that record's `source_commit` and
+`source_tree`, the campaign remains `paper-campaign-1`, and `live` remains
+`DENIED`. A record bound to installed source `57ab12f8985c597495299def119fbb929d4784f3`
+cannot authorize a different executable. Environment values are not trusted
+source identity. Scheduled cycles emit one terminal
+`UNATTENDED_CYCLE_OUTCOME`; activation is not order consumption.
+
+This section does not accept the ADR and does not activate unattended
+submission.
+
+## Unresolved questions
+
+- Operator acceptance of Option A for a named successor commit and tree.
+- Source-exact reactivation after any future deployment.
+- Instruction-specific grants remain separate from standing policy.
