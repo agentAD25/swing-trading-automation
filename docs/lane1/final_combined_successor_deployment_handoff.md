@@ -1,15 +1,13 @@
 # Final Lane 2 source-bound deployment handoff
 
-- Status: ADR-0017 Option A acceptance descendant independently
-  verified. Canonical promotion of that descendant is gated on one
-  remaining exact-source token. Do not run PostgreSQL acceptance on
-  `f4448c8` if this descendant will become the installed identity.
+- Status: Exact integration complete. Released to Lane 2 for attended
+  deployment of `7e55bd5`. Not unattended-activated. Zero PAPER
+  submissions in this sitting.
 - Date: 2026-12-23
 - Classification:
-  `LANE1_ADR0017_STANDING_UNATTENDED_ACCEPTANCE_INDEPENDENTLY_VERIFIED_EXACT_GRANT_PENDING`
-- Canonical main remains `f4448c8f5f73db4b38286a3e72d80dd060a08888` /
-  `b35028de76cf681fc75a48742b772dbffcffa866` until exact
-  fast-forward of `7e55bd5`.
+  `LANE1_ADR0017_STANDING_UNATTENDED_ACCEPTANCE_EXACT_INTEGRATION_COMPLETE_LANE2_DEPLOYMENT_RELEASED`
+- Canonical main is now `7e55bd5975d7d0d4f4883ac9a12b0693ba6dc99d` /
+  `dfe07f1f247f1d3113ac8c95b436852a2522be71`.
 - StatsEdge economic-admission renewal Option A is evaluator-effective
   on `origin/main` through `expires_at=1799080931`.
 - `LIVE` remains unauthorized.
@@ -35,17 +33,9 @@ Final verified identity (policy-record descendant of `f4448c8`):
 | Skips | `FINAL_WRITER_RECOVERY_PRESENT` (2); disposable PostgreSQL grant (1). Skips are not passes. |
 | Parent PASS `2e4121d6-8dc0-4c2f-bf3c-e82852adfcda` | Not transferred |
 
-Do not install or run PostgreSQL acceptance against `f4448c8` if this
-descendant will be the production identity. Do not install `f936306`,
-`2f62447`, `5671f68`, `84f5a242`, `b028369`, or `57ab12f`.
-
-Remaining exact integration token, then Lane 1 fast-forwards:
-
-`LANE1_ADR0017_STANDING_UNATTENDED_ACCEPTANCE_EXACT_INTEGRATION_AUTHORIZED`
-
-onto current main `f4448c8` / `b35028de`. Mechanism: one non-forced
-fast-forward. GitHub predicted merge SHAs are forbidden. After that
-fast-forward, install `7e55bd5` / `dfe07f1`.
+Do not install `f4448c8`, `f936306`, `2f62447`, `5671f68`,
+`84f5a242`, `b028369`, or `57ab12f`. Install `7e55bd5` / `dfe07f1`
+after the deploy token is effective.
 
 ## Preserved capabilities
 
@@ -68,7 +58,8 @@ fast-forward, install `7e55bd5` / `dfe07f1`.
   Operator decision
   `OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_WINDOW_RENEWED`
   is recorded separately from the integration token.
-- Lane 3 ADR-0017 Accepted. Lane 2 ADR-0017 remains Proposed.
+- Lane 3 ADR-0017 Accepted. Lane 2 ADR-0017 Option A is Accepted on
+  canonical main. This is not unattended activation.
 
 ## Current protected checkouts (do not move in this packet)
 
@@ -81,9 +72,8 @@ fast-forward, install `7e55bd5` / `dfe07f1`.
 - Intake already reads `origin/main` inspection JSON. Do not move
   Gmail HEAD unless a later grant names a different executable.
 
-`f4448c8` receipts do not bind `7e55bd5`. Do not start PostgreSQL
-acceptance on `f4448c8` if this descendant will be installed.
-Refresh the three PostgreSQL sittings after install of `7e55bd5`.
+`f4448c8` receipts do not bind `7e55bd5`. Refresh the three
+PostgreSQL sittings after install of `7e55bd5`.
 Historical `DEP-DB-005` writer identity may be reused. Campaign `paper-campaign-1` counters and
 historical consume records are preserved. Track A broker fill
 `direct_aapl_replacement_01` /
@@ -92,15 +82,12 @@ evidence.
 
 ## Gate order (do not skip)
 
-1. Operator issues
-   `LANE1_ADR0017_STANDING_UNATTENDED_ACCEPTANCE_EXACT_INTEGRATION_AUTHORIZED`
-   for `7e55bd5` / `dfe07f1`. Lane 1 exact-fast-forwards canonical
-   main. Lane 2 does not merge main. Prior token
-   `LANE1_COMBINED_PAPER_SUCCESSOR_EXACT_INTEGRATION_AUTHORIZED`
-   named `f4448c8` only and does not transfer.
-2. After `7e55bd5` is an ancestor of `origin/main`, Operator issues
-   deploy and source-exact reactivation tokens in section C of the
-   approval package naming `7e55bd5` / `dfe07f1`.
+1. Done. Operator issued
+   `LANE1_ADR0017_STANDING_UNATTENDED_ACCEPTANCE_EXACT_INTEGRATION_AUTHORIZED`.
+   GitHub `main` fast-forwarded `f4448c8..7e55bd5`. Lane 2 does not
+   merge main.
+2. Operator issues deploy and source-exact reactivation tokens in
+   section C of the approval package naming `7e55bd5` / `dfe07f1`.
 3. Lane 2 installs this exact SHA on
    `D:\SwingTrade\lane2-paper-runtime` using the existing scripts
    in the consolidated successor packet. Abort unless HEAD and
