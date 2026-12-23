@@ -3,6 +3,42 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-23 — Lane 1 ADR-0017 standing unattended PAPER Option A acceptance record
+
+### Scope
+
+Record Operator acceptance of Lane 2 ADR-0017 Option A on a
+policy-only descendant of independently verified combined successor
+`f4448c8`. This entry does not fast-forward canonical main, does not
+install the runtime, and does not submit a PAPER order.
+
+### Starting evidence
+
+Canonical main and installed runtime are
+`f4448c8f5f73db4b38286a3e72d80dd060a08888` /
+`b35028de76cf681fc75a48742b772dbffcffa866`. Independent verifier
+`2e4121d6-8dc0-4c2f-bf3c-e82852adfcda` returned
+`INDEPENDENT_EXACT_TREE_PASS` for that parent only. Canonical
+`docs/adr/0017-standing-unattended-paper-runtime.md` was Proposed with
+a blank Decision. Lane 2 withheld unattended activation for that
+reason. Operator decision
+`OPERATOR_ADR0017_STANDING_UNATTENDED_PAPER_RUNTIME_OPTION_A_ACCEPTED`
+binds parent `f4448c8` / `b35028de`.
+
+### Change
+
+Status becomes Accepted. Decision records Option A for that parent.
+BUY-only unattended PAPER scope, attended close-only SELL remaining
+separable, unattended SELL denied, LIVE denied, and ADR-0018 Proposed
+are preserved. Executable runtime, writer, eligibility, inspection,
+and economic-admission blobs are unchanged.
+
+### Non-effects
+
+This descendant is not unattended activation. Source-exact
+`unattended-activation.json` remains a later token. Parent PASS is
+not transferred. This entry does not embed its own hash.
+
 ## 2026-12-23 — Lane 1 history-preserving merge of PR #181 and PR #183
 
 ### Scope

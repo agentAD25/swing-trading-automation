@@ -1,6 +1,6 @@
 # ADR-0017: Standing unattended Alpaca PAPER runtime
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-21
 - Sole Phase 1 decider: Human Operator
 - Scope: Bounded unattended PAPER execution after standing policy authorization
@@ -51,28 +51,58 @@ unresolved.
 
 ## Decision
 
+Option A is accepted.
+
+The Operator issued
+`OPERATOR_ADR0017_STANDING_UNATTENDED_PAPER_RUNTIME_OPTION_A_ACCEPTED`
+for certified combined successor
+`f4448c8f5f73db4b38286a3e72d80dd060a08888`, tree
+`b35028de76cf681fc75a48742b772dbffcffa866`, verifier
+`2e4121d6-8dc0-4c2f-bf3c-e82852adfcda`.
+
+Accepted Option A is standing unattended PAPER runtime policy. It binds
+PAPER host, campaign `paper-campaign-1`, BUY-only unattended economic
+directions, quantity, notional, exposure, daily and campaign limits,
+order type, time-in-force, market-calendar windows, freshness,
+expiration, revocation, and emergency disable. `LIVE` remains denied.
+Unattended SELL remains denied. Attended close-only SELL remains a
+separable later policy and is not accepted here. Instruction-specific
+StatsEdge grants remain unfilled.
+
+This Decision does not activate unattended execution. An
+`unattended-activation.json` record remains ineffective until trusted
+`checkout_identity()` matches that record's `source_commit` and
+`source_tree`, the campaign remains `paper-campaign-1`, and `live`
+remains `DENIED`. Lane 3
+`docs/adr/0017-statsedge-paper-economic-admission.md` remains a
+distinct Accepted identity and is not re-accepted. ADR-0018 remains
+Proposed and is not reopened.
+
 ## Consequences
 
-Until this ADR is accepted and the named gates pass, unattended submission
-stays closed. Campaign identity, counters, consumed releases, and historical
-receipts are preserved. Trust-root rotation is a separate Operator procedure.
+Unattended submission stays closed until source-exact activation and
+the remaining operational gates pass. Campaign identity, counters,
+consumed releases, and historical receipts are preserved. Trust-root
+rotation is a separate Operator procedure. This descendant records
+policy acceptance only; it does not change executable runtime source.
 
 ## Validation and rollback
 
-Option A, if later accepted, is source-exact. An
-`unattended-activation.json` record is effective only when trusted
-`checkout_identity()` matches that record's `source_commit` and
-`source_tree`, the campaign remains `paper-campaign-1`, and `live` remains
-`DENIED`. A record bound to installed source `57ab12f8985c597495299def119fbb929d4784f3`
-cannot authorize a different executable. Environment values are not trusted
+Option A is source-exact. An `unattended-activation.json` record is
+effective only when trusted `checkout_identity()` matches that
+record's `source_commit` and `source_tree`, the campaign remains
+`paper-campaign-1`, and `live` remains `DENIED`. A record bound to
+installed source `57ab12f8985c597495299def119fbb929d4784f3` cannot
+authorize a different executable. Environment values are not trusted
 source identity. Scheduled cycles emit one terminal
 `UNATTENDED_CYCLE_OUTCOME`; activation is not order consumption.
 
-This section does not accept the ADR and does not activate unattended
-submission.
+This section does not activate unattended submission.
 
 ## Unresolved questions
 
-- Operator acceptance of Option A for a named successor commit and tree.
-- Source-exact reactivation after any future deployment.
+- Source-exact reactivation after any future deployment of a later
+  successor commit and tree.
 - Instruction-specific grants remain separate from standing policy.
+- Attended close-only SELL standing-direction amendment remains a
+  separable Operator token.
