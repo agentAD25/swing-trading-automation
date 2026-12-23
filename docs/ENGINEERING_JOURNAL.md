@@ -3,6 +3,48 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-23 — Lane 3 Dual S+A inspection-activation bind to 70e20d19
+
+### Scope
+
+Prepare authorization descendant A that rebinds the public inspection-activation
+record to independently verified executable source S `70e20d19` / `ba43bac2`.
+This entry does not integrate A, does not deploy Windows, does not poll Gmail,
+and does not authorize an unidentified future instruction.
+
+### Starting evidence
+
+Canonical main at preparation is
+`57ab12f8985c597495299def119fbb929d4784f3` /
+`33306e96e3bb1a18639eebea0274842bc16d4457`. Installed eligibility blob is
+`f6200ba620fec969f3a26a371f916c777fa8e0d8`, matching S `70e20d19`. Canonical
+inspection JSON still names `ad57a808df56685b60e3978e636457888b119bb1` /
+`99ab935f0eaa3b05b266c487b8d55dc65a9f884f` / verifier
+`bc-c9185d11-221c-479c-8e7b-c88ed824c25d`, whose eligibility blob is
+`ef233f366f9606296b24c49d8b4326b61a2a46e8`. Exact-source comparison therefore
+keeps `production_forward_intake_enabled()` False. Economic admission on
+canonical main remains AUTHORIZED through `expires_at=1798077600`.
+
+### Change
+
+Public record `docs/connectivity/gmail-statsedge-inspection-activation.json`
+keeps decision `OPERATOR_LANE3_STATSEDGE_INSPECTION_ACTIVATION_AUTHORIZED`,
+scope `same-run acquired-message inspection only`, `revoked=false`, and the
+existing window `1796681911`–`1804457911`. Named S, tree, and verifier move
+to `70e20d19` / `ba43bac2` / `bc-b732869d-f252-42b2-9266-5c7954474135`.
+Eligibility Python is unchanged. Tests stop requiring live Dual S+A gates to
+be False and keep extra-argument, blob-mismatch, expiry, revocation, and
+ancestry fail-closed checks.
+
+### Readiness
+
+A is not independently verified and not canonical until Lane 1 exact
+integration. Forward intake becomes live-effective only when A is an ancestor
+of `origin/main`, the named S remains an ancestor, HEAD eligibility blob
+equals `f6200ba6`, and the window is current. Instruction-specific Lane 3
+grant and authentic executable handoff remain unfilled. `LIVE` remains
+unauthorized. This entry does not embed its own hash.
+
 ## 2026-12-22 — Lane 3 Dual S+A Tuesday/Wednesday economic-admission restoration
 
 ### Scope

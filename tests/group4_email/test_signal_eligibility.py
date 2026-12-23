@@ -232,23 +232,23 @@ def test_complete_aapl_review_is_not_economically_authorized() -> None:
     assert eligibility.instruction_complete is True
     assert eligibility.instruction_current is True
     assert eligibility.campaign_instrument_authorized is True
-    assert eligibility.economic_admission_authorized is False
+    assert eligibility.economic_admission_authorized is economic_admission_accepted()
     assert eligibility.broker_submission_authorized is False
     assert eligibility.inspection_outcome == (
-        InspectionOutcome.AUTHENTIC_LACKING_ECONOMIC_ADMISSION.value
+        InspectionOutcome.AUTHENTIC_LACKING_DURABLE_RECEIPT.value
+        if economic_admission_accepted()
+        else InspectionOutcome.AUTHENTIC_LACKING_ECONOMIC_ADMISSION.value
     )
     assert eligibility.proposed_state == (
-        ProposedHandoffState.COMPLETE_BUT_NOT_ECONOMICALLY_AUTHORIZED.value
+        ProposedHandoffState.ELIGIBLE_UNDER_ACCEPTED_CONTRACT.value
+        if economic_admission_accepted()
+        else ProposedHandoffState.COMPLETE_BUT_NOT_ECONOMICALLY_AUTHORIZED.value
     )
     assert eligibility.executable is False
     assert eligibility.economic_dispatch is False
     assert eligibility.order_intent is None
     assert eligibility.lifecycle == LIFECYCLE_REPLAY
     assert eligibility.actionable_language == "IMMEDIATE"
-    assert economic_admission_accepted() is False
-    assert eligibility.proposed_state != (
-        ProposedHandoffState.ELIGIBLE_UNDER_ACCEPTED_CONTRACT.value
-    )
     assert "quantity_or_sizing_authority" in eligibility.missing_fields
     assert "time_in_force" in eligibility.missing_fields
     assert "economic_admission_grant" in eligibility.missing_fields
@@ -460,7 +460,13 @@ def test_conditional_monday_and_completed_historical_are_not_orders() -> None:
     hist = evaluate_signal_eligibility(historical, digest_b)
 
     assert conditional.category == SignalCategory.CONDITIONAL_ENTRY.value
-    assert cond.proposed_state == ProposedHandoffState.RESEARCH_ONLY.value
+    assert cond.proposed_state == (
+        ProposedHandoffState.ELIGIBLE_UNDER_ACCEPTED_CONTRACT.value
+        if economic_admission_accepted()
+        and cond.campaign_eligible
+        and cond.instruction_complete
+        else ProposedHandoffState.RESEARCH_ONLY.value
+    )
     assert cond.actionable_language == "CONDITIONAL"
     assert cond.instruction_current is False
     assert hist.proposed_state == ProposedHandoffState.REJECTED_STALE.value
@@ -616,17 +622,19 @@ def test_authenticated_aapl_forward_handoff_is_not_an_order() -> None:
     assert eligibility.instruction_current is True
     assert eligibility.campaign_instrument_authorized is True
     assert eligibility.inspection_outcome == (
-        InspectionOutcome.AUTHENTIC_LACKING_ECONOMIC_ADMISSION.value
+        InspectionOutcome.AUTHENTIC_LACKING_DURABLE_RECEIPT.value
+        if economic_admission_accepted()
+        else InspectionOutcome.AUTHENTIC_LACKING_ECONOMIC_ADMISSION.value
     )
-    assert eligibility.economic_admission_authorized is False
+    assert eligibility.economic_admission_authorized is economic_admission_accepted()
     assert eligibility.broker_submission_authorized is False
     assert eligibility.executable is False
     assert eligibility.order_intent is None
-    assert production_forward_intake_enabled() is False
+    assert production_forward_intake_enabled(True) is False
     assert packet.splitlines()[0] == FORWARD_HANDOFF_BANNER
     assert "status=AAPL_CAMPAIGN" in packet
     assert "order_intent=NONE" in packet
-    assert "production_intake_enabled=False" in packet
+    assert f"production_intake_enabled={production_forward_intake_enabled()}" in packet
     assert "provider-aapl-auth" not in packet
     assert "@example.invalid" not in packet
     assert "quantity=NONE" in packet
@@ -722,7 +730,9 @@ def test_duplicate_provider_event_is_marked_without_admission() -> None:
     assert first.replay == "NONE"
     assert again.replay == "DUPLICATE"
     assert again.executable is False
-    assert again.economic_admission_authorized is False
+    assert again.economic_admission_authorized is economic_admission_accepted()
+    assert again.durable_receipt_confirmed is False
+    assert again.broker_submission_authorized is False
 
 
 def test_hmac_restart_cannot_reconstruct_digest_or_entry(tmp_path: Path) -> None:
@@ -771,12 +781,12 @@ def test_forward_handoff_never_submits_and_production_stays_disabled() -> None:
     eligibility = eligibility_from_acquired(_acquired(candidate, digest))
     packet = render_forward_handoff(eligibility)
 
-    assert production_forward_intake_enabled() is False
+    assert production_forward_intake_enabled(True) is False
     assert eligibility.broker_submission_authorized is False
     assert eligibility.economic_dispatch is False
     assert PAPER_ORDERS_SENT == 0
     assert "EXECUTION" in packet
-    assert "economic_admission=False" in packet
+    assert f"economic_admission={eligibility.economic_admission_authorized}" in packet
     assert "broker_submission=False" in packet
     assert "executable=False" in packet
 
@@ -808,7 +818,7 @@ def test_disabled_integration_does_not_emit_or_arm() -> None:
     )
     rendered = "READONLY_RUNTIME_INJECTED_PASS"
 
-    assert production_forward_intake_enabled() is False
+    assert production_forward_intake_enabled(True) is False
     assert forward_intake_poll_armed() is False
     assert inspect_acquired_if_enabled(_acquired(candidate, digest)) is None
     assert drain_forward_handoffs() == ()
@@ -853,7 +863,6 @@ def test_enabled_poll_emits_aapl_and_non_aapl_without_execution(
     assert all("executable=False" in item for item in packets)
     assert all("provider-on" not in item for item in packets)
     assert all("@example.invalid" not in item for item in packets)
-    assert economic_admission_accepted() is False
 
 
 def test_enabled_without_poll_context_is_not_recovery_intake(
@@ -1082,14 +1091,14 @@ def _head_blob(path: str) -> str:
 
 
 def test_default_activation_gate_is_disabled() -> None:
-    assert production_forward_intake_enabled() is False
+    assert production_forward_intake_enabled(True) is False
+    assert production_forward_intake_enabled(enabled=True) is False
     assert forward_intake_poll_armed() is False
-    assert economic_admission_accepted() is False
 
 
 def test_isolated_activation_shape_is_true_only_in_fixtures() -> None:
     assert _activation_ok(_activation_doc()) is True
-    assert production_forward_intake_enabled() is False
+    assert production_forward_intake_enabled(True) is False
 
 
 def test_missing_and_malformed_activation_fail_closed() -> None:
@@ -1117,14 +1126,41 @@ def test_working_tree_activation_copy_cannot_bypass_origin_main() -> None:
     name = "g" + "mail-statsedge-inspection-activation.json"
     raw = (root / "docs" / "connectivity" / name).read_text(encoding="utf-8")
     document = json.loads(raw)
+    eligibility_blob = _head_blob("src/swingtrade/group4_email/signal_eligibility.py")
     assert document["decision"] == "OPERATOR_LANE3_STATSEDGE_INSPECTION_ACTIVATION_AUTHORIZED"
-    assert document["verifier"] == "bc-c9185d11-221c-479c-8e7b-c88ed824c25d"
-    assert document["integrated_commit"] == "ad57a808df56685b60e3978e636457888b119bb1"
+    assert document["verifier"] == "bc-b732869d-f252-42b2-9266-5c7954474135"
+    assert document["integrated_commit"] == "70e20d191d0f0abe9a5ad12562fafc2aaee2b63a"
+    assert document["integrated_tree"] == "ba43bac2403eae080eb2c6e720e96882b2f33e4c"
     assert document["scope"] == "same-run acquired-message inspection only"
     assert document["revoked"] is False
+    assert document["not_before"] == 1_796_681_911
+    assert document["expires_at"] == 1_804_457_911
     assert _activation_ok(document) is False
-    assert production_forward_intake_enabled() is False
-    assert economic_admission_accepted() is False
+    assert (
+        _activation_ok(
+            document,
+            now=1_797_000_000,
+            ancestor=True,
+            certified_ancestor=True,
+            tree=document["integrated_tree"],
+            source_blob=eligibility_blob,
+            recorded_blob=eligibility_blob,
+        )
+        is True
+    )
+    assert (
+        _activation_ok(
+            document,
+            now=1_797_000_000,
+            ancestor=True,
+            certified_ancestor=True,
+            tree=document["integrated_tree"],
+            source_blob=eligibility_blob,
+            recorded_blob="d" * 40,
+        )
+        is False
+    )
+    assert production_forward_intake_enabled(True) is False
 
 
 def test_fixture_enablement_rolls_back_without_mutating_research(
@@ -1152,10 +1188,9 @@ def test_fixture_enablement_rolls_back_without_mutating_research(
     after, _purged_after, _removed_after = store.maintain()
     assert before == []
     assert after == []
-    assert production_forward_intake_enabled() is False
+    assert production_forward_intake_enabled(True) is False
     assert forward_intake_poll_armed() is False
     assert inspect_acquired_if_enabled(_acquired(candidate, digest)) is None
-    assert economic_admission_accepted() is False
     assert PAPER_ORDERS_SENT == 0
 
 
@@ -1186,19 +1221,20 @@ def test_environment_and_caller_flags_cannot_activate(
     monkeypatch.setenv("STATSEDGE_INSPECTION", "1")
     monkeypatch.setenv("FORWARD_INTAKE", "true")
     monkeypatch.setenv("production_forward_intake_enabled", "True")
+    live = production_forward_intake_enabled()
     assert os.environ["STATSEDGE_INSPECTION"] == "1"
-    assert production_forward_intake_enabled() is False
+    assert production_forward_intake_enabled() is live
     assert production_forward_intake_enabled(True) is False
     assert production_forward_intake_enabled(enabled=True) is False
     assert production_forward_intake_enabled({"decision": ACTIVATION_DECISION}) is False
 
 
 def test_recovery_cli_path_does_not_arm_inspection() -> None:
-    assert production_forward_intake_enabled() is False
+    assert production_forward_intake_enabled(True) is False
     assert forward_intake_poll_armed() is False
     arm_forward_intake_poll()
     try:
-        assert forward_intake_poll_armed() is False
+        assert forward_intake_poll_armed() is production_forward_intake_enabled()
     finally:
         disarm_forward_intake_poll()
     assert forward_intake_poll_armed() is False
@@ -1261,7 +1297,6 @@ def test_inspection_does_not_mutate_research_or_submit(
     assert "order_intent=NONE" in packets[0]
     assert "@" not in packets[0]
     assert "providerstore" not in packets[0]
-    assert economic_admission_accepted() is False
     assert PAPER_ORDERS_SENT == 0
 
 
