@@ -49,11 +49,10 @@ def attest_reply_source(
         trust_limitation = assessment.trust_limitation
         parsed_from = BytesParser(policy=policy.default).parsebytes(mime_raw).get("From", "")
         mime_sender = parseaddr(str(parsed_from))[1].strip().lower()
-        if mime_sender and authenticated_sender.strip().lower() not in {"", mime_sender}:
+        if authenticated_sender.strip() == "":
+            raise TradeCompletionRejected("SENDER_UNAUTHENTICATED")
+        if mime_sender and mime_sender != authenticated_sender.strip().lower():
             raise TradeCompletionRejected("SENDER_SPOOFED")
-        if mime_sender:
-            authenticated_sender = mime_sender
-            from_header = str(parsed_from)
         if trusted_receiver:
             raise TradeCompletionRejected("TRUSTED_RECEIVER_CLAIM_REJECTED")
     if intake_attestation not in {"", OFFLINE_SYNTHETIC_INTAKE}:
@@ -63,6 +62,8 @@ def attest_reply_source(
     if mime_raw is not None and intake_attestation != OFFLINE_SYNTHETIC_INTAKE:
         raise TradeCompletionRejected("TRUSTED_RECEIVER_UNAVAILABLE")
     sender = authenticated_sender.strip().lower()
+    if sender == "":
+        raise TradeCompletionRejected("SENDER_UNAUTHENTICATED")
     if sender not in {item.lower() for item in authorized_senders}:
         raise TradeCompletionRejected("SENDER_SPOOFED")
     return ReplyIntakeAttestation(

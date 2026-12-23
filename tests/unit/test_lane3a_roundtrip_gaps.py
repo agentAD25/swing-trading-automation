@@ -139,6 +139,55 @@ def test_mutated_instruction_cannot_use_prior_confirmation() -> None:
     assert validity.value.code == "ECONOMICS_REVISION_REQUIRED"
 
 
+def test_expired_approval_cannot_confirm_publish_or_consume() -> None:
+    ctx, prepared, _, instruction = _approved()
+    assert instruction is not None
+    ctx.now = ctx.expires_at
+    with pytest.raises(TradeCompletionRejected) as confirm:
+        confirm_instruction(prepared, ctx, instruction)
+    assert confirm.value.code == "APPROVAL_EXPIRED"
+    ctx, prepared, _, instruction = _approved()
+    assert instruction is not None
+    confirm_instruction(prepared, ctx, instruction)
+    ctx.now = ctx.expires_at
+    with pytest.raises(TradeCompletionRejected) as publish:
+        publish_handoff(instruction, ctx, prepared.record.request_id)
+    assert publish.value.code == "APPROVAL_EXPIRED"
+    with pytest.raises(TradeCompletionRejected) as consume:
+        consume_once(
+            instruction,
+            ctx,
+            prepared.record.request_id,
+            campaign_id="camp",
+            account_id="acct",
+            session_id="sess",
+        )
+    assert consume.value.code == "APPROVAL_EXPIRED"
+
+
+def test_blank_sender_is_not_filled_from_from_header() -> None:
+    ctx = context()
+    prepared = detect_and_prepare(observation(), ctx)
+    send_approval(prepared, ctx)
+    message = EmailMessage()
+    message["From"] = "Operator <operator@example.invalid>"
+    message.set_content(approval_body(prepared))
+    with pytest.raises(TradeCompletionRejected) as blank:
+        ingest_reply(
+            prepared,
+            ctx,
+            raw_body=approval_body(prepared),
+            from_header="Operator <operator@example.invalid>",
+            authenticated_sender="",
+            receiver_auth_ok=True,
+            message_id="<blank@example.invalid>",
+            source_digest=prepared.idea.source_content_digest,
+            mime_raw=message.as_bytes(),
+            intake_attestation=OFFLINE_SYNTHETIC_INTAKE,
+        )
+    assert blank.value.code == "SENDER_UNAUTHENTICATED"
+
+
 def test_changed_economics_require_new_confirmation() -> None:
     ctx, prepared, record, instruction = _approved()
     assert instruction is not None

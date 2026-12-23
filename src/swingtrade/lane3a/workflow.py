@@ -305,6 +305,7 @@ def confirm_attended(
         raise TradeCompletionRejected("REQUEST_ABSENT")
     if current.revoked:
         raise TradeCompletionRejected("APPROVAL_REVOKED")
+    _require_unexpired(current, context)
     if current.decision != "APPROVE" or current.state is not ApprovalState.APPROVED:
         raise TradeCompletionRejected("OPERATOR_APPROVAL_REQUIRED")
     if current.economics_digest != approved_economics_digest:
@@ -341,6 +342,7 @@ def publish_handoff(
         raise TradeCompletionRejected("REQUEST_ABSENT")
     if current.revoked:
         raise TradeCompletionRejected("APPROVAL_REVOKED")
+    _require_unexpired(current, context, instruction)
     if current.decision != "APPROVE":
         raise TradeCompletionRejected("OPERATOR_APPROVAL_REQUIRED")
     _require_economic_authorization(current, context)
@@ -380,6 +382,7 @@ def consume_once(
         raise TradeCompletionRejected("REQUEST_ABSENT")
     if current.revoked:
         raise TradeCompletionRejected("APPROVAL_REVOKED")
+    _require_unexpired(current, context, instruction)
     if current.decision != "APPROVE":
         raise TradeCompletionRejected("OPERATOR_APPROVAL_REQUIRED")
     _require_economic_authorization(current, context)
@@ -659,8 +662,19 @@ def _instruction_binding_key(instruction: CompletedInstruction) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _require_unexpired(
+    current: ApprovalRecord,
+    context: WorkflowContext,
+    instruction: CompletedInstruction | None = None,
+) -> None:
+    if context.now >= current.expires_at or current.state is ApprovalState.EXPIRED:
+        raise TradeCompletionRejected("APPROVAL_EXPIRED")
+    if instruction is not None and instruction.approval_expiration.timestamp() <= context.now:
+        raise TradeCompletionRejected("APPROVAL_EXPIRED")
+
+
 def _require_economic_authorization(current: ApprovalRecord, context: WorkflowContext) -> None:
-    if context.require_attended_confirmation and not current.attended_confirmed:
+    if not current.attended_confirmed:
         raise TradeCompletionRejected("ATTENDED_CONFIRMATION_REQUIRED")
     if context.require_lane4_durability and not getattr(context.store, "postgresql_durable", False):
         raise TradeCompletionRejected("LANE4_DURABILITY_REQUIRED")
