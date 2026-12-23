@@ -181,10 +181,14 @@ def classify_operational_sitting(
         return 1, lines
     track = _env("LANE2_TRACK")
     instruction_id = _env("LANE2_INSTRUCTION_ID")
-    expected_instruction = "direct_aapl_test_a" if track == "A" else instruction_id
+    expected_instruction = instruction_id
     session_id = _env("LANE2_SESSION_ID")
     observed_at = _env("LANE2_OBSERVED_AT")
     production = synthetic is None and ledger is None and open_writer is None
+    if production and track == "A" and instruction_id == "direct_aapl_test_a":
+        lines.append("TWO_TRACK_DENIED HISTORICAL_TEST_A_QUARANTINED")
+        lines.append("SUBMIT_CALLS=0")
+        return 1, lines
     fresh = True if production else session_is_fresh(session_id, observed_at, now=current)
     fabricated = evaluate_acceptance_authority(
         postgres_evidence=_env("LANE2_POSTGRES_EVIDENCE") or "NOT_RUN",

@@ -168,6 +168,10 @@ def test_main_no_signal_cycle_stays_activated(
         "swingtrade.alpaca_paper_production_runtime.discover_unattended_statsedge_instruction",
         lambda: None,
     )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_production_runtime.reconcile_published_acknowledged_fill",
+        lambda: None,
+    )
     assert main() == 0
     text = capsys.readouterr().out
     assert text.count("UNATTENDED_CYCLE_OUTCOME=") == 1
@@ -218,6 +222,10 @@ def test_main_synthetic_instruction_uses_production_dispatch(
             "instruction_id": "statsedge_instruction_01",
             "activate_only": "False",
         },
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_production_runtime.reconcile_published_acknowledged_fill",
+        lambda: None,
     )
     assert main() == 1
     text = capsys.readouterr().out

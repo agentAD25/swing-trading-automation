@@ -46,6 +46,7 @@ from swingtrade.alpaca_paper_order_sim import (
 from swingtrade.execution_ledger import LedgerConflict, LedgerRejected, LedgerUnavailable
 from swingtrade.execution_ledger_paper import (
     AUTHORIZED_ENVIRONMENT,
+    PAPER_MODE,
     PaperAdmission,
     PaperIntent,
     claim_paper_attempt,
@@ -55,6 +56,7 @@ from swingtrade.execution_ledger_paper import (
     record_paper_outcome,
     record_paper_submission,
 )
+from swingtrade.idempotency import input_digest
 from swingtrade.persistence import canonical_decimal
 
 RUNTIME_ROLE_CERTIFIED = False
@@ -1572,6 +1574,149 @@ def recover_after_restart(
         0,
         False,
     )
+
+
+def accepted_writer_digest(intent: PaperIntent) -> str:
+    """Return the accepted writer digest for one PAPER intent. This does not write."""
+
+    quantity = canonical_decimal(intent.quantity)
+    limit = "" if intent.limit_price is None else canonical_decimal(intent.limit_price)
+    economic = {
+        "account_binding": intent.account_binding,
+        "account_namespace": intent.account_namespace,
+        "campaign_binding": intent.campaign_binding,
+        "campaign_id": intent.campaign_id,
+        "client_order_id": intent.client_order_id,
+        "correlation_id": intent.correlation_id,
+        "daily_risk_id": intent.daily_risk_id,
+        "decision_id": intent.decision_id,
+        "environment": AUTHORIZED_ENVIRONMENT,
+        "instrument_id": intent.instrument_id,
+        "intent_id": intent.intent_id,
+        "limit_price": limit,
+        "mode": PAPER_MODE,
+        "order_type": intent.order_type,
+        "quantity": quantity,
+        "session_id": intent.session_id,
+        "side": intent.side,
+        "source_fingerprint": intent.source_fingerprint,
+        "symbol": intent.symbol,
+        "time_in_force": intent.time_in_force,
+    }
+    return input_digest(economic)
+
+
+def reconcile_acknowledged_fill(
+    order: ApprovedOrder,
+    ledger: PaperLedger,
+    *,
+    now: datetime,
+    open_writer: Callable[[], object],
+    open_reader: Callable[[], object],
+    commit: Callable[[object], None],
+    observe_order: Callable[[str], object],
+    close: Callable[[object], None] | None = None,
+    digest: str | None = None,
+) -> LifecycleResult:
+    """Persist a later terminal fill for an acknowledged order. Never submits."""
+
+    intent, identity, broker_id = identities(order, observed_at=now)
+    writer_digest = digest if digest is not None else accepted_writer_digest(intent)
+    opened: list[object] = []
+
+    def _open(factory: Callable[[], object]) -> object:
+        connection = factory()
+        opened.append(connection)
+        return connection
+
+    def _close_all() -> None:
+        if close is None:
+            return
+        while opened:
+            close(opened.pop())
+
+    try:
+        reader = _open(open_reader)
+        recovered = recover_committed_lifecycle(ledger, reader, intent.intent_id, writer_digest)
+        outcome = str(getattr(recovered, "outcome", "NONE"))
+        fill_quantity = str(getattr(recovered, "fill_quantity", "") or "")
+        stored_broker = str(getattr(recovered, "broker_order_id", "") or "")
+        if outcome == "FILL" and fill_quantity in {"1", "1.0", canonical_decimal(order.quantity)}:
+            return LifecycleResult(
+                "FILL",
+                intent.intent_id,
+                writer_digest,
+                broker_id,
+                "FILL",
+                0,
+                False,
+            )
+        if outcome != "ACKNOWLEDGED":
+            return LifecycleResult(
+                "RECONCILE_REQUIRED",
+                intent.intent_id,
+                writer_digest,
+                broker_id,
+                outcome if outcome != "NONE" else "UNKNOWN",
+                0,
+                False,
+            )
+        observed = observe_order(broker_id)
+        client_order_id = str(getattr(observed, "client_order_id", "") or "")
+        broker_order_id = str(getattr(observed, "broker_order_id", "") or "")
+        status = str(getattr(observed, "status", "") or "")
+        symbol = getattr(observed, "symbol", None)
+        side = getattr(observed, "side", None)
+        qty = getattr(observed, "qty", None)
+        filled_qty = getattr(observed, "filled_qty", None)
+        if client_order_id != broker_id:
+            raise GrantError("BROKER_IDENTITY_CONFLICT")
+        if stored_broker and broker_order_id and stored_broker != broker_order_id:
+            raise GrantError("BROKER_IDENTITY_CONFLICT")
+        if symbol not in {None, order.symbol} or side not in {None, "buy", "BUY"}:
+            raise GrantError("BROKER_IDENTITY_CONFLICT")
+        if qty is not None and Decimal(str(qty)) != order.quantity:
+            raise GrantError("BROKER_IDENTITY_CONFLICT")
+        if status != "filled" or filled_qty is None or Decimal(str(filled_qty)) != order.quantity:
+            return LifecycleResult(
+                "RECONCILE_REQUIRED",
+                intent.intent_id,
+                writer_digest,
+                broker_id,
+                "ACKNOWLEDGED",
+                0,
+                False,
+            )
+        _record(
+            ledger,
+            lambda: _open(open_writer),
+            commit,
+            intent.intent_id,
+            identity,
+            "FILL",
+            order.quantity,
+            broker_order_id=broker_order_id or stored_broker or None,
+            broker_status="filled",
+        )
+        confirmed_reader = _open(open_reader)
+        confirmed = recover_committed_lifecycle(
+            ledger, confirmed_reader, intent.intent_id, writer_digest
+        )
+        if str(getattr(confirmed, "outcome", "")) != "FILL":
+            raise GrantError("COMMIT_UNCONFIRMED")
+        if getattr(confirmed, "authorizes_submission", False):
+            raise GrantError("WRITER_AUTHORIZATION_REJECTED")
+        return LifecycleResult(
+            "FILL",
+            intent.intent_id,
+            writer_digest,
+            broker_id,
+            "FILL",
+            0,
+            False,
+        )
+    finally:
+        _close_all()
 
 
 _CONSUMED_RELEASES: set[str] = set()

@@ -440,6 +440,7 @@ class IndividualOrderObservation:
         "campaign_owned",
         "client_order_id",
         "filled_at",
+        "filled_avg_price",
         "filled_qty",
         "historical_fills_included",
         "lookup_identity",
@@ -473,6 +474,7 @@ class IndividualOrderObservation:
         provider_created_at: datetime | None,
         provider_updated_at: datetime | None,
         filled_at: datetime | None,
+        filled_avg_price: Decimal | None,
         observed_at: datetime,
         session_id: str,
         campaign_id: str,
@@ -492,6 +494,7 @@ class IndividualOrderObservation:
         self.provider_created_at = provider_created_at
         self.provider_updated_at = provider_updated_at
         self.filled_at = filled_at
+        self.filled_avg_price = filled_avg_price
         self.observed_at = observed_at
         self.session_id = session_id
         self.campaign_id = campaign_id
@@ -556,6 +559,11 @@ def parse_individual_order(
     created = _supplied_time(body, "created_at", observed_at)
     updated = _supplied_time(body, "updated_at", observed_at)
     filled_at = _supplied_time(body, "filled_at", observed_at)
+    filled_avg_price = None
+    if "filled_avg_price" in body and body.get("filled_avg_price") is not None:
+        filled_avg_price = _decimal(body.get("filled_avg_price"))
+        if filled_avg_price <= 0:
+            raise BrokerReadError("MALFORMED_BODY")
     if created is not None and updated is not None and updated < created:
         raise BrokerReadError("TIMESTAMP_REJECTED")
     if created is not None and filled_at is not None and filled_at < created:
@@ -577,6 +585,7 @@ def parse_individual_order(
         provider_created_at=created,
         provider_updated_at=updated,
         filled_at=filled_at,
+        filled_avg_price=filled_avg_price,
         observed_at=observed_at,
         session_id=session_id,
         campaign_id=campaign_id,

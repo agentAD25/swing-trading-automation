@@ -3,6 +3,59 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-23 — Lane 2 Track A fill reconciliation and successive-instruction closure
+
+### Scope
+
+Add the minimum Lane 2 production path that can persist a later terminal PAPER
+fill after acknowledgment, correct attended Track A identity so a successive
+authorized instruction is not bound to historical Test A, and keep Track B
+position limits unchanged. This entry does not integrate the candidate, does
+not overwrite successor receipts, and does not submit a PAPER order.
+
+### Starting evidence
+
+Canonical main and installed runtime were
+`57ab12f8985c597495299def119fbb929d4784f3` /
+`33306e96e3bb1a18639eebea0274842bc16d4457`. Writer blob
+`b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`. At 14:52:26Z the broker order
+`59e934e3-0fba-47b3-b468-977a73d7bd1c` for instruction
+`direct_aapl_replacement_01` was filled quantity 1. Durable recovery remained
+`ACKNOWLEDGED`, fill quantity empty, broker status `pending_new`, restart
+`RECONCILE`, `authorizes_submission=False`. Daily admissions 1, campaign
+admissions 2, AAPL position 1, open orders 0. The accepted writer allows
+`ACKNOWLEDGED` to `FILL`. Installed `reconcile_paper_order` is a GET lookup
+and does not persist. Offline order reconciliation does not write. Production
+lifecycle `_require_terms` allows only BUY. `MAX_POSITION=1` therefore blocks
+the next BUY while the AAPL position remains 1.
+
+### Change
+
+`reconcile_acknowledged_fill` recovers the acknowledged intent, verifies
+broker and client identity, and records `FILL` through the accepted writer
+with submit 0. Replay of a complete fill is idempotent. The attended CLI now
+binds Track A to the supplied instruction and quarantines production
+`direct_aapl_test_a`. The scheduled cycle can report `FILL_RECONCILED` with
+submit 0. Individual-order observation retains `filled_avg_price` when the
+provider supplies it. No SELL path was added. Position and campaign ceilings
+are unchanged.
+
+### Verification
+
+Focused offline suites covering fill reconciliation, successive-instruction
+CLI, unattended dispatch, source-bound activation, P0 production execution,
+public CLI, combined acceptance, StatsEdge consumer, and Test B public CLI
+passed. Two-track runner tests require a clean tree and are re-run after
+commit. Independent exact-tree verification is recorded separately.
+
+### Non-effects
+
+Installed runtime `D:\SwingTrade\lane2-paper-runtime` was not modified.
+Durable production outcome remains `ACKNOWLEDGED` until this candidate is
+independently verified, integrated, and installed. No PAPER submission
+occurred in this assignment. Historical Test A remains quarantined.
+`LIVE` remains denied.
+
 ## 2026-12-23 — Lane 2 unattended StatsEdge consumption wiring
 
 ### Scope

@@ -126,7 +126,7 @@ def _bind_positive_path(
     )
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_operational_release.load_published_release",
-        lambda: ({"instruction_id": "direct_aapl_test_a"}, _RELEASE),
+        lambda: ({"instruction_id": "direct_aapl_successive_01"}, _RELEASE),
     )
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_operational_observations.collect_operational_observations",
@@ -183,7 +183,7 @@ def _bind_positive_path(
         lambda: None,
     )
     monkeypatch.setenv("LANE2_TRACK", "A")
-    monkeypatch.setenv("LANE2_INSTRUCTION_ID", "direct_aapl_test_a")
+    monkeypatch.setenv("LANE2_INSTRUCTION_ID", "direct_aapl_successive_01")
     monkeypatch.setenv("LANE2_LIMIT_PRICE", "10")
     monkeypatch.setenv("LANE2_POSTGRES_EVIDENCE", "NOT_RUN")
     monkeypatch.setenv("LANE2_APPLICATION_ROLE_EVIDENCE", "NOT_RUN")

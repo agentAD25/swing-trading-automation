@@ -305,6 +305,10 @@ def test_main_uncertain_submission_is_not_consumption(
             "activate_only": "False",
         },
     )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_production_runtime.reconcile_published_acknowledged_fill",
+        lambda: None,
+    )
     assert main() == 1
     text = capsys.readouterr().out
     assert "UNATTENDED_CYCLE_OUTCOME=UNCERTAIN_NO_RETRY" in text
@@ -360,6 +364,10 @@ def test_scheduled_entrypoint_no_signal_uses_real_dispatch(
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_campaign.renew_unattended_session",
         lambda: "SESSION_ALREADY_CURRENT",
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_production_runtime.reconcile_published_acknowledged_fill",
+        lambda: None,
     )
     assert main() == 0
     text = capsys.readouterr().out
@@ -419,6 +427,10 @@ def test_scheduled_entrypoint_grant_denial_is_blocked_not_activated(
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_production_runtime.discover_unattended_statsedge_instruction",
         lambda: (_ for _ in ()).throw(GrantError("INSTRUCTION_GRANT_DENIED")),
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_production_runtime.reconcile_published_acknowledged_fill",
+        lambda: None,
     )
     assert main() == 1
     text = capsys.readouterr().out

@@ -58,7 +58,7 @@ def _cli_order():
         campaign_id="camp",
         account_id="acct",
         session_id="sess",
-        instruction_id="direct_aapl_test_a",
+        instruction_id="direct_aapl_successive_01",
     )
 
 

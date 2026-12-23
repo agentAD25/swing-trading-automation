@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import BinaryIO
@@ -42,6 +43,7 @@ CYCLE_ACTIVATE_ONLY = "ACTIVATE_ONLY_NO_SUBMISSION"
 CYCLE_BLOCKED = "BLOCKED"
 CYCLE_SUBMITTED = "SUBMITTED"
 CYCLE_UNCERTAIN = "UNCERTAIN_NO_RETRY"
+CYCLE_FILL_RECONCILED = "FILL_RECONCILED"
 CYCLE_CONCURRENT = "CONCURRENT_CYCLE_BLOCKED"
 CYCLE_CONTRADICTION = "CYCLE_STATUS_CONTRADICTION"
 CYCLE_LOCK_NAME = "unattended-cycle.lock"
@@ -778,6 +780,125 @@ def reconcile_uncertain_submission(submission_state: str) -> dict[str, object]:
     }
 
 
+def _observe_production_order(broker_client_order_id: str) -> object:
+    """Read one PAPER order by client identity. This does not submit."""
+
+    from swingtrade.alpaca_paper_broker_read import read_paper_broker
+
+    decision = read_paper_broker("order_client", client_order_id=broker_client_order_id)
+    if decision.observation is None:
+        raise GrantError("ORDER_UNCONFIRMED")
+    return decision.observation
+
+
+def reconcile_published_acknowledged_fill(
+    *,
+    now: datetime | None = None,
+    observe_order: Callable[[str], object] | None = None,
+) -> dict[str, object] | None:
+    """Persist a later terminal fill for the published acknowledged instruction.
+
+    This path never admits, never submits, and never rewrites acknowledgment
+    evidence. Historical Test A stays quarantined.
+    """
+
+    current = datetime.now(UTC) if now is None else now
+    from swingtrade.alpaca_paper_acceptance_cli import (
+        production_close,
+        production_commit,
+        production_open_connection,
+    )
+    from swingtrade.alpaca_paper_campaign import (
+        _session_start,
+        authorize_campaign,
+        publication_root,
+    )
+    from swingtrade.alpaca_paper_lifecycle import (
+        IntegratedPaperLedger,
+        accepted_writer_digest,
+        approved_test_order,
+        identities,
+        reconcile_acknowledged_fill,
+        recover_committed_lifecycle,
+    )
+    from swingtrade.alpaca_paper_operational_release import load_published_release
+
+    try:
+        fields, release_id = load_published_release()
+    except GrantError:
+        return None
+    instruction_id = str(fields.get("instruction_id", ""))
+    if instruction_id in {"", "direct_aapl_test_a"}:
+        return None
+    try:
+        limit_price = Decimal(str(fields.get("limit_price", "")))
+        quantity = Decimal(str(fields.get("quantity", "1")))
+    except (InvalidOperation, ValueError):
+        raise GrantError("LIMIT_PRICE_REJECTED") from None
+    grant = authorize_campaign()
+    started = _session_start(publication_root())
+    order = approved_test_order(
+        limit_price=limit_price,
+        campaign_id=grant.grant_id,
+        account_id=grant.account_id,
+        session_id=started.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        symbol=str(fields.get("symbol", "")),
+        side=str(fields.get("side", "")),
+        quantity=quantity,
+        instruction_id=instruction_id,
+        provenance_id="direct_aapl",
+    )
+    intent, _identity, _broker_id = identities(order, observed_at=started)
+    digest = accepted_writer_digest(intent)
+    reader = production_open_connection()
+    try:
+        recovered = recover_committed_lifecycle(
+            IntegratedPaperLedger(), reader, intent.intent_id, digest
+        )
+    except GrantError:
+        return None
+    finally:
+        production_close(reader)
+    outcome = str(getattr(recovered, "outcome", "NONE"))
+    if outcome not in {"ACKNOWLEDGED", "FILL"}:
+        return None
+    observer = _observe_production_order if observe_order is None else observe_order
+    seen: dict[str, object] = {}
+
+    def _once(client_order_id: str) -> object:
+        if "observation" not in seen:
+            seen["observation"] = observer(client_order_id)
+        return seen["observation"]
+
+    result = reconcile_acknowledged_fill(
+        order,
+        IntegratedPaperLedger(),
+        now=current,
+        open_writer=production_open_connection,
+        open_reader=production_open_connection,
+        commit=production_commit,
+        observe_order=_once,
+        close=production_close,
+        digest=digest,
+    )
+    filled_avg_price = ""
+    observed = seen.get("observation")
+    price = getattr(observed, "filled_avg_price", None) if observed is not None else None
+    if price is not None:
+        filled_avg_price = format(price, "f")
+    return {
+        "status": "FILL" if result.reason == "FILL" else "RECONCILE_REQUIRED",
+        "reason": result.reason,
+        "instruction_id": instruction_id,
+        "release_id": release_id,
+        "intent_id": result.intent_id,
+        "submit_calls": 0,
+        "filled_avg_price": filled_avg_price,
+        "live": "DENIED",
+        "production": True,
+    }
+
+
 def refuse_live(instruction: dict[str, str]) -> None:
     """Refuse any LIVE endpoint marker."""
 
@@ -1025,7 +1146,7 @@ def _activation_failure_outcome(activation: dict[str, object]) -> tuple[str, dic
 
 
 def _cycle_exit_code(outcome: str) -> int:
-    if outcome in {CYCLE_ACTIVATE_ONLY, CYCLE_SUBMITTED}:
+    if outcome in {CYCLE_ACTIVATE_ONLY, CYCLE_SUBMITTED, CYCLE_FILL_RECONCILED}:
         return 0
     return 1
 
@@ -1035,6 +1156,8 @@ def _outcome_matches_result(outcome: str, status: str, submits: object, exit_cod
         return status == "ACTIVATED" and submits == 0 and exit_code == 0
     if outcome == CYCLE_SUBMITTED:
         return status == "SUBMITTED" and submits == 1 and exit_code == 0
+    if outcome == CYCLE_FILL_RECONCILED:
+        return status == "FILL" and submits == 0 and exit_code == 0
     if outcome == CYCLE_BLOCKED:
         return status == "BLOCKED" and submits == 0 and exit_code == 1
     if outcome == CYCLE_UNCERTAIN:
@@ -1063,6 +1186,24 @@ def run_scheduled_cycle() -> int:
         outcome, terminal = classify_scheduled_cycle_outcome(activation=activation)
         return emit_unattended_cycle_report(outcome, terminal)
     try:
+        fill = reconcile_published_acknowledged_fill()
+    except GrantError as error:
+        outcome, terminal = classify_scheduled_cycle_outcome(
+            activation=activation,
+            discovery_error=error.reason,
+        )
+        return emit_unattended_cycle_report(outcome, terminal)
+    if fill is not None and fill.get("reason") == "RECONCILE_REQUIRED":
+        return emit_unattended_cycle_report(
+            CYCLE_UNCERTAIN,
+            {
+                "status": "BLOCKED",
+                "reason": "RECONCILE_REQUIRED",
+                "submit_calls": 0,
+                "live": "DENIED",
+            },
+        )
+    try:
         discovered = discover_unattended_statsedge_instruction()
     except GrantError as error:
         outcome, terminal = classify_scheduled_cycle_outcome(
@@ -1071,6 +1212,16 @@ def run_scheduled_cycle() -> int:
         )
         return emit_unattended_cycle_report(outcome, terminal)
     if discovered is None:
+        if fill is not None and fill.get("reason") == "FILL":
+            return emit_unattended_cycle_report(
+                CYCLE_FILL_RECONCILED,
+                {
+                    "status": "FILL",
+                    "reason": "FILL",
+                    "submit_calls": 0,
+                    "live": "DENIED",
+                },
+            )
         outcome, terminal = classify_scheduled_cycle_outcome(
             activation=activation,
             discovered=None,

@@ -362,6 +362,7 @@ def test_production_cli_cannot_activate_synthetic_from_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _cli_env(monkeypatch, track="A")
+    monkeypatch.setenv("LANE2_INSTRUCTION_ID", "direct_aapl_successive_01")
     monkeypatch.setenv("LANE2_SYNTHETIC", "1")
     code, lines = classify_operational_sitting(now=_NOW)
     text = "\n".join(lines)
@@ -674,6 +675,7 @@ def test_public_cli_main_track_a_stays_closed_without_synthetic_flag(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _fresh_cli_env(monkeypatch, track="A")
+    monkeypatch.setenv("LANE2_INSTRUCTION_ID", "direct_aapl_successive_01")
     monkeypatch.setenv("LANE2_SYNTHETIC", "1")
     source = inspect.getsource(main)
     assert "LANE2_SYNTHETIC" not in source
@@ -704,6 +706,7 @@ def test_public_cli_main_substituted_writer_stops_before_transport(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _fresh_cli_env(monkeypatch, track="A")
+    monkeypatch.setenv("LANE2_INSTRUCTION_ID", "direct_aapl_successive_01")
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_acceptance_cli.application_role_certified",
         lambda: True,

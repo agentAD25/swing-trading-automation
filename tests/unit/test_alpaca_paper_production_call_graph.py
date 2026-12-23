@@ -374,7 +374,7 @@ def test_cli_invokes_lifecycle_and_stays_closed(
         "swingtrade.alpaca_paper_lifecycle.authorize_campaign", lambda: None
     )
     monkeypatch.setenv("LANE2_TRACK", "A")
-    monkeypatch.setenv("LANE2_INSTRUCTION_ID", "direct_aapl_test_a")
+    monkeypatch.setenv("LANE2_INSTRUCTION_ID", "direct_aapl_successive_01")
     monkeypatch.setenv("LANE2_LIMIT_PRICE", "10")
     monkeypatch.setenv("LANE2_SESSION_ID", "2026-12-21T14:50:00Z")
     monkeypatch.setenv("LANE2_OBSERVED_AT", "2026-12-21T15:00:00Z")
@@ -409,7 +409,7 @@ def test_cli_refuses_fabricated_observations(monkeypatch: pytest.MonkeyPatch) ->
         "swingtrade.alpaca_paper_acceptance_cli.authorize_campaign", lambda: None
     )
     monkeypatch.setenv("LANE2_TRACK", "A")
-    monkeypatch.setenv("LANE2_INSTRUCTION_ID", "direct_aapl_test_a")
+    monkeypatch.setenv("LANE2_INSTRUCTION_ID", "direct_aapl_successive_01")
     monkeypatch.setenv("LANE2_LIMIT_PRICE", "10")
     monkeypatch.setenv("LANE2_SESSION_ID", "2026-12-21T14:50:00Z")
     monkeypatch.setenv("LANE2_OBSERVED_AT", "2026-12-21T15:00:00Z")
