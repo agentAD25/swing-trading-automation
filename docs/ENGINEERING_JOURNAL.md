@@ -3,6 +3,47 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-23 — Lane 1 history-preserving merge of PR #181 and PR #183
+
+### Scope
+
+Combine independently certified PR #181 close-only SELL / unattended BUY /
+fill-reconciliation source with independently certified PR #183 Dual S+A
+Option A economic-admission renewal. Conflicts were limited to
+docs/CURRENT_STATE.md and docs/ENGINEERING_JOURNAL.md. This entry does not
+fast-forward canonical main, does not install the runtime, and does not
+submit a PAPER order.
+
+### Starting evidence
+
+Canonical main remains
+`5671f686d277931a99350ad1118537960ffeadc4` /
+`d0ad3ea8a1e33478c7aed51d0a32e74408cac632`. PR #181
+`f936306efb684540d1679b9c0b7b3eb2a463d4f5` /
+`5f3e5d6fabcb4323bdd5a5fba6e005083e996b11`, verifier
+`820861fe-56f3-4b34-b364-e2a5aaa0956a`. PR #183
+`2f62447ed31ba33b824ebecd1bfe24063e93d9e3` /
+`000f00f8a29f91d45878cbb97c93840d01149bc7`, verifier
+`bc-3abb6b94-bcd1-4587-b9f9-19401fffc8b7`. Writer blob
+`b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`. Inspection JSON blob
+`e77bc6ee651ac900dfedccef3c4df2d47ce4c106`. Eligibility blob
+`f6200ba620fec969f3a26a371f916c777fa8e0d8`. Operator selected renewal
+Option A `expires_at=1799080931`. Parent PASS artifacts are not
+transferred to this merge.
+
+### Change
+
+Normal merge commit. Keep both specialist histories. Keep main Lane 3
+inspection bind. Keep PR #183 economic JSON Option A. Keep PR #181
+close-only, fill persist, unattended BUY, and source-identity hardening.
+Unattended SELL remains denied. LIVE remains denied.
+
+### Non-effects
+
+Installed runtime remains `57ab12f`. Gmail checkout remains `70e20d19`.
+Canonical main is unchanged in this sitting. This entry does not embed
+its own hash.
+
 ## 2026-12-23 — Lane 2 bounded close-only SELL and canonical-main reconciliation
 
 ### Scope
@@ -39,6 +80,44 @@ No PAPER submission occurred. Historical Test A remains quarantined.
 `OPERATOR_LANE2_STANDING_CLOSE_ONLY_SELL_AMENDMENT_AUTHORIZED` and
 `OPERATOR_LANE2_ATTENDED_CLOSE_ONLY_SELL_AUTHORIZED` remain future
 decisions. `LIVE` remains denied.
+
+## 2026-12-23 — Lane 3 Dual S+A Option A economic-admission window renewal
+
+### Scope
+
+Prepare authorization descendant A that proposes Option A renewal of the
+StatsEdge PAPER economic-admission window to the recorded standing campaign
+end. This entry does not issue the Operator renewal token, does not integrate
+A, does not deploy Windows, and does not authorize an unidentified instruction.
+
+### Starting evidence
+
+Canonical main at preparation is
+`5671f686d277931a99350ad1118537960ffeadc4` /
+`d0ad3ea8a1e33478c7aed51d0a32e74408cac632`. Named source S remains
+`70e20d191d0f0abe9a5ad12562fafc2aaee2b63a` /
+`ba43bac2403eae080eb2c6e720e96882b2f33e4c`. Admission source blob remains
+`da95dc08d0d2d5d7074615fda42af6bb25789715`. Live public `expires_at` is
+`1798077600` (`2026-12-23T21:00:00-05:00`). Standing campaign end recorded on
+canonical main and Lane 2 fixtures is `2027-01-04T16:42:11Z` (`1799080931`).
+`2027-01-04T21:00:00-05:00` (`1799114400`) is after that end and is rejected.
+
+### Change
+
+Public record `docs/connectivity/gmail-statsedge-economic-admission.json`
+keeps the evaluator's exact sixteen keys, AUTHORIZED decision, PAPER host,
+AAPL BUY 1 LIMIT DAY, `max_notional=500`, `revoked=false`, named S, verifier
+`bc-b732869d-f252-42b2-9266-5c7954474135`, and `not_before=1796681911`. Only
+`expires_at` moves to `1799080931`. Admission Python is unchanged. The public
+unit test pins the new expiry, schema key set, in-window `1798077600`, and
+fail-closed at `1799080931`.
+
+### Readiness
+
+Option A is unissued. `OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_WINDOW_RENEWED`
+remains required. A is not independently verified and not canonical until Lane 1
+exact integration after that token. Instruction-specific grants remain unfilled.
+`LIVE` remains unauthorized. This entry does not embed its own hash.
 
 ## 2026-12-23 — Lane 3 Dual S+A inspection-activation bind to 70e20d19
 

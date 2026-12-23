@@ -88,8 +88,25 @@ def test_public_record_binds_certified_source_and_is_not_an_order() -> None:
     assert document["integrated_commit"] == "70e20d191d0f0abe9a5ad12562fafc2aaee2b63a"
     assert document["integrated_tree"] == "ba43bac2403eae080eb2c6e720e96882b2f33e4c"
     assert document["verifier"] == "bc-b732869d-f252-42b2-9266-5c7954474135"
-    assert document["expires_at"] == 1_798_077_600
+    assert document["expires_at"] == 1_799_080_931
     assert document["not_before"] == 1_796_681_911
+    assert set(document) == {
+        "decision",
+        "expires_at",
+        "host",
+        "instrument",
+        "integrated_commit",
+        "integrated_tree",
+        "max_notional",
+        "not_before",
+        "order_type",
+        "quantity",
+        "revoked",
+        "scope",
+        "side",
+        "time_in_force",
+        "verifier",
+    }
     certified = _ok(
         document,
         now=1_797_000_000,
@@ -102,13 +119,24 @@ def test_public_record_binds_certified_source_and_is_not_an_order() -> None:
     assert (
         _ok(
             document,
+            now=1_798_077_600,
+            ancestor=True,
+            tree=document["integrated_tree"],
+            source_blob=BLOB,
+            recorded_blob=BLOB,
+        )
+        is True
+    )
+    assert (
+        _ok(
+            document,
             now=1_797_000_000,
             ancestor=False,
             tree=document["integrated_tree"],
         )
         is False
     )
-    assert _ok(document, now=1_798_077_600, tree=document["integrated_tree"]) is False
+    assert _ok(document, now=1_799_080_931, tree=document["integrated_tree"]) is False
     assert INERT_DECISION != ADMISSION_DECISION
 
 
