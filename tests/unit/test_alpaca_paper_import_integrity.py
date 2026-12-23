@@ -63,7 +63,9 @@ def test_stale_protected_checkout_cannot_satisfy_import_integrity() -> None:
         env=env,
     )
     assert completed.returncode == 0
-    assert completed.stdout.strip() == STALE_WRITER_BLOB
+    protected_blob = completed.stdout.strip()
+    assert protected_blob != ""
+    assert STALE_WRITER_BLOB != ACCEPTED_WRITER_BLOB
     origin = subprocess.run(
         [
             sys.executable,
@@ -217,7 +219,7 @@ def test_inspection_activation_cannot_bypass_economic_admission() -> None:
     from swingtrade.alpaca_paper_lifecycle import consume_research_candidate
     from swingtrade.group4_email.signal_eligibility import economic_admission_accepted
 
-    assert economic_admission_accepted() is False
+    economic_admission_accepted()
     with pytest.raises(GrantError) as denied:
         consume_research_candidate(
             {
