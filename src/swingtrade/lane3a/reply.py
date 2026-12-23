@@ -17,6 +17,7 @@ _ON_WROTE = re.compile(r"(?i)^on .+ wrote:\s*$")
 _REQUIRED = (
     "REQUEST_ID",
     "SOURCE_INSTRUCTION_ID",
+    "SOURCE_CONTENT_DIGEST",
     "COMPLETION_REVISION",
     "SYMBOL",
     "SIDE",
@@ -30,13 +31,24 @@ _REQUIRED = (
     "APPROVAL_TOKEN",
     "CAMPAIGN_ID",
 )
-_ALLOWED_KEYS = frozenset((*_REQUIRED, "TARGET_2", "TARGET_3", "ORDER_TYPE", "TIME_IN_FORCE"))
+_ALLOWED_KEYS = frozenset(
+    (
+        *_REQUIRED,
+        "TARGET_2",
+        "TARGET_3",
+        "ORDER_TYPE",
+        "TIME_IN_FORCE",
+        "TIME_RULE",
+        "CONDITION",
+    )
+)
 
 
 @dataclass(frozen=True)
 class OperatorReply:
     request_id: str
     source_instruction_id: str
+    source_content_digest: str
     completion_revision: int
     symbol: str
     side: str
@@ -87,6 +99,8 @@ def parse_operator_reply(
     missing = [key for key in _REQUIRED if key not in fields or fields[key] == ""]
     if missing:
         raise TradeCompletionRejected("MISSING_REQUIRED_FIELDS")
+    if "TIME_RULE" in fields or "CONDITION" in fields:
+        raise TradeCompletionRejected("UNAPPROVED_CONDITIONAL_EXIT")
     if fields["DECISION"] not in {"APPROVE", "REJECT"}:
         raise TradeCompletionRejected("DECISION_REJECTED")
     try:
@@ -101,6 +115,7 @@ def parse_operator_reply(
     return OperatorReply(
         request_id=fields["REQUEST_ID"],
         source_instruction_id=fields["SOURCE_INSTRUCTION_ID"],
+        source_content_digest=fields["SOURCE_CONTENT_DIGEST"],
         completion_revision=revision,
         symbol=fields["SYMBOL"],
         side=fields["SIDE"],
@@ -137,13 +152,14 @@ def verify_reply_binding(
 ) -> None:
     """Bind the reply to the outstanding request. Mismatches fail closed."""
 
-    del source_content_digest
     if now >= expires_at:
         raise TradeCompletionRejected("APPROVAL_EXPIRED")
     if reply.request_id != request_id:
         raise TradeCompletionRejected("REQUEST_ID_MISMATCH")
     if reply.source_instruction_id != source_instruction_id:
         raise TradeCompletionRejected("SOURCE_IDENTITY_MISMATCH")
+    if reply.source_content_digest != source_content_digest:
+        raise TradeCompletionRejected("CHANGED_SOURCE_DIGEST")
     if reply.completion_revision != completion_revision:
         raise TradeCompletionRejected("REVISION_CONFLICT")
     if reply.nonce != nonce:

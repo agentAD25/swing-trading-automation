@@ -37,7 +37,7 @@ def compose_approval_request(
 
     if idea.classification != "TRADE_IDEA_NEEDS_COMPLETION":
         raise TradeCompletionRejected("APPROVAL_REQUEST_NOT_APPLICABLE")
-    if recipient.endswith("@example.invalid") is False and recipient == "":
+    if recipient.strip() == "" or reply_to.strip() == "":
         raise TradeCompletionRejected("RECIPIENT_UNCONFIGURED")
     symbol = idea.instrument.value or "UNRESOLVED"
     missing = ",".join(idea.missing_fields) if idea.missing_fields else "NONE"
@@ -66,6 +66,9 @@ def compose_approval_request(
         f"APPROVAL_TOKEN={token}",
         f"EXPIRES_AT={expires_at}",
         "REJECT=DECISION=REJECT with the same REQUEST_ID and APPROVAL_TOKEN",
+        "Reply must echo SOURCE_CONTENT_DIGEST, REQUEST_ID, and COMPLETION_REVISION.",
+        "A shared nonce in email is not independent proof of Operator identity.",
+        "Economic authorization requires attended confirmation of the approved fields.",
         "Quoted historical approval text is not a new approval.",
     ]
     body = "\n".join(lines) + "\n"

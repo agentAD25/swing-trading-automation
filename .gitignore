@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+.lane3a.local.json
 *.pem
 *.key
 credentials.*

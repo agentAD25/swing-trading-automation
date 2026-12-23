@@ -1,6 +1,6 @@
 # Lane 3A real email round-trip — Operator setup packet
 
-Classification: `LANE3A_REAL_EMAIL_ROUNDTRIP_OPERATOR_SETUP_REQUIRED`
+Classification: `LANE3A_REAL_EMAIL_OPERATOR_SETUP_REQUIRED`
 
 Offline engineering does not authorize Gmail send, a new reply selector,
 or real mailbox identities.
@@ -9,14 +9,22 @@ or real mailbox identities.
 
 Provide all of the following together:
 
-1. Approval recipient address
-2. Monitored reply address, if different
-3. Approved outbound transport/account:
-   - dedicated Gmail send scope, or
-   - separately configured outbound provider, or
-   - an already permitted mail integration if one exists
-4. Whether a separate inbound reply selector/label is authorized
-5. Local credential custody confirmation (no secrets in chat or Git)
+1. Required approval recipient address
+2. Required monitored reply address
+3. Proposed outbound transport/account
+4. Exact OAuth scope or provider permission needed
+5. Credential custody method
+6. Exact authorized source SHA/tree (filled after independent verification)
+7. One bounded Windows-local acceptance procedure
+
+Current smallest separately authorized design, if later granted:
+
+- Outbound: dedicated Gmail send permission, not the production
+  `gmail.readonly` StatsEdge poller
+- Inbound: separate reply selector/checkpoint/budget
+- Custody: existing Windows Credential Manager architecture; no secrets in Git
+- Feature gate remains false until commissioning
+- Zero broker orders during the email acceptance test
 
 ## Local setup after that decision
 

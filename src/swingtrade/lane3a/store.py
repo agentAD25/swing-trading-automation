@@ -6,8 +6,10 @@ idempotency, crash, and concurrency cases can be proven offline.
 
 from __future__ import annotations
 
+import json
 import threading
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
 from typing import Protocol
 
 from swingtrade.lane3a.errors import TradeCompletionRejected
@@ -33,6 +35,8 @@ class ApprovalRecord:
     handoff_published: bool
     revoked: bool
     audit: tuple[str, ...]
+    economics_digest: str = ""
+    attended_confirmed: bool = False
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,7 @@ class InMemoryApprovalStore:
     crash_after_approval: bool = False
     partial_commit: bool = False
     durable: bool = False
+    postgresql_durable: bool = False
 
     def put_new(self, record: ApprovalRecord) -> ApprovalRecord:
         with self._lock:
@@ -112,9 +117,12 @@ class InMemoryApprovalStore:
                 raise TradeCompletionRejected("REQUEST_ABSENT")
             if current.state is not expected:
                 raise TradeCompletionRejected("CONCURRENT_STATE_CONFLICT")
-            transition(
-                current.state, updated.state, reason=updated.audit[-1] if updated.audit else ""
-            )
+            if current.state is not updated.state:
+                transition(
+                    current.state, updated.state, reason=updated.audit[-1] if updated.audit else ""
+                )
+            elif not updated.audit or updated.audit[-1].strip() == "":
+                raise TradeCompletionRejected("TRANSITION_REASON_REQUIRED")
             if self.partial_commit:
                 raise TradeCompletionRejected("PARTIAL_PERSISTENCE_FAILURE")
             if current.decision == "APPROVE" and updated.decision not in {"", "APPROVE"}:
@@ -124,6 +132,11 @@ class InMemoryApprovalStore:
                 and updated.source_content_digest != current.source_content_digest
             ):
                 raise TradeCompletionRejected("CHANGED_SOURCE_DIGEST")
+            if current.attended_confirmed and updated.economics_digest not in {
+                "",
+                current.economics_digest,
+            }:
+                raise TradeCompletionRejected("ECONOMICS_REVISION_REQUIRED")
             self.records[request_id] = updated
             self._append("approval_request", request_id, updated.state.value)
             if self.crash_after_approval and updated.state is ApprovalState.APPROVED:
@@ -241,3 +254,121 @@ class InMemoryApprovalStore:
             if event.aggregate_type == aggregate_type and event.aggregate_id == aggregate_id
         )
         self._events.append(LogicalEvent(aggregate_type, aggregate_id, version, kind))
+
+
+class FileApprovalStore(InMemoryApprovalStore):
+    """Restart-safe local file port. This is not PostgreSQL durability."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__()
+        self.path = path
+        self.durable = True
+        self.postgresql_durable = False
+        self._load()
+
+    def put_new(self, record: ApprovalRecord) -> ApprovalRecord:
+        stored = super().put_new(record)
+        self._persist()
+        return stored
+
+    def compare_and_set(
+        self, request_id: str, expected: ApprovalState, updated: ApprovalRecord
+    ) -> ApprovalRecord:
+        stored = super().compare_and_set(request_id, expected, updated)
+        self._persist()
+        return stored
+
+    def remember_reply(self, reply_id: str, request_id: str) -> str:
+        result = super().remember_reply(reply_id, request_id)
+        self._persist()
+        return result
+
+    def remember_idempotency(self, key: str, digest: str) -> str:
+        result = super().remember_idempotency(key, digest)
+        self._persist()
+        return result
+
+    def restore(self, snapshot: dict[str, object]) -> None:
+        super().restore(snapshot)
+        self._persist()
+
+    def _persist(self) -> None:
+        payload = {
+            "records": {key: _record_to_dict(value) for key, value in self.records.items()},
+            "idea_index": dict(self.idea_index),
+            "reply_index": dict(self.reply_index),
+            "idempotency": dict(self.idempotency),
+            "events": [asdict(event) for event in self._events],
+        }
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def _load(self) -> None:
+        if not self.path.is_file():
+            return
+        payload = json.loads(self.path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise TradeCompletionRejected("SNAPSHOT_INVALID")
+        records_raw = payload.get("records")
+        if not isinstance(records_raw, dict):
+            raise TradeCompletionRejected("SNAPSHOT_INVALID")
+        records = {key: _record_from_dict(value) for key, value in records_raw.items()}
+        events_raw = payload.get("events", [])
+        if not isinstance(events_raw, list):
+            raise TradeCompletionRejected("SNAPSHOT_INVALID")
+        events = [
+            LogicalEvent(
+                str(item["aggregate_type"]),
+                str(item["aggregate_id"]),
+                int(item["version"]),
+                str(item["kind"]),
+            )
+            for item in events_raw
+            if isinstance(item, dict)
+        ]
+        self.restore(
+            {
+                "records": records,
+                "idea_index": dict(payload.get("idea_index", {})),
+                "reply_index": dict(payload.get("reply_index", {})),
+                "idempotency": dict(payload.get("idempotency", {})),
+                "events": events,
+            }
+        )
+
+
+def _record_to_dict(record: ApprovalRecord) -> dict[str, object]:
+    payload = asdict(record)
+    payload["state"] = record.state.value
+    payload["audit"] = list(record.audit)
+    return payload
+
+
+def _record_from_dict(payload: object) -> ApprovalRecord:
+    if not isinstance(payload, dict):
+        raise TradeCompletionRejected("SNAPSHOT_INVALID")
+    audit = payload.get("audit", ())
+    if not isinstance(audit, list | tuple):
+        raise TradeCompletionRejected("SNAPSHOT_INVALID")
+    return ApprovalRecord(
+        idea_id=str(payload["idea_id"]),
+        request_id=str(payload["request_id"]),
+        completion_revision=int(payload["completion_revision"]),
+        source_content_digest=str(payload["source_content_digest"]),
+        state=ApprovalState(str(payload["state"])),
+        send_outcome=str(payload["send_outcome"]),
+        outgoing_message_id=str(payload["outgoing_message_id"]),
+        reply_id=str(payload["reply_id"]),
+        decision=str(payload["decision"]),
+        expires_at=int(payload["expires_at"]),
+        nonce=str(payload["nonce"]),
+        token=str(payload["token"]),
+        campaign_id=str(payload["campaign_id"]),
+        handoff_published=bool(payload["handoff_published"]),
+        revoked=bool(payload["revoked"]),
+        audit=tuple(str(item) for item in audit),
+        economics_digest=str(payload.get("economics_digest", "")),
+        attended_confirmed=bool(payload.get("attended_confirmed", False)),
+    )

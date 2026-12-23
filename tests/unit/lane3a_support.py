@@ -68,6 +68,9 @@ def context(**overrides: object) -> WorkflowContext:
         "now": NOW,
         "expires_at": EXPIRES,
         "broker": MockPaperBroker(),
+        "synthetic_authorization": True,
+        "require_lane4_durability": False,
+        "require_attended_confirmation": True,
     }
     payload.update(overrides)
     return WorkflowContext(**payload)  # type: ignore[arg-type]
@@ -81,6 +84,7 @@ def approval_body(prepared: object, **overrides: str) -> str:
     fields = {
         "REQUEST_ID": prepared.record.request_id,
         "SOURCE_INSTRUCTION_ID": prepared.idea.source_instruction_id,
+        "SOURCE_CONTENT_DIGEST": prepared.idea.source_content_digest,
         "COMPLETION_REVISION": "1",
         "SYMBOL": "AAPL",
         "SIDE": "BUY",
@@ -98,3 +102,26 @@ def approval_body(prepared: object, **overrides: str) -> str:
     }
     fields.update(overrides)
     return "\n".join(f"{key}={value}" for key, value in fields.items()) + "\n"
+
+
+def confirm_instruction(prepared: object, ctx: object, instruction: object) -> None:
+    from swingtrade.lane3a.workflow import (
+        PreparedApproval,
+        WorkflowContext,
+        confirm_attended,
+        expected_confirmation_token,
+    )
+
+    del instruction
+    if not isinstance(prepared, PreparedApproval) or not isinstance(ctx, WorkflowContext):
+        raise TypeError("prepared approval and context required")
+    current = ctx.store.get(prepared.record.request_id)
+    if current is None:
+        raise TypeError("approval record required")
+    digest = current.economics_digest
+    confirm_attended(
+        prepared.record.request_id,
+        ctx,
+        approved_economics_digest=digest,
+        supplied_confirmation_token=expected_confirmation_token(prepared, ctx, digest),
+    )

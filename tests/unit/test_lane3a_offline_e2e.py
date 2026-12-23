@@ -34,6 +34,7 @@ from tests.unit.lane3a_support import (
     RECEIVED,
     SENDER,
     approval_body,
+    confirm_instruction,
     context,
     observation,
 )
@@ -76,6 +77,7 @@ def test_lane3a_full_offline_e2e_acceptance() -> None:
     )
     assert instruction is not None
     assert instruction.stop_loss_price == Decimal("9")
+    confirm_instruction(prepared, ctx, instruction)
     packet = publish_handoff(instruction, ctx, prepared.record.request_id)
     projected = project_executable_instruction(instruction)
     structural = consume_executable_statsedge(
@@ -120,6 +122,7 @@ def test_lane2_packet_consumer_accepts_synthetic_authorization(
         source_digest=prepared.idea.source_content_digest,
     )
     assert instruction is not None
+    confirm_instruction(prepared, ctx, instruction)
     packet = publish_handoff(instruction, ctx, prepared.record.request_id)
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_statsedge_consumer.economic_admission_accepted",

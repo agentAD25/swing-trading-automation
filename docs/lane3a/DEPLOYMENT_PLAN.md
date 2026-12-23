@@ -23,7 +23,7 @@ plan does not deploy.
 
 ## Gmail scopes
 
-Current authorized scope remains `gmail.readonly`. Send is not granted.
+Current authorized scope remains read-only StatsEdge intake. Send is not granted.
 Do not change `label:StatsEdgeSignals`. Prefer a separate approval-reply
 selector with independent checkpoint and budget.
 

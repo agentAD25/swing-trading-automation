@@ -14,7 +14,7 @@ Branch-local resume record. This is not canonical integration evidence.
 | F Persistence port | COMPLETE | In-memory test double only; not PostgreSQL proof |
 | G Lane 2 projection | COMPLETE | Adapter + compatibility matrix; Lane 2 source unchanged |
 | H Offline E2E | COMPLETE | Mock Gmail/PostgreSQL/Alpaca only |
-| I Independent verification | PENDING | Exact-tree verifier required |
+| I Independent verification | PENDING | Prior PASS `0a9a6e1c` applies only to `6d11a3c` / `879696ae` |
 | J Real email round-trip | BLOCKED | Operator addresses, send scope, and reply intake unset |
 | K Cross-lane packets | COMPLETE | `LANE4A_HANDOFF.md`, `LANE2A_HANDOFF.md` |
 | L Deployment preparation | COMPLETE | Feature gate default false |

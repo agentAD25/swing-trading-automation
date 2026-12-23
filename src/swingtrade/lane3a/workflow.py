@@ -7,6 +7,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from swingtrade.alpaca_paper_lifecycle import consume_executable_statsedge
+from swingtrade.lane3a.auth import attest_reply_source
 from swingtrade.lane3a.broker_sim import MockOrderIntent, MockPaperBroker
 from swingtrade.lane3a.classification import (
     ClassifiedTradeIdea,
@@ -15,15 +16,23 @@ from swingtrade.lane3a.classification import (
     merge_operator_value,
 )
 from swingtrade.lane3a.composer import ApprovalEmail, compose_approval_request
+from swingtrade.lane3a.config import load_mail_identities
 from swingtrade.lane3a.decimals import parse_decimal
 from swingtrade.lane3a.errors import TradeCompletionRejected
 from swingtrade.lane3a.gate import workflow_enabled
 from swingtrade.lane3a.projection import project_executable_instruction, render_forward_packet
-from swingtrade.lane3a.reply import parse_operator_reply, verify_reply_binding
+from swingtrade.lane3a.reply import OperatorReply, parse_operator_reply, verify_reply_binding
 from swingtrade.lane3a.schema import CompletedInstruction, ProfitTarget, complete_instruction
 from swingtrade.lane3a.store import ApprovalRecord, InMemoryApprovalStore
-from swingtrade.lane3a.tokens import approval_token, new_nonce, new_request_id
-from swingtrade.lane3a.transport import EmailTransport, MockEmailTransport
+from swingtrade.lane3a.tokens import (
+    approval_token,
+    confirmation_token,
+    economics_digest,
+    new_nonce,
+    new_request_id,
+    token_matches,
+)
+from swingtrade.lane3a.transport import EmailTransport, MockEmailTransport, MockReplyInbox
 from swingtrade.lane3a.types import (
     ApprovalState,
     FieldProvenance,
@@ -43,6 +52,9 @@ class WorkflowContext:
     now: int
     expires_at: int
     broker: MockPaperBroker
+    synthetic_authorization: bool = False
+    require_lane4_durability: bool = True
+    require_attended_confirmation: bool = True
 
 
 @dataclass(frozen=True)
@@ -73,6 +85,7 @@ def detect_and_prepare(
         expires_at=context.expires_at,
         campaign_id=context.campaign_id,
     )
+    recipient, reply_to = load_mail_identities()
     email = compose_approval_request(
         idea,
         request_id=request_id,
@@ -81,6 +94,8 @@ def detect_and_prepare(
         expires_at=str(context.expires_at),
         campaign_id=context.campaign_id,
         completion_revision=1,
+        recipient=recipient,
+        reply_to=reply_to,
     )
     record = ApprovalRecord(
         idea_id=idea.source_instruction_id,
@@ -165,6 +180,8 @@ def ingest_reply(
     receiver_auth_ok: bool,
     message_id: str,
     source_digest: str,
+    mime_raw: bytes | None = None,
+    intake_attestation: str = "",
 ) -> tuple[ApprovalRecord, CompletedInstruction | None]:
     _require_workflow()
     current = context.store.get(prepared.record.request_id)
@@ -176,6 +193,17 @@ def ingest_reply(
         raise TradeCompletionRejected("APPROVAL_EXPIRED")
     if source_digest != current.source_content_digest:
         raise TradeCompletionRejected("CHANGED_SOURCE_DIGEST")
+    attested = attest_reply_source(
+        from_header=from_header,
+        authenticated_sender=authenticated_sender,
+        receiver_auth_ok=receiver_auth_ok,
+        authorized_senders=context.authorized_senders,
+        mime_raw=mime_raw,
+        intake_attestation=intake_attestation,
+    )
+    from_header = attested.from_header
+    authenticated_sender = attested.authenticated_sender
+    receiver_auth_ok = attested.receiver_auth_ok
     replay = context.store.remember_reply(message_id, current.request_id)
     if replay == "REPLAY":
         stored = context.store.get(current.request_id)
@@ -241,10 +269,13 @@ def ingest_reply(
         )
         return stored, None
     instruction = _complete_from_reply(prepared.idea, reply, current, context)
+    approved_digest = _reply_economics_digest(reply)
     approved = replace(
         current,
         state=ApprovalState.APPROVED,
         decision="APPROVE",
+        economics_digest=approved_digest,
+        attended_confirmed=False,
         audit=(*current.audit, "APPROVED"),
     )
     approved = context.store.compare_and_set(
@@ -254,6 +285,48 @@ def ingest_reply(
         instruction.idempotency_key, instruction.source_content_digest
     )
     return approved, instruction
+
+
+def confirm_attended(
+    request_id: str,
+    context: WorkflowContext,
+    *,
+    approved_economics_digest: str,
+    supplied_confirmation_token: str,
+) -> ApprovalRecord:
+    """Record attended confirmation. Email nonce alone cannot authorize economics."""
+
+    _require_workflow()
+    current = context.store.get(request_id)
+    if current is None:
+        raise TradeCompletionRejected("REQUEST_ABSENT")
+    if current.revoked:
+        raise TradeCompletionRejected("APPROVAL_REVOKED")
+    if current.decision != "APPROVE" or current.state is not ApprovalState.APPROVED:
+        raise TradeCompletionRejected("OPERATOR_APPROVAL_REQUIRED")
+    if current.economics_digest != approved_economics_digest:
+        raise TradeCompletionRejected("ECONOMICS_REVISION_REQUIRED")
+    expected = confirmation_token(
+        context.key,
+        request_id=current.request_id,
+        source_instruction_id=current.idea_id,
+        source_content_digest=current.source_content_digest,
+        completion_revision=current.completion_revision,
+        nonce=current.nonce,
+        expires_at=current.expires_at,
+        campaign_id=current.campaign_id,
+        approved_economics_digest=current.economics_digest,
+    )
+    if not token_matches(expected, supplied_confirmation_token):
+        raise TradeCompletionRejected("ATTENDED_CONFIRMATION_INVALID")
+    if current.attended_confirmed:
+        return current
+    confirmed = replace(
+        current,
+        attended_confirmed=True,
+        audit=(*current.audit, "ATTENDED_CONFIRMED"),
+    )
+    return context.store.compare_and_set(request_id, ApprovalState.APPROVED, confirmed)
 
 
 def publish_handoff(
@@ -267,10 +340,13 @@ def publish_handoff(
         raise TradeCompletionRejected("APPROVAL_REVOKED")
     if current.decision != "APPROVE":
         raise TradeCompletionRejected("OPERATOR_APPROVAL_REQUIRED")
+    _require_economic_authorization(current, context)
     if current.state is ApprovalState.HANDOFF_CONSUMED:
         raise TradeCompletionRejected("HANDOFF_ALREADY_CONSUMED")
     if current.state is ApprovalState.HANDOFF_READY:
-        return render_forward_packet(instruction, synthetic_authorization=True)
+        return render_forward_packet(
+            instruction, synthetic_authorization=context.synthetic_authorization
+        )
     if current.state is not ApprovalState.APPROVED:
         raise TradeCompletionRejected("OPERATOR_APPROVAL_REQUIRED")
     ready = replace(
@@ -280,7 +356,9 @@ def publish_handoff(
         audit=(*current.audit, "HANDOFF_READY"),
     )
     context.store.compare_and_set(request_id, ApprovalState.APPROVED, ready)
-    return render_forward_packet(instruction, synthetic_authorization=True)
+    return render_forward_packet(
+        instruction, synthetic_authorization=context.synthetic_authorization
+    )
 
 
 def consume_once(
@@ -300,6 +378,7 @@ def consume_once(
         raise TradeCompletionRejected("APPROVAL_REVOKED")
     if current.decision != "APPROVE":
         raise TradeCompletionRejected("OPERATOR_APPROVAL_REQUIRED")
+    _require_economic_authorization(current, context)
     if current.state is ApprovalState.HANDOFF_CONSUMED:
         raise TradeCompletionRejected("HANDOFF_ALREADY_CONSUMED")
     if current.state is ApprovalState.APPROVED:
@@ -422,6 +501,79 @@ def client_order_id(instruction: CompletedInstruction) -> str:
     from hashlib import sha256
 
     return "l3a_" + sha256(instruction.idempotency_key.encode("utf-8")).hexdigest()[:40]
+
+
+def ingest_correlated_reply(
+    prepared: PreparedApproval,
+    context: WorkflowContext,
+    inbox: MockReplyInbox,
+    *,
+    authenticated_sender: str,
+    receiver_auth_ok: bool,
+    source_digest: str,
+    intake_attestation: str = "",
+) -> tuple[ApprovalRecord, CompletedInstruction | None]:
+    """Ingest replies whose In-Reply-To matches the stable outgoing identity."""
+
+    matches = inbox.fetch(prepared.email.outgoing_message_id)
+    if not matches:
+        raise TradeCompletionRejected("REPLY_UNCORRELATED")
+    if len(matches) > 1:
+        raise TradeCompletionRejected("PARALLEL_REPLY_CONFLICT")
+    reply = matches[0]
+    return ingest_reply(
+        prepared,
+        context,
+        raw_body=reply.body,
+        from_header=reply.from_header,
+        authenticated_sender=authenticated_sender,
+        receiver_auth_ok=receiver_auth_ok,
+        message_id=reply.message_id,
+        source_digest=source_digest,
+        mime_raw=reply.mime_raw,
+        intake_attestation=intake_attestation,
+    )
+
+
+def _reply_economics_digest(reply: OperatorReply) -> str:
+    return economics_digest(
+        symbol=reply.symbol,
+        side=reply.side,
+        entry_limit=reply.entry_limit,
+        stop_loss=reply.stop_loss,
+        targets=reply.targets,
+        quantity=reply.quantity,
+        valid_until=reply.valid_until,
+        order_type=reply.order_type,
+        time_in_force=reply.time_in_force,
+        decision=reply.decision,
+    )
+
+
+def expected_confirmation_token(
+    prepared: PreparedApproval, context: WorkflowContext, approved_economics_digest: str
+) -> str:
+    current = context.store.get(prepared.record.request_id)
+    if current is None:
+        raise TradeCompletionRejected("REQUEST_ABSENT")
+    return confirmation_token(
+        context.key,
+        request_id=current.request_id,
+        source_instruction_id=prepared.idea.source_instruction_id,
+        source_content_digest=current.source_content_digest,
+        completion_revision=current.completion_revision,
+        nonce=current.nonce,
+        expires_at=current.expires_at,
+        campaign_id=current.campaign_id,
+        approved_economics_digest=approved_economics_digest,
+    )
+
+
+def _require_economic_authorization(current: ApprovalRecord, context: WorkflowContext) -> None:
+    if context.require_attended_confirmation and not current.attended_confirmed:
+        raise TradeCompletionRejected("ATTENDED_CONFIRMATION_REQUIRED")
+    if context.require_lane4_durability and not getattr(context.store, "postgresql_durable", False):
+        raise TradeCompletionRejected("LANE4_DURABILITY_REQUIRED")
 
 
 def _require_workflow() -> None:

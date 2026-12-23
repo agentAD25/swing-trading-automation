@@ -22,7 +22,10 @@ Timezone-aware instants. PAPER host only. `LIVE` refused.
 ## Approval
 
 HMAC token binds request id, source identity, digest, revision, nonce,
-expiry, and campaign. Request id alone is not authorization.
+expiry, and campaign. Request id alone is not authorization. A reply must
+echo `SOURCE_CONTENT_DIGEST`. A shared nonce in email is not independent
+Operator-identity proof. Economic handoff requires attended confirmation
+bound to the approved economic fields. See `ASSURANCE_MODEL.md`.
 
 ## Feature gate
 

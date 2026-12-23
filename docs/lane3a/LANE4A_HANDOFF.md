@@ -11,6 +11,7 @@ Lane 4. New dependency IDs, if any, must be proposed to Lane 1.
 - `outbox_items` — send/handoff publication state
 - `order_intents` — later Lane 2 economic identity, not approval itself
 - `InMemoryApprovalStore` — Lane 3A test double only; not durable proof
+- `FileApprovalStore` — local restart-safe file port; not PostgreSQL proof
 
 ## Required logical records
 
@@ -25,6 +26,9 @@ Lane 4. New dependency IDs, if any, must be proposed to Lane 1.
 9. Handoff-publication state
 10. Replay/idempotency record
 11. Audit events
+12. Approved economic-field digest
+13. Attended-confirmation flag
+14. Send/receive outcome including `UNKNOWN`
 
 ## Atomicity and idempotency
 
