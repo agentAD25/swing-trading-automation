@@ -3,6 +3,44 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-23 — Lane 3 Dual S+A Option A economic-admission window renewal
+
+### Scope
+
+Prepare authorization descendant A that proposes Option A renewal of the
+StatsEdge PAPER economic-admission window to the recorded standing campaign
+end. This entry does not issue the Operator renewal token, does not integrate
+A, does not deploy Windows, and does not authorize an unidentified instruction.
+
+### Starting evidence
+
+Canonical main at preparation is
+`5671f686d277931a99350ad1118537960ffeadc4` /
+`d0ad3ea8a1e33478c7aed51d0a32e74408cac632`. Named source S remains
+`70e20d191d0f0abe9a5ad12562fafc2aaee2b63a` /
+`ba43bac2403eae080eb2c6e720e96882b2f33e4c`. Admission source blob remains
+`da95dc08d0d2d5d7074615fda42af6bb25789715`. Live public `expires_at` is
+`1798077600` (`2026-12-23T21:00:00-05:00`). Standing campaign end recorded on
+canonical main and Lane 2 fixtures is `2027-01-04T16:42:11Z` (`1799080931`).
+`2027-01-04T21:00:00-05:00` (`1799114400`) is after that end and is rejected.
+
+### Change
+
+Public record `docs/connectivity/gmail-statsedge-economic-admission.json`
+keeps the evaluator's exact sixteen keys, AUTHORIZED decision, PAPER host,
+AAPL BUY 1 LIMIT DAY, `max_notional=500`, `revoked=false`, named S, verifier
+`bc-b732869d-f252-42b2-9266-5c7954474135`, and `not_before=1796681911`. Only
+`expires_at` moves to `1799080931`. Admission Python is unchanged. The public
+unit test pins the new expiry, schema key set, in-window `1798077600`, and
+fail-closed at `1799080931`.
+
+### Readiness
+
+Option A is unissued. `OPERATOR_LANE3_STATSEDGE_PAPER_ECONOMIC_ADMISSION_WINDOW_RENEWED`
+remains required. A is not independently verified and not canonical until Lane 1
+exact integration after that token. Instruction-specific grants remain unfilled.
+`LIVE` remains unauthorized. This entry does not embed its own hash.
+
 ## 2026-12-23 — Lane 3 Dual S+A inspection-activation bind to 70e20d19
 
 ### Scope
