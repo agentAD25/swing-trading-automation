@@ -18,11 +18,18 @@ from swingtrade.group4_email.signal_candidate import (
 from swingtrade.group4_email.signal_taxonomy import Completeness, SignalCategory
 
 RECORD_TYPE = "NO_ORDER_ARRIVAL_METADATA"
+GAP_RECORD_TYPE = "NO_ORDER_ARRIVAL_GAP"
 SCHEMA_VERSION = "lane3.arrival.1"
 RETENTION_SECONDS = 90 * 24 * 60 * 60
 MAX_ACTIVE_RECORDS = 4096
+MAX_GAP_RECORDS = 256
 STORE_FILE = "arrival-metadata.json"
 SEAL_FILE = "arrival-metadata.seal"
+GAP_FILE = "arrival-metadata.gap.json"
+STATUS_RECORDED = "RECORDED"
+STATUS_SKIPPED = "SKIPPED"
+STATUS_GAPPED = "GAPPED"
+GAP_KIND = "TELEMETRY_GAP"
 EASTERN = ZoneInfo("America/New_York")
 PRESENCE_PRESENT = "PRESENT"
 PRESENCE_ABSENT = "ABSENT"
@@ -70,6 +77,16 @@ _EASTERN_STAMP = re.compile(
 )
 _EVENING_NOTE = re.compile(r"(?i)\bevening\s+note\b")
 _INTRADAY_ALERT = re.compile(r"(?i)\bintraday\s+alert\b")
+_GAP_KEYS = (
+    "record_type",
+    "schema_version",
+    "processed_at_unix",
+    "code",
+    "gap_kind",
+    "persisted",
+    "economic_dispatch",
+    "order_intent",
+)
 _BANNED = (
     "content_digest",
     "refresh-token",
@@ -78,6 +95,17 @@ _BANNED = (
     "subject=",
     "http://",
     "https://",
+)
+_ALLOWED_GAP_CODES = frozenset(
+    {
+        "ARRIVAL_METADATA_FAILED",
+        "ARRIVAL_STORE_MALFORMED",
+        "ARRIVAL_STORE_TAMPERED",
+        "ARRIVAL_STORE_MISSING",
+        "ARRIVAL_STORE_CAPACITY_EXHAUSTED",
+        "ARRIVAL_RETENTION_FAILED",
+        "ARRIVAL_GAP_STORE_TAMPERED",
+    }
 )
 
 
@@ -183,21 +211,60 @@ class ArrivalMetadataStore:
         self._path = directory / STORE_FILE
         self._seal = directory / SEAL_FILE
         self._tmp = self._path.with_name(self._path.name + ".tmp")
+        self._gap_path = directory / GAP_FILE
         self._key = key
         self._now = now
         self._protect = protect
+        self._local_gaps: list[dict[str, object]] = []
+
+    def observe(self, message: object) -> str:
+        """Best-effort record. Isolated failures become telemetry gaps."""
+
+        try:
+            return self.record(message)
+        except ArrivalMetadataRejected as rejected:
+            self._note_gap(rejected.code)
+            return STATUS_GAPPED
+
+    def observe_maintain(self) -> str:
+        """Best-effort retention. Isolated failures become telemetry gaps."""
+
+        try:
+            self.maintain()
+            return "OK"
+        except ArrivalMetadataRejected as rejected:
+            self._note_gap(rejected.code)
+            return STATUS_GAPPED
+
+    def gaps(self) -> tuple[dict[str, object], ...]:
+        """Return gap rows. A damaged gap file is left in place."""
+
+        loaded = self._load_gaps_best_effort()
+        merged = list(loaded)
+        seen = {
+            (item.get("processed_at_unix"), item.get("code"))
+            for item in merged
+            if type(item) is dict
+        }
+        for item in self._local_gaps:
+            identity = (item.get("processed_at_unix"), item.get("code"))
+            if identity in seen:
+                continue
+            merged.append(item)
+            seen.add(identity)
+        return tuple(merged)
 
     def record(self, message: object) -> str:
         """Persist one acquired-message row. Idempotent. Not a checkpoint."""
 
         if bool(getattr(message, "duplicate", False)):
-            return "SKIPPED"
+            return STATUS_SKIPPED
         digest = getattr(message, "content_digest", "")
         if type(digest) is not str or len(digest) != 64 or set(digest) - _HEX:
-            return "SKIPPED"
+            return STATUS_SKIPPED
         record = self._record(message, digest)
         self._upsert(record)
-        return "RECORDED"
+        return STATUS_RECORDED
 
     def maintain(self) -> tuple[list[dict[str, object]], int, int]:
         """Physically purge expired rows. This is not a provider call."""
@@ -445,6 +512,73 @@ class ArrivalMetadataStore:
     def _apply_protect(self, path: Path) -> None:
         if self._protect is not None:
             self._protect(path)
+
+    def _note_gap(self, code: str) -> None:
+        if type(code) is not str or code not in _ALLOWED_GAP_CODES:
+            code = "ARRIVAL_METADATA_FAILED"
+        gap: dict[str, object] = {
+            "record_type": GAP_RECORD_TYPE,
+            "schema_version": SCHEMA_VERSION,
+            "processed_at_unix": self._now(),
+            "code": code,
+            "gap_kind": GAP_KIND,
+            "persisted": False,
+            "economic_dispatch": False,
+            "order_intent": "NONE",
+        }
+        try:
+            self._reject_private_text(json.dumps(gap, separators=(",", ":")))
+        except ArrivalMetadataRejected:
+            gap["code"] = "ARRIVAL_STORE_MALFORMED"
+        self._local_gaps.append(gap)
+        self._persist_gap(gap)
+
+    def _persist_gap(self, gap: dict[str, object]) -> None:
+        try:
+            rows = self._load_gaps_best_effort()
+            current = self._now()
+            kept: list[dict[str, object]] = []
+            for item in rows:
+                if type(item) is not dict or tuple(item) != _GAP_KEYS:
+                    continue
+                processed = item.get("processed_at_unix")
+                if type(processed) is not int:
+                    continue
+                if current - processed > RETENTION_SECONDS:
+                    continue
+                kept.append(item)
+            if len(kept) >= MAX_GAP_RECORDS:
+                return
+            written = dict(gap)
+            written["persisted"] = True
+            kept.append(written)
+            document = {"purged_expired": 0, "records": kept, "version": 1}
+            digest = hmac.new(self._key, _canonical(document), "sha256").hexdigest()
+            payload = json.dumps(
+                {"document": document, "mac": digest}, separators=(",", ":")
+            )
+            self._reject_private_text(payload)
+            self._atomic_publish(self._gap_path, payload)
+            gap["persisted"] = True
+        except (ArrivalMetadataRejected, OSError):
+            return
+
+    def _load_gaps_best_effort(self) -> list[dict[str, object]]:
+        if not self._gap_path.is_file():
+            return []
+        try:
+            document = self._read_sealed(self._gap_path)
+        except ArrivalMetadataRejected:
+            return []
+        rows = document.get("records")
+        if type(rows) is not list:
+            return []
+        kept: list[dict[str, object]] = []
+        for item in rows:
+            if type(item) is not dict or tuple(item) != _GAP_KEYS:
+                continue
+            kept.append(item)
+        return kept
 
     def _reject_private(self, record: Mapping[str, object]) -> None:
         text = json.dumps(record, separators=(",", ":"))

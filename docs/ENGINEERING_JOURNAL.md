@@ -8047,3 +8047,24 @@ including capacity). Ruff passed on the touched files. Mypy `--strict
 PostgreSQL write, Alpaca POST, or LIVE path. This entry does not embed
 its own hash.
 
+## 2026-12-24 — Lane 3 PR #186 arrival-metadata failure isolation
+
+Operator-directed revision of Proposed ADR-0019 Option A. Optional
+scheduling metadata must not independently prevent authentic StatsEdge
+inspection, authenticated publication, or required research persistence.
+Accepted ADR-0014 remains the checkpoint contract for research evidence.
+No accepted ADR conflict was found.
+
+`ResearchCandidateStore.deliver` now inspects, publishes, and persists
+research first, then `ArrivalMetadataStore.observe`. Isolated
+`ArrivalMetadataRejected` codes become `NO_ORDER_ARRIVAL_GAP` telemetry
+rows. Tampered `arrival-metadata.json` is left in place. Capacity
+exhaustion is a gap, not a poll abort. `observe_maintain` no longer
+raises into `poll-once`. Mandatory research HMAC tamper still fail-closes
+checkpoint. Certified Gmail pilot blob
+`4a193800011f69a96f943a51f75b4627fe8a443a` is unchanged. Predecessor
+verifier `05886004-8d19-4b5d-be48-9e274b03a3d8` is not reused. Six-slot
+Task Scheduler, Lane 3A, Lane 2 broker path, and protected checkout
+`70e20d19` are unchanged. ADR-0019 remains Proposed. This entry does
+not embed its own hash.
+

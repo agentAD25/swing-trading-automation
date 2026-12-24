@@ -9,10 +9,7 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from swingtrade.group4_email.arrival_metadata import (
-    ArrivalMetadataRejected,
-    ArrivalMetadataStore,
-)
+from swingtrade.group4_email.arrival_metadata import ArrivalMetadataStore
 from swingtrade.group4_email.signal_candidate import (
     SignalCandidate,
     operator_research_class,
@@ -163,10 +160,6 @@ class ResearchCandidateStore:
             digest = getattr(message, "content_digest", "")
             if type(digest) is str and len(digest) == 64 and not (set(digest) - _HEX):
                 replay = len(self.records_matching_digest(digest)) > 0
-        try:
-            self._arrival.record(message)
-        except ArrivalMetadataRejected as rejected:
-            raise ResearchDeliveryRejected(rejected.code) from rejected
         packet = inspect_acquired_if_enabled(message, replay=replay)
         if packet is not None:
             from swingtrade.statsedge_authenticated_handoff import (
@@ -180,17 +173,20 @@ class ResearchCandidateStore:
                 )
             except HandoffRejected as rejected:
                 raise ResearchDeliveryRejected(rejected.code) from rejected
-        if replay or bool(getattr(message, "duplicate", False)):
-            return "SKIPPED"
-        candidate = candidate_from_acquired(message)
-        if not research_should_persist(candidate):
-            return "SKIPPED"
-        digest = getattr(message, "content_digest", "")
-        if type(digest) is not str or len(digest) != 64 or set(digest) - _HEX:
-            raise ResearchDeliveryRejected("RESEARCH_DELIVERY_FAILED")
-        record = self._record(candidate, digest, str(getattr(message, "received_at", "")))
-        self._upsert(record)
-        return "DELIVERED"
+        status = "SKIPPED"
+        if not (replay or bool(getattr(message, "duplicate", False))):
+            candidate = candidate_from_acquired(message)
+            if research_should_persist(candidate):
+                digest = getattr(message, "content_digest", "")
+                if type(digest) is not str or len(digest) != 64 or set(digest) - _HEX:
+                    raise ResearchDeliveryRejected("RESEARCH_DELIVERY_FAILED")
+                record = self._record(
+                    candidate, digest, str(getattr(message, "received_at", ""))
+                )
+                self._upsert(record)
+                status = "DELIVERED"
+        self._arrival.observe(message)
+        return status
 
     def records_matching_digest(self, digest: str) -> tuple[dict[str, object], ...]:
         """Return stored rows whose HMAC identity includes this in-memory digest.
@@ -309,10 +305,7 @@ class ResearchCandidateStore:
     def maintain(self) -> tuple[list[dict[str, object]], int, int]:
         """Physically purge expired rows. This is not a provider call."""
 
-        try:
-            self._arrival.maintain()
-        except ArrivalMetadataRejected as rejected:
-            raise ResearchDeliveryRejected(rejected.code) from rejected
+        self._arrival.observe_maintain()
         self._recover_tmp()
         records, purged = self._load()
         current = self._now()

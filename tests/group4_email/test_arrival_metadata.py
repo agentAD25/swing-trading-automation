@@ -16,11 +16,13 @@ import pytest
 from swingtrade.group4_email.arrival_metadata import (
     ARRIVAL_GMAIL_INTERNAL,
     ARRIVAL_UNOBSERVED,
+    GAP_FILE,
     PRESENCE_ABSENT,
     PRESENCE_PRESENT,
     PRESENCE_UNOBSERVED,
     SCHEMA_VERSION,
     SEAL_FILE,
+    STATUS_GAPPED,
     STORE_FILE,
     SUBJECT_EVENING_NOTE,
     SUBJECT_INTRADAY_ALERT,
@@ -43,7 +45,15 @@ from swingtrade.group4_email.gmail_readonly_pilot import (
 from swingtrade.group4_email.research_delivery import (
     STORE_FILE as RESEARCH_STORE_FILE,
 )
-from swingtrade.group4_email.research_delivery import ResearchCandidateStore
+from swingtrade.group4_email.research_delivery import (
+    ResearchCandidateStore,
+    ResearchDeliveryRejected,
+)
+from swingtrade.group4_email.signal_eligibility import (
+    arm_forward_intake_poll,
+    disarm_forward_intake_poll,
+    drain_forward_handoffs,
+)
 from tests.group4_email.test_gmail_readonly_pilot import (
     FIXED,
     Scripted,
@@ -56,6 +66,7 @@ from tests.group4_email.test_gmail_readonly_pilot import (
     _rfc822,
     _seal,
 )
+from tests.group4_email.test_research_delivery import _exact_buy_raw
 
 
 def _digest(text: str) -> str:
@@ -263,7 +274,51 @@ def test_atomic_replace_failure_is_fail_closed(
     assert not (tmp_path / STORE_FILE).is_file()
 
 
-def test_arrival_write_failure_prevents_checkpoint(tmp_path: Path) -> None:
+def test_capacity_exhaustion_is_telemetry_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.group4_email.arrival_metadata.MAX_ACTIVE_RECORDS", 1
+    )
+    store = _store(tmp_path)
+    assert store.record(_message(digest=_digest("first"))) == "RECORDED"
+    assert store.observe(_message(digest=_digest("second"))) == STATUS_GAPPED
+    assert len(store.records()) == 1
+    gap = store.gaps()[-1]
+    assert gap["code"] == "ARRIVAL_STORE_CAPACITY_EXHAUSTED"
+    assert gap["gap_kind"] == "TELEMETRY_GAP"
+    assert gap["economic_dispatch"] is False
+    assert gap["order_intent"] == "NONE"
+    dumped = json.dumps(gap)
+    assert "Evening Note" not in dumped
+    assert "@" not in dumped
+
+
+def test_observe_tamper_leaves_files_and_records_gap(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.record(_message(digest=_digest("keep")))
+    path = tmp_path / STORE_FILE
+    original = path.read_text(encoding="utf-8")
+    payload = json.loads(original)
+    payload["mac"] = "ab" * 32
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ArrivalMetadataRejected) as rejected:
+        store.records()
+    assert rejected.value.code == "ARRIVAL_STORE_TAMPERED"
+    assert store.observe(_message(digest=_digest("after-tamper"))) == STATUS_GAPPED
+    assert path.read_text(encoding="utf-8") == json.dumps(payload)
+    assert (tmp_path / SEAL_FILE).is_file()
+    codes = [item["code"] for item in store.gaps()]
+    assert "ARRIVAL_STORE_TAMPERED" in codes
+    gap_text = json.dumps(list(store.gaps()))
+    assert "Evening Note" not in gap_text
+    assert "content_digest" not in gap_text
+
+
+def test_disk_error_does_not_suppress_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = ResearchCandidateStore(tmp_path, b"k" * 32, now=lambda: FIXED)
     acquired = AcquiredMessage(
         provider_message_id="failmeta0001",
         disposition="QUARANTINE",
@@ -275,7 +330,55 @@ def test_arrival_write_failure_prevents_checkpoint(tmp_path: Path) -> None:
         duplicate=False,
         subject="Evening Note: MRNA",
         completeness="INCOMPLETE",
-        signal_category="CONDITIONAL_ENTRY",
+        signal_category="MARKET_COMMENTARY",
+        mentioned_symbols=(),
+        instrument_confidence="NONE",
+        article_access="EMAIL_BODY_ONLY",
+        extracted_symbol="",
+        entry_text="",
+        received_at="2026-12-11 21:07:11 EST",
+        signal_relevant=False,
+    )
+    real_replace = os.replace
+
+    def boom(src: object, dst: object) -> None:
+        if "arrival-metadata" in str(dst):
+            raise OSError("injected-acl")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", boom)
+    skip: set[str] = set()
+    events: list[str] = []
+
+    def research(message: AcquiredMessage) -> None:
+        events.append("research")
+        assert store.deliver(message) == "SKIPPED"
+
+    def completed(_provider_id: str) -> None:
+        events.append("checkpoint")
+
+    _remember_completed(acquired, completed, skip, on_research=research)
+    assert events == ["research", "checkpoint"]
+    assert "failmeta0001" in skip
+    assert store._arrival.gaps()[-1]["code"] == "ARRIVAL_METADATA_FAILED"
+    assert not (tmp_path / STORE_FILE).is_file() or "mac" in (
+        tmp_path / STORE_FILE
+    ).read_text(encoding="utf-8")
+
+
+def test_research_failure_still_blocks_checkpoint(tmp_path: Path) -> None:
+    acquired = AcquiredMessage(
+        provider_message_id="researchfail0001",
+        disposition="QUARANTINE",
+        reasons=("NON_FIXTURE_MESSAGE_ID",),
+        instruction_ids=(),
+        content_digest=_digest("research-fail"),
+        provider_message_ref=None,
+        source_timestamp=None,
+        duplicate=False,
+        subject="Evening Note: MRNA",
+        completeness="INCOMPLETE",
+        signal_category="NEW_ENTRY_CANDIDATE",
         mentioned_symbols=("MRNA",),
         instrument_confidence="EXPLICIT_TICKER",
         article_access="PAYWALL_OR_PREVIEW",
@@ -288,14 +391,14 @@ def test_arrival_write_failure_prevents_checkpoint(tmp_path: Path) -> None:
 
     def research(_message: AcquiredMessage) -> None:
         events.append("research")
-        raise PilotRejected("ARRIVAL_METADATA_FAILED")
+        raise PilotRejected("RESEARCH_DELIVERY_FAILED")
 
     def completed(_provider_id: str) -> None:
         events.append("checkpoint")
 
     with pytest.raises(PilotRejected) as rejected:
         _remember_completed(acquired, completed, skip, on_research=research)
-    assert rejected.value.code == "ARRIVAL_METADATA_FAILED"
+    assert rejected.value.code == "RESEARCH_DELIVERY_FAILED"
     assert events == ["research"]
     assert skip == set()
 
@@ -403,6 +506,168 @@ def test_injected_runtime_uses_existing_gets_only(tmp_path: Path) -> None:
     assert (paths.budget_dir / SEAL_FILE).is_file()
 
 
+def test_tampered_store_does_not_block_runtime_checkpoint_or_extra_get(
+    tmp_path: Path,
+) -> None:
+    paths = _prepare(tmp_path / "tamper-poll")
+    _seal(paths)
+    bogus = {"document": {"records": [], "purged_expired": 0, "version": 1}, "mac": "ab" * 32}
+    (paths.budget_dir / STORE_FILE).write_text(json.dumps(bogus), encoding="utf-8")
+    (paths.budget_dir / SEAL_FILE).write_text("seal", encoding="utf-8")
+    internal_ms = (
+        int(
+            datetime(2026, 12, 11, 21, 7, 11, tzinfo=ZoneInfo("America/New_York")).timestamp()
+        )
+        * 1000
+    )
+    transport = Scripted(
+        [
+            _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+            _profile(),
+            _labels(),
+            _listed("mnamsg0002"),
+            _rfc822_internal("mnamsg0002", _evening_raw(), internal_ms),
+        ]
+    )
+    result = execute_trusted_runtime(
+        paths,
+        now=FIXED,
+        transport=transport,
+        custody_factory=lambda: _Port(),
+    )
+    assert result.read_gets == 4
+    assert result.economic_dispatch is False
+    assert "mnamsg0002" in PersistentCheckpoint(paths.budget_dir, b"k" * 32).load()
+    assert json.loads((paths.budget_dir / STORE_FILE).read_text(encoding="utf-8")) == bogus
+    arrival = ArrivalMetadataStore(
+        paths.budget_dir, b"k" * 32, now=lambda: FIXED, protect=lambda _path: None
+    )
+    assert any(item["code"] == "ARRIVAL_STORE_TAMPERED" for item in arrival.gaps())
+    gap_dump = json.dumps(list(arrival.gaps()))
+    assert "Evening Note" not in gap_dump
+    assert "mnamsg0002" not in gap_dump
+    assert "@" not in gap_dump
+
+
+def test_arrival_gap_does_not_suppress_handoff_packet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = _prepare(tmp_path / "handoff-gap")
+    _seal(paths)
+    monkeypatch.setattr(
+        "swingtrade.group4_email.signal_eligibility.production_forward_intake_enabled",
+        lambda: True,
+    )
+
+    def boom(self: ArrivalMetadataStore, message: object) -> str:
+        raise ArrivalMetadataRejected("ARRIVAL_METADATA_FAILED")
+
+    monkeypatch.setattr(ArrivalMetadataStore, "record", boom)
+    arm_forward_intake_poll()
+    try:
+        result = execute_trusted_runtime(
+            paths,
+            now=FIXED,
+            transport=Scripted(
+                [
+                    _json({"access_token": "synthetic-access", "scope": READONLY_SCOPE}),
+                    _profile(),
+                    _labels(),
+                    _listed("rbrkmsg0001"),
+                    _rfc822("rbrkmsg0001", _exact_buy_raw()),
+                ]
+            ),
+            custody_factory=lambda: _Port(),
+        )
+    finally:
+        disarm_forward_intake_poll()
+        drain_forward_handoffs()
+    assert "rbrkmsg0001" in PersistentCheckpoint(paths.budget_dir, b"k" * 32).load()
+    assert result.economic_dispatch is False
+    assert result.forward_handoff != ""
+    assert "executable=False" in result.forward_handoff
+    assert "order_intent=NONE" in result.forward_handoff
+
+
+def test_lane2_handoff_survives_arrival_gap(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from swingtrade.alpaca_paper_lifecycle import consume_executable_statsedge
+    from swingtrade.alpaca_paper_statsedge_consumer import load_statsedge_for_public_cli
+    from swingtrade.statsedge_authenticated_handoff import (
+        clear_publish_context,
+        install_publish_context,
+    )
+    from tests.group4_email.test_signal_eligibility import _enable_poll
+    from tests.unit.test_statsedge_poll_handoff_e2e import (
+        DurableTestReceipt,
+        InjectedPaperTransport,
+        _consume,
+        _context,
+        _deliver,
+        _grant_for,
+        _message,
+        _source_of,
+    )
+
+    def boom(self: ArrivalMetadataStore, message: object) -> str:
+        raise ArrivalMetadataRejected("ARRIVAL_STORE_CAPACITY_EXHAUSTED")
+
+    monkeypatch.setattr(ArrivalMetadataStore, "record", boom)
+    message = _message()
+    source = _source_of(message)
+    grant = _grant_for(source)
+    install_publish_context(_context(tmp_path, grant))
+    try:
+        _enable_poll(monkeypatch)
+        assert _deliver(tmp_path, message) in {"DELIVERED", "SKIPPED"}
+        plaintext = tmp_path / "forward-test-b-handoff.txt"
+        assert plaintext.is_file()
+        transport = InjectedPaperTransport()
+        receipts = DurableTestReceipt()
+        order = _consume(monkeypatch, plaintext, transport)
+        assert order.host == "paper-api.alpaca.markets"
+        assert order.instruction_id == source.instruction_id
+        assert receipts.admit(order.instruction_id, order.provenance_id) == "INSERTED"
+        instruction = load_statsedge_for_public_cli()
+        assert instruction is not None
+        replay = consume_executable_statsedge(
+            instruction,
+            campaign_id="camp",
+            account_id="acct",
+            session_id="sess",
+        )
+        assert receipts.admit(replay.instruction_id, replay.provenance_id) == "REPLAY"
+    finally:
+        clear_publish_context()
+        disarm_forward_intake_poll()
+        drain_forward_handoffs()
+
+
+def test_research_tamper_still_fail_closed(tmp_path: Path) -> None:
+    store = ResearchCandidateStore(tmp_path, b"k" * 32, now=lambda: FIXED)
+    assert store.deliver(
+        _message(
+            digest=_digest("research-keep"),
+            category="NEW_ENTRY_CANDIDATE",
+            completeness="INCOMPLETE",
+        )
+    ) == "DELIVERED"
+    path = tmp_path / RESEARCH_STORE_FILE
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["mac"] = "ab" * 32
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ResearchDeliveryRejected) as rejected:
+        store.deliver(
+            _message(
+                digest=_digest("research-next"),
+                category="NEW_ENTRY_CANDIDATE",
+                completeness="INCOMPLETE",
+            )
+        )
+    assert rejected.value.code == "RESEARCH_STORE_TAMPERED"
+
+
 def test_arrival_module_has_no_publisher_or_broker_import() -> None:
     source = Path("src/swingtrade/group4_email/arrival_metadata.py").read_text(
         encoding="utf-8"
@@ -411,3 +676,4 @@ def test_arrival_module_has_no_publisher_or_broker_import() -> None:
     assert "alpaca" not in source
     assert "gmail.googleapis.com" not in source
     assert "lane3a" not in source
+    assert GAP_FILE == "arrival-metadata.gap.json"
