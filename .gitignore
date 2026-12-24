@@ -3,6 +3,9 @@
 .env.*
 !.env.example
 .lane3a.local.json
+.lane3a-reply-checkpoint.json
+.lane3a-send-attempts.json
+.lane3a-grant.json
 *.pem
 *.key
 credentials.*

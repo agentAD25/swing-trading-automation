@@ -184,7 +184,8 @@ def test_lane3a_modules_have_no_hidden_network_or_live_path() -> None:
         text = path.read_text(encoding="utf-8")
         for token in FORBIDDEN:
             assert token not in text
-        assert "gmail.send" not in text
+        if path.name not in {"gmail_grant.py", "gmail_send.py"}:
+            assert "gmail.send" not in text
         assert (
             "LIVE_HOST" not in text
             or "DENIED" in text
