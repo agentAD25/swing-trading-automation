@@ -51,7 +51,7 @@ class EconomicRevision:
     entry_limit_price: Decimal
     time_in_force: str
     entry_valid_until: datetime
-    stop_loss_price: Decimal
+    stop_loss_price: Decimal | None
     stop_trigger_type: str
     take_profit_targets: tuple[ProfitTarget, ...]
     time_rules: tuple[TimeRule, ...]
@@ -123,14 +123,19 @@ def freeze_revision(
     require_digest(source_fingerprint)
     qty = parse_decimal(quantity, field="quantity")
     limit = parse_decimal(entry_limit_price, field="entry_limit_price")
-    stop = parse_decimal(stop_loss_price, field="stop_loss_price")
-    if not targets:
+    stop = None if stop_loss_price in {None, "", "NONE", "UNRESOLVED"} else parse_decimal(
+        stop_loss_price, field="stop_loss_price"
+    )
+    protection_required = stop is not None or bool(targets) or bool(time_rules)
+    if protection_required and stop is None:
+        raise TradeCompletionDurabilityRejected("STOP_LOSS_PRICE_UNRESOLVED")
+    if protection_required and not targets:
         raise TradeCompletionDurabilityRejected("TARGET_REQUIRED")
     if side not in {"BUY", "SELL"}:
         raise TradeCompletionDurabilityRejected("SIDE_REJECTED")
-    if side == "BUY" and stop >= limit:
+    if stop is not None and side == "BUY" and stop >= limit:
         raise TradeCompletionDurabilityRejected("STOP_NOT_PROTECTIVE")
-    if side == "SELL" and stop <= limit:
+    if stop is not None and side == "SELL" and stop <= limit:
         raise TradeCompletionDurabilityRejected("STOP_NOT_PROTECTIVE")
     for target in targets:
         if side == "BUY" and target.price <= limit:
@@ -139,14 +144,15 @@ def freeze_revision(
             raise TradeCompletionDurabilityRejected("TARGET_NOT_PROFITABLE")
     _require_aware(entry_valid_until)
     _require_aware(approval_expiration)
-    _validate_targets(qty, targets)
+    if targets:
+        _validate_targets(qty, targets)
     if timezone.strip() == "" or calendar.strip() == "":
         raise TradeCompletionDurabilityRejected("CALENDAR_UNRESOLVED")
     digest = economics_digest(
         symbol=instrument,
         side=side,
         entry_limit=canonical_decimal(limit),
-        stop_loss=canonical_decimal(stop),
+        stop_loss="" if stop is None else canonical_decimal(stop),
         targets=tuple(canonical_decimal(target.price) for target in targets),
         quantity=canonical_decimal(qty),
         valid_until=entry_valid_until.isoformat(),
@@ -193,6 +199,14 @@ def campaign_entry_supported(revision: EconomicRevision) -> bool:
         and revision.entry_order_type == "LIMIT"
         and revision.time_in_force == "DAY"
         and revision.host == PAPER_HOST
+    )
+
+
+def protection_required(revision: EconomicRevision) -> bool:
+    return (
+        revision.stop_loss_price is not None
+        or bool(revision.take_profit_targets)
+        or bool(revision.time_rules)
     )
 
 

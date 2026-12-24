@@ -1,4 +1,8 @@
-"""Disposable Lane 4A PostgreSQL helpers. Never targets ports 5432 or 5433."""
+"""Disposable Lane 4A PostgreSQL helpers. Never targets ports 5432 or 5433.
+
+The disposable cluster must use C collation so canonical PAPER tick-key
+bounds remain visible to ``record_paper_intent``.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +14,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.pool import NullPool
 
-from swingtrade.lane4a.install import apply_canonical_and_lane4a
+from swingtrade.lane4a.install import apply_canonical_and_lane4a, assert_disposable_client_url
 
 URL_ENV = "LANE4A_DISPOSABLE_POSTGRES_URL"
 FORBIDDEN_PORTS = {5432, 5433, 55433}
@@ -27,6 +31,7 @@ def disposable_url() -> str:
         raise AssertionError("disposable target must not use operational ports")
     if parsed.database in {"swingtrade_receipt_dev", "swingtrade_receipt_test"}:
         raise AssertionError("disposable target must not use operational databases")
+    assert_disposable_client_url(raw)
     return raw
 
 

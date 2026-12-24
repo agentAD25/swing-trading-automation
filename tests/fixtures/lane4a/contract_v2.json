@@ -1,0 +1,98 @@
+{
+  "contract_version": "lane4a.trade_completion.2",
+  "schema_version": "lane3a.completion.1",
+  "authorizes_submission": false,
+  "trust_boundary": "LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT",
+  "paper_host": "paper-api.alpaca.markets",
+  "live_host_denied": "api.alpaca.markets",
+  "admission_ceiling": 3,
+  "campaign_ceiling": 8,
+  "lease": {
+    "min_seconds": 1,
+    "max_seconds": 300,
+    "requires_owner": true,
+    "requires_generation": true,
+    "expired_lease_authorizes_submission": false
+  },
+  "fixtures": {
+    "A": {
+      "name": "valid_approved_aapl_buy_1_limit_day_entry_only",
+      "instrument": "AAPL",
+      "side": "BUY",
+      "quantity": "1",
+      "entry_order_type": "LIMIT",
+      "entry_limit_price": "190.50",
+      "time_in_force": "DAY",
+      "stop_loss_price": null,
+      "take_profit_targets": [],
+      "host": "paper-api.alpaca.markets",
+      "expected_eligibility": "ELIGIBLE",
+      "protection_status_after_admission": "UNSUPPORTED"
+    },
+    "B": {
+      "name": "expired_approval",
+      "approval_state": "APPROVAL_EXPIRED",
+      "expected": "APPROVAL_EXPIRED"
+    },
+    "C": {
+      "name": "changed_economics",
+      "original_limit": "190.50",
+      "changed_limit": "191.00",
+      "expected": "ECONOMICS_REVISION_REQUIRED"
+    },
+    "D": {
+      "name": "duplicate_replayed_approval",
+      "reply_id": "reply_provider_0001",
+      "expected": "REPLAY_ORIGINAL"
+    },
+    "E": {
+      "name": "stop_and_target_present_executor_unsupported",
+      "stop_loss_price": "185.00",
+      "take_profit_targets": [{"price": "198.00", "quantity": "1"}],
+      "protection_status": "INTENDED",
+      "broker_accepted": false,
+      "expected_eligibility": "PROTECTION_UNSUPPORTED",
+      "executable": false
+    },
+    "F": {
+      "name": "multi_target_proposed_contract",
+      "take_profit_targets": [
+        {"price": "196.00", "quantity": "0.5"},
+        {"price": "200.00", "quantity": "0.5"}
+      ],
+      "executor_support": "LANE2_OWNED_IMPLEMENTATION_REQUIRED",
+      "expected_eligibility": "PROTECTION_UNSUPPORTED",
+      "executable": false
+    },
+    "G": {
+      "name": "time_based_expiration_or_close",
+      "time_rules": [{"kind": "CLOSE_AT_SESSION_END", "session_date": "2026-12-24"}],
+      "restart_required": true,
+      "expected_eligibility": "PROTECTION_UNSUPPORTED",
+      "executable": false
+    },
+    "H": {
+      "name": "partial_fill_lifecycle",
+      "fill_quantity": "0.4",
+      "broker_status": "partially_filled",
+      "expected_broker_state": "PARTIAL_FILL"
+    },
+    "I": {
+      "name": "unknown_broker_submission_status",
+      "outcome": "UNKNOWN",
+      "may_resubmit": false,
+      "reclaim_for_execution": false
+    },
+    "J": {
+      "name": "unauthorized_live_order",
+      "host": "api.alpaca.markets",
+      "expected": "LIVE_HOST_DENIED"
+    }
+  },
+  "retired_v1_behavior": [
+    "UNKNOWN or SUBMISSION_NOTED reclaim as a fresh executable claim",
+    "consume_handoff trusting a caller-supplied approval_request_id",
+    "lease checks that ignore generation or expiration",
+    "protected AAPL instructions classified ELIGIBLE"
+  ]
+}

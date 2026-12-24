@@ -10,11 +10,26 @@ from sqlalchemy.engine import Connection
 
 from swingtrade.execution_ledger_paper import record_paper_outcome
 from swingtrade.lane4a.digest import canonical_token
-from swingtrade.lane4a.errors import TradeCompletionDurabilityRejected
-from swingtrade.lane4a.handoff import _lock_handoff
+from swingtrade.lane4a.errors import (
+    TradeCompletionDurabilityConflict,
+    TradeCompletionDurabilityRejected,
+)
+from swingtrade.lane4a.handoff import _lock_handoff, _require_identity_binding
 from swingtrade.lane4a.lifecycle import transition_broker
 from swingtrade.lane4a.store import _audit
 from swingtrade.lane4a.types import BrokerExecutionState, ProtectionStatus
+
+_OBSERVABLE = frozenset(
+    {
+        BrokerExecutionState.SUBMISSION_NOTED,
+        BrokerExecutionState.UNKNOWN,
+        BrokerExecutionState.ACKNOWLEDGED,
+        BrokerExecutionState.PARTIAL_FILL,
+        BrokerExecutionState.FILLED,
+        BrokerExecutionState.PROTECTION_INTENDED,
+        BrokerExecutionState.PROTECTION_ACCEPTED,
+    }
+)
 
 
 def record_broker_observation(
@@ -27,10 +42,18 @@ def record_broker_observation(
     fill_quantity: str,
     observed_at: str,
     outcome: str,
+    lease_owner: str,
+    claim_generation: int,
+    now: datetime,
 ) -> None:
-    row = _lock_handoff(connection, handoff_id)
-    if str(row["broker_state"]) == BrokerExecutionState.UNKNOWN.value and outcome != "UNKNOWN":
-        pass
+    row = _require_reconcile_lease(
+        connection,
+        handoff_id,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        now=now,
+        allowed=_OBSERVABLE,
+    )
     record_paper_outcome(
         connection,
         str(row["intent_id"]),
@@ -56,9 +79,7 @@ def record_broker_observation(
         raise TradeCompletionDurabilityRejected("BROKER_OUTCOME_REJECTED")
     current = BrokerExecutionState(str(row["broker_state"]))
     if current is BrokerExecutionState.CLAIMED:
-        current = transition_broker(
-            current, BrokerExecutionState.SUBMISSION_NOTED, reason="submission noted"
-        )
+        raise TradeCompletionDurabilityRejected("SUBMISSION_MARKER_REQUIRED")
     if current is not target:
         transition_broker(current, target, reason="broker observation")
     connection.execute(
@@ -90,11 +111,26 @@ def record_protection_acceptance(
     role: str,
     broker_order_id: str,
     broker_status: str,
+    lease_owner: str,
+    claim_generation: int,
+    now: datetime,
 ) -> None:
     """Mark protection accepted only from a broker-derived status."""
 
     if broker_status not in {"new", "accepted", "pending_new"}:
         raise TradeCompletionDurabilityRejected("PROTECTION_NOT_ACCEPTED")
+    _require_reconcile_lease(
+        connection,
+        handoff_id,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        now=now,
+        allowed={
+            BrokerExecutionState.FILLED,
+            BrokerExecutionState.PROTECTION_INTENDED,
+            BrokerExecutionState.PARTIAL_FILL,
+        },
+    )
     row = connection.execute(
         text(
             "SELECT broker_record_id, protection_status FROM lane4a_broker_orders "
@@ -151,59 +187,93 @@ def protection_is_active(connection: Connection, handoff_id: str) -> bool:
 
 
 def record_time_exit_due(
-    connection: Connection, handoff_id: str, *, recorded_at: datetime
+    connection: Connection,
+    handoff_id: str,
+    *,
+    recorded_at: datetime,
+    lease_owner: str,
+    claim_generation: int,
 ) -> None:
-    row = _lock_handoff(connection, handoff_id)
+    row = _require_reconcile_lease(
+        connection,
+        handoff_id,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        now=recorded_at,
+        allowed={
+            BrokerExecutionState.FILLED,
+            BrokerExecutionState.PROTECTION_INTENDED,
+            BrokerExecutionState.PROTECTION_ACCEPTED,
+            BrokerExecutionState.PARTIAL_FILL,
+        },
+    )
     current = BrokerExecutionState(str(row["broker_state"]))
     if current is BrokerExecutionState.TIME_EXIT:
         return
-    if current in {
-        BrokerExecutionState.FILLED,
-        BrokerExecutionState.PROTECTION_INTENDED,
-        BrokerExecutionState.PROTECTION_ACCEPTED,
-        BrokerExecutionState.PARTIAL_FILL,
-    }:
-        if current is not BrokerExecutionState.FILLED:
-            pass
-        target = BrokerExecutionState.TIME_EXIT
-        if current is BrokerExecutionState.PARTIAL_FILL:
-            connection.execute(
-                text(
-                    "UPDATE lane4a_execution_handoffs SET broker_state = :broker "
-                    "WHERE handoff_id = :id"
-                ),
-                {"broker": BrokerExecutionState.FILLED.value, "id": handoff_id},
-            )
-            current = BrokerExecutionState.FILLED
-        if current is BrokerExecutionState.PROTECTION_ACCEPTED:
-            transition_broker(current, target, reason="time exit due")
-        elif current is BrokerExecutionState.PROTECTION_INTENDED:
-            transition_broker(
-                BrokerExecutionState.FILLED, BrokerExecutionState.TIME_EXIT, reason="time exit"
-            )
-        else:
-            transition_broker(current, target, reason="time exit due")
+    target = BrokerExecutionState.TIME_EXIT
+    if current is BrokerExecutionState.PARTIAL_FILL:
         connection.execute(
             text(
                 "UPDATE lane4a_execution_handoffs SET broker_state = :broker "
                 "WHERE handoff_id = :id"
             ),
-            {"broker": target.value, "id": handoff_id},
+            {"broker": BrokerExecutionState.FILLED.value, "id": handoff_id},
         )
-        _audit(
-            connection,
-            "execution_handoff",
-            handoff_id,
-            "TIME_EXIT",
-            {"recorded_at": recorded_at.isoformat()},
+        current = BrokerExecutionState.FILLED
+    if current is BrokerExecutionState.PROTECTION_ACCEPTED:
+        transition_broker(current, target, reason="time exit due")
+    elif current is BrokerExecutionState.PROTECTION_INTENDED:
+        transition_broker(
+            BrokerExecutionState.FILLED, BrokerExecutionState.TIME_EXIT, reason="time exit"
         )
-        return
-    raise TradeCompletionDurabilityRejected("TIME_EXIT_NOT_DUE")
+    else:
+        transition_broker(current, target, reason="time exit due")
+    connection.execute(
+        text(
+            "UPDATE lane4a_execution_handoffs SET broker_state = :broker "
+            "WHERE handoff_id = :id"
+        ),
+        {"broker": target.value, "id": handoff_id},
+    )
+    _audit(
+        connection,
+        "execution_handoff",
+        handoff_id,
+        "TIME_EXIT",
+        {"recorded_at": recorded_at.isoformat()},
+    )
 
 
 def reconcile_handoff(
-    connection: Connection, handoff_id: str, *, outcome: str, recorded_at: datetime
+    connection: Connection,
+    handoff_id: str,
+    *,
+    outcome: str,
+    recorded_at: datetime,
+    lease_owner: str,
+    claim_generation: int,
 ) -> str:
+    _require_reconcile_lease(
+        connection,
+        handoff_id,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        now=recorded_at,
+        allowed={
+            BrokerExecutionState.UNKNOWN,
+            BrokerExecutionState.ACKNOWLEDGED,
+            BrokerExecutionState.PARTIAL_FILL,
+            BrokerExecutionState.FILLED,
+            BrokerExecutionState.PROTECTION_INTENDED,
+            BrokerExecutionState.PROTECTION_ACCEPTED,
+            BrokerExecutionState.CANCELLED,
+            BrokerExecutionState.EXPIRED,
+            BrokerExecutionState.TIME_EXIT,
+            BrokerExecutionState.CONDITIONAL_EXIT,
+            BrokerExecutionState.FLATTENED,
+            BrokerExecutionState.RECONCILED,
+        },
+    )
     reconciliation_id = canonical_token("recon", handoff_id)
     existing = connection.execute(
         text(
@@ -235,3 +305,26 @@ def reconcile_handoff(
     )
     _audit(connection, "execution_handoff", handoff_id, "RECONCILED", {"outcome": outcome})
     return reconciliation_id
+
+
+def _require_reconcile_lease(
+    connection: Connection,
+    handoff_id: str,
+    *,
+    lease_owner: str,
+    claim_generation: int,
+    now: datetime,
+    allowed: set[BrokerExecutionState] | frozenset[BrokerExecutionState],
+) -> dict[str, object]:
+    if now.tzinfo is None or now.tzinfo.utcoffset(now) is None:
+        raise TradeCompletionDurabilityRejected("TIMEZONE_REQUIRED")
+    row = _lock_handoff(connection, handoff_id)
+    _require_identity_binding(connection, row)
+    if row["lease_owner"] != lease_owner:
+        raise TradeCompletionDurabilityConflict("HANDOFF_LEASE_HELD")
+    if int(str(row["claim_generation"])) != claim_generation:
+        raise TradeCompletionDurabilityConflict("STALE_CLAIM_GENERATION")
+    current = BrokerExecutionState(str(row["broker_state"]))
+    if current not in allowed:
+        raise TradeCompletionDurabilityRejected("ILLEGAL_TRANSITION")
+    return row

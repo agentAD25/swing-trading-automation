@@ -14,8 +14,6 @@ from swingtrade.lane4a.broker import (
     protection_is_active,
     reconcile_handoff,
     record_broker_observation,
-    record_protection_acceptance,
-    record_time_exit_due,
 )
 from swingtrade.lane4a.errors import (
     TradeCompletionDurabilityConflict,
@@ -45,9 +43,18 @@ from swingtrade.lane4a.store import (
     revoke_approval,
     supersede_economics,
 )
-from swingtrade.lane4a.types import FieldProvenance, ProtectionStatus
+from swingtrade.lane4a.types import TRUST_BOUNDARY, FieldProvenance, ProtectionStatus
 from tests.integration.lane4a_postgres_support import engine, prepare, truncate_lane4a
-from tests.unit.lane4a_support import DIGEST_A, EXPIRES, FINGERPRINT, NOW, grant, revision
+from tests.unit.lane4a_support import (
+    ACCOUNT,
+    DIGEST_A,
+    EXPIRES,
+    FINGERPRINT,
+    NOW,
+    grant,
+    protected_revision,
+    revision,
+)
 
 
 @pytest.fixture(scope="module")
@@ -68,7 +75,13 @@ def _ids(suffix: str) -> tuple[str, str]:
     return f"idea_{suffix}", f"apr_{suffix}"
 
 
-def _open_approved(connection, suffix: str, **revision_overrides: object):
+def _open_approved(
+    connection,
+    suffix: str,
+    *,
+    protected: bool = False,
+    **revision_overrides: object,
+):
     idea, request = _ids(suffix)
     record_idea(
         connection,
@@ -107,7 +120,8 @@ def _open_approved(connection, suffix: str, **revision_overrides: object):
     authenticate_reply(
         connection, request, reply_id=f"reply_{suffix}", recorded_at=NOW
     )
-    frozen = revision(
+    factory = protected_revision if protected else revision
+    frozen = factory(
         source_instruction_id=idea,
         approval_request_id=request,
         **revision_overrides,
@@ -117,6 +131,22 @@ def _open_approved(connection, suffix: str, **revision_overrides: object):
         connection, request, economics_digest=frozen.economics_digest, recorded_at=NOW
     )
     return request, frozen
+
+
+def _admit(connection, suffix: str, event_id: str):
+    request, frozen = _open_approved(connection, suffix)
+    admitted = admit_handoff(
+        connection, request, grant=grant(), recorded_at=NOW, event_id=event_id
+    )
+    return request, frozen, admitted
+
+
+def _claimed(connection, suffix: str, owner: str = "consumer_a"):
+    request, frozen, admitted = _admit(connection, suffix, f"event_{suffix}")
+    claim = claim_handoff(
+        connection, admitted.handoff_id, lease_owner=owner, now=NOW
+    )
+    return request, frozen, admitted, claim
 
 
 def test_clean_migration_creates_canonical_and_lane4a_tables(pg_engine) -> None:
@@ -147,7 +177,8 @@ def test_valid_admission_writes_outbox_and_does_not_authorize_submission(pg_engi
             event_id="event_valid_001",
         )
         assert result.authorizes_submission is False
-        assert result.protection_status == ProtectionStatus.INTENDED.value
+        assert result.trust_boundary == TRUST_BOUNDARY
+        assert result.protection_status == ProtectionStatus.UNSUPPORTED.value
         outbox = connection.execute(
             text("SELECT state FROM outbox_items WHERE intent_id = :id"),
             {"id": result.intent_id},
@@ -275,23 +306,22 @@ def test_two_approval_consumers_and_two_admissions(pg_engine) -> None:
         assert loaded.approval_state.value == "HANDOFF_ADMITTED"
 
 
-def test_outbox_claim_replay_unknown_and_restart(pg_engine) -> None:
+def test_unknown_is_preserved_and_cannot_be_reclaimed(pg_engine) -> None:
     with pg_engine.begin() as connection:
-        request, _frozen = _open_approved(connection, "clm00001")
-        admitted = admit_handoff(
+        request, _frozen, admitted, claim = _claimed(connection, "clm00001")
+        note_submission(
             connection,
-            request,
-            grant=grant(),
-            recorded_at=NOW,
-            event_id="event_clm_001",
+            admitted.handoff_id,
+            lease_owner="consumer_a",
+            claim_generation=claim.claim_generation,
+            now=NOW,
         )
-        claim = claim_handoff(
-            connection, admitted.handoff_id, lease_owner="consumer_a", now=NOW
-        )
-        assert claim.consumed is False
-        note_submission(connection, admitted.handoff_id, lease_owner="consumer_a")
         unknown = record_unknown_broker_outcome(
-            connection, admitted.handoff_id, lease_owner="consumer_a"
+            connection,
+            admitted.handoff_id,
+            lease_owner="consumer_a",
+            claim_generation=claim.claim_generation,
+            now=NOW,
         )
         assert unknown.broker_state == "UNKNOWN"
         with pytest.raises(TradeCompletionDurabilityRejected) as caught:
@@ -299,6 +329,8 @@ def test_outbox_claim_replay_unknown_and_restart(pg_engine) -> None:
                 connection,
                 admitted.handoff_id,
                 lease_owner="consumer_a",
+                claim_generation=claim.claim_generation,
+                now=NOW,
                 approval_request_id=request,
             )
         assert caught.value.code == "UNKNOWN_REQUIRES_RECONCILIATION"
@@ -306,29 +338,170 @@ def test_outbox_claim_replay_unknown_and_restart(pg_engine) -> None:
         recovered = recover_handoff(connection, admitted.handoff_id)
         assert recovered["broker_state"] == "UNKNOWN"
         assert recovered["may_resubmit"] is False
-        replay = claim_handoff(
+        assert recovered["reconciliation_only"] is True
+        with pytest.raises(TradeCompletionDurabilityRejected) as reclaim:
+            claim_handoff(
+                connection,
+                admitted.handoff_id,
+                lease_owner="consumer_b",
+                now=NOW + timedelta(minutes=2),
+            )
+        assert reclaim.value.code == "RECONCILIATION_ONLY"
+        still = recover_handoff(connection, admitted.handoff_id)
+        assert still["broker_state"] == "UNKNOWN"
+
+
+def test_submission_noted_cannot_become_fresh_claim(pg_engine) -> None:
+    with pg_engine.begin() as connection:
+        _request, _frozen, admitted, claim = _claimed(connection, "note0001")
+        noted = note_submission(
             connection,
             admitted.handoff_id,
-            lease_owner="consumer_b",
-            now=NOW + timedelta(minutes=2),
+            lease_owner="consumer_a",
+            claim_generation=claim.claim_generation,
+            now=NOW,
         )
-        assert replay.claim_generation >= 2
+        assert noted.broker_state == "SUBMISSION_NOTED"
+        assert noted.authorizes_submission is False
+        with pytest.raises(TradeCompletionDurabilityRejected) as caught:
+            claim_handoff(
+                connection,
+                admitted.handoff_id,
+                lease_owner="consumer_a",
+                now=NOW + timedelta(minutes=2),
+            )
+        assert caught.value.code == "RECONCILIATION_ONLY"
 
 
-def test_partial_fill_protection_and_time_exit(pg_engine) -> None:
+def test_lease_generation_fencing_and_stale_workers(pg_engine) -> None:
     with pg_engine.begin() as connection:
-        request, _frozen = _open_approved(connection, "fill0001")
-        admitted = admit_handoff(
+        _request, _frozen, admitted, first = _claimed(connection, "fenc0001", "worker_a")
+        with pytest.raises(TradeCompletionDurabilityConflict) as held:
+            claim_handoff(
+                connection, admitted.handoff_id, lease_owner="worker_b", now=NOW
+            )
+        assert held.value.code == "HANDOFF_LEASE_HELD"
+        with pytest.raises(TradeCompletionDurabilityRejected) as duration:
+            claim_handoff(
+                connection,
+                admitted.handoff_id,
+                lease_owner="worker_a",
+                now=NOW,
+                lease_seconds=0,
+            )
+        assert duration.value.code == "LEASE_DURATION_REJECTED"
+        with pytest.raises(TradeCompletionDurabilityRejected) as unbounded:
+            claim_handoff(
+                connection,
+                admitted.handoff_id,
+                lease_owner="worker_a",
+                now=NOW,
+                lease_seconds=301,
+            )
+        assert unbounded.value.code == "LEASE_DURATION_REJECTED"
+        replay = claim_handoff(
+            connection, admitted.handoff_id, lease_owner="worker_a", now=NOW
+        )
+        assert replay.claim_generation == first.claim_generation
+    with pg_engine.begin() as connection:
+        later = NOW + timedelta(seconds=31)
+        with pytest.raises(TradeCompletionDurabilityRejected) as expired:
+            note_submission(
+                connection,
+                admitted.handoff_id,
+                lease_owner="worker_a",
+                claim_generation=first.claim_generation,
+                now=later,
+            )
+        assert expired.value.code == "LEASE_EXPIRED"
+        renewed = claim_handoff(
+            connection, admitted.handoff_id, lease_owner="worker_a", now=later
+        )
+        assert renewed.claim_generation == first.claim_generation + 1
+        with pytest.raises(TradeCompletionDurabilityConflict) as stale:
+            note_submission(
+                connection,
+                admitted.handoff_id,
+                lease_owner="worker_a",
+                claim_generation=first.claim_generation,
+                now=later,
+            )
+        assert stale.value.code == "STALE_CLAIM_GENERATION"
+        transferred = claim_handoff(
             connection,
-            request,
-            grant=grant(),
-            recorded_at=NOW,
-            event_id="event_fill_001",
+            admitted.handoff_id,
+            lease_owner="worker_b",
+            now=later + timedelta(seconds=31),
         )
-        claim_handoff(
-            connection, admitted.handoff_id, lease_owner="consumer_fill", now=NOW
+        assert transferred.lease_owner == "worker_b"
+        with pytest.raises(TradeCompletionDurabilityConflict) as owner:
+            note_submission(
+                connection,
+                admitted.handoff_id,
+                lease_owner="worker_a",
+                claim_generation=transferred.claim_generation,
+                now=later + timedelta(seconds=31),
+            )
+        assert owner.value.code == "HANDOFF_LEASE_HELD"
+
+
+def test_cross_request_consume_is_rejected(pg_engine) -> None:
+    with pg_engine.begin() as connection:
+        request_a, _frozen_a, admitted_a, claim_a = _claimed(connection, "binda001")
+        request_b, _frozen_b = _open_approved(connection, "bindb001")
+        note_submission(
+            connection,
+            admitted_a.handoff_id,
+            lease_owner="consumer_a",
+            claim_generation=claim_a.claim_generation,
+            now=NOW,
         )
-        note_submission(connection, admitted.handoff_id, lease_owner="consumer_fill")
+        with pytest.raises(TradeCompletionDurabilityRejected) as caught:
+            consume_handoff(
+                connection,
+                admitted_a.handoff_id,
+                lease_owner="consumer_a",
+                claim_generation=claim_a.claim_generation,
+                now=NOW,
+                approval_request_id=request_b,
+            )
+        assert caught.value.code == "HANDOFF_REQUEST_MISMATCH"
+        loaded_b = load_request(connection, request_b)
+        assert loaded_b is not None
+        assert loaded_b.approval_state.value == "APPROVAL_ACCEPTED"
+        consumed = consume_handoff(
+            connection,
+            admitted_a.handoff_id,
+            lease_owner="consumer_a",
+            claim_generation=claim_a.claim_generation,
+            now=NOW,
+        )
+        assert consumed.consumed is True
+        assert consumed.approval_request_id == request_a
+        loaded_a = load_request(connection, request_a)
+        assert loaded_a is not None
+        assert loaded_a.approval_state.value == "HANDOFF_CONSUMED"
+        replay = consume_handoff(
+            connection,
+            admitted_a.handoff_id,
+            lease_owner="consumer_a",
+            claim_generation=claim_a.claim_generation,
+            now=NOW,
+            approval_request_id=request_a,
+        )
+        assert replay.consumed is True
+
+
+def test_partial_fill_lifecycle_without_unsupported_protection(pg_engine) -> None:
+    with pg_engine.begin() as connection:
+        _request, _frozen, admitted, claim = _claimed(connection, "fill0001", "consumer_fill")
+        note_submission(
+            connection,
+            admitted.handoff_id,
+            lease_owner="consumer_fill",
+            claim_generation=claim.claim_generation,
+            now=NOW,
+        )
         record_broker_observation(
             connection,
             admitted.handoff_id,
@@ -338,6 +511,9 @@ def test_partial_fill_protection_and_time_exit(pg_engine) -> None:
             fill_quantity="0",
             observed_at="2026-12-24T15:00:00Z",
             outcome="ACKNOWLEDGED",
+            lease_owner="consumer_fill",
+            claim_generation=claim.claim_generation,
+            now=NOW,
         )
         record_broker_observation(
             connection,
@@ -348,6 +524,9 @@ def test_partial_fill_protection_and_time_exit(pg_engine) -> None:
             fill_quantity="0.4",
             observed_at="2026-12-24T15:01:00Z",
             outcome="FILL",
+            lease_owner="consumer_fill",
+            claim_generation=claim.claim_generation,
+            now=NOW,
         )
         record_broker_observation(
             connection,
@@ -358,31 +537,49 @@ def test_partial_fill_protection_and_time_exit(pg_engine) -> None:
             fill_quantity="1",
             observed_at="2026-12-24T15:02:00Z",
             outcome="FILL",
+            lease_owner="consumer_fill",
+            claim_generation=claim.claim_generation,
+            now=NOW,
         )
         assert protection_is_active(connection, admitted.handoff_id) is False
-        record_protection_acceptance(
-            connection,
-            admitted.handoff_id,
-            role="STOP",
-            broker_order_id="stoporder01",
-            broker_status="accepted",
-        )
-        record_protection_acceptance(
-            connection,
-            admitted.handoff_id,
-            role="TARGET_1",
-            broker_order_id="tgtorder001",
-            broker_status="accepted",
-        )
-        assert protection_is_active(connection, admitted.handoff_id) is True
-        record_time_exit_due(connection, admitted.handoff_id, recorded_at=NOW)
         recon = reconcile_handoff(
-            connection, admitted.handoff_id, outcome="TERMINAL", recorded_at=NOW
+            connection,
+            admitted.handoff_id,
+            outcome="TERMINAL",
+            recorded_at=NOW,
+            lease_owner="consumer_fill",
+            claim_generation=claim.claim_generation,
         )
         again = reconcile_handoff(
-            connection, admitted.handoff_id, outcome="TERMINAL", recorded_at=NOW
+            connection,
+            admitted.handoff_id,
+            outcome="TERMINAL",
+            recorded_at=NOW,
+            lease_owner="consumer_fill",
+            claim_generation=claim.claim_generation,
         )
         assert recon == again
+
+
+def test_claim_is_not_broker_acknowledgment(pg_engine) -> None:
+    with pg_engine.begin() as connection:
+        _request, _frozen, admitted, claim = _claimed(connection, "ackn0001")
+        assert claim.broker_state == "CLAIMED"
+        with pytest.raises(TradeCompletionDurabilityRejected) as caught:
+            record_broker_observation(
+                connection,
+                admitted.handoff_id,
+                event_id="event_ack_early",
+                broker_status="accepted",
+                broker_order_id="brokerearly1",
+                fill_quantity="0",
+                observed_at="2026-12-24T15:00:00Z",
+                outcome="ACKNOWLEDGED",
+                lease_owner="consumer_a",
+                claim_generation=claim.claim_generation,
+                now=NOW,
+            )
+        assert caught.value.code == "ILLEGAL_TRANSITION"
 
 
 def test_missing_grant_live_and_unsupported_envelope(pg_engine) -> None:
@@ -424,7 +621,138 @@ def test_missing_grant_live_and_unsupported_envelope(pg_engine) -> None:
         code = evaluate_eligibility(
             connection, request, grant=grant(), recorded_at=NOW
         )
-        assert code == "CAMPAIGN_ENVELOPE_UNSUPPORTED"
+        assert code == "PROTECTION_UNSUPPORTED"
+
+
+def test_protected_instruction_is_persisted_and_not_executable(pg_engine) -> None:
+    with pg_engine.begin() as connection:
+        request, frozen = _open_approved(connection, "prot0001", protected=True)
+        code = evaluate_eligibility(
+            connection, request, grant=grant(), recorded_at=NOW
+        )
+        assert code == "PROTECTION_UNSUPPORTED"
+        with pytest.raises(TradeCompletionDurabilityRejected) as caught:
+            admit_handoff(
+                connection,
+                request,
+                grant=grant(),
+                recorded_at=NOW,
+                event_id="event_prot_001",
+            )
+        assert caught.value.code == "ADMISSION_NOT_ELIGIBLE"
+        economics = connection.execute(
+            text(
+                "SELECT canonical_economics FROM lane4a_economics_revisions "
+                "WHERE approval_request_id = :id"
+            ),
+            {"id": request},
+        ).scalar()
+        assert economics is not None
+        intents = connection.execute(text("SELECT count(*) FROM order_intents")).scalar()
+        assert intents == 0
+        assert frozen.stop_loss_price == Decimal("185.00")
+
+
+def test_revocation_after_admission_blocks_submission(pg_engine) -> None:
+    with pg_engine.begin() as connection:
+        request, _frozen, admitted, claim = _claimed(connection, "rvad0001")
+        revoke_approval(connection, request, recorded_at=NOW)
+        with pytest.raises(TradeCompletionDurabilityRejected) as caught:
+            note_submission(
+                connection,
+                admitted.handoff_id,
+                lease_owner="consumer_a",
+                claim_generation=claim.claim_generation,
+                now=NOW,
+            )
+        assert caught.value.code == "APPROVAL_REVOKED"
+        recovered = recover_handoff(connection, admitted.handoff_id)
+        assert recovered["may_resubmit"] is False
+
+
+def test_replay_rejects_mismatched_grant_bindings(pg_engine) -> None:
+    with pg_engine.begin() as connection:
+        request, _frozen, admitted = _admit(connection, "rply0001", "event_rply_001")
+        replay = admit_handoff(
+            connection,
+            request,
+            grant=grant(),
+            recorded_at=NOW,
+            event_id="event_rply_002",
+        )
+        assert replay.inserted is False
+        assert replay.handoff_id == admitted.handoff_id
+        with pytest.raises(TradeCompletionDurabilityRejected) as campaign:
+            admit_handoff(
+                connection,
+                request,
+                grant=grant(campaign_id="campaign_other_001"),
+                recorded_at=NOW,
+                event_id="event_rply_003",
+            )
+        assert campaign.value.code == "CAMPAIGN_BINDING_MISMATCH"
+        with pytest.raises(TradeCompletionDurabilityRejected) as account:
+            admit_handoff(
+                connection,
+                request,
+                grant=grant(account_binding="ef" * 32),
+                recorded_at=NOW,
+                event_id="event_rply_004",
+            )
+        assert account.value.code == "ACCOUNT_BINDING_MISMATCH"
+        assert ACCOUNT != "ef" * 32
+
+
+def test_daily_and_campaign_ceilings_remain_canonical(pg_engine) -> None:
+    with pg_engine.begin() as connection:
+        for index in range(3):
+            request, _frozen = _open_approved(connection, f"ceil{index:04d}")
+            admit_handoff(
+                connection,
+                request,
+                grant=grant(),
+                recorded_at=NOW,
+                event_id=f"event_ceil_{index:03d}",
+            )
+        request, _frozen = _open_approved(connection, "ceil0003")
+        with pytest.raises(
+            (TradeCompletionDurabilityConflict, TradeCompletionDurabilityRejected)
+        ):
+            admit_handoff(
+                connection,
+                request,
+                grant=grant(),
+                recorded_at=NOW,
+                event_id="event_ceil_003",
+            )
+        admitted = connection.execute(
+            text("SELECT count(*) FROM lane4a_execution_handoffs")
+        ).scalar()
+        assert admitted == 3
+        for index in range(3, 8):
+            request, _frozen = _open_approved(connection, f"camp{index:04d}")
+            admit_handoff(
+                connection,
+                request,
+                grant=grant(daily_risk_id=f"risk_paper_{index:06d}"),
+                recorded_at=NOW,
+                event_id=f"event_camp_{index:03d}",
+            )
+        request, _frozen = _open_approved(connection, "camp0008")
+        with pytest.raises(
+            (TradeCompletionDurabilityConflict, TradeCompletionDurabilityRejected)
+        ):
+            admit_handoff(
+                connection,
+                request,
+                grant=grant(daily_risk_id="risk_paper_000008"),
+                recorded_at=NOW,
+                event_id="event_camp_008",
+            )
+        admitted = connection.execute(
+            text("SELECT count(*) FROM lane4a_execution_handoffs")
+        ).scalar()
+        assert admitted == 8
 
 
 def test_rollback_and_unique_indexes(pg_engine) -> None:
@@ -479,14 +807,23 @@ def test_application_role_cannot_delete(pg_engine) -> None:
         with pytest.raises(SQLAlchemyError):
             connection.execute(text("DELETE FROM lane4a_approval_requests"))
         nested.rollback()
+        nested = connection.begin_nested()
+        with pytest.raises(SQLAlchemyError):
+            connection.execute(text("TRUNCATE lane4a_approval_requests"))
+        nested.rollback()
+        nested = connection.begin_nested()
+        with pytest.raises(SQLAlchemyError):
+            connection.execute(text("CREATE TABLE lane4a_should_not_exist (id TEXT)"))
+        nested.rollback()
         connection.execute(text("RESET ROLE"))
 
 
-def test_multi_target_fixture_persists_intended_not_accepted(pg_engine) -> None:
+def test_multi_target_fixture_is_non_executable(pg_engine) -> None:
     with pg_engine.begin() as connection:
         request, _frozen = _open_approved(
             connection,
             "mult0001",
+            protected=True,
             targets=(
                 ProfitTarget(
                     price=Decimal("196.00"),
@@ -502,23 +839,14 @@ def test_multi_target_fixture_persists_intended_not_accepted(pg_engine) -> None:
                 ),
             ),
         )
-        admitted = admit_handoff(
-            connection,
-            request,
-            grant=grant(),
-            recorded_at=NOW,
-            event_id="event_mult_001",
+        code = evaluate_eligibility(
+            connection, request, grant=grant(), recorded_at=NOW
         )
-        rows = connection.execute(
-            text(
-                "SELECT role, protection_status FROM lane4a_broker_orders "
-                "WHERE handoff_id = :id AND role LIKE 'TARGET_%' ORDER BY role"
-            ),
-            {"id": admitted.handoff_id},
-        ).all()
-        assert len(rows) == 2
-        assert all(row[1] == "INTENDED" for row in rows)
-        assert protection_is_active(connection, admitted.handoff_id) is False
+        assert code == "PROTECTION_UNSUPPORTED"
+        count = connection.execute(
+            text("SELECT count(*) FROM lane4a_execution_handoffs")
+        ).scalar()
+        assert count == 0
 
 
 def test_email_request_does_not_consume_campaign_allowance(pg_engine) -> None:
@@ -543,3 +871,53 @@ def test_email_request_does_not_consume_campaign_allowance(pg_engine) -> None:
         )
         after = connection.execute(text("SELECT count(*) FROM order_intents")).scalar()
         assert after == before
+
+
+def test_crash_boundaries_do_not_authorize_resubmission(pg_engine) -> None:
+    with pg_engine.begin() as connection:
+        _request, _frozen, admitted, claim = _claimed(connection, "crsh0001")
+        recovered = recover_handoff(connection, admitted.handoff_id)
+        assert recovered["broker_state"] == "CLAIMED"
+        assert recovered["may_resubmit"] is False
+        note_submission(
+            connection,
+            admitted.handoff_id,
+            lease_owner="consumer_a",
+            claim_generation=claim.claim_generation,
+            now=NOW,
+        )
+    with pg_engine.begin() as connection:
+        recovered = recover_handoff(connection, admitted.handoff_id)
+        assert recovered["broker_state"] == "SUBMISSION_NOTED"
+        with pytest.raises(TradeCompletionDurabilityRejected):
+            claim_handoff(
+                connection,
+                admitted.handoff_id,
+                lease_owner="consumer_b",
+                now=NOW + timedelta(minutes=5),
+            )
+        record_unknown_broker_outcome(
+            connection,
+            admitted.handoff_id,
+            lease_owner="consumer_a",
+            claim_generation=claim.claim_generation,
+            now=NOW + timedelta(minutes=5),
+        )
+        recovered = recover_handoff(connection, admitted.handoff_id)
+        assert recovered["broker_state"] == "UNKNOWN"
+        record_broker_observation(
+            connection,
+            admitted.handoff_id,
+            event_id="event_crsh_ack",
+            broker_status="accepted",
+            broker_order_id="brokercrash1",
+            fill_quantity="0",
+            observed_at="2026-12-24T15:05:00Z",
+            outcome="ACKNOWLEDGED",
+            lease_owner="consumer_a",
+            claim_generation=claim.claim_generation,
+            now=NOW + timedelta(minutes=5),
+        )
+        recovered = recover_handoff(connection, admitted.handoff_id)
+        assert recovered["broker_state"] == "ACKNOWLEDGED"
+        assert recovered["may_resubmit"] is False

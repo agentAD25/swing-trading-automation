@@ -24,19 +24,21 @@ from swingtrade.lane4a.types import (
     EmailDeliveryState,
     FieldProvenance,
 )
-from tests.unit.lane4a_support import EXPIRES, NOW, revision
+from tests.unit.lane4a_support import EXPIRES, NOW, protected_revision, revision
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_contract_version_and_submission_flag() -> None:
-    assert CONTRACT_VERSION == "lane4a.trade_completion.1"
+    assert CONTRACT_VERSION == "lane4a.trade_completion.2"
     assert AUTHORIZES_SUBMISSION is False
 
 
 def test_missing_stop_is_not_defaulted() -> None:
+    frozen = revision()
+    assert frozen.stop_loss_price is None
     with pytest.raises(TradeCompletionDurabilityRejected) as caught:
-        revision(stop_loss_price=None)
+        protected_revision(stop_loss_price=None)
     assert caught.value.code == "STOP_LOSS_PRICE_UNRESOLVED"
 
 
@@ -47,7 +49,7 @@ def test_live_host_is_denied() -> None:
 
 
 def test_economics_digest_matches_lane3a_material() -> None:
-    frozen = revision()
+    frozen = protected_revision()
     expected = economics_digest(
         symbol="AAPL",
         side="BUY",

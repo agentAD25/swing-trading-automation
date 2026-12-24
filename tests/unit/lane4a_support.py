@@ -6,8 +6,8 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from swingtrade.lane4a.admission import OperationalGrant
-from swingtrade.lane4a.schema import EconomicRevision, ProfitTarget, freeze_revision
-from swingtrade.lane4a.types import FieldProvenance
+from swingtrade.lane4a.schema import EconomicRevision, ProfitTarget, TimeRule, freeze_revision
+from swingtrade.lane4a.types import FieldProvenance, TimeRuleKind
 
 DIGEST_A = "aa" * 32
 DIGEST_B = "bb" * 32
@@ -47,16 +47,9 @@ def revision(**overrides: object) -> EconomicRevision:
         "entry_limit_price": Decimal("190.50"),
         "time_in_force": "DAY",
         "entry_valid_until": EXPIRES,
-        "stop_loss_price": Decimal("185.00"),
-        "stop_trigger_type": "STOP",
-        "targets": (
-            ProfitTarget(
-                price=Decimal("198.00"),
-                quantity=Decimal("1"),
-                percent=None,
-                provenance=FieldProvenance.OPERATOR_SUPPLIED,
-            ),
-        ),
+        "stop_loss_price": None,
+        "stop_trigger_type": "NONE",
+        "targets": (),
         "time_rules": (),
         "campaign_id": "campaign_paper_001",
         "approval_identity": "attended_confirm_0001",
@@ -70,8 +63,50 @@ def revision(**overrides: object) -> EconomicRevision:
             ("entry_order_type", "OPERATOR_SUPPLIED"),
             ("entry_limit_price", "OPERATOR_SUPPLIED"),
             ("time_in_force", "OPERATOR_SUPPLIED"),
-            ("stop_loss_price", "OPERATOR_SUPPLIED"),
         ),
     }
     values.update(overrides)
     return freeze_revision(**values)  # type: ignore[arg-type]
+
+
+def protected_revision(**overrides: object) -> EconomicRevision:
+    values: dict[str, object] = {
+        "stop_loss_price": Decimal("185.00"),
+        "stop_trigger_type": "STOP",
+        "targets": (
+            ProfitTarget(
+                price=Decimal("198.00"),
+                quantity=Decimal("1"),
+                percent=None,
+                provenance=FieldProvenance.OPERATOR_SUPPLIED,
+            ),
+        ),
+    }
+    values.update(overrides)
+    return revision(**values)
+
+
+def timed_revision(**overrides: object) -> EconomicRevision:
+    values: dict[str, object] = {
+        "stop_loss_price": Decimal("185.00"),
+        "stop_trigger_type": "STOP",
+        "targets": (
+            ProfitTarget(
+                price=Decimal("198.00"),
+                quantity=Decimal("1"),
+                percent=None,
+                provenance=FieldProvenance.OPERATOR_SUPPLIED,
+            ),
+        ),
+        "time_rules": (
+            TimeRule(
+                kind=TimeRuleKind.CLOSE_AT_SESSION_END,
+                instant=None,
+                session_date="2026-12-24",
+                condition=None,
+                provenance=FieldProvenance.OPERATOR_SUPPLIED,
+            ),
+        ),
+    }
+    values.update(overrides)
+    return revision(**values)

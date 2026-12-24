@@ -1,0 +1,36 @@
+{
+  "contract_version": "lane4a.trade_completion.2",
+  "schema_version": "lane3a.completion.1",
+  "authorizes_submission": false,
+  "trust_boundary": "LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT",
+  "paper_host": "paper-api.alpaca.markets",
+  "live_host_denied": "api.alpaca.markets",
+  "admission_ceiling": 3,
+  "campaign_ceiling": 8,
+  "lease": {
+    "min_seconds": 1,
+    "max_seconds": 300,
+    "requires_owner": true,
+    "requires_generation": true,
+    "expired_lease_authorizes_submission": false
+  },
+  "fixtures": {
+    "A": {
+      "name": "valid_approved_aapl_buy_1_limit_day_entry_only",
+      "expected_eligibility": "ELIGIBLE"
+    },
+    "E": {
+      "name": "stop_and_target_present_executor_unsupported",
+      "expected_eligibility": "PROTECTION_UNSUPPORTED",
+      "executable": false
+    },
+    "I": {
+      "name": "unknown_broker_submission_status",
+      "may_resubmit": false
+    },
+    "J": {
+      "name": "unauthorized_live_order",
+      "expected": "LIVE_HOST_DENIED"
+    }
+  }
+}

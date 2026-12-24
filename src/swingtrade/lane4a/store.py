@@ -591,7 +591,11 @@ def _economics_payload(revision: EconomicRevision) -> dict[str, Any]:
         "entry_limit_price": canonical_decimal(revision.entry_limit_price),
         "time_in_force": revision.time_in_force,
         "entry_valid_until": revision.entry_valid_until.isoformat(),
-        "stop_loss_price": canonical_decimal(revision.stop_loss_price),
+        "stop_loss_price": (
+            None
+            if revision.stop_loss_price is None
+            else canonical_decimal(revision.stop_loss_price)
+        ),
         "stop_trigger_type": revision.stop_trigger_type,
         "take_profit_targets": [
             {

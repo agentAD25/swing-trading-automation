@@ -3,6 +3,33 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-24 — Lane 4A handoff safety closure and migration readiness
+
+### Scope
+
+Repair confirmed Lane 4A source defects on
+`cursor/db-lane4a-trade-completion-durability` without rewriting certified
+history `df3e0ce6daa51229966f947c6c06534ae04089b2`. This entry does not merge
+PR #185, does not change `migrations/env.py`, does not migrate operational
+PostgreSQL, and does not submit a broker order.
+
+### Confirmed defects
+
+- `claim_handoff()` could rewrite UNKNOWN or later broker states to CLAIMED.
+- `_require_lease()` checked owner only.
+- `consume_handoff()` trusted a caller-supplied approval request identity.
+- Submission and consume were not fenced by generation or legal state.
+- A caller-constructed `OperationalGrant` was treated as admission proof.
+- Protected instructions could be classified ELIGIBLE.
+
+### Evidence
+
+- Contract bumped to `lane4a.trade_completion.2`.
+- Disposable PostgreSQL used `127.0.0.1:55434` / `lane4a_disposable` with C
+  collation so canonical tick-key bounds remain visible.
+- Guarded Alembic chain remains `0001`–`0004`. Proposed 0005 is review-only.
+- Operational ports `5432` and `5433` were not used.
+
 ## 2026-12-24 — Lane 4A durable trade-completion approval and execution handoff
 
 ### Scope
