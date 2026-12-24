@@ -8086,3 +8086,26 @@ was not rebased, merged, or rewritten.
 Lane 1 reconciliation of shared governance files is required before
 integration. This entry does not embed its own hash.
 
+## 2026-12-24 — Lane 2A reinspection of Lane 4A successor
+
+### Scope
+
+Reinspect published Lane 4A after that branch advanced. Lane 2A did not
+modify Lane 4A source.
+
+### Evidence
+
+- Previous inspected identity `df3e0ce6daa51229966f947c6c06534ae04089b2` /
+  `d8822d45c20be91f24d5623c34eb0dcbec90f80b`.
+- Current published identity `b5e8edc6f8d4a9fcb8af9f4beead1a897975015b` /
+  `fb592f4980b5aec561af0d1b571eba49c2ca7e61`.
+- Contract advanced from `lane4a.trade_completion.1` to
+  `lane4a.trade_completion.2`.
+- Protected instructions now fail closed as `PROTECTION_UNSUPPORTED`.
+- Fill-event and position-accounting fields remain unpublished.
+
+### Readiness
+
+`LANE2A_EXTERNAL_CONTRACT_DEPENDENCY_PENDING` remains. This entry does not
+embed its own hash.
+

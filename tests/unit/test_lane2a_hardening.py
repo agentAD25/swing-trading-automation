@@ -390,7 +390,8 @@ def test_unsupported_schema_rejected() -> None:
 
 def test_lane4a_published_contract_snapshot() -> None:
     snapshot = inspect_published_contract()
-    assert snapshot.contract_version == "lane4a.trade_completion.1"
+    assert snapshot.contract_version == "lane4a.trade_completion.2"
+    assert snapshot.published_commit == "b5e8edc6f8d4a9fcb8af9f4beead1a897975015b"
     assert snapshot.authorizes_submission is False
     assert snapshot.production_adapter_wired is False
     assert "claim_handoff" in snapshot.required_apis

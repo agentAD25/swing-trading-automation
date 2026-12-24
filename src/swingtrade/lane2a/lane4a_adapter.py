@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-LANE4A_CONTRACT_VERSION = "lane4a.trade_completion.1"
+LANE4A_CONTRACT_VERSION = "lane4a.trade_completion.2"
 LANE4A_SCHEMA_VERSION = "lane3a.completion.1"
-LANE4A_PUBLISHED_COMMIT = "df3e0ce6daa51229966f947c6c06534ae04089b2"
-LANE4A_PUBLISHED_TREE = "d8822d45c20be91f24d5623c34eb0dcbec90f80b"
+LANE4A_PUBLISHED_COMMIT = "b5e8edc6f8d4a9fcb8af9f4beead1a897975015b"
+LANE4A_PUBLISHED_TREE = "fb592f4980b5aec561af0d1b571eba49c2ca7e61"
 LANE4A_AUTHORIZES_SUBMISSION = False
+LANE4A_TRUST_BOUNDARY = "LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT"
 
 REQUIRED_LANE4A_APIS = (
     "load_request",
@@ -49,6 +50,7 @@ MISSING_FOR_LANE2A_ACCOUNTING = (
     "open_position_versus_unfilled_entry",
     "concurrent_exit_arbitration_record",
     "account_id_on_execution_handoff",
+    "protected_instruction_admission_refused_as_PROTECTION_UNSUPPORTED",
 )
 
 
