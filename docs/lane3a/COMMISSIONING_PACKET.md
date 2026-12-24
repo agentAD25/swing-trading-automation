@@ -12,9 +12,9 @@ attended check. Real consent and one-shot send remain later Operator acts.
 
 Independently certified implementation candidate:
 
-- Commit: `d8e5beca1e0d72b265e031fc69efbf7dee35f832`
-- Tree: `8d32ec8a556eacd448ba3ccc7c3a836c04adf21d`
-- Verifier: `b15b1a09-cb7d-408d-a0f4-5c568b28c721`
+- Commit: `b5db44f2582ed74b8ec641fedf6c220dda7e397d`
+- Tree: `880592154951d1a59fb76bfca0ea0f9a427801b7`
+- Verifier: `c35485b4-4fc3-42d4-9ace-a920d1b06325`
 - Result: `INDEPENDENT_EXACT_TREE_PASS`
 
 A later packet-only descendant must be re-verified before launch. The
