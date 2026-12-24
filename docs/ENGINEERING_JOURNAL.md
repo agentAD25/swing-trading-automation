@@ -3,6 +3,25 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-24 — Lane 3A commissioning successor merge onto origin/main 7f27241
+
+### Scope
+
+History-preserving merge of independently verified Lane 3A commissioning
+source onto current canonical main. Conflicts were limited to coordinator
+docs. This entry does not accept ADR-0019, does not integrate canonical
+main, and does not perform OAuth, credential enrollment, Gmail, broker
+submission, or `LIVE`.
+
+### Starting evidence
+
+Lane 3A source `7ec407becc1ed92e05ab6b8ea35d4f4fa4352e00` /
+`9fad58d84a68128dcebbe6f6b1552f20c19c0156`, verifier
+`d3288cf7-c99f-4019-9a13-7d87ac78c3de`. Canonical main
+`7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+`35598d2f9c89116e441311f7db7a1082244a7616`. Parent verification is not
+transferred to the merge descendant.
+
 ## 2026-12-24 — Lane 3A attended driver completion and durable GET enforcement
 
 ### Scope
@@ -103,6 +122,54 @@ later operational authorization. ADR-0019 is Proposed.
 
 No real credential was read or written. No Gmail network call was made. `LIVE`
 remains unauthorized. Production checkout was not modified.
+
+## 2026-12-24 — Lane 2 P0 mixed-history recovery and StatsEdge dispatch
+
+### Scope
+
+Repair durable admission listing so preserved DRY_RUN history cannot block
+PAPER recovery, Track C close-context reconstruction, or unattended StatsEdge
+dispatch. This entry does not submit a PAPER order, does not mutate
+operational PostgreSQL, does not install the runtime, and does not authorize
+`LIVE`.
+
+### Starting evidence
+
+Canonical main and installed runtime are
+`f081791705498fff14bf064e9ef2357307f83ad4` /
+`017fc4cd055a7b53346f41f92aa599fe75b07010`. Writer blob remains
+`b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`. Production
+`list_durable_admissions()` failed `HISTORICAL_IDENTITY_MALFORMED` because
+`_list_postgres_admissions()` invoked the PAPER-only loader on preserved
+DRY_RUN row `intent_r31da98367c_keep`. Targeted Track A recovery still
+worked. Close-context listing did not.
+
+### Cause
+
+`_load_postgres_admission()` requires `canonical_intent.mode == PAPER` and an
+`admission_key`. Listing treated every `OrderIntentRow` as a PAPER campaign
+admission. After a DRY_RUN skip, quarantined Test A would also abort campaign
+listing unless excluded by its accepted consume binding.
+
+### Change
+
+Listing now classifies each durable row. Validated DRY_RUN records are
+preserved and excluded from PAPER economics. Direct PAPER recovery of a
+non-PAPER record remains denied. Missing, unknown, contradictory, or
+malformed PAPER evidence still fails closed. Test A remains quarantined for
+direct recovery and is omitted from campaign inventory listing. Consume
+listing fails closed on non-dict or unbound release-shaped records.
+
+### Verification
+
+Lane 2 suite: 722 passed, 37 skipped, 0 failed, 0 collection errors.
+Mixed-history unit classification: 8 passed. Mixed-history disposable
+PostgreSQL: 5 passed. Unattended StatsEdge production-path: 10 passed.
+Ruff on changed files passed. Strict mypy on the changed modules passed with
+`--follow-imports=silent`. Full-package mypy still reports pre-existing Lane 3
+Gmail errors and is not a Lane 2 regression. Application-role 7, final writer
+10, and release-consume 4 remain `NOT_RUN` in this source sitting because
+those operational grants were not exercised. `LIVE` remains unauthorized.
 
 ## 2026-12-24 — Lane 2 P0 cross-day production lifecycle recovery
 

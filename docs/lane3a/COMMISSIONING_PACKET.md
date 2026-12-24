@@ -13,6 +13,18 @@ broker submission, or `LIVE`.
 
 Launch only from the independently certified successor worktree. The driver
 prints the current HEAD commit and tree. A dirty worktree fails closed.
+The ignored local mailbox file must be present in that worktree and must
+not be committed.
+
+Independently verified executable source before the main merge:
+
+`7ec407becc1ed92e05ab6b8ea35d4f4fa4352e00` /
+`9fad58d84a68128dcebbe6f6b1552f20c19c0156`
+
+Verifier: `d3288cf7-c99f-4019-9a13-7d87ac78c3de`
+
+That verification is not transferred to a later merge or packet descendant.
+Launch the tree printed by the driver.
 
 Worktree: `D:\SwingTrade\lane3a-commissioning-driver`
 
