@@ -42,8 +42,13 @@ Set-Location "D:\SwingTrade\lane3a-commissioning-driver"
 powershell -NoProfile -File .\scripts\lane3a_commissioning_driver.ps1
 ```
 
-While ADR-0019 remains Proposed, the driver reports `ADR0019_PROPOSED` and
-makes zero Gmail or credential calls.
+While ADR-0019 remains Proposed, the driver reports `ADR0019_PROPOSED`,
+exits 2, and makes zero Gmail or credential calls.
+
+When every required gate is effective, the same command continues through
+Desktop OAuth, Lane 3A-only enrollment, source-bound grants, one send,
+bounded reply intake, correlation, acceptance-only recording, and replay
+rejection. It does not flip `TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED`.
 
 ## Required identities
 
@@ -52,12 +57,24 @@ makes zero Gmail or credential calls.
   is the account to authenticate for sending
 - Feature gate: `TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED=False`
 
+## Required Operator actions after this source is certified
+
+1. Accept ADR-0019 Option A for Lane 3A custody.
+2. Confirm the authenticated Gmail sender is the configured mailbox.
+3. Complete Google Desktop OAuth consent for both required scopes.
+4. Allow Lane 3A-only refresh-token enrollment at the Lane 3A target.
+5. Send one genuine reply to the commissioning request.
+
+The Operator already authorized one bounded Gmail test send after those
+gates. Integration of this successor remains a separate Lane 1 decision.
+
 ## Required grants and budgets
 
 - Separate Desktop OAuth consent for `gmail.readonly` and `gmail.send`
 - Lane 3A-only refresh-token enrollment
 - Source-bound send grant, budget 1
 - Source-bound reply grant, list budget 2 and GET budget 5
+- Direct `LiveGmailPort.get_message` calls consume the same durable GET budget
 - Discovery query: `in:inbox subject:"TRADE APPROVAL REQUIRED"`
 
 ## Attended procedure after gates are effective

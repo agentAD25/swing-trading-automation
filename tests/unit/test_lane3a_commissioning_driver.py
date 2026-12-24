@@ -336,11 +336,13 @@ def test_acceptance_chain_send_reply_duplicate_unknown_and_wrong_account(
         ledger_path=tmp_path / "ledger.json",
         grant_path=grant,
         campaign_id=CAMPAIGN,
+        checkpoint_path=tmp_path / "checkpoint.json",
     )
     assert report["send_outcome"] == "SENT"
     assert report["reply_count"] == 1
     assert report["executable_trade"] is False
     assert report["economic_approval_recorded"] is False
+    assert report["request_correlated"] is True
     duplicate = execute_acceptance_chain(
         report={"broker_submissions": 0},
         custody=_custody(),
@@ -353,8 +355,10 @@ def test_acceptance_chain_send_reply_duplicate_unknown_and_wrong_account(
         ledger_path=tmp_path / "ledger.json",
         grant_path=grant,
         campaign_id=CAMPAIGN,
+        checkpoint_path=tmp_path / "checkpoint.json",
     )
     assert duplicate["send_reason"] == "IDEMPOTENT_REPLAY"
+    assert duplicate["driver_status"] == "DUPLICATE_SEND_REFUSED"
     https.timeout_on_send = True
     unknown = execute_acceptance_chain(
         report={"broker_submissions": 0},
@@ -376,6 +380,7 @@ def test_acceptance_chain_send_reply_duplicate_unknown_and_wrong_account(
         ledger_path=tmp_path / "ledger-unk.json",
         grant_path=grant,
         campaign_id=CAMPAIGN,
+        checkpoint_path=tmp_path / "checkpoint-unk.json",
     )
     assert unknown["driver_status"] == "SEND_UNKNOWN_REQUIRES_RECONCILIATION"
     https.timeout_on_send = False
@@ -401,6 +406,7 @@ def test_acceptance_chain_send_reply_duplicate_unknown_and_wrong_account(
             ledger_path=tmp_path / "ledger-acct.json",
             grant_path=grant,
             campaign_id=CAMPAIGN,
+            checkpoint_path=tmp_path / "checkpoint-acct.json",
         )
     assert wrong.value.code == "WRONG_ACCOUNT"
 
@@ -488,3 +494,234 @@ def test_live_destination_and_disabled_port(tmp_path: Path) -> None:
     with pytest.raises(TradeCompletionRejected) as live:
         build_request_mime(_email(), sender="api.alpaca.markets", allow_synthetic=True)
     assert live.value.code in {"MAILBOX_IDENTITY_REJECTED", "LIVE_DESTINATION_DENIED"}
+
+
+def test_production_entrypoint_stays_closed_with_injected_boundaries(tmp_path: Path) -> None:
+    source = _source()
+    closed = run_attended_commissioning(
+        expected_commit=source.commit,
+        expected_tree=source.tree,
+        custody=_custody(),
+        https=InjectedHttps(),
+        tokens=InjectedTokens(),
+        email=_email(),
+        now=NOW,
+        allow_synthetic=True,
+    )
+    assert closed["blocking_gate"] == "ADR0019_PROPOSED"
+    assert closed["gmail_network_calls"] == 0
+    assert closed["driver_status"] == "FAIL_CLOSED"
+
+
+def test_missing_consent_and_oauth_opener_fail_closed() -> None:
+    from swingtrade.lane3a.gmail_driver import enroll_after_consent, execute_attended_chain
+    from swingtrade.lane3a.gmail_https import oauth_commissioning_opener
+
+    with pytest.raises(TradeCompletionRejected) as opener:
+        oauth_commissioning_opener(adr_accepted=False)
+    assert opener.value.code == "ADR0019_PROPOSED"
+    empty = Lane3ACredentialAdapter(MockLane3ACredentialPort())
+    with pytest.raises(TradeCompletionRejected) as consent:
+        enroll_after_consent(
+            custody=empty,
+            https=InjectedHttps(),
+            sender=SENDER,
+            oauth=None,
+            allow_synthetic=True,
+        )
+    assert consent.value.code == "GMAIL_OAUTH_LIVE_UNAUTHORIZED"
+    with pytest.raises(TradeCompletionRejected) as attended:
+        execute_attended_chain(
+            report={"broker_submissions": 0},
+            custody=empty,
+            https=InjectedHttps(),
+            tokens=InjectedTokens(),
+            email=_email(),
+            now=NOW,
+            oauth=None,
+            allow_synthetic=True,
+            budget_path=Path("unused-budget.json"),
+            ledger_path=Path("unused-ledger.json"),
+            grant_path=Path("unused-grant.json"),
+            checkpoint_path=Path("unused-checkpoint.json"),
+        )
+    assert attended.value.code == "GMAIL_OAUTH_LIVE_UNAUTHORIZED"
+
+
+def test_mock_budget_cannot_bypass_durable_get_ceiling(tmp_path: Path) -> None:
+    source = _source()
+    https = InjectedHttps()
+    https.messages["m1"] = {
+        "id": "m1",
+        "threadId": "thread-1",
+        "labelIds": ["INBOX"],
+        "raw": "cmF3LQ",
+    }
+
+    class NoopBudget:
+        path = tmp_path / "noop.json"
+
+        def consume_get(self) -> None:
+            return None
+
+        def consume_list(self) -> None:
+            return None
+
+    port = _live(https, FileReplyBudget(tmp_path / "unused.json"), source)
+    port.reply_budget = NoopBudget()
+    port.__post_init__()
+    for _ in range(5):
+        port.get_message("m1")
+    with pytest.raises(TradeCompletionRejected) as sixth:
+        port.get_message("m1")
+    assert sixth.value.code == "BUDGET_EXHAUSTED"
+    restarted = _live(https, FileReplyBudget(tmp_path / "noop.json"), source)
+    with pytest.raises(TradeCompletionRejected) as restart:
+        restarted.get_message("m1")
+    assert restart.value.code == "BUDGET_EXHAUSTED"
+
+
+def test_missing_receipt_wrong_reply_and_self_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import base64
+
+    source = _source()
+    monkeypatch.setattr(
+        "swingtrade.lane3a.gmail_driver.load_mail_roles",
+        lambda: (SENDER, SENDER, SENDER),
+    )
+    grant = _grant_file(tmp_path / "grant.json", source)
+    https = InjectedHttps()
+    https.send_payload = {"id": "", "threadId": "", "labelIds": []}
+    missing = execute_acceptance_chain(
+        report={"broker_submissions": 0},
+        custody=_custody(),
+        https=https,
+        tokens=InjectedTokens(),
+        email=_email(),
+        now=NOW,
+        allow_synthetic=True,
+        budget_path=tmp_path / "budget-miss.json",
+        ledger_path=tmp_path / "ledger-miss.json",
+        grant_path=grant,
+        campaign_id=CAMPAIGN,
+        checkpoint_path=tmp_path / "checkpoint-miss.json",
+    )
+    assert missing["driver_status"] in {
+        "MISSING_RECEIPT",
+        "SEND_UNKNOWN_REQUIRES_RECONCILIATION",
+    }
+    https.send_payload = {"id": "msg-1", "threadId": "thread-1", "labelIds": ["SENT"]}
+    request = _raw()
+    encoded_request = base64.urlsafe_b64encode(request).decode("ascii").rstrip("=")
+    https.list_ids = ["sent-1"]
+    https.messages["sent-1"] = {
+        "id": "sent-1",
+        "threadId": "thread-1",
+        "labelIds": ["SENT"],
+        "raw": encoded_request,
+    }
+    self_sent = execute_acceptance_chain(
+        report={"broker_submissions": 0},
+        custody=_custody(),
+        https=https,
+        tokens=InjectedTokens(),
+        email=ApprovalEmail(
+            subject="TRADE APPROVAL REQUIRED — AAPL — req-self",
+            body="REQUEST_ID=req-self\nSOURCE_CONTENT_DIGEST=" + ("a" * 64) + "\n",
+            recipient=RECIPIENT,
+            reply_to=RECIPIENT,
+            request_id="req-self",
+            outgoing_message_id="out-self",
+            body_digest="b" * 64,
+        ),
+        now=NOW,
+        allow_synthetic=True,
+        budget_path=tmp_path / "budget-self.json",
+        ledger_path=tmp_path / "ledger-self.json",
+        grant_path=grant,
+        campaign_id=CAMPAIGN,
+        checkpoint_path=tmp_path / "checkpoint-self.json",
+    )
+    assert self_sent["reply_count"] == 0
+    assert self_sent["driver_status"] == "AWAITING_OPERATOR_REPLY"
+    wrong = EmailMessage()
+    wrong["From"] = SENDER
+    wrong["To"] = RECIPIENT
+    wrong["Subject"] = "Re: TRADE APPROVAL REQUIRED"
+    wrong["Message-ID"] = "<wrong@example.invalid>"
+    wrong["In-Reply-To"] = "<other@lane3a.invalid>"
+    wrong.set_content("REQUEST_ID=other\nDECISION=APPROVE\n")
+    encoded_wrong = base64.urlsafe_b64encode(wrong.as_bytes()).decode("ascii").rstrip("=")
+    https.list_ids = ["wrong-1"]
+    https.messages["wrong-1"] = {
+        "id": "wrong-1",
+        "threadId": "thread-1",
+        "labelIds": ["INBOX"],
+        "raw": encoded_wrong,
+    }
+    unmatched = execute_acceptance_chain(
+        report={"broker_submissions": 0},
+        custody=_custody(),
+        https=https,
+        tokens=InjectedTokens(),
+        email=ApprovalEmail(
+            subject="TRADE APPROVAL REQUIRED — AAPL — req-wrong",
+            body="REQUEST_ID=req-wrong\nSOURCE_CONTENT_DIGEST=" + ("a" * 64) + "\n",
+            recipient=RECIPIENT,
+            reply_to=RECIPIENT,
+            request_id="req-wrong",
+            outgoing_message_id="out-wrong",
+            body_digest="b" * 64,
+        ),
+        now=NOW,
+        allow_synthetic=True,
+        budget_path=tmp_path / "budget-wrong.json",
+        ledger_path=tmp_path / "ledger-wrong.json",
+        grant_path=grant,
+        campaign_id=CAMPAIGN,
+        checkpoint_path=tmp_path / "checkpoint-wrong.json",
+    )
+    assert unmatched["reply_count"] == 0
+    assert unmatched["economic_approval_recorded"] is False
+
+
+def test_windows_driver_entrypoint_reports_proposed_adr() -> None:
+    import subprocess
+    import sys
+
+    completed = subprocess.run(
+        [sys.executable, "scripts/lane3a_commissioning_driver.py"],
+        cwd=Path(__file__).resolve().parents[2],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={
+            **__import__("os").environ,
+            "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src"),
+        },
+    )
+    assert completed.returncode == 2
+    payload = json.loads(completed.stdout.strip().splitlines()[-1])
+    assert payload["blocking_gate"] == "ADR0019_PROPOSED"
+    assert payload["gmail_network_calls"] == 0
+    assert payload["broker_submissions"] == 0
+    powershell = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-File",
+            ".\\scripts\\lane3a_commissioning_driver.ps1",
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    # Dirty worktrees fail closed before the driver; a clean tree must exit 2.
+    if "WORKTREE_DIRTY" in (powershell.stderr + powershell.stdout):
+        assert powershell.returncode != 0
+    else:
+        assert powershell.returncode == 2
+        assert "ADR0019_PROPOSED" in powershell.stdout

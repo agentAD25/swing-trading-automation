@@ -23,6 +23,7 @@ from swingtrade.lane3a.gmail_authority import (
     mailbox_hash,
     network_allowed,
 )
+from swingtrade.lane3a.gmail_budget import FileReplyBudget
 from swingtrade.lane3a.gmail_custody import Lane3ACredentialAdapter, MockLane3ACredentialPort
 from swingtrade.lane3a.gmail_grant import (
     DISCOVERY_QUERY,
@@ -257,6 +258,7 @@ def _port(
         "now": NOW,
         "expected_recipient": RECIPIENT,
         "activation": _activation(),
+        "reply_budget": FileReplyBudget(Path(tempfile.mkdtemp(prefix="lane3a-budget-")) / "b.json"),
     }
     payload.update(overrides)
     return LiveGmailPort(**payload)  # type: ignore[arg-type]

@@ -17,7 +17,7 @@ from swingtrade.lane3a.gmail_authority import (
     network_allowed,
     require_trusted,
 )
-from swingtrade.lane3a.gmail_budget import MemoryReplyBudget
+from swingtrade.lane3a.gmail_budget import FileReplyBudget, durable_reply_budget
 from swingtrade.lane3a.gmail_grant import (
     ALLOWED_REPLY_SELECTORS,
     INTAKE_GET_BUDGET,
@@ -70,12 +70,17 @@ class LiveGmailPort:
     now: int
     expected_recipient: str
     activation: object = None
-    reply_budget: object = field(default_factory=MemoryReplyBudget)
+    reply_budget: object = None
     network_calls: int = 0
     send_calls: int = 0
     list_calls: int = 0
     get_calls: int = 0
     _account_checked: bool = field(default=False, repr=False)
+    _durable_budget: FileReplyBudget = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        # The live port owns the durable HTTP budget. Intake checkpoints stay separate.
+        self._durable_budget = durable_reply_budget(self.reply_budget)
 
     def send_raw(self, raw_rfc822: bytes) -> ProviderSendAck:
         grant = self._require_send()
@@ -111,10 +116,7 @@ class LiveGmailPort:
         self._require_account(grant)
         if self.list_calls >= min(grant.budget_limit, INTAKE_LIST_BUDGET):
             raise TradeCompletionRejected("BUDGET_EXHAUSTED")
-        consume_list = getattr(self.reply_budget, "consume_list", None)
-        if not callable(consume_list):
-            raise TradeCompletionRejected("BUDGET_EXHAUSTED")
-        consume_list()
+        self._durable_budget.consume_list()
         self.list_calls += 1
         status, raw = self._exchange("GET", list_url(selector, 5), b"")
         if status != 200:
@@ -141,10 +143,7 @@ class LiveGmailPort:
         self._require_account(grant)
         if self.get_calls >= INTAKE_GET_BUDGET:
             raise TradeCompletionRejected("BUDGET_EXHAUSTED")
-        consume_get = getattr(self.reply_budget, "consume_get", None)
-        if not callable(consume_get):
-            raise TradeCompletionRejected("BUDGET_EXHAUSTED")
-        consume_get()
+        self._durable_budget.consume_get()
         self.get_calls += 1
         status, raw = self._exchange("GET", message_url(provider_id), b"")
         if status != 200:

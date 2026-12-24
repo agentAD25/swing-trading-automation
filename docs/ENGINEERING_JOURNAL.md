@@ -3,6 +3,27 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-24 — Lane 3A attended driver completion and durable GET enforcement
+
+### Scope
+
+Complete the attended commissioning driver through OAuth, enrollment, one
+send, bounded intake, correlation, acceptance-only recording, and rollback.
+Enforce the durable reply budget at the live Gmail HTTP GET/list boundary so
+direct port calls cannot bypass `GmailReplyIntake`. This entry does not
+accept ADR-0019, does not integrate canonical main, and does not perform
+OAuth, credential enrollment, Gmail send/read, broker submission, or `LIVE`.
+
+### Starting evidence
+
+Prior successor `cc019674a7093c2a06f07fefb53562ca37972297` /
+`a74beb3cd89fb651e468576d5b9f64e0a63e14e9`. Independent verifier
+`f9cae31e-dc38-4326-bb69-0f16b0b20392` returned FAIL because the PowerShell
+wrapper exited 0 on a fail-closed driver and because reattested
+`origin/main` had moved to `7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+`35598d2f9c89116e441311f7db7a1082244a7616`. Parent remains Lane 1
+reconciled `92613935bbe6a91db4432a05ee146a552116c0ae`.
+
 ## 2026-12-24 — Lane 3A commissioning driver and live GET-budget successor
 
 ### Scope

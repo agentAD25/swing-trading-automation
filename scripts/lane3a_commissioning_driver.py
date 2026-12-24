@@ -22,7 +22,7 @@ def main(argv: list[str]) -> int:
     if "--expect-tree" in argv:
         expected_tree = argv[argv.index("--expect-tree") + 1]
     try:
-        if "--inspect-only" in argv or len(argv) == 1:
+        if "--inspect-only" in argv:
             report = inspect_commissioning_gates(
                 expected_commit=expected_commit,
                 expected_tree=expected_tree,
@@ -41,7 +41,9 @@ def main(argv: list[str]) -> int:
         report["driver_status"] = "FAIL_CLOSED"
         report["blocking_gate"] = error.code
     print(json.dumps(report, sort_keys=True))
-    return 0 if report.get("driver_status") == "SYNTHETIC_ACCEPTANCE" else 2
+    if report.get("driver_status") == "ACCEPTANCE_EMAIL_ONLY":
+        return 0
+    return 2
 
 
 if __name__ == "__main__":
