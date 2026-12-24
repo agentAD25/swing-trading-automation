@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from swingtrade.lane3a import gmail_authority
 from swingtrade.lane3a.composer import ApprovalEmail
 from swingtrade.lane3a.errors import TradeCompletionRejected
 from swingtrade.lane3a.gate import disable_offline_test_workflow, enable_offline_test_workflow
@@ -276,6 +277,8 @@ def test_caller_grant_and_boolean_cannot_enable_live_network() -> None:
     minted = _trusted("GMAIL_SEND", SEND_SCOPE, "", GRANT_DIR)
     object.__setattr__(minted, "seal", "00" * 32)
     assert network_allowed(minted) is False
+    assert not hasattr(gmail_authority, "_authenticate_grant_document")
+    assert not hasattr(gmail_authority, "_issue_file_grant")
     port = _port(https, send_grant=minted)
     with pytest.raises(TradeCompletionRejected) as resealed:
         port.send_raw(_raw())

@@ -130,7 +130,7 @@ def load_grant_file(
     grants = payload.get("grants")
     if type(grants) is not dict or capability not in grants:
         raise TradeCompletionRejected(f"{capability}_UNAUTHORIZED")
-    return _authenticate_grant_document(
+    fields = _validate_grant_document(
         grants[capability],
         source=source,
         now=now,
@@ -138,6 +138,50 @@ def load_grant_file(
         capability=capability,
         required_scope=required_scope,
     )
+    scopes = fields["granted_scopes"]
+    if type(scopes) is not tuple:
+        raise TradeCompletionRejected("OAUTH_SCOPE_REJECTED")
+    expires_at = fields["expires_at"]
+    budget_limit = fields["budget_limit"]
+    if type(expires_at) is not int or type(budget_limit) is not int:
+        raise TradeCompletionRejected("GRANT_DOCUMENT_REJECTED")
+    grant = TrustedLane3AGrant(
+        capability=str(fields["capability"]),
+        scope=str(fields["scope"]),
+        selector=str(fields["selector"]),
+        custody_target=str(fields["custody_target"]),
+        authorized_commit=str(fields["authorized_commit"]),
+        authorized_tree=str(fields["authorized_tree"]),
+        campaign_id=str(fields["campaign_id"]),
+        expires_at=expires_at,
+        revoked=False,
+        budget_limit=budget_limit,
+        mailbox_hash=str(fields["mailbox_hash"]),
+        recipient_hash=str(fields["recipient_hash"]),
+        granted_scopes=scopes,
+        same_mailbox=bool(fields["same_mailbox"]),
+        proof=_TRUSTED,
+    )
+    issued = TrustedLane3AGrant(
+        capability=grant.capability,
+        scope=grant.scope,
+        selector=grant.selector,
+        custody_target=grant.custody_target,
+        authorized_commit=grant.authorized_commit,
+        authorized_tree=grant.authorized_tree,
+        campaign_id=grant.campaign_id,
+        expires_at=grant.expires_at,
+        revoked=grant.revoked,
+        budget_limit=grant.budget_limit,
+        mailbox_hash=grant.mailbox_hash,
+        recipient_hash=grant.recipient_hash,
+        granted_scopes=grant.granted_scopes,
+        same_mailbox=grant.same_mailbox,
+        seal=_grant_seal(grant),
+        proof=_TRUSTED,
+    )
+    _ISSUED.add(id(issued))
+    return issued
 
 
 def authenticate_grant_document(
@@ -155,7 +199,7 @@ def authenticate_grant_document(
     raise TradeCompletionRejected(f"{capability}_UNAUTHORIZED")
 
 
-def _authenticate_grant_document(
+def _validate_grant_document(
     document: object,
     *,
     source: SourceIdentity,
@@ -163,8 +207,8 @@ def _authenticate_grant_document(
     campaign_id: str,
     capability: str,
     required_scope: str,
-) -> TrustedLane3AGrant:
-    """Accept one exact local grant document. Anything else fails closed."""
+) -> dict[str, object]:
+    """Validate grant fields only. This helper cannot mint network proof."""
 
     if type(document) is not dict:
         raise TradeCompletionRejected(f"{capability}_UNAUTHORIZED")
@@ -217,43 +261,22 @@ def _authenticate_grant_document(
         raise TradeCompletionRejected("RECIPIENT_UNCONFIGURED")
     if document["same_mailbox"] is not True and document["same_mailbox"] is not False:
         raise TradeCompletionRejected("GRANT_DOCUMENT_REJECTED")
-    grant = TrustedLane3AGrant(
-        capability=capability,
-        scope=required_scope,
-        selector=selector,
-        custody_target=LANE3A_CUSTODY_TARGET,
-        authorized_commit=source.commit,
-        authorized_tree=source.tree,
-        campaign_id=campaign_id,
-        expires_at=expires_at,
-        revoked=False,
-        budget_limit=budget,
-        mailbox_hash=mailbox,
-        recipient_hash=recipient,
-        granted_scopes=scopes,
-        same_mailbox=bool(document["same_mailbox"]),
-        proof=_TRUSTED,
-    )
-    issued = TrustedLane3AGrant(
-        capability=grant.capability,
-        scope=grant.scope,
-        selector=grant.selector,
-        custody_target=grant.custody_target,
-        authorized_commit=grant.authorized_commit,
-        authorized_tree=grant.authorized_tree,
-        campaign_id=grant.campaign_id,
-        expires_at=grant.expires_at,
-        revoked=grant.revoked,
-        budget_limit=grant.budget_limit,
-        mailbox_hash=grant.mailbox_hash,
-        recipient_hash=grant.recipient_hash,
-        granted_scopes=grant.granted_scopes,
-        same_mailbox=grant.same_mailbox,
-        seal=_grant_seal(grant),
-        proof=_TRUSTED,
-    )
-    _ISSUED.add(id(issued))
-    return issued
+    return {
+        "capability": capability,
+        "scope": required_scope,
+        "selector": selector,
+        "custody_target": LANE3A_CUSTODY_TARGET,
+        "authorized_commit": source.commit,
+        "authorized_tree": source.tree,
+        "campaign_id": campaign_id,
+        "expires_at": expires_at,
+        "revoked": False,
+        "budget_limit": budget,
+        "mailbox_hash": mailbox,
+        "recipient_hash": recipient,
+        "granted_scopes": scopes,
+        "same_mailbox": bool(document["same_mailbox"]),
+    }
 
 
 def require_trusted(
