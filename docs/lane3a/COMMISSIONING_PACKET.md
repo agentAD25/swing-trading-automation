@@ -10,9 +10,16 @@ attended check. Real consent and one-shot send remain later Operator acts.
 
 ## Bound source
 
-Verify the independently certified commit and tree printed by the preflight
-against the Lane 3A candidate recorded after independent exact-tree
-verification. A dirty worktree fails closed.
+Independently certified implementation candidate:
+
+- Commit: `d8e5beca1e0d72b265e031fc69efbf7dee35f832`
+- Tree: `8d32ec8a556eacd448ba3ccc7c3a836c04adf21d`
+- Verifier: `b15b1a09-cb7d-408d-a0f4-5c568b28c721`
+- Result: `INDEPENDENT_EXACT_TREE_PASS`
+
+A later packet-only descendant must be re-verified before launch. The
+preflight prints the current HEAD commit and tree. A dirty worktree fails
+closed.
 
 Worktree: `D:\SwingTrade\lane3a-trade-completion`
 
