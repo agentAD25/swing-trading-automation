@@ -8009,3 +8009,28 @@ This successor is not independently verified, not canonical, and not
 installed on `D:\SwingTrade\lane2-paper-runtime`. `LIVE` remains
 unauthorized. This entry does not embed its own hash.
 
+## 2026-12-24 — Lane 2A approved-trade and protective-exit lifecycle
+
+### Scope
+
+Implemented a versioned Lane 2A consumer for an authenticated, durably
+admitted Operator-approved trade instruction. Unprotected AAPL BUY 1 LIMIT
+DAY entries reuse the certified Lane 2 lifecycle. Protective, multi-target,
+and timed exits are modeled offline and remain economically unauthorized.
+
+### Evidence
+
+- Canonical main attested `f081791705498fff14bf064e9ef2357307f83ad4` /
+  `017fc4cd055a7b53346f41f92aa599fe75b07010`.
+- Lane 3A PR #185 inspected read-only at
+  `c214937ca5225047dc1733cf5b2dd95bd4834023` /
+  `468281e60b023d669cdd7c9c18133c9392a32dfb`. Not merged or imported.
+- Alpaca order docs accessed 2026-12-24:
+  `https://docs.alpaca.markets/docs/orders-at-alpaca` and
+  `https://docs.alpaca.markets/reference/postorder`.
+
+### Readiness
+
+Not independently verified, not canonical, not installed. No broker POST.
+`LIVE` remains unauthorized. This entry does not embed its own hash.
+
