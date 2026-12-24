@@ -3,6 +3,54 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-24 — Lane 2 P0 mixed-history recovery and StatsEdge dispatch
+
+### Scope
+
+Repair durable admission listing so preserved DRY_RUN history cannot block
+PAPER recovery, Track C close-context reconstruction, or unattended StatsEdge
+dispatch. This entry does not submit a PAPER order, does not mutate
+operational PostgreSQL, does not install the runtime, and does not authorize
+`LIVE`.
+
+### Starting evidence
+
+Canonical main and installed runtime are
+`f081791705498fff14bf064e9ef2357307f83ad4` /
+`017fc4cd055a7b53346f41f92aa599fe75b07010`. Writer blob remains
+`b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`. Production
+`list_durable_admissions()` failed `HISTORICAL_IDENTITY_MALFORMED` because
+`_list_postgres_admissions()` invoked the PAPER-only loader on preserved
+DRY_RUN row `intent_r31da98367c_keep`. Targeted Track A recovery still
+worked. Close-context listing did not.
+
+### Cause
+
+`_load_postgres_admission()` requires `canonical_intent.mode == PAPER` and an
+`admission_key`. Listing treated every `OrderIntentRow` as a PAPER campaign
+admission. After a DRY_RUN skip, quarantined Test A would also abort campaign
+listing unless excluded by its accepted consume binding.
+
+### Change
+
+Listing now classifies each durable row. Validated DRY_RUN records are
+preserved and excluded from PAPER economics. Direct PAPER recovery of a
+non-PAPER record remains denied. Missing, unknown, contradictory, or
+malformed PAPER evidence still fails closed. Test A remains quarantined for
+direct recovery and is omitted from campaign inventory listing. Consume
+listing fails closed on non-dict or unbound release-shaped records.
+
+### Verification
+
+Lane 2 suite: 722 passed, 37 skipped, 0 failed, 0 collection errors.
+Mixed-history unit classification: 8 passed. Mixed-history disposable
+PostgreSQL: 5 passed. Unattended StatsEdge production-path: 10 passed.
+Ruff on changed files passed. Strict mypy on the changed modules passed with
+`--follow-imports=silent`. Full-package mypy still reports pre-existing Lane 3
+Gmail errors and is not a Lane 2 regression. Application-role 7, final writer
+10, and release-consume 4 remain `NOT_RUN` in this source sitting because
+those operational grants were not exercised. `LIVE` remains unauthorized.
+
 ## 2026-12-24 — Lane 2 P0 cross-day production lifecycle recovery
 
 ### Scope

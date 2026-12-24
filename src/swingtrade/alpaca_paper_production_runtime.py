@@ -642,8 +642,12 @@ def inspect_durable_consume_classes() -> list[str]:
         rows = execute(text("SELECT canonical_result FROM idempotency_records")).scalars().all()
         classes: list[str] = []
         for row in rows:
-            if isinstance(row, dict) and row.get("kind") == "paper_release_consume":
+            if not isinstance(row, dict):
+                raise GrantError("DURABLE_INSPECT_FAILED")
+            if row.get("kind") == "paper_release_consume":
                 classes.append(classify_consume_record(row))
+            elif row.get("release_id") and row.get("instruction_id"):
+                raise GrantError("DURABLE_INSPECT_FAILED")
         rollback = getattr(connection, "rollback", None)
         if callable(rollback):
             rollback()
