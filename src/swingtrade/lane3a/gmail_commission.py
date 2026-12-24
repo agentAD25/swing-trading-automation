@@ -33,6 +33,9 @@ def commissioning_preflight(source: SourceIdentity) -> dict[str, object]:
         "send_authorized": False,
         "reply_authorized": False,
         "broker_submissions": 0,
+        "native_custody_implemented": True,
+        "oauth_send_path_implemented": True,
+        "commissioning_active": False,
     }
     if sender != "":
         report["sender_hash"] = mailbox_hash(sender)

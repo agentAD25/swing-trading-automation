@@ -9,6 +9,7 @@ from email.utils import parseaddr
 
 from swingtrade.lane3a.errors import TradeCompletionRejected
 from swingtrade.lane3a.gate import workflow_enabled
+from swingtrade.lane3a.gmail_activation import commissioning_active
 from swingtrade.lane3a.gmail_api import GmailApiPort, ProviderMessage
 from swingtrade.lane3a.gmail_grant import (
     ALLOWED_REPLY_SELECTORS,
@@ -43,11 +44,12 @@ class GmailReplyIntake:
     now: int
     checkpoint: ReplyCheckpoint = field(default_factory=ReplyCheckpoint)
     crash_before_checkpoint: bool = False
+    activation: object = None
     network_calls: int = 0
     _busy: bool = False
 
     def fetch(self, outgoing_message_id: str, request_id: str) -> tuple[InboundReply, ...]:
-        if not workflow_enabled():
+        if not workflow_enabled() and not commissioning_active(self.activation):
             raise TradeCompletionRejected("TRADE_COMPLETION_EMAIL_WORKFLOW_DISABLED")
         if self._busy:
             raise TradeCompletionRejected("CONCURRENT_REPLY_PROCESSING")

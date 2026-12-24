@@ -9,7 +9,7 @@ from email.parser import BytesParser
 from typing import Protocol
 
 from swingtrade.lane3a.errors import TradeCompletionRejected
-from swingtrade.lane3a.gate import workflow_enabled
+from swingtrade.lane3a.gmail_activation import commissioning_active
 from swingtrade.lane3a.gmail_api import ProviderMessage, ProviderSendAck
 from swingtrade.lane3a.gmail_authority import (
     TrustedLane3AGrant,
@@ -66,6 +66,7 @@ class LiveGmailPort:
     campaign_id: str
     now: int
     expected_recipient: str
+    activation: object = None
     network_calls: int = 0
     send_calls: int = 0
     list_calls: int = 0
@@ -146,7 +147,7 @@ class LiveGmailPort:
         )
 
     def _require_send(self) -> TrustedLane3AGrant:
-        if not workflow_enabled():
+        if not commissioning_active(self.activation):
             raise TradeCompletionRejected("TRADE_COMPLETION_EMAIL_WORKFLOW_DISABLED")
         return require_trusted(
             self.send_grant,
@@ -158,7 +159,7 @@ class LiveGmailPort:
         )
 
     def _require_reply(self) -> TrustedLane3AGrant:
-        if not workflow_enabled():
+        if not commissioning_active(self.activation):
             raise TradeCompletionRejected("TRADE_COMPLETION_EMAIL_WORKFLOW_DISABLED")
         return require_trusted(
             self.reply_grant,

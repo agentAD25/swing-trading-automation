@@ -30,7 +30,7 @@ class HttpsTransport(Protocol):
 
 
 def require_allowed_url(method: str, url: str) -> None:
-    if method == "POST" and url == SEND_URL:
+    if method == "POST" and url in {SEND_URL, TOKEN_URL}:
         return
     if method != "GET":
         raise TradeCompletionRejected("GMAIL_ENDPOINT_REJECTED")
@@ -106,7 +106,9 @@ class RestrictedGmailHttps:
         request = Request(url, data=body if method == "POST" else None, method=method)
         if bearer is not None:
             request.add_header("Authorization", "Bearer " + bearer)
-        if method == "POST":
+        if method == "POST" and url == TOKEN_URL:
+            request.add_header("Content-Type", "application/x-www-form-urlencoded")
+        elif method == "POST":
             request.add_header("Content-Type", "application/json")
         try:
             response = opener_open(request, timeout=30)
@@ -131,12 +133,15 @@ class RestrictedGmailHttps:
         return status, raw
 
 
-def default_live_opener() -> object:
+def default_live_opener(activation: object | None = None) -> object:
     """Build a TLS opener that ignores environment proxies and refuses redirects."""
 
     from swingtrade.lane3a.gate import TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED
+    from swingtrade.lane3a.gmail_activation import commissioning_active
 
-    if TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED is not True:
+    if TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED is True:
+        raise TradeCompletionRejected("FEATURE_GATE_CONSTANT_MUTATION_DENIED")
+    if not commissioning_active(activation):
         raise TradeCompletionRejected("TRADE_COMPLETION_EMAIL_WORKFLOW_DISABLED")
 
     import ssl

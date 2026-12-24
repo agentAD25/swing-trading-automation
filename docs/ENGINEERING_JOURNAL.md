@@ -3,6 +3,39 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-24 — Lane 3A native custody and OAuth source candidate
+
+### Scope
+
+Implement offline Lane 3A Windows Credential Manager custody for
+`swing-trading/lane3a/gmail/dev/refresh-token`, a separate Desktop OAuth path
+requesting `gmail.readonly` and `gmail.send`, and a commissioning activation
+contract that leaves `TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED=False`. This
+entry does not enroll a real credential, perform OAuth consent, call Gmail,
+submit a broker order, or integrate canonical main.
+
+### Starting evidence
+
+Lane 3A parent `c1e43b71239b88b984480fee2590198366e18c40` / tree
+`b6996703225108535ed2b18874d0bc90bb6f4070`. Canonical `origin/main`
+`7e55bd5975d7d0d4f4883ac9a12b0693ba6dc99d` / tree
+`dfe07f1f247f1d3113ac8c95b436852a2522be71`. Production checkout
+`70e20d191d0f0abe9a5ad12562fafc2aaee2b63a`. Google Desktop OAuth
+documentation accessed 2026-12-24 states incremental authorization is not
+supported for installed apps.
+
+### Work
+
+Added Lane 3A-owned custody, native bindings, OAuth, token, and activation
+modules. Production StatsEdge custody allowlist and native reader were not
+expanded. Real Windows Credential Manager access remains fail-closed without
+later operational authorization. ADR-0019 is Proposed.
+
+### Safety
+
+No real credential was read or written. No Gmail network call was made. `LIVE`
+remains unauthorized. Production checkout was not modified.
+
 ## 2026-12-23 — Lane 1 ADR-0017 standing unattended PAPER Option A acceptance record
 
 ### Scope

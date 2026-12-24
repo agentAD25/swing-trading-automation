@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from swingtrade.lane3a.composer import ApprovalEmail
 from swingtrade.lane3a.errors import TradeCompletionRejected
 from swingtrade.lane3a.gate import workflow_enabled
+from swingtrade.lane3a.gmail_activation import commissioning_active
 from swingtrade.lane3a.gmail_api import GmailApiPort
 from swingtrade.lane3a.gmail_grant import (
     SEND_BUDGET,
@@ -43,6 +44,7 @@ class GmailSendAdapter:
     allow_synthetic: bool = False
     attempts: dict[str, SendAttempt] = field(default_factory=dict)
     ledger: FileSendLedger | None = None
+    activation: object = None
     network_calls: int = 0
 
     def __post_init__(self) -> None:
@@ -63,7 +65,7 @@ class GmailSendAdapter:
             self.attempts = restored
 
     def send(self, message: ApprovalEmail) -> SendResult:
-        if not workflow_enabled():
+        if not workflow_enabled() and not commissioning_active(self.activation):
             raise TradeCompletionRejected("TRADE_COMPLETION_EMAIL_WORKFLOW_DISABLED")
         grant = require_grant(
             self.grant,

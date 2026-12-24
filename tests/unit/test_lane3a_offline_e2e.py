@@ -192,6 +192,9 @@ def test_lane3a_modules_have_no_hidden_network_or_live_path() -> None:
             "gmail_authority.py",
             "gmail_live.py",
             "gmail_https.py",
+            "gmail_oauth.py",
+            "gmail_activation.py",
+            "gmail_tokens.py",
         }:
             assert "gmail.send" not in text
         assert (

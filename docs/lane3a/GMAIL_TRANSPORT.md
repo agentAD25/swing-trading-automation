@@ -40,10 +40,11 @@ grant. The existing StatsEdge private grant is not expanded.
 
 ## Custody
 
-Prefer incremental consent on the existing Google Desktop OAuth client, then
-store the Lane 3A refresh token at
-`swing-trading/lane3a/gmail/dev/refresh-token`.
+Google Desktop OAuth does not support incremental authorization. Request
+`gmail.readonly` and `gmail.send` together, then store the Lane 3A refresh
+token at `swing-trading/lane3a/gmail/dev/refresh-token`.
 
 Do not overwrite `swing-trading/lane3/gmail/dev/refresh-token`.
-Do not create a second Google Cloud OAuth client unless the existing Desktop
-client cannot request `gmail.send`.
+Reuse the existing Google Desktop OAuth client if it can request both scopes.
+Real Credential Manager enrollment and OAuth consent remain unauthorized until
+a later Operator decision.

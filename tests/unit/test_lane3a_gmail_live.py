@@ -10,10 +10,12 @@ from pathlib import Path
 
 import pytest
 
+from swingtrade.gmail_credential.secret import synthetic_fixture
 from swingtrade.lane3a import gmail_authority
 from swingtrade.lane3a.composer import ApprovalEmail
 from swingtrade.lane3a.errors import TradeCompletionRejected
 from swingtrade.lane3a.gate import disable_offline_test_workflow, enable_offline_test_workflow
+from swingtrade.lane3a.gmail_activation import activate_commissioning
 from swingtrade.lane3a.gmail_api import FailClosedLiveGmailPort
 from swingtrade.lane3a.gmail_authority import (
     authenticate_grant_document,
@@ -21,6 +23,7 @@ from swingtrade.lane3a.gmail_authority import (
     mailbox_hash,
     network_allowed,
 )
+from swingtrade.lane3a.gmail_custody import Lane3ACredentialAdapter, MockLane3ACredentialPort
 from swingtrade.lane3a.gmail_grant import (
     DISCOVERY_QUERY,
     LANE3A_CUSTODY_TARGET,
@@ -49,6 +52,7 @@ SOURCE = SourceIdentity("commit-live", "tree-live")
 RECIPIENT = SENDER
 REPLY_TO = SENDER
 GRANT_DIR = Path(tempfile.mkdtemp(prefix="lane3a-grants-"))
+COMBINED_GRANT = GRANT_DIR / "combined.json"
 
 
 def setup_function() -> None:
@@ -204,6 +208,40 @@ def _intake_grant() -> CapabilityGrant:
     )
 
 
+def _combined_grants() -> Path:
+    COMBINED_GRANT.write_text(
+        json.dumps(
+            {
+                "grants": {
+                    "GMAIL_SEND": _document("GMAIL_SEND", SEND_SCOPE, ""),
+                    "GMAIL_REPLY_INTAKE": _document(
+                        "GMAIL_REPLY_INTAKE", READONLY_SCOPE, DISCOVERY_QUERY
+                    ),
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    return COMBINED_GRANT
+
+
+def _activation() -> object:
+    custody = Lane3ACredentialAdapter(MockLane3ACredentialPort())
+    if not custody.present():
+        custody.store(synthetic_fixture(b"synthetic-refresh"))
+    return activate_commissioning(
+        source=SOURCE,
+        now=NOW,
+        campaign_id=CAMPAIGN,
+        grant_path=_combined_grants(),
+        custody=custody,
+        granted_scopes=(READONLY_SCOPE, SEND_SCOPE),
+        mailbox_hash=mailbox_hash(SENDER),
+        paper_only=True,
+        broker_authorized=False,
+    )
+
+
 def _port(
     https: InjectedHttps,
     tokens: InjectedTokens | None = None,
@@ -218,6 +256,7 @@ def _port(
         "campaign_id": CAMPAIGN,
         "now": NOW,
         "expected_recipient": RECIPIENT,
+        "activation": _activation(),
     }
     payload.update(overrides)
     return LiveGmailPort(**payload)  # type: ignore[arg-type]
@@ -241,6 +280,7 @@ def _intake(https: InjectedHttps) -> GmailReplyIntake:
         campaign_id=CAMPAIGN,
         authorized_senders=frozenset({SENDER}),
         now=NOW,
+        activation=_activation(),
     )
 
 
@@ -298,6 +338,7 @@ def test_live_send_call_chain_posts_base64url_mime() -> None:
         campaign_id=CAMPAIGN,
         now=NOW,
         allow_synthetic=True,
+        activation=_activation(),
     )
     result = adapter.send(_email())
     assert result.outcome is SendOutcome.SENT
@@ -306,6 +347,26 @@ def test_live_send_call_chain_posts_base64url_mime() -> None:
     assert any(url.endswith("/profile") for _, url in https.calls)
     replay = adapter.send(_email())
     assert replay.reason == "IDEMPOTENT_REPLAY"
+
+
+def test_live_send_rejected_status_is_not_retried() -> None:
+    enable_offline_test_workflow()
+    https = InjectedHttps()
+    https.send_status = 403
+    adapter = GmailSendAdapter(
+        port=_port(https),
+        grant=_adapter_grant(),
+        source=SOURCE,
+        sender=SENDER,
+        campaign_id=CAMPAIGN,
+        now=NOW,
+        allow_synthetic=True,
+        activation=_activation(),
+    )
+    with pytest.raises(TradeCompletionRejected) as rejected:
+        adapter.send(_email())
+    assert rejected.value.code == "PROVIDER_SEND_REJECTED"
+    assert https.calls.count(("POST", SEND_URL)) == 1
 
 
 def test_live_send_fail_closed_matrix() -> None:
@@ -396,6 +457,7 @@ def test_timeout_ambiguous_restart_and_no_auto_retry(tmp_path: Path) -> None:
         now=NOW,
         allow_synthetic=True,
         ledger=ledger,
+        activation=_activation(),
     )
     unknown = adapter.send(_email())
     assert unknown.outcome is SendOutcome.UNKNOWN
@@ -408,6 +470,7 @@ def test_timeout_ambiguous_restart_and_no_auto_retry(tmp_path: Path) -> None:
         now=NOW,
         allow_synthetic=True,
         ledger=ledger,
+        activation=_activation(),
     )
     with pytest.raises(TradeCompletionRejected) as retry:
         restarted.send(_email())
@@ -422,6 +485,7 @@ def test_timeout_ambiguous_restart_and_no_auto_retry(tmp_path: Path) -> None:
         campaign_id=CAMPAIGN,
         now=NOW,
         allow_synthetic=True,
+        activation=_activation(),
     )
     ambiguous = adapter.send(_email())
     assert ambiguous.outcome is SendOutcome.UNKNOWN
@@ -518,10 +582,16 @@ def test_restricted_https_rejects_wrong_method_and_does_not_open_on_import() -> 
     assert opener.value.code == "TRADE_COMPLETION_EMAIL_WORKFLOW_DISABLED"
     disable_offline_test_workflow()
     https = InjectedHttps()
-    port = _port(https)
+    port = _port(https, activation=None)
     with pytest.raises(TradeCompletionRejected) as gated:
         port.send_raw(_raw())
     assert gated.value.code == "TRADE_COMPLETION_EMAIL_WORKFLOW_DISABLED"
+    assert https.calls == []
+    enable_offline_test_workflow()
+    port = _port(https, activation=None)
+    with pytest.raises(TradeCompletionRejected) as fixture_flag:
+        port.send_raw(_raw())
+    assert fixture_flag.value.code == "TRADE_COMPLETION_EMAIL_WORKFLOW_DISABLED"
     assert https.calls == []
 
 
