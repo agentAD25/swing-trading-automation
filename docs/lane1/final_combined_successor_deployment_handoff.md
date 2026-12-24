@@ -1,13 +1,13 @@
 # Final Lane 2 source-bound deployment handoff
 
-- Status: Exact integration complete. Released to Lane 2 for attended
-  deployment of `7e55bd5`. Not unattended-activated. Zero PAPER
-  submissions in this sitting.
-- Date: 2026-12-23
+- Status: Exact PR #184 integration complete. Released to Lane 2 for
+  attended combined deployment and acceptance of `f081791`. Not
+  unattended-activated. Zero PAPER submissions in this sitting.
+- Date: 2026-12-24
 - Classification:
-  `LANE1_ADR0017_STANDING_UNATTENDED_ACCEPTANCE_EXACT_INTEGRATION_COMPLETE_LANE2_DEPLOYMENT_RELEASED`
-- Canonical main is now `7e55bd5975d7d0d4f4883ac9a12b0693ba6dc99d` /
-  `dfe07f1f247f1d3113ac8c95b436852a2522be71`.
+  `LANE1_PR184_CROSS_DAY_RECOVERY_EXACT_INTEGRATION_COMPLETE_LANE2_DEPLOYMENT_RELEASED`
+- Canonical main is now `f081791705498fff14bf064e9ef2357307f83ad4` /
+  `017fc4cd055a7b53346f41f92aa599fe75b07010`.
 - StatsEdge economic-admission renewal Option A is evaluator-effective
   on `origin/main` through `expires_at=1799080931`.
 - `LIVE` remains unauthorized.
@@ -19,23 +19,18 @@ not invent an instruction-specific grant.
 
 ## Deployment identity
 
-Final verified identity (policy-record descendant of `f4448c8`):
-
 | Field | Value |
 | --- | --- |
-| Commit | `7e55bd5975d7d0d4f4883ac9a12b0693ba6dc99d` |
-| Tree | `dfe07f1f247f1d3113ac8c95b436852a2522be71` |
-| Branch | `cursor/lane1-adr0017-standing-unattended-acceptance` |
-| Parent | `f4448c8f5f73db4b38286a3e72d80dd060a08888` / `b35028de76cf681fc75a48742b772dbffcffa866` |
-| Independent verifier | `07b58c5d-c794-4d30-b6d6-89dcecd7802d` |
+| Commit | `f081791705498fff14bf064e9ef2357307f83ad4` |
+| Tree | `017fc4cd055a7b53346f41f92aa599fe75b07010` |
+| Branch | `cursor/lane2-cross-day-lifecycle-recovery` |
+| Parent | `7e55bd5975d7d0d4f4883ac9a12b0693ba6dc99d` / `dfe07f1f247f1d3113ac8c95b436852a2522be71` |
+| Independent verifier | `999904fb-5521-4f8c-8277-a1b1ccb5c89d` |
 | Result | `INDEPENDENT_EXACT_TREE_PASS` for this SHA/tree only |
-| Tests | 694 passed, 0 failed, 3 skipped, 0 collection errors |
-| Skips | `FINAL_WRITER_RECOVERY_PRESENT` (2); disposable PostgreSQL grant (1). Skips are not passes. |
-| Parent PASS `2e4121d6-8dc0-4c2f-bf3c-e82852adfcda` | Not transferred |
+| PR #184 | MERGED at exact `f081791` |
 
-Do not install `f4448c8`, `f936306`, `2f62447`, `5671f68`,
-`84f5a242`, `b028369`, or `57ab12f`. Install `7e55bd5` / `dfe07f1`
-after the deploy token is effective.
+Do not install `7e55bd5`. `7e55bd5` receipts do not bind `f081791`.
+Install `f081791` / `017fc4cd` after the deploy token is effective.
 
 ## Preserved capabilities
 
@@ -64,16 +59,16 @@ after the deploy token is effective.
 ## Current protected checkouts (do not move in this packet)
 
 - Installed runtime `D:\SwingTrade\lane2-paper-runtime`:
-  `f4448c8f5f73db4b38286a3e72d80dd060a08888` /
-  `b35028de76cf681fc75a48742b772dbffcffa866`
+  `7e55bd5975d7d0d4f4883ac9a12b0693ba6dc99d` /
+  `dfe07f1f247f1d3113ac8c95b436852a2522be71`
 - Protected Gmail checkout `D:\swing-trading-automation`:
   `70e20d191d0f0abe9a5ad12562fafc2aaee2b63a` /
   `ba43bac2403eae080eb2c6e720e96882b2f33e4c`
 - Intake already reads `origin/main` inspection JSON. Do not move
   Gmail HEAD unless a later grant names a different executable.
 
-`f4448c8` receipts do not bind `7e55bd5`. Refresh the three
-PostgreSQL sittings after install of `7e55bd5`.
+`7e55bd5` receipts do not bind `f081791`. Refresh the three
+PostgreSQL sittings after install of `f081791`.
 Historical `DEP-DB-005` writer identity may be reused. Campaign `paper-campaign-1` counters and
 historical consume records are preserved. Track A broker fill
 `direct_aapl_replacement_01` /
@@ -83,15 +78,15 @@ evidence.
 ## Gate order (do not skip)
 
 1. Done. Operator issued
-   `LANE1_ADR0017_STANDING_UNATTENDED_ACCEPTANCE_EXACT_INTEGRATION_AUTHORIZED`.
-   GitHub `main` fast-forwarded `f4448c8..7e55bd5`. Lane 2 does not
+   `LANE1_CROSS_DAY_LIFECYCLE_RECOVERY_EXACT_INTEGRATION_AUTHORIZED`.
+   GitHub `main` fast-forwarded `7e55bd5..f081791`. Lane 2 does not
    merge main.
-2. Operator issues deploy and source-exact reactivation tokens in
-   section C of the approval package naming `7e55bd5` / `dfe07f1`.
+2. Operator issues deploy and source-exact reactivation tokens naming
+   `f081791` / `017fc4cd`.
 3. Lane 2 installs this exact SHA on
-   `D:\SwingTrade\lane2-paper-runtime` using the existing scripts
-   in the consolidated successor packet. Abort unless HEAD and
-   `HEAD^{tree}` equal `7e55bd5` / `dfe07f1` and porcelain is empty.
+   `D:\SwingTrade\lane2-paper-runtime` using the existing scripts.
+   Abort unless HEAD and `HEAD^{tree}` equal `f081791` / `017fc4cd`
+   and porcelain is empty.
 4. Fill persist submit 0 only after
    `OPERATOR_LANE2_TRACK_A_FILL_PERSIST_SUBMIT_ZERO_AUTHORIZED`.
 5. Attended close-only SELL only after A2 and E1. Unattended SELL
@@ -106,19 +101,19 @@ After step 2 tokens are effective:
 cd D:\SwingTrade\lane2-paper-runtime
 git status --porcelain
 git fetch origin
-git checkout --detach 7e55bd5975d7d0d4f4883ac9a12b0693ba6dc99d
+git checkout --detach f081791705498fff14bf064e9ef2357307f83ad4
 git rev-parse HEAD
 git rev-parse "HEAD^{tree}"
 git status --porcelain
 ```
 
 Abort unless porcelain is empty and hashes equal
-`7e55bd5975d7d0d4f4883ac9a12b0693ba6dc99d` /
-`dfe07f1f247f1d3113ac8c95b436852a2522be71`. Do not update
+`f081791705498fff14bf064e9ef2357307f83ad4` /
+`017fc4cd055a7b53346f41f92aa599fe75b07010`. Do not update
 `D:\swing-trading-automation`.
 
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\lane2_install_unattended_runtime.ps1 -ExpectedCommit "7e55bd5975d7d0d4f4883ac9a12b0693ba6dc99d" -ExpectedTree "dfe07f1f247f1d3113ac8c95b436852a2522be71"
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\lane2_install_unattended_runtime.ps1 -ExpectedCommit "f081791705498fff14bf064e9ef2357307f83ad4" -ExpectedTree "017fc4cd055a7b53346f41f92aa599fe75b07010"
 ```
 
 Three current-source PostgreSQL sittings remain the existing
