@@ -3,6 +3,29 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-24 — Lane 4A durable trade-completion approval and execution handoff
+
+### Scope
+
+Implement Lane 4A durable approval, economics binding, atomic PAPER admission,
+and Lane 2A handoff persistence on an isolated branch from canonical main
+`f081791705498fff14bf064e9ef2357307f83ad4` /
+`017fc4cd055a7b53346f41f92aa599fe75b07010`. This entry does not merge PR #185,
+does not migrate operational PostgreSQL, and does not submit a broker order.
+
+### Evidence
+
+- Consulted unmerged PR #185 head `c214937ca5225047dc1733cf5b2dd95bd4834023` /
+  `468281e60b023d669cdd7c9c18133c9392a32dfb` read-only.
+- Reused `instruction_receipts`, `order_intents`, `domain_events`,
+  `idempotency_records`, `outbox_items`, and `record_paper_intent`.
+- Additive schema is `src/swingtrade/lane4a/schema.sql`. Guarded Alembic chain
+  is unchanged.
+- Focused Lane 4A tests, Lane 4 unit regressions, Ruff, and mypy were run on
+  the isolated worktree. Disposable PostgreSQL used `127.0.0.1:55434` /
+  `lane4a_disposable` only.
+- Operational ports `5432` and `5433` were not used.
+
 ## 2026-12-24 — Lane 2 P0 cross-day production lifecycle recovery
 
 ### Scope

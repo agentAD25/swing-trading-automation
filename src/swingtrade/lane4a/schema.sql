@@ -1,0 +1,113 @@
+-- Lane 4A additive durability schema.
+-- Not an Alembic revision on the guarded 0001-0004 chain.
+-- Disposable local PostgreSQL only. Not operational deployment authority.
+
+CREATE TABLE IF NOT EXISTS lane4a_trade_ideas (
+    source_instruction_id TEXT PRIMARY KEY,
+    source_content_digest CHAR(64) NOT NULL,
+    source_fingerprint CHAR(64) NOT NULL,
+    classification TEXT NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL,
+    UNIQUE (source_content_digest, source_instruction_id)
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_approval_requests (
+    approval_request_id TEXT PRIMARY KEY,
+    source_instruction_id TEXT NOT NULL REFERENCES lane4a_trade_ideas (source_instruction_id),
+    source_content_digest CHAR(64) NOT NULL,
+    campaign_id TEXT NOT NULL,
+    completion_revision INTEGER NOT NULL,
+    approval_state TEXT NOT NULL,
+    email_state TEXT NOT NULL,
+    broker_state TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked BOOLEAN NOT NULL DEFAULT FALSE,
+    attended_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+    current_economics_digest CHAR(64),
+    approval_receipt_id TEXT UNIQUE,
+    UNIQUE (source_instruction_id, completion_revision)
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_send_attempts (
+    send_attempt_id TEXT PRIMARY KEY,
+    approval_request_id TEXT NOT NULL REFERENCES lane4a_approval_requests (approval_request_id),
+    outgoing_message_id TEXT NOT NULL UNIQUE,
+    outcome TEXT NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_replies (
+    reply_id TEXT PRIMARY KEY,
+    approval_request_id TEXT NOT NULL REFERENCES lane4a_approval_requests (approval_request_id),
+    source_content_digest CHAR(64) NOT NULL,
+    authenticated BOOLEAN NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_economics_revisions (
+    approval_request_id TEXT NOT NULL REFERENCES lane4a_approval_requests (approval_request_id),
+    completion_revision INTEGER NOT NULL,
+    economics_digest CHAR(64) NOT NULL,
+    canonical_economics JSONB NOT NULL,
+    superseded BOOLEAN NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (approval_request_id, completion_revision),
+    UNIQUE (economics_digest, approval_request_id, completion_revision)
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_approval_receipts (
+    approval_receipt_id TEXT PRIMARY KEY,
+    approval_request_id TEXT NOT NULL UNIQUE REFERENCES lane4a_approval_requests (approval_request_id),
+    economics_digest CHAR(64) NOT NULL,
+    completion_revision INTEGER NOT NULL,
+    accepted_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_execution_handoffs (
+    handoff_id TEXT PRIMARY KEY,
+    approval_receipt_id TEXT NOT NULL UNIQUE REFERENCES lane4a_approval_receipts (approval_receipt_id),
+    intent_id TEXT NOT NULL UNIQUE,
+    client_order_id TEXT NOT NULL UNIQUE,
+    campaign_id TEXT NOT NULL,
+    economics_digest CHAR(64) NOT NULL,
+    admission_digest CHAR(64) NOT NULL,
+    consumed BOOLEAN NOT NULL DEFAULT FALSE,
+    lease_owner TEXT,
+    lease_expires_at TIMESTAMPTZ,
+    claim_generation INTEGER NOT NULL DEFAULT 0,
+    broker_state TEXT NOT NULL,
+    UNIQUE (approval_receipt_id, economics_digest)
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_broker_orders (
+    broker_record_id TEXT PRIMARY KEY,
+    handoff_id TEXT NOT NULL REFERENCES lane4a_execution_handoffs (handoff_id),
+    role TEXT NOT NULL,
+    intended_spec JSONB NOT NULL,
+    broker_status TEXT,
+    broker_order_id TEXT,
+    fill_quantity TEXT NOT NULL DEFAULT '0',
+    protection_status TEXT NOT NULL,
+    parent_record_id TEXT,
+    UNIQUE (handoff_id, role, broker_record_id)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS lane4a_broker_orders_provider_uidx
+    ON lane4a_broker_orders (broker_order_id)
+    WHERE broker_order_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS lane4a_reconciliations (
+    reconciliation_id TEXT PRIMARY KEY,
+    handoff_id TEXT NOT NULL UNIQUE REFERENCES lane4a_execution_handoffs (handoff_id),
+    outcome TEXT NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_audit_events (
+    event_id TEXT PRIMARY KEY,
+    aggregate_type TEXT NOT NULL,
+    aggregate_id TEXT NOT NULL,
+    aggregate_version INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    payload JSONB NOT NULL,
+    UNIQUE (aggregate_type, aggregate_id, aggregate_version)
+);
