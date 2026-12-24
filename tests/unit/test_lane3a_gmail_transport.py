@@ -53,7 +53,7 @@ def _grant(capability: str, scope: str, selector: str = "", budget: int = 1) -> 
         capability=capability,
         scope=scope,
         selector=selector,
-        custody_target="swing-trading/lane3/gmail/dev/refresh-token",
+        custody_target="swing-trading/lane3a/gmail/dev/refresh-token",
         authorized_commit=SOURCE.commit,
         authorized_tree=SOURCE.tree,
         campaign_id=CAMPAIGN,

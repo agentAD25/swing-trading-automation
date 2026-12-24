@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from swingtrade.gmail_credential.identity import CANONICAL_TARGET
 from swingtrade.lane3a.errors import TradeCompletionRejected
 
 READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
@@ -72,7 +71,7 @@ def require_grant(
         raise TradeCompletionRejected(f"{capability}_UNAUTHORIZED")
     if grant.scope != required_scope:
         raise TradeCompletionRejected("OAUTH_SCOPE_REJECTED")
-    if grant.custody_target != CANONICAL_TARGET:
+    if grant.custody_target != LANE3A_CUSTODY_TARGET:
         raise TradeCompletionRejected("CREDENTIAL_TARGET_REJECTED")
     if grant.authorized_commit != source.commit or grant.authorized_tree != source.tree:
         raise TradeCompletionRejected("SOURCE_IDENTITY_MISMATCH")

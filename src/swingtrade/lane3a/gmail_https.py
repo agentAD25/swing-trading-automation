@@ -134,6 +134,11 @@ class RestrictedGmailHttps:
 def default_live_opener() -> object:
     """Build a TLS opener that ignores environment proxies and refuses redirects."""
 
+    from swingtrade.lane3a.gate import TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED
+
+    if TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED is not True:
+        raise TradeCompletionRejected("TRADE_COMPLETION_EMAIL_WORKFLOW_DISABLED")
+
     import ssl
     from http.client import HTTPResponse
     from urllib.request import (

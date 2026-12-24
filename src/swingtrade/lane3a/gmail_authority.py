@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from swingtrade.gmail_credential.identity import CANONICAL_TARGET
 from swingtrade.lane3a.errors import TradeCompletionRejected
@@ -36,7 +38,7 @@ _GRANT_KEYS = frozenset(
 
 
 class _Trusted:
-    """Private proof that a local grant document authenticated."""
+    """Private proof that a local grant file authenticated."""
 
 
 _TRUSTED = _Trusted()
@@ -79,7 +81,51 @@ def network_allowed(grant: object) -> bool:
     return type(grant) is TrustedLane3AGrant and grant.proof is _TRUSTED
 
 
+def load_grant_file(
+    path: Path,
+    *,
+    source: SourceIdentity,
+    now: int,
+    campaign_id: str,
+    capability: str,
+    required_scope: str,
+) -> TrustedLane3AGrant:
+    """Load one ignored local grant file. Caller dictionaries cannot mint proof."""
+
+    if not path.is_file():
+        raise TradeCompletionRejected(f"{capability}_UNAUTHORIZED")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if type(payload) is not dict:
+        raise TradeCompletionRejected("GRANT_DOCUMENT_REJECTED")
+    grants = payload.get("grants")
+    if type(grants) is not dict or capability not in grants:
+        raise TradeCompletionRejected(f"{capability}_UNAUTHORIZED")
+    return _authenticate_grant_document(
+        grants[capability],
+        source=source,
+        now=now,
+        campaign_id=campaign_id,
+        capability=capability,
+        required_scope=required_scope,
+    )
+
+
 def authenticate_grant_document(
+    document: object,
+    *,
+    source: SourceIdentity,
+    now: int,
+    campaign_id: str,
+    capability: str,
+    required_scope: str,
+) -> TrustedLane3AGrant:
+    """Reject caller-supplied documents. Network proof comes only from a grant file."""
+
+    del document, source, now, campaign_id, required_scope
+    raise TradeCompletionRejected(f"{capability}_UNAUTHORIZED")
+
+
+def _authenticate_grant_document(
     document: object,
     *,
     source: SourceIdentity,

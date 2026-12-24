@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import tempfile
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from swingtrade.lane3a.gate import disable_offline_test_workflow, enable_offline
 from swingtrade.lane3a.gmail_api import FailClosedLiveGmailPort
 from swingtrade.lane3a.gmail_authority import (
     authenticate_grant_document,
+    load_grant_file,
     mailbox_hash,
     network_allowed,
 )
@@ -28,7 +30,12 @@ from swingtrade.lane3a.gmail_grant import (
     CapabilityGrant,
     SourceIdentity,
 )
-from swingtrade.lane3a.gmail_https import SEND_URL, RestrictedGmailHttps, require_allowed_url
+from swingtrade.lane3a.gmail_https import (
+    SEND_URL,
+    RestrictedGmailHttps,
+    default_live_opener,
+    require_allowed_url,
+)
 from swingtrade.lane3a.gmail_intake import GmailReplyIntake
 from swingtrade.lane3a.gmail_ledger import FileSendLedger
 from swingtrade.lane3a.gmail_live import FailClosedTokenProvider, LiveGmailPort
@@ -40,6 +47,7 @@ from tests.unit.lane3a_support import CAMPAIGN, EXPIRES, NOW, SENDER
 SOURCE = SourceIdentity("commit-live", "tree-live")
 RECIPIENT = SENDER
 REPLY_TO = SENDER
+GRANT_DIR = Path(tempfile.mkdtemp(prefix="lane3a-grants-"))
 
 
 def setup_function() -> None:
@@ -67,9 +75,20 @@ def _document(capability: str, scope: str, selector: str, **overrides: object) -
     return payload
 
 
-def _trusted(capability: str, scope: str, selector: str, **overrides: object) -> object:
-    return authenticate_grant_document(
-        _document(capability, scope, selector, **overrides),
+def _trusted(
+    capability: str,
+    scope: str,
+    selector: str,
+    directory: Path | None = None,
+    **overrides: object,
+) -> object:
+    path = (directory or GRANT_DIR) / f"{capability}.json"
+    path.write_text(
+        json.dumps({"grants": {capability: _document(capability, scope, selector, **overrides)}}),
+        encoding="utf-8",
+    )
+    return load_grant_file(
+        path,
         source=SOURCE,
         now=NOW,
         campaign_id=CAMPAIGN,
@@ -159,7 +178,7 @@ def _adapter_grant() -> CapabilityGrant:
         capability="GMAIL_SEND",
         scope=SEND_SCOPE,
         selector="",
-        custody_target="swing-trading/lane3/gmail/dev/refresh-token",
+        custody_target="swing-trading/lane3a/gmail/dev/refresh-token",
         authorized_commit=SOURCE.commit,
         authorized_tree=SOURCE.tree,
         campaign_id=CAMPAIGN,
@@ -174,7 +193,7 @@ def _intake_grant() -> CapabilityGrant:
         capability="GMAIL_REPLY_INTAKE",
         scope=READONLY_SCOPE,
         selector=DISCOVERY_QUERY,
-        custody_target="swing-trading/lane3/gmail/dev/refresh-token",
+        custody_target="swing-trading/lane3a/gmail/dev/refresh-token",
         authorized_commit=SOURCE.commit,
         authorized_tree=SOURCE.tree,
         campaign_id=CAMPAIGN,
@@ -192,8 +211,8 @@ def _port(
     payload: dict[str, object] = {
         "https": https,
         "tokens": tokens or InjectedTokens(),
-        "send_grant": _trusted("GMAIL_SEND", SEND_SCOPE, ""),
-        "reply_grant": _trusted("GMAIL_REPLY_INTAKE", READONLY_SCOPE, DISCOVERY_QUERY),
+        "send_grant": _trusted("GMAIL_SEND", SEND_SCOPE, "", GRANT_DIR),
+        "reply_grant": _trusted("GMAIL_REPLY_INTAKE", READONLY_SCOPE, DISCOVERY_QUERY, GRANT_DIR),
         "source": SOURCE,
         "campaign_id": CAMPAIGN,
         "now": NOW,
@@ -282,59 +301,41 @@ def test_live_send_call_chain_posts_base64url_mime() -> None:
 def test_live_send_fail_closed_matrix() -> None:
     enable_offline_test_workflow()
     https = InjectedHttps()
-    with pytest.raises(TradeCompletionRejected) as scope:
+    with pytest.raises(TradeCompletionRejected) as caller_doc:
         authenticate_grant_document(
-            _document("GMAIL_SEND", SEND_SCOPE, "", granted_scopes=[READONLY_SCOPE]),
+            _document("GMAIL_SEND", SEND_SCOPE, ""),
             source=SOURCE,
             now=NOW,
             campaign_id=CAMPAIGN,
             capability="GMAIL_SEND",
             required_scope=SEND_SCOPE,
+        )
+    assert caller_doc.value.code == "GMAIL_SEND_UNAUTHORIZED"
+    with pytest.raises(TradeCompletionRejected) as scope:
+        _trusted(
+            "GMAIL_SEND",
+            SEND_SCOPE,
+            "",
+            GRANT_DIR,
+            granted_scopes=[READONLY_SCOPE],
         )
     assert scope.value.code == "OAUTH_SCOPE_REJECTED"
     with pytest.raises(TradeCompletionRejected) as expired:
-        authenticate_grant_document(
-            _document("GMAIL_SEND", SEND_SCOPE, "", expires_at=NOW),
-            source=SOURCE,
-            now=NOW,
-            campaign_id=CAMPAIGN,
-            capability="GMAIL_SEND",
-            required_scope=SEND_SCOPE,
-        )
+        _trusted("GMAIL_SEND", SEND_SCOPE, "", GRANT_DIR, expires_at=NOW)
     assert expired.value.code == "GRANT_EXPIRED"
     with pytest.raises(TradeCompletionRejected) as revoked:
-        authenticate_grant_document(
-            _document("GMAIL_SEND", SEND_SCOPE, "", revoked=True),
-            source=SOURCE,
-            now=NOW,
-            campaign_id=CAMPAIGN,
-            capability="GMAIL_SEND",
-            required_scope=SEND_SCOPE,
-        )
+        _trusted("GMAIL_SEND", SEND_SCOPE, "", GRANT_DIR, revoked=True)
     assert revoked.value.code == "GRANT_REVOKED"
     with pytest.raises(TradeCompletionRejected) as source:
-        authenticate_grant_document(
-            _document("GMAIL_SEND", SEND_SCOPE, "", authorized_commit="other"),
-            source=SOURCE,
-            now=NOW,
-            campaign_id=CAMPAIGN,
-            capability="GMAIL_SEND",
-            required_scope=SEND_SCOPE,
-        )
+        _trusted("GMAIL_SEND", SEND_SCOPE, "", GRANT_DIR, authorized_commit="other")
     assert source.value.code == "SOURCE_IDENTITY_MISMATCH"
     with pytest.raises(TradeCompletionRejected) as custody:
-        authenticate_grant_document(
-            _document(
-                "GMAIL_SEND",
-                SEND_SCOPE,
-                "",
-                custody_target="swing-trading/lane3/gmail/dev/refresh-token",
-            ),
-            source=SOURCE,
-            now=NOW,
-            campaign_id=CAMPAIGN,
-            capability="GMAIL_SEND",
-            required_scope=SEND_SCOPE,
+        _trusted(
+            "GMAIL_SEND",
+            SEND_SCOPE,
+            "",
+            GRANT_DIR,
+            custody_target="swing-trading/lane3/gmail/dev/refresh-token",
         )
     assert custody.value.code == "PRODUCTION_CUSTODY_REUSE_DENIED"
     port = _port(https, tokens=InjectedTokens(scopes=(READONLY_SCOPE,)))
@@ -480,13 +481,11 @@ def test_reply_intake_rejects_missing_read_statsedge_and_concurrency() -> None:
         port.list_messages(STATSEDGE_SELECTOR)
     assert statsedge.value.code == "SELECTOR_REJECTED"
     with pytest.raises(TradeCompletionRejected) as label:
-        authenticate_grant_document(
-            _document("GMAIL_REPLY_INTAKE", READONLY_SCOPE, STATSEDGE_SELECTOR),
-            source=SOURCE,
-            now=NOW,
-            campaign_id=CAMPAIGN,
-            capability="GMAIL_REPLY_INTAKE",
-            required_scope=READONLY_SCOPE,
+        _trusted(
+            "GMAIL_REPLY_INTAKE",
+            READONLY_SCOPE,
+            STATSEDGE_SELECTOR,
+            GRANT_DIR,
         )
     assert label.value.code == "STATSEDGE_SELECTOR_REUSE_DENIED"
     intake = _intake(https)
@@ -504,6 +503,9 @@ def test_restricted_https_rejects_wrong_method_and_does_not_open_on_import() -> 
     with pytest.raises(TradeCompletionRejected) as denied:
         RestrictedGmailHttps(object()).exchange("DELETE", SEND_URL)
     assert denied.value.code == "GMAIL_ENDPOINT_REJECTED"
+    with pytest.raises(TradeCompletionRejected) as opener:
+        default_live_opener()
+    assert opener.value.code == "TRADE_COMPLETION_EMAIL_WORKFLOW_DISABLED"
     disable_offline_test_workflow()
     https = InjectedHttps()
     port = _port(https)
