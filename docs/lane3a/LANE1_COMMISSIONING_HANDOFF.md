@@ -1,0 +1,47 @@
+# Lane 3A handoff to Lane 1 after commissioning-driver repair
+
+Lane 3A does not self-certify integration and does not merge canonical main.
+
+## Identities
+
+- Canonical `origin/main`: `7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+  `35598d2f9c89116e441311f7db7a1082244a7616`
+- Named assignment baseline main: `f081791705498fff14bf064e9ef2357307f83ad4` /
+  `017fc4cd055a7b53346f41f92aa599fe75b07010`
+- Original PR #185: `c214937ca5225047dc1733cf5b2dd95bd4834023` /
+  `468281e60b023d669cdd7c9c18133c9392a32dfb`
+- Lane 1 reconciled candidate, unmodified:
+  `92613935bbe6a91db4432a05ee146a552116c0ae` /
+  `6291188530ce75543a3fcf8c3c5c963ffe8ce26d`
+- Independently verified merge source:
+  `ada4d32a7600d6805133f583f0b1c6cce5a70a7c` /
+  `63b0a02cab61508bc03691005f08dba82e0d7e7e`
+- Verifier: `7775d289-19e4-4fe7-9e88-75f5f682af5a`
+- Result: `INDEPENDENT_EXACT_TREE_PASS`
+
+A later packet descendant, if published, needs its own exact-tree
+verification. Prior PASS artifacts are not transferred.
+
+## Closed gaps
+
+1. Attended PowerShell 5.1 driver:
+   `scripts/lane3a_commissioning_driver.ps1`
+2. Durable live GET/list budget on `LiveGmailPort`, including direct calls.
+
+## Remaining Operator / Lane 1 decisions
+
+- ADR-0019 remains Proposed.
+- Integration of this successor remains unauthorized.
+- Sender confirmation remains pending.
+- One bounded Gmail test send is already authorized after those gates.
+
+## Launch
+
+```powershell
+$ErrorActionPreference = "Stop"
+Set-Location "D:\SwingTrade\lane3a-commissioning-driver"
+powershell -NoProfile -File .\scripts\lane3a_commissioning_driver.ps1
+```
+
+While ADR-0019 remains Proposed, the driver exits 2, reports
+`ADR0019_PROPOSED`, and makes zero Gmail or credential calls.

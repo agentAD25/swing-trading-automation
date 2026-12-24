@@ -16,15 +16,15 @@ prints the current HEAD commit and tree. A dirty worktree fails closed.
 The ignored local mailbox file must be present in that worktree and must
 not be committed.
 
-Independently verified executable source before the main merge:
+Independently verified merge source:
 
-`7ec407becc1ed92e05ab6b8ea35d4f4fa4352e00` /
-`9fad58d84a68128dcebbe6f6b1552f20c19c0156`
+`ada4d32a7600d6805133f583f0b1c6cce5a70a7c` /
+`63b0a02cab61508bc03691005f08dba82e0d7e7e`
 
-Verifier: `d3288cf7-c99f-4019-9a13-7d87ac78c3de`
+Verifier: `7775d289-19e4-4fe7-9e88-75f5f682af5a`
 
-That verification is not transferred to a later merge or packet descendant.
-Launch the tree printed by the driver.
+That verification is not transferred to this packet descendant. Launch the
+tree printed by the driver. This packet descendant cannot embed its own hash.
 
 Worktree: `D:\SwingTrade\lane3a-commissioning-driver`
 
