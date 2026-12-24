@@ -8063,3 +8063,26 @@ Not independently verified, not canonical, not installed. Production
 entrypoint remains unwired. `LIVE` remains unauthorized. This entry does
 not embed its own hash.
 
+## 2026-12-24 — Lane 2A attestation after canonical main advanced
+
+### Scope
+
+Record that canonical main advanced during Lane 2A hardening. This branch
+was not rebased, merged, or rewritten.
+
+### Evidence
+
+- Prior start identity remained `f081791705498fff14bf064e9ef2357307f83ad4` /
+  `017fc4cd055a7b53346f41f92aa599fe75b07010`.
+- Current `origin/main` is `7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+  `35598d2f9c89116e441311f7db7a1082244a7616`, matching PR #187 head.
+- Successor files: mixed-history recovery, production runtime listing, and
+  shared current-state/journal records.
+- Lane 2A did not modify `alpaca_paper_historical_recovery.py` or
+  `alpaca_paper_production_runtime.py`.
+
+### Readiness
+
+Lane 1 reconciliation of shared governance files is required before
+integration. This entry does not embed its own hash.
+

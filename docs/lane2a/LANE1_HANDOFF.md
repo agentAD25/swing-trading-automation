@@ -45,8 +45,11 @@ Lane 2A does not modify:
 - durable campaign admission
 - production release authorization
 
-Lane 1 should integrate PR #187 independently. Lane 2A remains a consumer
-of the certified Lane 2 entry path.
+PR #187 is now canonical main `7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+`35598d2f9c89116e441311f7db7a1082244a7616`. Lane 2A remains based on
+`f081791705498fff14bf064e9ef2357307f83ad4` and was not rebased. Lane 1 must
+reconcile shared current-state and journal records before integration.
+Lane 2A remains a consumer of the certified Lane 2 entry path.
 
 ## Integration sequencing
 
