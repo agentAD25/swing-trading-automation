@@ -9,6 +9,7 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from swingtrade.group4_email.arrival_metadata import ArrivalMetadataStore
 from swingtrade.group4_email.signal_candidate import (
     SignalCandidate,
     operator_research_class,
@@ -147,6 +148,9 @@ class ResearchCandidateStore:
         self._key = key
         self._now = now
         self._protect = protect
+        self._arrival = ArrivalMetadataStore(
+            directory, key, now=now, protect=protect
+        )
 
     def deliver(self, message: object) -> str:
         """Persist one eligible candidate. Idempotent. Not a checkpoint."""
@@ -169,17 +173,20 @@ class ResearchCandidateStore:
                 )
             except HandoffRejected as rejected:
                 raise ResearchDeliveryRejected(rejected.code) from rejected
-        if replay or bool(getattr(message, "duplicate", False)):
-            return "SKIPPED"
-        candidate = candidate_from_acquired(message)
-        if not research_should_persist(candidate):
-            return "SKIPPED"
-        digest = getattr(message, "content_digest", "")
-        if type(digest) is not str or len(digest) != 64 or set(digest) - _HEX:
-            raise ResearchDeliveryRejected("RESEARCH_DELIVERY_FAILED")
-        record = self._record(candidate, digest, str(getattr(message, "received_at", "")))
-        self._upsert(record)
-        return "DELIVERED"
+        status = "SKIPPED"
+        if not (replay or bool(getattr(message, "duplicate", False))):
+            candidate = candidate_from_acquired(message)
+            if research_should_persist(candidate):
+                digest = getattr(message, "content_digest", "")
+                if type(digest) is not str or len(digest) != 64 or set(digest) - _HEX:
+                    raise ResearchDeliveryRejected("RESEARCH_DELIVERY_FAILED")
+                record = self._record(
+                    candidate, digest, str(getattr(message, "received_at", ""))
+                )
+                self._upsert(record)
+                status = "DELIVERED"
+        self._arrival.observe(message)
+        return status
 
     def records_matching_digest(self, digest: str) -> tuple[dict[str, object], ...]:
         """Return stored rows whose HMAC identity includes this in-memory digest.
@@ -298,6 +305,7 @@ class ResearchCandidateStore:
     def maintain(self) -> tuple[list[dict[str, object]], int, int]:
         """Physically purge expired rows. This is not a provider call."""
 
+        self._arrival.observe_maintain()
         self._recover_tmp()
         records, purged = self._load()
         current = self._now()
