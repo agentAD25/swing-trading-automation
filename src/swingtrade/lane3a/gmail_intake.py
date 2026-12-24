@@ -11,9 +11,10 @@ from swingtrade.lane3a.errors import TradeCompletionRejected
 from swingtrade.lane3a.gate import workflow_enabled
 from swingtrade.lane3a.gmail_api import GmailApiPort, ProviderMessage
 from swingtrade.lane3a.gmail_grant import (
+    ALLOWED_REPLY_SELECTORS,
     INTAKE_GET_BUDGET,
+    INTAKE_LIST_BUDGET,
     READONLY_SCOPE,
-    REPLY_SELECTOR,
     CapabilityGrant,
     SourceIdentity,
     require_grant,
@@ -43,10 +44,20 @@ class GmailReplyIntake:
     checkpoint: ReplyCheckpoint = field(default_factory=ReplyCheckpoint)
     crash_before_checkpoint: bool = False
     network_calls: int = 0
+    _busy: bool = False
 
     def fetch(self, outgoing_message_id: str, request_id: str) -> tuple[InboundReply, ...]:
         if not workflow_enabled():
             raise TradeCompletionRejected("TRADE_COMPLETION_EMAIL_WORKFLOW_DISABLED")
+        if self._busy:
+            raise TradeCompletionRejected("CONCURRENT_REPLY_PROCESSING")
+        self._busy = True
+        try:
+            return self._fetch(outgoing_message_id, request_id)
+        finally:
+            self._busy = False
+
+    def _fetch(self, outgoing_message_id: str, request_id: str) -> tuple[InboundReply, ...]:
         grant = require_grant(
             self.grant,
             capability="GMAIL_REPLY_INTAKE",
@@ -54,9 +65,11 @@ class GmailReplyIntake:
             source=self.source,
             now=self.now,
             campaign_id=self.campaign_id,
-            selector=REPLY_SELECTOR,
+            selector=None if self.grant is None else self.grant.selector,
         )
-        if self.checkpoint.lists_used >= grant.budget_limit:
+        if self.grant is None or self.grant.selector not in ALLOWED_REPLY_SELECTORS:
+            raise TradeCompletionRejected("SELECTOR_REJECTED")
+        if self.checkpoint.lists_used >= min(grant.budget_limit, INTAKE_LIST_BUDGET):
             raise TradeCompletionRejected("BUDGET_EXHAUSTED")
         self.checkpoint.lists_used += 1
         provider_ids = self.port.list_messages(grant.selector)

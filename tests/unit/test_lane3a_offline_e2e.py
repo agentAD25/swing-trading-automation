@@ -46,10 +46,9 @@ FORBIDDEN = (
     "imaplib",
     "googleapiclient",
     "requests.",
-    "urllib.request",
-    "http.client",
     "socket.create_connection",
 )
+HTTPS_MODULES = {"gmail_https.py"}
 
 
 def setup_function() -> None:
@@ -184,7 +183,16 @@ def test_lane3a_modules_have_no_hidden_network_or_live_path() -> None:
         text = path.read_text(encoding="utf-8")
         for token in FORBIDDEN:
             assert token not in text
-        if path.name not in {"gmail_grant.py", "gmail_send.py"}:
+        if path.name not in HTTPS_MODULES:
+            assert "urllib.request" not in text
+            assert "http.client" not in text
+        if path.name not in {
+            "gmail_grant.py",
+            "gmail_send.py",
+            "gmail_authority.py",
+            "gmail_live.py",
+            "gmail_https.py",
+        }:
             assert "gmail.send" not in text
         assert (
             "LIVE_HOST" not in text

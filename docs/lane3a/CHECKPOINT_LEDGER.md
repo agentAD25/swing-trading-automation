@@ -15,7 +15,7 @@ Canonical `origin/main` attested:
 | Entry/stop/target completion | COMPLETE_VERIFIED | Provenance preserved |
 | Multi-target / conditional schema | PARTIAL | Schema exists; unapproved conditional reply now rejected |
 | Email request composer | COMPLETE_VERIFIED | Placeholders remain default |
-| Outbound transport abstraction | PARTIAL | Mock plus fail-closed Gmail adapter; live send unauthorized |
+| Outbound transport abstraction | IMPLEMENTED_UNVERIFIED | Live HTTPS send adapter present; commissioning grant pending |
 | Reply parser and correlation | PARTIAL | Digest binding and inbox correlation added |
 | Approval authentication | PARTIAL | From ignored; attended confirmation required for economics |
 | Expiration, nonce, replay | COMPLETE_VERIFIED | Extended with economics confirmation |

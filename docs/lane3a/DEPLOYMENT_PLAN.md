@@ -24,13 +24,15 @@ plan does not deploy.
 ## Gmail scopes
 
 Current authorized scope remains read-only StatsEdge intake. Send is not granted.
-Do not change `label:StatsEdgeSignals`. Prefer a separate approval-reply
-selector with independent checkpoint and budget.
+Do not change `label:StatsEdgeSignals`. Reply discovery uses
+`in:inbox subject:"TRADE APPROVAL REQUIRED"` with an independent checkpoint
+and budget. `label:Lane3AApprovalReplies` is optional and is not auto-applied.
 
 ## Credential custody
 
-No credentials in Git. Future send credentials, if authorized, use ignored
-local custody. Placeholder addresses only in source.
+No credentials in Git. Future Lane 3A send credentials, if authorized, use
+`swing-trading/lane3a/gmail/dev/refresh-token`. Do not overwrite the
+production StatsEdge refresh token.
 
 ## Scheduler isolation
 

@@ -11,9 +11,23 @@ READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 STATSEDGE_SELECTOR = "label:StatsEdgeSignals"
 REPLY_SELECTOR = "label:Lane3AApprovalReplies"
+DISCOVERY_QUERY = 'in:inbox subject:"TRADE APPROVAL REQUIRED"'
+ALLOWED_REPLY_SELECTORS = frozenset({REPLY_SELECTOR, DISCOVERY_QUERY})
 SEND_BUDGET = 1
 INTAKE_GET_BUDGET = 5
 INTAKE_LIST_BUDGET = 2
+LANE3A_CUSTODY_TARGET = "swing-trading/lane3a/gmail/dev/refresh-token"
+FORBIDDEN_SCOPES = frozenset(
+    {
+        "https://mail.google.com/",
+        "https://www.googleapis.com/auth/gmail.modify",
+        "https://www.googleapis.com/auth/gmail.compose",
+        "https://www.googleapis.com/auth/gmail.insert",
+        "https://www.googleapis.com/auth/gmail.settings.basic",
+        "https://www.googleapis.com/auth/gmail.settings.sharing",
+        "https://www.googleapis.com/auth/gmail.labels",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -68,6 +82,8 @@ def require_grant(
         raise TradeCompletionRejected("SELECTOR_REJECTED")
     if grant.selector == STATSEDGE_SELECTOR:
         raise TradeCompletionRejected("STATSEDGE_SELECTOR_REUSE_DENIED")
+    if selector is not None and grant.selector not in ALLOWED_REPLY_SELECTORS:
+        raise TradeCompletionRejected("SELECTOR_REJECTED")
     if grant.budget_limit < 1:
         raise TradeCompletionRejected("BUDGET_EXHAUSTED")
     return grant

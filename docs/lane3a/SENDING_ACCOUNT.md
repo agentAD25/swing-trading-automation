@@ -19,6 +19,7 @@ the following hold:
 - Reply `From` is not trusted by itself; intake attestation and the approval
   token remain required.
 - Duplicate provider ids and duplicate reply ids are idempotent or rejected.
+- The authenticated Gmail profile matches the confirmed sender.
 
 Gmail stores the outbound request in Sent and the Operator reply in Inbox.
 Those are different message identities even when the mailbox is the same.

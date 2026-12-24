@@ -15,6 +15,7 @@ from swingtrade.lane3a.gmail_grant import (
     SourceIdentity,
     require_grant,
 )
+from swingtrade.lane3a.gmail_ledger import FileSendLedger
 from swingtrade.lane3a.gmail_mime import build_request_mime, require_mailbox
 from swingtrade.lane3a.transport import SendResult
 from swingtrade.lane3a.types import SendOutcome
@@ -41,7 +42,25 @@ class GmailSendAdapter:
     now: int
     allow_synthetic: bool = False
     attempts: dict[str, SendAttempt] = field(default_factory=dict)
+    ledger: FileSendLedger | None = None
     network_calls: int = 0
+
+    def __post_init__(self) -> None:
+        if self.ledger is not None and not self.attempts:
+            loaded = self.ledger.load()
+            restored: dict[str, SendAttempt] = {}
+            for key, value in loaded.items():
+                if type(value) is not dict:
+                    raise TradeCompletionRejected("SEND_LEDGER_INVALID")
+                ack = value.get("provider_ack_id")
+                restored[key] = SendAttempt(
+                    str(value["outgoing_message_id"]),
+                    str(value["request_id"]),
+                    str(value["outcome"]),
+                    None if ack in {None, ""} else str(ack),
+                    str(value["reason"]),
+                )
+            self.attempts = restored
 
     def send(self, message: ApprovalEmail) -> SendResult:
         if not workflow_enabled():
@@ -80,6 +99,7 @@ class GmailSendAdapter:
             None,
             "SEND_PENDING",
         )
+        self._persist()
         try:
             ack = self.port.send_raw(raw)
         except TradeCompletionRejected as error:
@@ -91,6 +111,7 @@ class GmailSendAdapter:
                     None,
                     error.code,
                 )
+                self._persist()
                 return SendResult(
                     SendOutcome.UNKNOWN,
                     message.outgoing_message_id,
@@ -104,6 +125,7 @@ class GmailSendAdapter:
                 None,
                 error.code,
             )
+            self._persist()
             raise
         if ack.provider_id.strip() == "" or "SENT" not in ack.label_ids:
             self.attempts[message.outgoing_message_id] = SendAttempt(
@@ -113,6 +135,7 @@ class GmailSendAdapter:
                 ack.provider_id or None,
                 "PROVIDER_ACK_INVALID",
             )
+            self._persist()
             return SendResult(
                 SendOutcome.UNKNOWN,
                 message.outgoing_message_id,
@@ -126,6 +149,7 @@ class GmailSendAdapter:
             ack.provider_id,
             "PROVIDER_ACKNOWLEDGED",
         )
+        self._persist()
         return SendResult(
             SendOutcome.SENT,
             message.outgoing_message_id,
@@ -156,3 +180,18 @@ class GmailSendAdapter:
             "outcome": current.outcome,
             "reason": current.reason,
         }
+
+    def _persist(self) -> None:
+        if self.ledger is not None:
+            self.ledger.save(
+                {
+                    key: {
+                        "outgoing_message_id": item.outgoing_message_id,
+                        "request_id": item.request_id,
+                        "outcome": item.outcome,
+                        "provider_ack_id": item.provider_ack_id,
+                        "reason": item.reason,
+                    }
+                    for key, item in self.attempts.items()
+                }
+            )
