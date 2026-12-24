@@ -10,6 +10,23 @@ from swingtrade.lane2a.errors import Lane2ARejected
 from swingtrade.persistence import canonical_decimal
 
 PAPER_ORDER_URL = f"https://{PAPER_HOST}/v2/orders"
+ALLOWED_REQUEST_FIELDS = frozenset(
+    {
+        "symbol",
+        "qty",
+        "side",
+        "type",
+        "time_in_force",
+        "limit_price",
+        "stop_price",
+        "client_order_id",
+        "order_class",
+        "take_profit",
+        "stop_loss",
+    }
+)
+ACTIVE_LEG_STATUSES = frozenset({"accepted", "new", "partially_filled"})
+HELD_OR_INACTIVE = frozenset({"held", "pending_new", "rejected", "canceled", "cancelled"})
 
 
 class SyntheticLane2ABroker:
@@ -24,6 +41,7 @@ class SyntheticLane2ABroker:
         self.calls: list[dict[str, object]] = []
         self.position = Decimal("0")
         self._seq = 0
+        self._fill_seq = 0
 
     def submit(self, request: Mapping[str, object], *, host: str = PAPER_HOST) -> dict[str, object]:
         if host == LIVE_HOST:
@@ -31,6 +49,9 @@ class SyntheticLane2ABroker:
         if host != PAPER_HOST:
             raise Lane2ARejected("HOST_DENIED")
         payload = dict(request)
+        unknown = set(payload) - ALLOWED_REQUEST_FIELDS
+        if unknown:
+            raise Lane2ARejected("BROKER_PAYLOAD_UNSUPPORTED")
         self.calls.append(payload)
         client_id = str(payload.get("client_order_id", ""))
         if client_id == "":
@@ -52,9 +73,8 @@ class SyntheticLane2ABroker:
         filled = "0"
         if self.fault == "partial":
             status = "partially_filled"
-            filled = "0.5" if Decimal(str(payload.get("qty", "1"))) > Decimal("0.5") else "0"
-            if filled == "0":
-                filled = canonical_decimal(Decimal(str(payload.get("qty", "1"))) / Decimal("2"))
+            qty = Decimal(str(payload.get("qty", "1")))
+            filled = canonical_decimal(qty / Decimal("2"))
         order = self._store(payload, status=status, filled=filled)
         if payload.get("order_class") == "bracket":
             self._attach_bracket_children(order, payload, accepted=self.fault != "stop_reject")
@@ -71,19 +91,29 @@ class SyntheticLane2ABroker:
         return dict(self.orders[order_id])
 
     def fill(self, client_order_id: str, quantity: Decimal) -> dict[str, object]:
+        """Apply a cumulative broker fill observation. Replay is idempotent."""
+
         order = self._require(client_order_id)
         qty = Decimal(str(order["qty"]))
         if quantity <= 0 or quantity > qty:
             raise Lane2ARejected("OVERFILL_DENIED")
+        prior = Decimal(str(order.get("filled_qty", "0")))
+        if quantity < prior:
+            return dict(order)
+        if quantity == prior and prior > 0:
+            return dict(order)
+        delta = quantity - prior
         order["filled_qty"] = canonical_decimal(quantity)
         order["status"] = "filled" if quantity == qty else "partially_filled"
+        self._fill_seq += 1
+        order["fill_event_id"] = f"{order['id']}:fill:{canonical_decimal(quantity)}"
         side = str(order["side"])
         if side == "buy":
-            self.position += quantity
+            self.position += delta
         else:
-            if quantity > self.position:
+            if delta > self.position:
                 raise Lane2ARejected("OVERFILL_DENIED")
-            self.position -= quantity
+            self.position -= delta
         if order.get("order_class") == "bracket" and order["status"] == "filled":
             self._activate_children(order)
         return dict(order)
@@ -99,17 +129,21 @@ class SyntheticLane2ABroker:
                 chosen = item
         if chosen is None:
             raise Lane2ARejected("PROTECTION_GAP")
-        if chosen.get("status") != "accepted":
+        if str(chosen.get("status")) not in ACTIVE_LEG_STATUSES:
             raise Lane2ARejected("PROTECTION_GAP")
         qty = Decimal(str(chosen["qty"]))
         if qty > self.position:
             raise Lane2ARejected("OVERFILL_DENIED")
         chosen["status"] = "filled"
         chosen["filled_qty"] = canonical_decimal(qty)
+        self._fill_seq += 1
+        chosen["fill_event_id"] = f"{parent['id']}:{leg}:fill:{canonical_decimal(qty)}"
         self.position -= qty
         for item in legs:
-            if isinstance(item, dict) and item is not chosen and item.get("status") == "accepted":
-                item["status"] = "canceled"
+            if isinstance(item, dict) and item is not chosen:
+                status = str(item.get("status"))
+                if status in ACTIVE_LEG_STATUSES or status == "held":
+                    item["status"] = "canceled"
         parent["status"] = "filled"
         return dict(parent)
 
@@ -151,6 +185,7 @@ class SyntheticLane2ABroker:
             "filled_qty": filled,
             "order_class": payload.get("order_class", "simple"),
             "legs": [],
+            "fill_event_id": "",
         }
         self.orders[order_id] = order
         self.by_client[str(payload["client_order_id"])] = order_id
@@ -226,6 +261,8 @@ def classify_entry_response(
     status = str(response.get("status", ""))
     filled_raw = response.get("filled_qty", "0")
     filled = Decimal(str(filled_raw))
+    if not filled.is_finite() or filled < 0:
+        raise Lane2ARejected("DECIMAL_REJECTED")
     if status == "rejected":
         return "REJECTED", None
     if status in {"canceled", "cancelled"}:
@@ -245,3 +282,10 @@ def classify_entry_response(
             return "UNKNOWN", None
         return "ACKNOWLEDGED", None
     return "UNKNOWN", None
+
+
+def fill_event_id(response: Mapping[str, object], *, fallback: str) -> str:
+    raw = response.get("fill_event_id")
+    if isinstance(raw, str) and raw:
+        return raw
+    return fallback

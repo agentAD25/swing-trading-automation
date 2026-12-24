@@ -8,7 +8,7 @@ from swingtrade.alpaca_paper_lifecycle import invoke_operational_lifecycle, run_
 from swingtrade.lane2a import lifecycle as lane2a_lifecycle
 from swingtrade.lane2a.durability import SyntheticDurabilityPort
 from swingtrade.lane2a.lifecycle import run_approved_trade_lifecycle
-from tests.unit.lane2a_support import NOW, handoff, observed, session
+from tests.unit.lane2a_support import NOW, observed, production_handoff, session
 from tests.unit.test_alpaca_paper_lifecycle import Connections, MemoryLedger, _UnitSynthetic
 
 
@@ -19,10 +19,13 @@ def test_unprotected_entry_uses_certified_lifecycle() -> None:
     ledger = MemoryLedger()
     links = Connections(ledger)
     synthetic = _UnitSynthetic()
+    durability = SyntheticDurabilityPort()
+    item = production_handoff()
+    durability.seed_fixture(item)
     result = run_approved_trade_lifecycle(
-        handoff(),
+        item,
         now=NOW,
-        durability=SyntheticDurabilityPort(),
+        durability=durability,
         broker=None,
         session=session(),
         observed=observed(),
@@ -43,7 +46,7 @@ def test_unprotected_entry_uses_certified_lifecycle() -> None:
 
 def test_production_default_does_not_open_live_or_unprotected_downgrade() -> None:
     source = inspect.getsource(lane2a_lifecycle.run_approved_trade_lifecycle)
-    assert "CURRENT_PRODUCTION_GRANT" in inspect.getsource(lane2a_lifecycle)
+    assert "load_effective_production_grant" in inspect.getsource(lane2a_lifecycle)
     assert "PROTECTIVE_EXIT_UNAUTHORIZED" in inspect.getsource(
         __import__("swingtrade.lane2a.authority", fromlist=["require_grant"])
     )

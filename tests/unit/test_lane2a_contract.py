@@ -15,17 +15,17 @@ from swingtrade.lane2a.contract import (
     validate_handoff,
 )
 from swingtrade.lane2a.errors import Lane2ARejected
-from tests.unit.lane2a_support import NOW, handoff, protected_handoff
+from tests.unit.lane2a_support import NOW, production_handoff, protected_handoff
 
 
 def test_schema_version_is_lane2a_consumer() -> None:
     assert SCHEMA_VERSION == "lane2a.approved_trade.1"
-    admitted = validate_handoff(handoff(), now=NOW)
+    admitted = validate_handoff(production_handoff(), now=NOW)
     assert admitted.economics_digest()
 
 
 def test_lane3a_schema_label_is_accepted_without_importing_lane3a() -> None:
-    admitted = validate_handoff(handoff(schema_version="lane3a.completion.1"), now=NOW)
+    admitted = validate_handoff(production_handoff(schema_version="lane3a.completion.1"), now=NOW)
     assert admitted.schema_version == "lane3a.completion.1"
     import sys
 
@@ -34,7 +34,7 @@ def test_lane3a_schema_label_is_accepted_without_importing_lane3a() -> None:
 
 def test_missing_durable_admission_rejected() -> None:
     with pytest.raises(Lane2ARejected) as caught:
-        validate_handoff(handoff(durable_admission_id=""), now=NOW)
+        validate_handoff(production_handoff(durable_admission_id=""), now=NOW)
     assert caught.value.reason == "DURABLE_ADMISSION_REQUIRED"
 
 
@@ -73,11 +73,11 @@ def test_percent_allocation_must_round_to_whole_shares() -> None:
 
 def test_unauthenticated_handoff_rejected() -> None:
     with pytest.raises(Lane2ARejected) as caught:
-        validate_handoff(handoff(authenticated=False), now=NOW)
+        validate_handoff(production_handoff(authenticated=False), now=NOW)
     assert caught.value.reason == "INSTRUCTION_UNAUTHENTICATED"
 
 
 def test_entry_expiry_rejected() -> None:
     with pytest.raises(Lane2ARejected) as caught:
-        validate_handoff(handoff(entry_valid_until=NOW - timedelta(seconds=1)), now=NOW)
+        validate_handoff(production_handoff(entry_valid_until=NOW - timedelta(seconds=1)), now=NOW)
     assert caught.value.reason == "ENTRY_EXPIRED"

@@ -20,14 +20,15 @@ from swingtrade.lane2a.lifecycle import (
     confirm_entry_fill,
     consume_approved_trade,
     manage_time_exit,
+    observe_exit_fill,
     run_approved_trade_lifecycle,
     trigger_protective_leg,
 )
 from tests.unit.lane2a_support import (
     NOW,
     engineering_grant,
-    handoff,
     observed,
+    production_handoff,
     protected_handoff,
     session,
     timed_rule,
@@ -46,8 +47,10 @@ def _ports():
 def _run_entry(item=None, **kwargs):
     ledger, links, synthetic = _ports()
     durability = SyntheticDurabilityPort()
+    admitted = item or production_handoff()
+    durability.seed_fixture(admitted)
     result = run_approved_trade_lifecycle(
-        item or handoff(),
+        admitted,
         now=NOW,
         durability=durability,
         broker=None,
@@ -67,8 +70,10 @@ def _run_entry(item=None, **kwargs):
 def _run_protected(item=None, broker=None, grant=None, **kwargs):
     durability = SyntheticDurabilityPort()
     active_broker = broker or SyntheticLane2ABroker()
+    admitted = item or protected_handoff()
+    durability.seed_fixture(admitted)
     result = run_approved_trade_lifecycle(
-        item or protected_handoff(),
+        admitted,
         now=NOW,
         durability=durability,
         broker=active_broker,
@@ -93,26 +98,26 @@ def test_a_valid_aapl_buy_limit_day() -> None:
 
 def test_b_invalid_quantity_two() -> None:
     with pytest.raises(Lane2ARejected) as caught:
-        consume_approved_trade(handoff(quantity=Decimal("2")), now=NOW)
+        consume_approved_trade(production_handoff(quantity=Decimal("2")), now=NOW)
     assert caught.value.reason == "QUANTITY_REJECTED"
 
 
 def test_c_invalid_instrument() -> None:
     with pytest.raises(Lane2ARejected) as caught:
-        consume_approved_trade(handoff(instrument="MSFT"), now=NOW)
+        consume_approved_trade(production_handoff(instrument="MSFT"), now=NOW)
     assert caught.value.reason == "CAMPAIGN_EXTENSION_REQUIRED"
 
 
 def test_d_unauthorized_sell() -> None:
     with pytest.raises(Lane2ARejected) as caught:
-        consume_approved_trade(handoff(side="SELL"), now=NOW)
+        consume_approved_trade(production_handoff(side="SELL"), now=NOW)
     assert caught.value.reason == "SELL_ENTRY_DENIED"
 
 
 def test_e_expired_authorization() -> None:
     with pytest.raises(Lane2ARejected) as caught:
         consume_approved_trade(
-            handoff(approval_expiration=NOW - timedelta(minutes=1)), now=NOW
+            production_handoff(approval_expiration=NOW - timedelta(minutes=1)), now=NOW
         )
     assert caught.value.reason == "AUTHORIZATION_EXPIRED"
 
@@ -121,7 +126,7 @@ def test_f_duplicate_instruction() -> None:
     result, durability, _ledger, _synthetic = _run_entry()
     assert result.submit_calls == 1
     replay = run_approved_trade_lifecycle(
-        handoff(),
+        production_handoff(),
         now=NOW,
         durability=durability,
         broker=None,
@@ -139,9 +144,11 @@ def test_f_duplicate_instruction() -> None:
 
 def test_g_changed_approval_revision() -> None:
     durability = SyntheticDurabilityPort()
-    durability.admit(handoff())
+    durability.seed_fixture(protected_handoff())
     with pytest.raises(Lane2ARejected) as caught:
-        durability.admit(handoff(completion_revision=2, entry_limit_price=Decimal("11")))
+        durability.seed_fixture(
+            protected_handoff(completion_revision=2, entry_limit_price=Decimal("11"))
+        )
     assert caught.value.reason == "APPROVAL_REVISION_CONFLICT"
 
 
@@ -305,20 +312,28 @@ def test_t_multiple_targets() -> None:
     assert result.entry_state == "ACKNOWLEDGED"
     filled = confirm_entry_fill(item, durability, broker, filled_qty=Decimal("2"))
     assert filled.filled_qty == Decimal("2")
-    first = apply_multi_target_fill(item, durability, rank=1, filled_qty=Decimal("1"))
+    first = apply_multi_target_fill(
+        item, durability, rank=1, filled_qty=Decimal("1"), broker=broker
+    )
     assert first.remaining_qty == Decimal("1")
     with pytest.raises(Lane2ARejected) as caught:
-        apply_multi_target_fill(item, durability, rank=2, filled_qty=Decimal("2"))
+        apply_multi_target_fill(
+            item, durability, rank=2, filled_qty=Decimal("2"), broker=broker
+        )
     assert caught.value.reason == "OVERFILL_DENIED"
-    second = apply_multi_target_fill(item, durability, rank=2, filled_qty=Decimal("1"))
+    second = apply_multi_target_fill(
+        item, durability, rank=2, filled_qty=Decimal("1"), broker=broker
+    )
     assert second.remaining_qty == Decimal("0")
     with pytest.raises(Lane2ARejected) as denied:
         consume_approved_trade(
-            protected_handoff(
+            production_handoff(
+                stop_loss_price=Decimal("9"),
+                stop_trigger_type="STOP",
                 take_profit_targets=(
                     ProfitTarget(rank=1, price=Decimal("12"), quantity=Decimal("1"), percent=None),
                     ProfitTarget(rank=2, price=Decimal("13"), quantity=Decimal("1"), percent=None),
-                )
+                ),
             ),
             now=NOW,
         )
@@ -340,7 +355,7 @@ def test_u_time_based_closure() -> None:
     )
     _result, durability, broker = _run_protected(item=item)
     confirm_entry_fill(item, durability, broker, filled_qty=Decimal("1"))
-    closed = manage_time_exit(
+    submitted = manage_time_exit(
         item,
         durability,
         broker,
@@ -348,7 +363,10 @@ def test_u_time_based_closure() -> None:
         observation=None,
         grant=engineering_grant(),
     )
-    assert closed.reason == "CLOSE_BY_INSTANT"
+    assert submitted.reason == "CLOSE_BY_INSTANT"
+    assert submitted.protection_state != "CLOSED"
+    assert submitted.submit_calls == 1
+    closed = observe_exit_fill(item, durability, broker, filled_qty=Decimal("1"))
     assert closed.protection_state == "CLOSED"
     replay = manage_time_exit(
         item,
@@ -388,6 +406,7 @@ def test_w_market_holiday_closed_session() -> None:
     now = datetime(2026, 12, 24, 15, 0, tzinfo=UTC)
     durability = SyntheticDurabilityPort()
     broker = SyntheticLane2ABroker()
+    durability.seed_fixture(item)
     run_approved_trade_lifecycle(
         item, now=now, durability=durability, broker=broker, grant=engineering_grant()
     )
@@ -401,6 +420,8 @@ def test_w_market_holiday_closed_session() -> None:
         grant=engineering_grant(),
     )
     assert closed.reason == "SESSION_END_EXIT"
+    filled = observe_exit_fill(item, durability, broker, filled_qty=Decimal("1"))
+    assert filled.protection_state == "CLOSED"
 
 
 def test_x_restart_during_active_exit_management() -> None:
@@ -416,7 +437,7 @@ def test_x_restart_during_active_exit_management() -> None:
     confirm_entry_fill(item, durability, broker, filled_qty=Decimal("1"))
     restarted = durability.restart_view("lane2a_restart_01")
     assert restarted.entry_state == "FILLED"
-    closed = manage_time_exit(
+    submitted = manage_time_exit(
         item,
         durability,
         broker,
@@ -424,6 +445,8 @@ def test_x_restart_during_active_exit_management() -> None:
         observation=None,
         grant=engineering_grant(),
     )
+    assert submitted.reason == "CLOSE_BY_INSTANT"
+    closed = observe_exit_fill(item, durability, broker, filled_qty=Decimal("1"))
     assert closed.protection_state == "CLOSED"
 
 
@@ -454,7 +477,7 @@ def test_y_concurrent_exit_triggers() -> None:
 
 def test_z_live_explicitly_denied() -> None:
     with pytest.raises(Lane2ARejected) as caught:
-        consume_approved_trade(handoff(host=LIVE_HOST), now=NOW)
+        consume_approved_trade(production_handoff(host=LIVE_HOST), now=NOW)
     assert caught.value.reason == "LIVE_HOST_DENIED"
     broker = SyntheticLane2ABroker()
     with pytest.raises(Lane2ARejected) as broker_caught:
@@ -472,7 +495,7 @@ def test_protection_failure_is_not_classified_protected() -> None:
 
 def test_gmail_callback_is_not_authorization() -> None:
     with pytest.raises(Lane2ARejected) as caught:
-        consume_approved_trade(handoff(gmail_callback=True), now=NOW)
+        consume_approved_trade(production_handoff(gmail_callback=True), now=NOW)
     assert caught.value.reason == "GMAIL_CALLBACK_NOT_AUTHORIZATION"
 
 
@@ -535,11 +558,23 @@ def test_missing_condition_data_fail_closed() -> None:
         grant=engineering_grant(),
     )
     assert held.reason == "CONDITIONAL_EXIT"
+    closed = observe_exit_fill(item, durability, broker, filled_qty=Decimal("1"))
+    assert closed.protection_state == "CLOSED"
 
 
 def test_current_grant_refuses_protected_instruction() -> None:
     with pytest.raises(Lane2ARejected) as caught:
-        consume_approved_trade(protected_handoff(), now=NOW, grant=CURRENT_PRODUCTION_GRANT)
+        consume_approved_trade(
+            production_handoff(
+                stop_loss_price=Decimal("9"),
+                stop_trigger_type="STOP",
+                take_profit_targets=(
+                    ProfitTarget(rank=1, price=Decimal("12"), quantity=Decimal("1"), percent=None),
+                ),
+            ),
+            now=NOW,
+            grant=CURRENT_PRODUCTION_GRANT,
+        )
     assert caught.value.reason == "PROTECTIVE_EXIT_UNAUTHORIZED"
 
 

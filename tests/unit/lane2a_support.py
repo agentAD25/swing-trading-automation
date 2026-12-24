@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from swingtrade.alpaca_paper_campaign import PAPER_HOST
 from swingtrade.alpaca_paper_lifecycle import ObservationSet, SessionFacts
 from swingtrade.lane2a.authority import EconomicGrant
-from swingtrade.lane2a.contract import ApprovedTradeHandoff, ProfitTarget, TimeRule
+from swingtrade.lane2a.contract import (
+    ApprovedTradeHandoff,
+    ProfitTarget,
+    TimeRule,
+    lane3a_economics_digest,
+)
+from swingtrade.lane2a.errors import Lane2ARejected
 
 NOW = datetime(2026, 12, 21, 15, 0, tzinfo=UTC)
 DIGEST = "a" * 64
@@ -68,7 +75,7 @@ def handoff(**overrides: object) -> ApprovedTradeHandoff:
         "take_profit_targets": (),
         "time_rules": (),
         "host": PAPER_HOST,
-        "economic_authorization_ref": "CURRENT_AAPL_BUY_1_LIMIT_DAY",
+        "economic_authorization_ref": "SYNTHETIC_ENGINEERING_NOT_OPERATIONAL",
         "broker_idempotency_identity": "idem-1",
         "entry_eligible": True,
         "exit_eligible": True,
@@ -79,7 +86,21 @@ def handoff(**overrides: object) -> ApprovedTradeHandoff:
         "instruction_status": "APPROVED_DURABLY_ADMITTED",
     }
     values.update(overrides)
-    return ApprovedTradeHandoff(**values)  # type: ignore[arg-type]
+    item = ApprovedTradeHandoff(**values)  # type: ignore[arg-type]
+    if not item.upstream_approval_digest:
+        try:
+            item = replace(item, upstream_approval_digest=lane3a_economics_digest(item))
+        except Lane2ARejected:
+            return item
+    return item
+
+
+def production_handoff(**overrides: object) -> ApprovedTradeHandoff:
+    values: dict[str, object] = {
+        "economic_authorization_ref": "CURRENT_AAPL_BUY_1_LIMIT_DAY",
+    }
+    values.update(overrides)
+    return handoff(**values)
 
 
 def protected_handoff(**overrides: object) -> ApprovedTradeHandoff:

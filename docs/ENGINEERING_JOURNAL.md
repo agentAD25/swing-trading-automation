@@ -8034,3 +8034,32 @@ and timed exits are modeled offline and remain economically unauthorized.
 Not independently verified, not canonical, not installed. No broker POST.
 `LIVE` remains unauthorized. This entry does not embed its own hash.
 
+## 2026-12-24 — Lane 2A approval integrity and lifecycle hardening
+
+### Scope
+
+Corrected confirmed Lane 2A approval-digest, self-admission, fill-replay,
+expiration-recovery, protective-coverage, timed-exit, and grant-evaluation
+defects on PR #188. This entry does not submit a PAPER order, does not
+mutate operational PostgreSQL, does not install the runtime, and does not
+authorize `LIVE`.
+
+### Evidence
+
+- Starting Lane 2A identity `7083eb447a1bcbdcd590893abaa6e39857362716` /
+  `1591c1c4ab9cd540d326d761dac0a240f03d10f0`.
+- Canonical main remained `f081791705498fff14bf064e9ef2357307f83ad4` /
+  `017fc4cd055a7b53346f41f92aa599fe75b07010`.
+- Lane 4A branch-local source `df3e0ce6daa51229966f947c6c06534ae04089b2` /
+  `d8822d45c20be91f24d5623c34eb0dcbec90f80b` inspected read-only.
+- Behavioral reproductions on the predecessor tree confirmed digest
+  omission, lifecycle self-admission, expiration blocking recovery,
+  duplicate target-fill reduction, timed-exit position mutation, and held
+  legs classified `PROTECTED`.
+
+### Readiness
+
+Not independently verified, not canonical, not installed. Production
+entrypoint remains unwired. `LIVE` remains unauthorized. This entry does
+not embed its own hash.
+

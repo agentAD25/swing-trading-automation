@@ -9,8 +9,8 @@ certified Lane 2 entry lifecycle for currently authorized unprotected
 AAPL BUY 1 LIMIT DAY instructions. Protective, multi-target, and timed
 exits are implemented as fail-closed engineering support.
 
-This branch does not change Lane 3A, Lane 4A, Lane 1, or the installed
-Lane 2 runtime. PR #185 is not merged or imported.
+This branch does not change Lane 3A, Lane 4A, Lane 1, PR #187, or the
+installed Lane 2 runtime. PR #185 is not merged or imported.
 
 ## Economic authorization still required
 
@@ -26,12 +26,32 @@ Required later Operator decisions before operational use:
 ## Runtime dependencies
 
 - Lane 4A durable approval, admission, outbox, ack, and exit-intent storage
+- Lane 4A fill-event, reservation, and position-accounting fields listed in
+  `LANE4A_HANDOFF.md`
 - Existing operational release, writer, and campaign gates
+- Production CLI/runtime wiring. Current classification:
+  `PRODUCTION_ENTRYPOINT_NOT_WIRED`
 - No scheduled task is installed by this branch
+
+## PR #187 compatibility
+
+Lane 2A does not modify:
+
+- `src/swingtrade/alpaca_paper_historical_recovery.py`
+- `src/swingtrade/alpaca_paper_production_runtime.py`
+- mixed DRY_RUN/PAPER history classification
+- cross-day reconciliation
+- unattended StatsEdge dispatch
+- durable campaign admission
+- production release authorization
+
+Lane 1 should integrate PR #187 independently. Lane 2A remains a consumer
+of the certified Lane 2 entry path.
 
 ## Integration sequencing
 
 1. Independent exact-tree verification of this Lane 2A candidate
-2. Lane 1 review against PR #185 and Lane 4A contracts
+2. Lane 1 review against PR #185, PR #187, and Lane 4A contracts
 3. Do not integrate before Lane 4A durability exists for production use
 4. Economic grants remain a separate Operator decision
+5. Do not promote Proposed ADR-0020

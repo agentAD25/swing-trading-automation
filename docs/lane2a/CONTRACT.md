@@ -3,21 +3,44 @@
 Status: branch-local implementation contract. Not an accepted ADR.
 Schema: `lane2a.approved_trade.1`. Compatible with Lane 3A `lane3a.completion.1`.
 
+## Digests
+
+Lane 3A/Lane 4A upstream economics digest remains:
+
+`symbol|side|entry_limit|stop_loss|targets|quantity|valid_until|order_type|time_in_force|decision`
+
+Lane 2A does not redefine that digest. Downstream envelope digest
+`lane2a.envelope.1` binds every execution-relevant economic and authority
+field, including stop trigger, time rules, target trigger, entry expiration,
+maximum notional, account, campaign, approval identities, and the upstream
+digest.
+
 ## Admission
 
-Lane 2A consumes only an authenticated, attended-confirmed, durably admitted
-handoff. Required identities: source digest, approval revision, approval
-receipt, campaign, durable admission, outbox delivery, and broker
-idempotency. A Gmail callback or mutable email body is not authorization.
+Lane 2A consumes a previously admitted, independently authenticated durable
+handoff. Caller Boolean flags are claims only. Lifecycle consumption requires
+a trusted approval receipt, matching envelope digest, campaign/account
+binding, admission identity, and outbox identity. Fixture seeding is testing
+only and is not lifecycle admission authority.
+
+A Gmail callback or mutable email body is not authorization.
 
 Unmerged PR #185 is inspected read-only and is not imported into this runtime.
 
+## Recovery versus new entry
+
+New economic exposure requires unexpired approval and entry eligibility.
+Observation and reconciliation of an already submitted order do not create a
+second submission. Expiration does not erase an existing `client_order_id`.
+
 ## Current economic grant
 
-Canonical main still authorizes PAPER AAPL BUY 1 LIMIT DAY, max notional 500.
-Public economic-admission JSON `expires_at=1799080931`. SELL entry, stops,
-targets, brackets, multi-target exits, timed liquidation, new instruments,
-and LIVE remain unauthorized. Engineering support is not a grant.
+Operational grants are evaluated through
+`economic_admission_effective()`. Canonical main still authorizes PAPER AAPL
+BUY 1 LIMIT DAY, max notional 500. Public economic-admission JSON
+`expires_at=1799080931`. SELL entry, stops, targets, brackets, multi-target
+exits, timed liquidation, new instruments, and LIVE remain unauthorized.
+Engineering support is not a grant.
 
 A protected Lane 3A instruction is refused with
 `PROTECTIVE_EXIT_UNAUTHORIZED` rather than submitted as an unprotected entry.
@@ -26,11 +49,14 @@ A protected Lane 3A instruction is refused with
 
 Alpaca equity supports native `bracket` / `oco` / `oto` for one take-profit
 and one stop. Bracket children activate only after a complete parent fill.
-Multiple targets are not a native Alpaca bracket. Lane 2A models sequential
-OCO/target replacement offline and fails closed when whole-share allocation
-is impossible.
+Held, rejected, or canceled children are not confirmed coverage. Multiple
+targets are not a native Alpaca bracket.
+
+Timed and protective exits require broker-shaped submission and fill
+evidence. Direct synthetic position mutation is not execution proof.
 
 ## Durability
 
 Lane 4A owns PostgreSQL schema. This branch uses a versioned synthetic
-durability port and records the required fields in `LANE4A_HANDOFF.md`.
+durability port for offline tests and records remaining Lane 4A gaps in
+`LANE4A_HANDOFF.md`. Production entrypoint is not wired.

@@ -10,10 +10,16 @@ from swingtrade.alpaca_paper_campaign import PAPER_HOST
 from swingtrade.alpaca_paper_order_sim import MAX_NOTIONAL, MAX_QTY, SYMBOL
 from swingtrade.lane2a.contract import ApprovedTradeHandoff
 from swingtrade.lane2a.errors import Lane2ARejected
+from swingtrade.statsedge_economic_admission import (
+    economic_admission_effective,
+    evaluate_economic_admission,
+)
 
-# Public JSON on canonical main: expires_at=1799080931 (2027-01-04T16:42:11Z).
+# Snapshot labels only. Operational effectiveness is evaluated from the public
+# origin/main economic-admission record, not from these constants.
 CURRENT_ECONOMIC_ADMISSION_EXPIRES_AT = datetime.fromtimestamp(1799080931, tz=UTC)
 CURRENT_CAMPAIGN_EXPIRES_AT = datetime(2027, 1, 4, 16, 42, 11, tzinfo=UTC)
+CURRENT_GRANT_ID = "CURRENT_AAPL_BUY_1_LIMIT_DAY"
 
 
 @dataclass(frozen=True)
@@ -37,10 +43,12 @@ class EconomicGrant:
     allow_timed_exit: bool
     expires_at: datetime
     operational: bool
+    campaign_id: str = ""
+    account_id: str = ""
 
 
 CURRENT_PRODUCTION_GRANT = EconomicGrant(
-    grant_id="CURRENT_AAPL_BUY_1_LIMIT_DAY",
+    grant_id=CURRENT_GRANT_ID,
     host=PAPER_HOST,
     instrument=SYMBOL,
     entry_side="BUY",
@@ -60,6 +68,36 @@ CURRENT_PRODUCTION_GRANT = EconomicGrant(
 )
 
 
+def load_effective_production_grant(*, now: datetime) -> EconomicGrant:
+    """Return the public AAPL PAPER grant only when the accepted evaluator agrees."""
+
+    del now
+    if not economic_admission_effective():
+        raise Lane2ARejected("AUTHORIZATION_EXPIRED")
+    return CURRENT_PRODUCTION_GRANT
+
+
+def evaluate_public_grant_document(
+    document: object,
+    *,
+    now: int,
+    ancestor: bool,
+    tree: object,
+    source_blob: object,
+    recorded_blob: object,
+) -> bool:
+    """Test seam over the accepted evaluator. Not an independent authority."""
+
+    return evaluate_economic_admission(
+        document,
+        now=now,
+        ancestor=ancestor,
+        tree=tree,
+        source_blob=source_blob,
+        recorded_blob=recorded_blob,
+    )
+
+
 def require_grant(
     handoff: ApprovedTradeHandoff, grant: EconomicGrant, *, now: datetime
 ) -> None:
@@ -68,8 +106,19 @@ def require_grant(
     if handoff.host != PAPER_HOST or grant.host != PAPER_HOST:
         reason = "LIVE_HOST_DENIED" if handoff.host != PAPER_HOST else "HOST_DENIED"
         raise Lane2ARejected(reason)
+    if grant.operational:
+        if grant.grant_id != CURRENT_GRANT_ID:
+            raise Lane2ARejected("AUTHORIZATION_REF_MISMATCH")
+        if not economic_admission_effective():
+            raise Lane2ARejected("AUTHORIZATION_EXPIRED")
     if now >= grant.expires_at:
         raise Lane2ARejected("AUTHORIZATION_EXPIRED")
+    if handoff.economic_authorization_ref != grant.grant_id:
+        raise Lane2ARejected("AUTHORIZATION_REF_MISMATCH")
+    if grant.campaign_id and handoff.campaign_id != grant.campaign_id:
+        raise Lane2ARejected("CAMPAIGN_IDENTITY_REQUIRED")
+    if grant.account_id and handoff.account_id != grant.account_id:
+        raise Lane2ARejected("CAMPAIGN_IDENTITY_REQUIRED")
     if handoff.instrument != grant.instrument:
         raise Lane2ARejected("CAMPAIGN_EXTENSION_REQUIRED")
     if handoff.side == "SELL" and not grant.allow_sell_entry:
@@ -88,6 +137,8 @@ def require_grant(
         raise Lane2ARejected("NOTIONAL_LIMIT")
     if handoff.quantity * handoff.entry_limit_price > grant.max_notional:
         raise Lane2ARejected("MAX_NOTIONAL_EXCEEDED")
+    if handoff.max_notional > grant.max_notional:
+        raise Lane2ARejected("MAX_NOTIONAL_EXCEEDED")
     if handoff.stop_loss_price is not None and not grant.allow_stop:
         raise Lane2ARejected("PROTECTIVE_EXIT_UNAUTHORIZED")
     if handoff.take_profit_targets and not grant.allow_target:
@@ -98,3 +149,18 @@ def require_grant(
         raise Lane2ARejected("TIMED_EXIT_UNAUTHORIZED")
     if handoff.protection_requested() and grant.operational:
         raise Lane2ARejected("PROTECTIVE_EXIT_UNAUTHORIZED")
+
+
+def require_recovery_observation() -> None:
+    """Observation of existing exposure does not create new entry authority."""
+
+    return None
+
+
+def require_exit_grant(grant: EconomicGrant, *, timed: bool) -> None:
+    if grant.operational:
+        raise Lane2ARejected("PROTECTIVE_EXIT_UNAUTHORIZED")
+    if not grant.allow_close_exit:
+        raise Lane2ARejected("TIMED_EXIT_UNAUTHORIZED" if timed else "PROTECTIVE_EXIT_UNAUTHORIZED")
+    if timed and not grant.allow_timed_exit:
+        raise Lane2ARejected("TIMED_EXIT_UNAUTHORIZED")
