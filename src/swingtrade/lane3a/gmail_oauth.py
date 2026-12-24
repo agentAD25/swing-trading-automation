@@ -7,6 +7,8 @@ from urllib.parse import urlencode
 
 from swingtrade.gmail_credential.secret import synthetic_fixture
 from swingtrade.group4_email.local_oauth_probe import (
+    LocalOAuthProbeRejected,
+    build_token_request,
     loopback_redirect,
     new_oauth_state,
     new_pkce_verifier,
@@ -107,21 +109,24 @@ def enroll_lane3a_refresh_token(
     code_verifier: str,
     redirect_uri: str,
     expected_mailbox_hash: str,
+    client_secret: str | None = None,
 ) -> dict[str, object]:
     """Exchange one code and store the refresh token in Lane 3A custody only."""
 
     require_oauth_authorization(authorized)
     if type(client_id) is not str or client_id == "":
         raise TradeCompletionRejected("GMAIL_OAUTH_TOKEN_REJECTED")
-    body = urlencode(
-        {
-            "grant_type": "authorization_code",
-            "code": code,
-            "client_id": client_id,
-            "code_verifier": code_verifier,
-            "redirect_uri": redirect_uri,
-        }
-    ).encode("ascii")
+    try:
+        token_request = build_token_request(
+            code=code,
+            code_verifier=code_verifier,
+            client_id=client_id,
+            redirect_uri=redirect_uri,
+            client_secret=client_secret,
+        )
+    except LocalOAuthProbeRejected:
+        raise TradeCompletionRejected("GMAIL_OAUTH_TOKEN_REJECTED") from None
+    body = urlencode(dict(token_request.form)).encode("ascii")
     try:
         status, raw = https.exchange("POST", TOKEN_URL, body, None)
     except TimeoutError:

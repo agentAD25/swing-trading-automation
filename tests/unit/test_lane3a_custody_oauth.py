@@ -273,8 +273,10 @@ def test_enrollment_stores_only_lane3a_custody_and_checks_mailbox() -> None:
         code_verifier="v" * 64,
         redirect_uri="http://127.0.0.1:8765/",
         expected_mailbox_hash=mailbox_hash(SENDER),
+        client_secret="desktop-secret",
     )
     assert result["refresh_token_stored"] is True
+    assert "desktop-secret" not in repr(result)
     assert result["custody_target"] == LANE3A_CUSTODY_TARGET
     assert adapter.retrieve().material() == SECRET
     https.mailbox = "other@example.invalid"

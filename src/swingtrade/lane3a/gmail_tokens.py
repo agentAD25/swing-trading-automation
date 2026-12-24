@@ -6,6 +6,10 @@ import json
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
+from swingtrade.group4_email.local_oauth_probe import (
+    LocalOAuthProbeRejected,
+    build_refresh_request,
+)
 from swingtrade.lane3a.errors import TradeCompletionRejected
 from swingtrade.lane3a.gmail_activation import require_activation
 from swingtrade.lane3a.gmail_custody import Lane3ACredentialAdapter
@@ -24,6 +28,7 @@ class Lane3ATokenProvider:
     source: SourceIdentity
     campaign_id: str
     client_id: str
+    client_secret: str | None = None
     _access_token: str = ""
     _scopes: tuple[str, ...] = ()
 
@@ -48,13 +53,15 @@ class Lane3ATokenProvider:
             return
         view = self.custody.retrieve()
         refresh = view.material().decode("ascii")
-        body = urlencode(
-            {
-                "grant_type": "refresh_token",
-                "refresh_token": refresh,
-                "client_id": self.client_id,
-            }
-        ).encode("ascii")
+        try:
+            token_request = build_refresh_request(
+                refresh_token=refresh,
+                client_id=self.client_id,
+                client_secret=self.client_secret,
+            )
+        except LocalOAuthProbeRejected:
+            raise TradeCompletionRejected("GMAIL_OAUTH_TOKEN_REJECTED") from None
+        body = urlencode(dict(token_request.form)).encode("ascii")
         try:
             status, raw = self.https.exchange("POST", TOKEN_URL, body, None)
         except TimeoutError:
