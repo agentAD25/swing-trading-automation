@@ -181,6 +181,10 @@ class MemoryReleaseStore:
             pending = self._pending.pop(id(connection), {})
             self.rows.update(pending)
 
+    def list_consume_records(self, connection: object | None = None) -> tuple[dict[str, str], ...]:
+        del connection
+        return tuple(self.rows.values())
+
     def rollback(self, connection: object) -> None:
         with self._lock:
             self._pending.pop(id(connection), None)

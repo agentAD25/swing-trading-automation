@@ -823,59 +823,92 @@ def reconcile_published_acknowledged_fill(
         production_commit,
         production_open_connection,
     )
-    from swingtrade.alpaca_paper_campaign import (
-        _session_start,
-        authorize_campaign,
-        publication_root,
+    from swingtrade.alpaca_paper_campaign import authorize_campaign
+    from swingtrade.alpaca_paper_historical_recovery import (
+        list_unresolved_campaign_recoveries,
+        recover_historical_instruction,
     )
     from swingtrade.alpaca_paper_lifecycle import (
         IntegratedPaperLedger,
-        accepted_writer_digest,
-        approved_test_order,
-        identities,
+        economic_identity,
         reconcile_acknowledged_fill,
-        recover_committed_lifecycle,
     )
-    from swingtrade.alpaca_paper_operational_release import load_published_release
+    from swingtrade.alpaca_paper_operational_release import (
+        find_signed_release_for_instruction,
+        load_published_release,
+    )
 
     try:
         fields, release_id = load_published_release()
     except GrantError:
-        return None
+        fields, release_id = {}, ""
     instruction_id = str(fields.get("instruction_id", ""))
-    if instruction_id in {"", "direct_aapl_test_a"}:
+    if instruction_id == "direct_aapl_test_a":
         return None
-    try:
-        limit_price = Decimal(str(fields.get("limit_price", "")))
-        quantity = Decimal(str(fields.get("quantity", "1")))
-    except (InvalidOperation, ValueError):
-        raise GrantError("LIMIT_PRICE_REJECTED") from None
     grant = authorize_campaign()
-    started = _session_start(publication_root())
-    order = approved_test_order(
-        limit_price=limit_price,
-        campaign_id=grant.grant_id,
-        account_id=grant.account_id,
-        session_id=started.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        symbol=str(fields.get("symbol", "")),
-        side=str(fields.get("side", "")),
-        quantity=quantity,
-        instruction_id=instruction_id,
-        provenance_id="direct_aapl",
-    )
-    intent, _identity, _broker_id = identities(order, observed_at=started)
-    digest = accepted_writer_digest(intent)
+    ledger = IntegratedPaperLedger()
     reader = production_open_connection()
+    historical = None
     try:
-        recovered = recover_committed_lifecycle(
-            IntegratedPaperLedger(), reader, intent.intent_id, digest
-        )
-    except GrantError:
-        return None
+        if instruction_id:
+            track = str(fields.get("track", "DIRECT_AAPL") or "DIRECT_AAPL")
+            provenance = "direct_aapl" if track != "STATSEDGE" else ""
+            try:
+                historical = recover_historical_instruction(
+                    ledger=ledger,
+                    connection=reader,
+                    instruction_id=instruction_id,
+                    campaign_id=grant.grant_id,
+                    account_id=grant.account_id,
+                    track=track if track in {"DIRECT_AAPL", "STATSEDGE"} else "DIRECT_AAPL",
+                    provenance_id=provenance or "direct_aapl",
+                )
+            except GrantError as error:
+                if error.reason != "HISTORICAL_IDENTITY_MISSING":
+                    raise
+                historical = None
+            if historical is not None:
+                try:
+                    release_limit = Decimal(str(fields.get("limit_price", "")))
+                    release_qty = Decimal(str(fields.get("quantity", "1")))
+                except (InvalidOperation, ValueError):
+                    raise GrantError("LIMIT_PRICE_REJECTED") from None
+                if historical.intent.limit_price != release_limit:
+                    raise GrantError("HISTORICAL_LIMIT_MISMATCH")
+                if historical.intent.quantity != release_qty:
+                    raise GrantError("QUANTITY_REJECTED")
+                if str(fields.get("side", "")) not in {"", historical.intent.side}:
+                    raise GrantError("BROKER_IDENTITY_CONFLICT")
+                if str(fields.get("symbol", "")) not in {"", historical.intent.symbol}:
+                    raise GrantError("UNSUPPORTED_SYMBOL")
+                if str(fields.get("economic_digest", "")) not in {
+                    "",
+                    historical.economic_digest,
+                    economic_identity(historical.order),
+                }:
+                    raise GrantError("RELEASE_ECONOMICS_MISMATCH")
+        if historical is None:
+            unresolved = list_unresolved_campaign_recoveries(
+                ledger=ledger,
+                connection=reader,
+                campaign_id=grant.grant_id,
+                account_id=grant.account_id,
+            )
+            if not unresolved:
+                return None
+            if len(unresolved) > 1:
+                raise GrantError("RECONCILE_REQUIRED")
+            historical = unresolved[0]
+            archived = find_signed_release_for_instruction(historical.instruction_id)
+            if archived is not None:
+                release_id = archived[1]
     finally:
         production_close(reader)
+    recovered = historical.recovered
     outcome = str(getattr(recovered, "outcome", "NONE"))
     if outcome not in {"ACKNOWLEDGED", "FILL"}:
+        if outcome in {"UNKNOWN", "NONE"}:
+            raise GrantError("RECONCILE_REQUIRED")
         return None
     observer = _observe_production_order if observe_order is None else observe_order
     seen: dict[str, object] = {}
@@ -886,7 +919,7 @@ def reconcile_published_acknowledged_fill(
         return seen["observation"]
 
     result = reconcile_acknowledged_fill(
-        order,
+        historical.order,
         IntegratedPaperLedger(),
         now=current,
         open_writer=production_open_connection,
@@ -894,7 +927,7 @@ def reconcile_published_acknowledged_fill(
         commit=production_commit,
         observe_order=_once,
         close=production_close,
-        digest=digest,
+        digest=historical.digest,
     )
     filled_avg_price = ""
     observed = seen.get("observation")
@@ -904,8 +937,8 @@ def reconcile_published_acknowledged_fill(
     return {
         "status": "FILL" if result.reason == "FILL" else "RECONCILE_REQUIRED",
         "reason": result.reason,
-        "instruction_id": instruction_id,
-        "release_id": release_id,
+        "instruction_id": historical.instruction_id,
+        "release_id": release_id or historical.release_id,
         "intent_id": result.intent_id,
         "submit_calls": 0,
         "filled_avg_price": filled_avg_price,

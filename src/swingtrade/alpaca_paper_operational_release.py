@@ -305,6 +305,35 @@ def archived_release_path(release_id: str, destination: Path | None = None) -> P
     return root / ARCHIVE_DIRNAME / f"{release_id}.bundle"
 
 
+def load_archived_release(release_id: str) -> tuple[dict[str, object], str]:
+    """Load one archived signed release as reconciliation evidence only."""
+
+    path = archived_release_path(release_id)
+    fields, bound_id, _raw = _inspect_bundle(path)
+    return fields, bound_id
+
+
+def find_signed_release_for_instruction(
+    instruction_id: str,
+) -> tuple[dict[str, object], str] | None:
+    """Find a published or archived signed release. Expiry is not renewal."""
+
+    try:
+        fields, release_id = load_published_release()
+    except GrantError:
+        fields, release_id = {}, ""
+    if str(fields.get("instruction_id", "")) == instruction_id:
+        return fields, release_id
+    archive_dir = release_directory() / ARCHIVE_DIRNAME
+    if not archive_dir.is_dir():
+        return None
+    for path in sorted(archive_dir.glob("*.bundle")):
+        archived_fields, archived_id, _raw = _inspect_bundle(path)
+        if str(archived_fields.get("instruction_id", "")) == instruction_id:
+            return archived_fields, archived_id
+    return None
+
+
 def verify_signed_operational_release(
     order: ApprovedOrder,
     session: SessionFacts,

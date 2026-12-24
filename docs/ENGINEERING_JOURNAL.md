@@ -3,6 +3,57 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-24 — Lane 2 P0 cross-day production lifecycle recovery
+
+### Scope
+
+Repair immutable historical PAPER identity recovery for attended Track C
+closes and scheduled fill reconciliation. This entry does not submit a
+PAPER order, does not mutate operational PostgreSQL, does not install the
+runtime, and does not authorize `LIVE`.
+
+### Starting evidence
+
+Canonical main and installed runtime are
+`7e55bd5975d7d0d4f4883ac9a12b0693ba6dc99d` /
+`dfe07f1f247f1d3113ac8c95b436852a2522be71`. Writer blob remains
+`b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`. The December 24 attended close
+`AAPL SELL 1 LIMIT 342.41` against parent `direct_aapl_replacement_01`
+failed `PARENT_FILL_REQUIRED` with underlying `COMMIT_UNCONFIRMED`. Parent
+admission day was December 23 at limit 342. No closing grant, release,
+admission, or broker POST occurred.
+
+### Cause
+
+`recover_close_context()` rebuilt the parent with the closing price and
+called `identities()` without the original admission day.
+`accepted_writer_digest()` includes limit price and `daily_risk_id`.
+Production recovery then failed closed. `_recover_intent` concealed the
+mismatch only for in-memory fixtures. Prior-close `GrantError` results
+were skipped. Scheduled fill reconciliation rebuilt identity from the
+current runtime session and hardcoded DIRECT_AAPL provenance, then treated
+recovery failure as activate-only.
+
+### Change
+
+Lane 2 now loads the durable admission by stable instruction identity,
+recomputes the accepted writer digest from stored economics, and recovers
+through the accepted writer contract. The atomic writer is unchanged.
+Track C keeps a current-day identity for the new SELL. Prior campaign
+SELL admissions are recovered completely. Unrecoverable prior closes fail
+closed. Scheduled reconciliation uses the same historical identity for
+DIRECT_AAPL and StatsEdge provenance and reports recovery failure
+distinctly. `SUBMIT_CALLS` remains 0 on reconciliation.
+
+### Verification
+
+Focused recovery, close-only, fill, lifecycle, CLI, and scheduler tests
+passed. Disposable PostgreSQL on `127.0.0.1:55433` SID
+`7721576227988603672` recovered a December 23 admission on a later
+session using the accepted writer. Operational cluster `127.0.0.1:5433`
+was not opened. Writer blob is unchanged. Installed runtime remains
+`7e55bd5`. Gmail checkout remains `70e20d19`.
+
 ## 2026-12-23 — Lane 1 ADR-0017 standing unattended PAPER Option A acceptance record
 
 ### Scope

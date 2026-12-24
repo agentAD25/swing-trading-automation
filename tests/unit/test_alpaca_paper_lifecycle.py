@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import hashlib
 import json
 import threading
 from dataclasses import replace
@@ -52,7 +51,6 @@ from swingtrade.alpaca_paper_lifecycle import (
 from swingtrade.alpaca_paper_order_sim import MAX_NEW_PER_DAY, broker_client_order_id
 from swingtrade.execution_ledger import LedgerConflict
 from swingtrade.execution_ledger_paper import PaperAdmission, PaperIntent
-from swingtrade.persistence import canonical_decimal
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src" / "swingtrade" / "alpaca_paper_lifecycle.py"
@@ -122,6 +120,8 @@ class MemoryLedger:
             raise LedgerConflict()
         if self.campaign_ceiling is not None and len(campaign_rows) >= self.campaign_ceiling:
             raise LedgerConflict()
+        from swingtrade.alpaca_paper_historical_recovery import admission_document_from_intent
+
         self.rows[intent.intent_id] = {
             "digest": digest,
             "attempt": "ADMITTED",
@@ -134,6 +134,7 @@ class MemoryLedger:
             "fill": None,
             "broker_order_id": "",
             "broker_status": "",
+            "admission": admission_document_from_intent(intent, digest),
         }
         self.clients[intent.client_order_id] = intent.intent_id
         return _admission(intent, digest, inserted=True)
@@ -239,6 +240,23 @@ class MemoryLedger:
             },
         )()
 
+    def load_admission(self, connection: object, intent_id: str) -> dict[str, object] | None:
+        del connection
+        row = self.rows.get(intent_id)
+        if row is None:
+            return None
+        stored = row.get("admission")
+        return stored if isinstance(stored, dict) else None
+
+    def list_admissions(self, connection: object) -> tuple[dict[str, object], ...]:
+        del connection
+        documents: list[dict[str, object]] = []
+        for row in self.rows.values():
+            stored = row.get("admission")
+            if isinstance(stored, dict):
+                documents.append(stored)
+        return tuple(documents)
+
     def counters(
         self, connection: object, campaign_id: str, session_id: str, daily_risk_id: str
     ) -> dict[str, int]:
@@ -281,19 +299,9 @@ def _admission(
 
 
 def _writer_digest(intent: PaperIntent) -> str:
-    payload = "|".join(
-        (
-            "writer-memory",
-            intent.intent_id,
-            intent.client_order_id,
-            intent.session_id,
-            intent.daily_risk_id,
-            intent.correlation_id,
-            canonical_decimal(intent.quantity),
-            canonical_decimal(intent.limit_price or Decimal("0")),
-        )
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    from swingtrade.alpaca_paper_lifecycle import accepted_writer_digest
+
+    return accepted_writer_digest(intent)
 
 
 def _order(price: Decimal = _PRICE, instruction_id: str = "direct_aapl_test_a") -> ApprovedOrder:
