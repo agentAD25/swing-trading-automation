@@ -3,6 +3,36 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-24 — Lane 1 PR #185 history-preserving reconcile onto f081791
+
+### Scope
+
+Combine independently certified Lane 3A PR #185 with canonical main
+`f081791` (PR #184). Conflicts were limited to coordinator docs. This
+entry does not fast-forward canonical main, does not accept ADR-0019,
+does not enroll credentials, and does not send Gmail.
+
+### Starting evidence
+
+PR #185 `c214937ca5225047dc1733cf5b2dd95bd4834023` /
+`468281e60b023d669cdd7c9c18133c9392a32dfb`, verifier
+`205a7e04-7572-406c-b9c8-92f50936e2d1`. Canonical main
+`f081791705498fff14bf064e9ef2357307f83ad4` /
+`017fc4cd055a7b53346f41f92aa599fe75b07010`. GitHub `mergeable=false`
+/`dirty` was the two-file coordinator conflict, not a specialist-source
+conflict. Parent PASS artifacts are not transferred.
+
+### Change
+
+Normal merge commit. Keep Lane 3A custody/OAuth source and Lane 2
+cross-day recovery. ADR-0019 remains Proposed.
+
+### Non-effects
+
+Production Gmail checkout remains `70e20d19`. Installed Lane 2 runtime
+was not modified. Lane 2A and Lane 4A branches were not modified.
+`LIVE` remains denied. This entry does not embed its own hash.
+
 ## 2026-12-24 — Lane 3A native custody and OAuth source candidate
 
 ### Scope
@@ -35,6 +65,57 @@ later operational authorization. ADR-0019 is Proposed.
 
 No real credential was read or written. No Gmail network call was made. `LIVE`
 remains unauthorized. Production checkout was not modified.
+
+## 2026-12-24 — Lane 2 P0 cross-day production lifecycle recovery
+
+### Scope
+
+Repair immutable historical PAPER identity recovery for attended Track C
+closes and scheduled fill reconciliation. This entry does not submit a
+PAPER order, does not mutate operational PostgreSQL, does not install the
+runtime, and does not authorize `LIVE`.
+
+### Starting evidence
+
+Canonical main and installed runtime are
+`7e55bd5975d7d0d4f4883ac9a12b0693ba6dc99d` /
+`dfe07f1f247f1d3113ac8c95b436852a2522be71`. Writer blob remains
+`b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`. The December 24 attended close
+`AAPL SELL 1 LIMIT 342.41` against parent `direct_aapl_replacement_01`
+failed `PARENT_FILL_REQUIRED` with underlying `COMMIT_UNCONFIRMED`. Parent
+admission day was December 23 at limit 342. No closing grant, release,
+admission, or broker POST occurred.
+
+### Cause
+
+`recover_close_context()` rebuilt the parent with the closing price and
+called `identities()` without the original admission day.
+`accepted_writer_digest()` includes limit price and `daily_risk_id`.
+Production recovery then failed closed. `_recover_intent` concealed the
+mismatch only for in-memory fixtures. Prior-close `GrantError` results
+were skipped. Scheduled fill reconciliation rebuilt identity from the
+current runtime session and hardcoded DIRECT_AAPL provenance, then treated
+recovery failure as activate-only.
+
+### Change
+
+Lane 2 now loads the durable admission by stable instruction identity,
+recomputes the accepted writer digest from stored economics, and recovers
+through the accepted writer contract. The atomic writer is unchanged.
+Track C keeps a current-day identity for the new SELL. Prior campaign
+SELL admissions are recovered completely. Unrecoverable prior closes fail
+closed. Scheduled reconciliation uses the same historical identity for
+DIRECT_AAPL and StatsEdge provenance and reports recovery failure
+distinctly. `SUBMIT_CALLS` remains 0 on reconciliation.
+
+### Verification
+
+Focused recovery, close-only, fill, lifecycle, CLI, and scheduler tests
+passed. Disposable PostgreSQL on `127.0.0.1:55433` SID
+`7721576227988603672` recovered a December 23 admission on a later
+session using the accepted writer. Operational cluster `127.0.0.1:5433`
+was not opened. Writer blob is unchanged. Installed runtime remains
+`7e55bd5`. Gmail checkout remains `70e20d19`.
 
 ## 2026-12-23 — Lane 1 ADR-0017 standing unattended PAPER Option A acceptance record
 

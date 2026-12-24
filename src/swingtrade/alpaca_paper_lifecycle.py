@@ -221,6 +221,21 @@ class IntegratedPaperLedger:
             raise GrantError("WRITER_RECOVERY_UNAVAILABLE")
         return recover(connection, intent_id, digest)
 
+    def load_admission(self, connection: object, intent_id: str) -> dict[str, object] | None:
+        from swingtrade.alpaca_paper_historical_recovery import _load_postgres_admission
+
+        return _load_postgres_admission(connection, intent_id)
+
+    def list_admissions(self, connection: object) -> tuple[dict[str, object], ...]:
+        from swingtrade.alpaca_paper_historical_recovery import _list_postgres_admissions
+
+        return _list_postgres_admissions(connection)
+
+    def list_consume_records(self, connection: object) -> tuple[dict[str, object], ...]:
+        from swingtrade.alpaca_paper_historical_recovery import _list_postgres_consume_records
+
+        return _list_postgres_consume_records(connection)
+
     def counters(
         self, connection: object, campaign_id: str, session_id: str, daily_risk_id: str
     ) -> dict[str, int]:

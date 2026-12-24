@@ -401,7 +401,7 @@ def classify_operational_sitting(
                         lines.append("SUBMIT_CALLS=0")
                         return 1, lines
                     parent_order = approved_test_order(
-                        limit_price=limit_price,
+                        limit_price=Decimal("1"),
                         campaign_id=campaign_id,
                         account_id=account_id,
                         session_id=session_id,
@@ -413,32 +413,27 @@ def classify_operational_sitting(
                         else production_open_connection
                     )
                     reader = reader_factory()
-                    prior_orders = []
-                    for prior_id in _env("LANE2_PRIOR_CLOSE_INSTRUCTION_IDS").split(","):
-                        prior_id = prior_id.strip()
-                        if prior_id == "":
-                            continue
-                        prior_orders.append(
-                            approved_test_order(
-                                limit_price=limit_price,
-                                campaign_id=campaign_id,
-                                account_id=account_id,
-                                session_id=session_id,
-                                instruction_id=prior_id,
-                                side="SELL",
-                            )
-                        )
+                    prior_ids = tuple(
+                        prior_id.strip()
+                        for prior_id in _env("LANE2_PRIOR_CLOSE_INSTRUCTION_IDS").split(",")
+                        if prior_id.strip()
+                    )
                     try:
                         close_context = recover_close_context(
                             ledger=ledger or IntegratedPaperLedger(),
                             reader=reader,
                             parent_order=parent_order,
                             close_order=order,
-                            prior_close_orders=tuple(prior_orders),
+                            prior_close_orders=(),
                             attended=True,
                             amendment_ok=True,
                             attended_grant_ok=True,
+                            prior_instruction_ids=prior_ids,
                         )
+                    except GrantError as error:
+                        lines.append(f"CLOSE_DENIED {error.reason}")
+                        lines.append("SUBMIT_CALLS=0")
+                        return 2, lines
                     finally:
                         closer = close if close is not None else production_close
                         if production:

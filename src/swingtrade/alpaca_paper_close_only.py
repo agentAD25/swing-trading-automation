@@ -247,37 +247,80 @@ def recover_close_context(
     attended: bool,
     amendment_ok: bool,
     attended_grant_ok: bool,
+    prior_instruction_ids: tuple[str, ...] = (),
 ) -> CloseContext:
     """Recover durable parent FILL and prior close outcomes from the writer."""
 
-    from swingtrade.alpaca_paper_lifecycle import ApprovedOrder, identities
+    from swingtrade.alpaca_paper_historical_recovery import (
+        list_campaign_sell_recoveries,
+        recover_historical_instruction,
+        unresolved_outcome,
+    )
+    from swingtrade.alpaca_paper_lifecycle import ApprovedOrder
 
     if type(parent_order) is not ApprovedOrder or type(close_order) is not ApprovedOrder:
         raise GrantError("CLOSE_CONTEXT_REQUIRED")
-    parent_intent, _identity, _broker = identities(parent_order)
-    recovered = _recover_intent(ledger, reader, parent_intent)
+    parent = recover_historical_instruction(
+        ledger=ledger,
+        connection=reader,
+        instruction_id=parent_order.instruction_id,
+        campaign_id=parent_order.campaign_id,
+        account_id=parent_order.account_id,
+        track=parent_order.track,
+        provenance_id=parent_order.provenance_id,
+        session_id=parent_order.session_id,
+    )
+    if parent.intent.side != "BUY":
+        raise GrantError("PARENT_FILL_REQUIRED")
+    recovered = parent.recovered
     parent_outcome = str(getattr(recovered, "outcome", "NONE"))
     parent_fill = _qty(getattr(recovered, "fill_quantity", ""))
-    prior_outcomes: list[str] = []
-    prior_fill = Decimal("0")
+    supplied_ids: list[str] = []
     for prior in prior_close_orders:
         if type(prior) is not ApprovedOrder:
             raise GrantError("CLOSE_CONTEXT_REQUIRED")
-        intent, _pid, _pbroker = identities(prior)
-        try:
-            prior_recovered = _recover_intent(ledger, reader, intent)
-        except GrantError:
-            continue
-        outcome = str(getattr(prior_recovered, "outcome", "NONE"))
+        supplied_ids.append(prior.instruction_id)
+    for prior_id in prior_instruction_ids:
+        if prior_id:
+            supplied_ids.append(prior_id)
+    recovered_sells = {
+        item.instruction_id: item
+        for item in list_campaign_sell_recoveries(
+            ledger=ledger,
+            connection=reader,
+            campaign_id=close_order.campaign_id,
+            account_id=close_order.account_id,
+            exclude_instruction_id=close_order.instruction_id,
+        )
+    }
+    for supplied in supplied_ids:
+        if supplied in {"", "direct_aapl_test_a"}:
+            raise GrantError("HISTORICAL_TEST_A_QUARANTINED")
+        if supplied not in recovered_sells:
+            recovered_sells[supplied] = recover_historical_instruction(
+                ledger=ledger,
+                connection=reader,
+                instruction_id=supplied,
+                campaign_id=close_order.campaign_id,
+                account_id=close_order.account_id,
+                track="DIRECT_AAPL",
+                provenance_id="direct_aapl",
+                session_id=close_order.session_id,
+            )
+            if recovered_sells[supplied].intent.side != "SELL":
+                raise GrantError("PRIOR_CLOSE_UNRECOVERABLE")
+    prior_outcomes: list[str] = []
+    prior_fill = Decimal("0")
+    for item in recovered_sells.values():
+        outcome = str(getattr(item.recovered, "outcome", "NONE"))
         prior_outcomes.append(outcome)
-        if outcome == "FILL":
-            prior_fill += _qty(getattr(prior_recovered, "fill_quantity", ""))
-        attempt = str(getattr(prior_recovered, "attempt_state", "") or "")
-        if attempt in {"EXCLUSIVE", "SUBMISSION_NOTED"} and outcome not in {
-            "FILL",
-            "REJECTED",
-        }:
-            prior_outcomes.append(attempt)
+        filled = _qty(getattr(item.recovered, "fill_quantity", ""))
+        if outcome == "FILL" or filled > 0:
+            prior_fill += filled
+        if unresolved_outcome(item.recovered):
+            attempt = str(getattr(item.recovered, "attempt_state", "") or "")
+            if attempt in {"EXCLUSIVE", "SUBMISSION_NOTED"} and attempt not in prior_outcomes:
+                prior_outcomes.append(attempt)
     return CloseContext(
         parent_instruction_id=parent_order.instruction_id,
         parent_outcome=parent_outcome,
@@ -291,33 +334,6 @@ def recover_close_context(
         campaign_id=close_order.campaign_id,
         instruction_id=close_order.instruction_id,
     )
-
-
-def _recover_intent(ledger: object, reader: object, intent: object) -> object:
-    from typing import cast
-
-    from swingtrade.alpaca_paper_lifecycle import (
-        PaperLedger,
-        accepted_writer_digest,
-        recover_committed_lifecycle,
-    )
-    from swingtrade.execution_ledger_paper import PaperIntent
-
-    if type(intent) is not PaperIntent:
-        raise GrantError("CLOSE_CONTEXT_REQUIRED")
-    typed_ledger = cast(PaperLedger, ledger)
-    digest = accepted_writer_digest(intent)
-    try:
-        return recover_committed_lifecycle(typed_ledger, reader, intent.intent_id, digest)
-    except GrantError:
-        rows = getattr(ledger, "rows", None)
-        if type(rows) is dict and intent.intent_id in rows:
-            stored = str(rows[intent.intent_id].get("digest", ""))
-            if stored:
-                return recover_committed_lifecycle(
-                    typed_ledger, reader, intent.intent_id, stored
-                )
-        raise GrantError("PARENT_FILL_REQUIRED") from None
 
 
 def _qty(value: object) -> Decimal:
