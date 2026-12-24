@@ -9,6 +9,7 @@ mismatch. This module does not write, submit, or rewrite history.
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -61,6 +62,8 @@ _PAPER_ONLY_KEYS = frozenset(
     }
 )
 _QUARANTINED_INSTRUCTION = "direct_aapl_test_a"
+_STUB_KEYS = frozenset({"mode"})
+_DIGEST_HEX = re.compile(r"^[0-9a-f]{64}$")
 
 
 @dataclass(frozen=True)
@@ -654,11 +657,13 @@ def classify_durable_intent_row(mapping: Mapping[str, Any]) -> str:
             raise GrantError("HISTORICAL_IDENTITY_MALFORMED")
         return PAPER_MODE
     if mode == _DRY_RUN_MODE:
-        if not _valid_dry_run_payload(payload, intent_id):
-            raise GrantError("HISTORICAL_IDENTITY_MALFORMED")
-        if isinstance(observation, dict) and observation.get("mode") == PAPER_MODE:
-            raise GrantError("HISTORICAL_IDENTITY_MALFORMED")
-        return _DRY_RUN_MODE
+        if _valid_dry_run_payload(payload, intent_id):
+            if isinstance(observation, dict) and observation.get("mode") == PAPER_MODE:
+                raise GrantError("HISTORICAL_IDENTITY_MALFORMED")
+            return _DRY_RUN_MODE
+        if _valid_preservation_dry_run_stub(mapping, payload, observation, intent_id):
+            return _DRY_RUN_MODE
+        raise GrantError("HISTORICAL_IDENTITY_MALFORMED")
     raise GrantError("HISTORICAL_IDENTITY_MALFORMED")
 
 
@@ -672,6 +677,28 @@ def _valid_dry_run_payload(payload: Mapping[str, Any], intent_id: str) -> bool:
     if payload.get("mode") != _DRY_RUN_MODE or payload.get("intent_id") != intent_id:
         return False
     return all(type(payload.get(name)) is str and payload.get(name) != "" for name in _DRY_RUN_KEYS)
+
+
+def _valid_preservation_dry_run_stub(
+    mapping: Mapping[str, Any],
+    payload: Mapping[str, Any],
+    observation: object,
+    intent_id: str,
+) -> bool:
+    """Accept only the Lane 4 preservation stub: mode-only DRY_RUN intent and observation."""
+
+    if set(payload) != _STUB_KEYS or payload.get("mode") != _DRY_RUN_MODE:
+        return False
+    if any(name in payload for name in _PAPER_ONLY_KEYS):
+        return False
+    if type(intent_id) is not str or intent_id == "":
+        return False
+    if not isinstance(observation, dict) or set(observation) != _STUB_KEYS:
+        return False
+    if observation.get("mode") != _DRY_RUN_MODE:
+        return False
+    digest = mapping.get("input_digest")
+    return type(digest) is str and _DIGEST_HEX.fullmatch(digest) is not None
 
 
 def _quarantined_campaign_intent(connection: object, ledger: object, intent_id: str) -> bool:
@@ -730,6 +757,11 @@ def _list_postgres_admissions(connection: object) -> tuple[dict[str, Any], ...]:
             raise GrantError("HISTORICAL_IDENTITY_MALFORMED")
         kind = classify_durable_intent_row(mapping)
         if kind == _DRY_RUN_MODE:
+            intent_id = mapping.get("intent_id") if hasattr(mapping, "get") else None
+            if type(intent_id) is not str or intent_id == "":
+                raise GrantError("HISTORICAL_IDENTITY_MALFORMED")
+            if _dry_run_has_economic_linkage(connection, intent_id):
+                raise GrantError("HISTORICAL_IDENTITY_MALFORMED")
             continue
         intent_id = mapping.get("intent_id") if hasattr(mapping, "get") else None
         if type(intent_id) is not str or intent_id == "":
@@ -760,6 +792,24 @@ def _list_postgres_consume_records(connection: object) -> tuple[dict[str, Any], 
         if "release_id" in row and "instruction_id" in row:
             raise GrantError("COMMIT_UNCONFIRMED")
     return tuple(records)
+
+
+def _dry_run_has_economic_linkage(connection: object, intent_id: str) -> bool:
+    """A non-economic DRY_RUN row must not carry PAPER admission or consume evidence."""
+
+    execute = getattr(connection, "execute", None)
+    if not callable(execute):
+        raise GrantError("COMMIT_UNCONFIRMED")
+    try:
+        rows = execute(text("SELECT canonical_result FROM idempotency_records")).scalars().all()
+    except Exception:
+        raise GrantError("COMMIT_UNCONFIRMED") from None
+    for row in rows:
+        if not isinstance(row, dict):
+            raise GrantError("COMMIT_UNCONFIRMED")
+        if str(row.get("intent_id") or "") == intent_id:
+            return True
+    return False
 
 
 def _load_idempotency(connection: object, key: str) -> dict[str, Any] | None:

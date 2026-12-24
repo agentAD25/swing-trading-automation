@@ -63,6 +63,91 @@ def test_valid_dry_run_row_is_classified_non_economic() -> None:
     assert classify_durable_intent_row(mapping) == "DRY_RUN"
 
 
+def test_lane4_preservation_stub_is_classified_non_economic() -> None:
+    mapping = {
+        "intent_id": "intent_preserve_keep",
+        "input_digest": "ab" * 32,
+        "canonical_intent": {"mode": "DRY_RUN"},
+        "canonical_observation": {"mode": "DRY_RUN"},
+    }
+    assert classify_durable_intent_row(mapping) == "DRY_RUN"
+
+
+def test_preservation_stub_with_extra_key_fails_closed() -> None:
+    mapping = {
+        "intent_id": "intent_preserve_keep",
+        "input_digest": "ab" * 32,
+        "canonical_intent": {"mode": "DRY_RUN", "quantity": "1"},
+        "canonical_observation": {"mode": "DRY_RUN"},
+    }
+    with pytest.raises(GrantError) as caught:
+        classify_durable_intent_row(mapping)
+    assert caught.value.reason == "HISTORICAL_IDENTITY_MALFORMED"
+
+
+def test_preservation_stub_missing_observation_fails_closed() -> None:
+    mapping = {
+        "intent_id": "intent_preserve_keep",
+        "input_digest": "ab" * 32,
+        "canonical_intent": {"mode": "DRY_RUN"},
+        "canonical_observation": None,
+    }
+    with pytest.raises(GrantError) as caught:
+        classify_durable_intent_row(mapping)
+    assert caught.value.reason == "HISTORICAL_IDENTITY_MALFORMED"
+
+
+def test_preservation_stub_paper_observation_fails_closed() -> None:
+    mapping = {
+        "intent_id": "intent_preserve_keep",
+        "input_digest": "ab" * 32,
+        "canonical_intent": {"mode": "DRY_RUN"},
+        "canonical_observation": {"mode": PAPER_MODE},
+    }
+    with pytest.raises(GrantError) as caught:
+        classify_durable_intent_row(mapping)
+    assert caught.value.reason == "HISTORICAL_IDENTITY_MALFORMED"
+
+
+def test_preservation_stub_invalid_digest_fails_closed() -> None:
+    mapping = {
+        "intent_id": "intent_preserve_keep",
+        "input_digest": "not-a-digest",
+        "canonical_intent": {"mode": "DRY_RUN"},
+        "canonical_observation": {"mode": "DRY_RUN"},
+    }
+    with pytest.raises(GrantError) as caught:
+        classify_durable_intent_row(mapping)
+    assert caught.value.reason == "HISTORICAL_IDENTITY_MALFORMED"
+
+
+def test_preservation_stub_extra_observation_key_fails_closed() -> None:
+    mapping = {
+        "intent_id": "intent_preserve_keep",
+        "input_digest": "ab" * 32,
+        "canonical_intent": {"mode": "DRY_RUN"},
+        "canonical_observation": {"mode": "DRY_RUN", "state": "PENDING"},
+    }
+    with pytest.raises(GrantError) as caught:
+        classify_durable_intent_row(mapping)
+    assert caught.value.reason == "HISTORICAL_IDENTITY_MALFORMED"
+
+
+def test_preservation_stub_with_paper_keys_fails_closed() -> None:
+    mapping = {
+        "intent_id": "intent_preserve_keep",
+        "input_digest": "ab" * 32,
+        "canonical_intent": {
+            "mode": "DRY_RUN",
+            "admission_key": "v1:paper_admit:intent_preserve_keep:" + "cd" * 32,
+        },
+        "canonical_observation": {"mode": "DRY_RUN"},
+    }
+    with pytest.raises(GrantError) as caught:
+        classify_durable_intent_row(mapping)
+    assert caught.value.reason == "HISTORICAL_IDENTITY_MALFORMED"
+
+
 def test_valid_paper_row_is_classified_paper() -> None:
     mapping = {
         "intent_id": "intent_paper",

@@ -3,7 +3,62 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-24 — Lane 2 P0 operational historical DRY_RUN contract remediation
+
+### Scope
+
+Correct durable DRY_RUN classification so the preserved Lane 4 preservation
+stub cannot block PAPER listing, Track C close-context reconstruction, or
+unattended recovery. This entry does not submit a PAPER order, does not
+mutate operational PostgreSQL, does not install the runtime, and does not
+authorize `LIVE`.
+
+### Starting evidence
+
+Canonical main and installed runtime are
+`7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+`35598d2f9c89116e441311f7db7a1082244a7616`. Writer blob remains
+`b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`. The `7f27241` packet passed
+10/4/7 sittings, then mixed-history recovery failed
+`HISTORICAL_IDENTITY_MALFORMED` at `classify_durable_intent_row()`.
+Activation was restored to predecessor `f081791` while the checkout
+remained `7f27241`. `production_activation_effective()` is False. The
+14:45 ET cycle returned `UNATTENDED_RUNTIME_NOT_ACTIVATED`, submit 0.
+
+### Cause
+
+The operational DRY_RUN row is not the full persistence writer contract.
+Read-only inspection found one DRY_RUN row whose payload and observation
+are exactly `{"mode":"DRY_RUN"}`. That shape is the accepted
+`test_unrelated_row_survives_campaign_admission` preservation stub from
+campaign `LANE4ATWR01`. It has no PAPER keys, no admission, and no
+consume binding. PR #187 required the eight-key persistence payload, so
+the stub failed closed.
+
+### Change
+
+Classification now accepts two proven non-economic DRY_RUN shapes: the
+full persistence contract, and the mode-only preservation stub with
+matching observation and a 64-character hex digest. Listing refuses a
+DRY_RUN row that has economic idempotency linkage. Unknown DRY_RUN
+schemas still fail closed. Direct PAPER recovery of a non-PAPER record
+remains denied.
+
+### Operational read-only probe
+
+Installed `7f27241` listing still failed `HISTORICAL_IDENTITY_MALFORMED`.
+The isolated candidate classified all 98 operational rows, listed 97
+PAPER admissions, excluded the preservation stub, recovered parent
+`direct_aapl_replacement_01` as durable `FILL` quantity 1 limit 342
+restart `TERMINAL`, recovered Track C close-context remaining long 1,
+and kept Test A quarantined. `production_open_connection()` from the
+uncertified candidate checkout itself remains `RUNTIME_ROLE_UNCERTIFIED`.
+The probe opened the installed receipt-bound application-role connection
+and executed candidate recovery against that read-only population. No
+operational row was changed.
+
 ## 2026-12-24 — Lane 2 P0 mixed-history recovery and StatsEdge dispatch
+
 
 ### Scope
 
