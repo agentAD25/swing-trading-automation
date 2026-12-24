@@ -273,6 +273,13 @@ def test_caller_grant_and_boolean_cannot_enable_live_network() -> None:
     with pytest.raises(TradeCompletionRejected) as flagged:
         port.send_raw(_raw())
     assert flagged.value.code == "GMAIL_SEND_UNAUTHORIZED"
+    minted = _trusted("GMAIL_SEND", SEND_SCOPE, "", GRANT_DIR)
+    object.__setattr__(minted, "seal", "00" * 32)
+    assert network_allowed(minted) is False
+    port = _port(https, send_grant=minted)
+    with pytest.raises(TradeCompletionRejected) as resealed:
+        port.send_raw(_raw())
+    assert resealed.value.code == "GMAIL_SEND_UNAUTHORIZED"
     assert https.calls == []
 
 

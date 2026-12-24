@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -42,6 +44,8 @@ class _Trusted:
 
 
 _TRUSTED = _Trusted()
+_PROCESS_KEY = secrets.token_bytes(32)
+_ISSUED: set[int] = set()
 
 
 def mailbox_hash(mailbox: str) -> str:
@@ -68,6 +72,7 @@ class TrustedLane3AGrant:
     recipient_hash: str
     granted_scopes: tuple[str, ...]
     same_mailbox: bool
+    seal: str = field(default="", repr=False, compare=False)
     proof: object = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -75,10 +80,35 @@ class TrustedLane3AGrant:
             raise TradeCompletionRejected("GRANT_UNVERIFIED")
 
 
+def _grant_seal(grant: TrustedLane3AGrant) -> str:
+    payload = {
+        "authorized_commit": grant.authorized_commit,
+        "authorized_tree": grant.authorized_tree,
+        "budget_limit": grant.budget_limit,
+        "campaign_id": grant.campaign_id,
+        "capability": grant.capability,
+        "custody_target": grant.custody_target,
+        "expires_at": grant.expires_at,
+        "granted_scopes": list(grant.granted_scopes),
+        "mailbox_hash": grant.mailbox_hash,
+        "recipient_hash": grant.recipient_hash,
+        "revoked": grant.revoked,
+        "same_mailbox": grant.same_mailbox,
+        "scope": grant.scope,
+        "selector": grant.selector,
+    }
+    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return hmac.new(_PROCESS_KEY, raw, hashlib.sha256).hexdigest()
+
+
 def network_allowed(grant: object) -> bool:
     """A test boolean or caller-supplied grant object does not enable the network."""
 
-    return type(grant) is TrustedLane3AGrant and grant.proof is _TRUSTED
+    if type(grant) is not TrustedLane3AGrant or grant.proof is not _TRUSTED:
+        return False
+    if id(grant) not in _ISSUED:
+        return False
+    return hmac.compare_digest(grant.seal, _grant_seal(grant))
 
 
 def load_grant_file(
@@ -187,7 +217,7 @@ def _authenticate_grant_document(
         raise TradeCompletionRejected("RECIPIENT_UNCONFIGURED")
     if document["same_mailbox"] is not True and document["same_mailbox"] is not False:
         raise TradeCompletionRejected("GRANT_DOCUMENT_REJECTED")
-    return TrustedLane3AGrant(
+    grant = TrustedLane3AGrant(
         capability=capability,
         scope=required_scope,
         selector=selector,
@@ -204,6 +234,26 @@ def _authenticate_grant_document(
         same_mailbox=bool(document["same_mailbox"]),
         proof=_TRUSTED,
     )
+    issued = TrustedLane3AGrant(
+        capability=grant.capability,
+        scope=grant.scope,
+        selector=grant.selector,
+        custody_target=grant.custody_target,
+        authorized_commit=grant.authorized_commit,
+        authorized_tree=grant.authorized_tree,
+        campaign_id=grant.campaign_id,
+        expires_at=grant.expires_at,
+        revoked=grant.revoked,
+        budget_limit=grant.budget_limit,
+        mailbox_hash=grant.mailbox_hash,
+        recipient_hash=grant.recipient_hash,
+        granted_scopes=grant.granted_scopes,
+        same_mailbox=grant.same_mailbox,
+        seal=_grant_seal(grant),
+        proof=_TRUSTED,
+    )
+    _ISSUED.add(id(issued))
+    return issued
 
 
 def require_trusted(
