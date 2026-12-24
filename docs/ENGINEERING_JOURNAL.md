@@ -3,6 +3,23 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-24 — Lane 3A commissioning driver and live GET-budget successor
+
+### Scope
+
+Add an attended Lane 3A commissioning driver and enforce the reply GET/list
+budget on `LiveGmailPort`. This successor does not accept ADR-0019, does not
+integrate canonical main, and does not perform OAuth, credential enrollment,
+Gmail send/read, broker submission, or `LIVE`.
+
+### Starting evidence
+
+Lane 1 reconciled candidate `92613935bbe6a91db4432a05ee146a552116c0ae` /
+`6291188530ce75543a3fcf8c3c5c963ffe8ce26d`, verifier
+`cef8a65b-9dcb-43da-8611-fc4432235377`. Canonical main
+`f081791705498fff14bf064e9ef2357307f83ad4` /
+`017fc4cd055a7b53346f41f92aa599fe75b07010`.
+
 ## 2026-12-24 — Lane 1 PR #185 history-preserving reconcile onto f081791
 
 ### Scope

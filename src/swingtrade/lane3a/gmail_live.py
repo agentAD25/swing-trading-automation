@@ -17,8 +17,11 @@ from swingtrade.lane3a.gmail_authority import (
     network_allowed,
     require_trusted,
 )
+from swingtrade.lane3a.gmail_budget import MemoryReplyBudget
 from swingtrade.lane3a.gmail_grant import (
     ALLOWED_REPLY_SELECTORS,
+    INTAKE_GET_BUDGET,
+    INTAKE_LIST_BUDGET,
     READONLY_SCOPE,
     SEND_BUDGET,
     SEND_SCOPE,
@@ -67,6 +70,7 @@ class LiveGmailPort:
     now: int
     expected_recipient: str
     activation: object = None
+    reply_budget: object = field(default_factory=MemoryReplyBudget)
     network_calls: int = 0
     send_calls: int = 0
     list_calls: int = 0
@@ -105,8 +109,12 @@ class LiveGmailPort:
             raise TradeCompletionRejected("SELECTOR_REJECTED")
         self._require_scopes(READONLY_SCOPE)
         self._require_account(grant)
-        if self.list_calls >= grant.budget_limit:
+        if self.list_calls >= min(grant.budget_limit, INTAKE_LIST_BUDGET):
             raise TradeCompletionRejected("BUDGET_EXHAUSTED")
+        consume_list = getattr(self.reply_budget, "consume_list", None)
+        if not callable(consume_list):
+            raise TradeCompletionRejected("BUDGET_EXHAUSTED")
+        consume_list()
         self.list_calls += 1
         status, raw = self._exchange("GET", list_url(selector, 5), b"")
         if status != 200:
@@ -131,6 +139,12 @@ class LiveGmailPort:
         grant = self._require_reply()
         self._require_scopes(READONLY_SCOPE)
         self._require_account(grant)
+        if self.get_calls >= INTAKE_GET_BUDGET:
+            raise TradeCompletionRejected("BUDGET_EXHAUSTED")
+        consume_get = getattr(self.reply_budget, "consume_get", None)
+        if not callable(consume_get):
+            raise TradeCompletionRejected("BUDGET_EXHAUSTED")
+        consume_get()
         self.get_calls += 1
         status, raw = self._exchange("GET", message_url(provider_id), b"")
         if status != 200:
