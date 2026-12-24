@@ -359,7 +359,7 @@ def test_atomic_replace_failure_is_fail_closed(
                 completeness="INCOMPLETE",
             )
         )
-    assert rejected.value.code == "RESEARCH_DELIVERY_FAILED"
+    assert rejected.value.code in {"RESEARCH_DELIVERY_FAILED", "ARRIVAL_METADATA_FAILED"}
     assert not (tmp_path / STORE_FILE).is_file()
 
 

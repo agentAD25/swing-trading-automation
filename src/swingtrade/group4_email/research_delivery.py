@@ -9,6 +9,10 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from swingtrade.group4_email.arrival_metadata import (
+    ArrivalMetadataRejected,
+    ArrivalMetadataStore,
+)
 from swingtrade.group4_email.signal_candidate import (
     SignalCandidate,
     operator_research_class,
@@ -147,6 +151,9 @@ class ResearchCandidateStore:
         self._key = key
         self._now = now
         self._protect = protect
+        self._arrival = ArrivalMetadataStore(
+            directory, key, now=now, protect=protect
+        )
 
     def deliver(self, message: object) -> str:
         """Persist one eligible candidate. Idempotent. Not a checkpoint."""
@@ -156,6 +163,10 @@ class ResearchCandidateStore:
             digest = getattr(message, "content_digest", "")
             if type(digest) is str and len(digest) == 64 and not (set(digest) - _HEX):
                 replay = len(self.records_matching_digest(digest)) > 0
+        try:
+            self._arrival.record(message)
+        except ArrivalMetadataRejected as rejected:
+            raise ResearchDeliveryRejected(rejected.code) from rejected
         packet = inspect_acquired_if_enabled(message, replay=replay)
         if packet is not None:
             from swingtrade.statsedge_authenticated_handoff import (
@@ -298,6 +309,10 @@ class ResearchCandidateStore:
     def maintain(self) -> tuple[list[dict[str, object]], int, int]:
         """Physically purge expired rows. This is not a provider call."""
 
+        try:
+            self._arrival.maintain()
+        except ArrivalMetadataRejected as rejected:
+            raise ResearchDeliveryRejected(rejected.code) from rejected
         self._recover_tmp()
         records, purged = self._load()
         current = self._now()
