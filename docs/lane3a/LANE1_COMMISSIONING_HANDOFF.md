@@ -13,14 +13,14 @@ Lane 3A does not self-certify integration and does not merge canonical main.
 - Lane 1 reconciled candidate, unmodified:
   `92613935bbe6a91db4432a05ee146a552116c0ae` /
   `6291188530ce75543a3fcf8c3c5c963ffe8ce26d`
-- Independently verified merge source:
-  `ada4d32a7600d6805133f583f0b1c6cce5a70a7c` /
-  `63b0a02cab61508bc03691005f08dba82e0d7e7e`
-- Verifier: `7775d289-19e4-4fe7-9e88-75f5f682af5a`
+- Independently verified published source before this packet bind:
+  `7419ad227148a3313a69b2a153490240445e6f6d` /
+  `38a942c54a015048a12cf9c5dbae62b4ada5de8c`
+- Verifier: `0661837f-7a01-4fbd-90a8-9cf5b1ddc440`
 - Result: `INDEPENDENT_EXACT_TREE_PASS`
 
-A later packet descendant, if published, needs its own exact-tree
-verification. Prior PASS artifacts are not transferred.
+A later packet descendant needs its own exact-tree verification. Prior PASS
+artifacts are not transferred.
 
 ## Closed gaps
 

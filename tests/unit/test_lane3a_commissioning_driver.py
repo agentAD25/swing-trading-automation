@@ -337,12 +337,16 @@ def test_acceptance_chain_send_reply_duplicate_unknown_and_wrong_account(
         grant_path=grant,
         campaign_id=CAMPAIGN,
         checkpoint_path=tmp_path / "checkpoint.json",
+        evidence_path=tmp_path / "acceptance.json",
     )
     assert report["send_outcome"] == "SENT"
     assert report["reply_count"] == 1
     assert report["executable_trade"] is False
     assert report["economic_approval_recorded"] is False
     assert report["request_correlated"] is True
+    assert report["acceptance_recorded"] is True
+    assert report["replay_rejected"] is True
+    assert report["attended_confirmation"] is True
     duplicate = execute_acceptance_chain(
         report={"broker_submissions": 0},
         custody=_custody(),
@@ -356,6 +360,7 @@ def test_acceptance_chain_send_reply_duplicate_unknown_and_wrong_account(
         grant_path=grant,
         campaign_id=CAMPAIGN,
         checkpoint_path=tmp_path / "checkpoint.json",
+        evidence_path=tmp_path / "acceptance.json",
     )
     assert duplicate["send_reason"] == "IDEMPOTENT_REPLAY"
     assert duplicate["driver_status"] == "DUPLICATE_SEND_REFUSED"
@@ -381,6 +386,7 @@ def test_acceptance_chain_send_reply_duplicate_unknown_and_wrong_account(
         grant_path=grant,
         campaign_id=CAMPAIGN,
         checkpoint_path=tmp_path / "checkpoint-unk.json",
+        evidence_path=tmp_path / "acceptance-unk.json",
     )
     assert unknown["driver_status"] == "SEND_UNKNOWN_REQUIRES_RECONCILIATION"
     https.timeout_on_send = False
@@ -407,6 +413,7 @@ def test_acceptance_chain_send_reply_duplicate_unknown_and_wrong_account(
             grant_path=grant,
             campaign_id=CAMPAIGN,
             checkpoint_path=tmp_path / "checkpoint-acct.json",
+            evidence_path=tmp_path / "acceptance-acct.json",
         )
     assert wrong.value.code == "WRONG_ACCOUNT"
 
@@ -607,6 +614,7 @@ def test_missing_receipt_wrong_reply_and_self_sent(
         grant_path=grant,
         campaign_id=CAMPAIGN,
         checkpoint_path=tmp_path / "checkpoint-miss.json",
+        evidence_path=tmp_path / "acceptance-miss.json",
     )
     assert missing["driver_status"] in {
         "MISSING_RECEIPT",
@@ -643,6 +651,7 @@ def test_missing_receipt_wrong_reply_and_self_sent(
         grant_path=grant,
         campaign_id=CAMPAIGN,
         checkpoint_path=tmp_path / "checkpoint-self.json",
+        evidence_path=tmp_path / "acceptance-self.json",
     )
     assert self_sent["reply_count"] == 0
     assert self_sent["driver_status"] == "AWAITING_OPERATOR_REPLY"
@@ -682,6 +691,7 @@ def test_missing_receipt_wrong_reply_and_self_sent(
         grant_path=grant,
         campaign_id=CAMPAIGN,
         checkpoint_path=tmp_path / "checkpoint-wrong.json",
+        evidence_path=tmp_path / "acceptance-wrong.json",
     )
     assert unmatched["reply_count"] == 0
     assert unmatched["economic_approval_recorded"] is False

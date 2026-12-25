@@ -187,6 +187,7 @@ def run_attended_commissioning(
         ledger_path=_LEDGER,
         grant_path=_GRANT,
         checkpoint_path=_CHECKPOINT,
+        evidence_path=_EVIDENCE,
     )
 
 
@@ -205,6 +206,7 @@ def execute_attended_chain(
     grant_path: Path,
     checkpoint_path: Path,
     campaign_id: str = CAMPAIGN,
+    evidence_path: Path | None = None,
 ) -> dict[str, object]:
     """Post-gate attended chain. External boundaries may be injected for tests."""
 
@@ -287,6 +289,7 @@ def execute_attended_chain(
         grant_path=grant_path,
         checkpoint_path=checkpoint_path,
         campaign_id=campaign_id,
+        evidence_path=evidence_path,
     )
 
 
@@ -304,6 +307,7 @@ def execute_acceptance_chain(
     grant_path: Path,
     campaign_id: str = CAMPAIGN,
     checkpoint_path: Path | None = None,
+    evidence_path: Path | None = None,
 ) -> dict[str, object]:
     """Acceptance-only email path. It cannot create an executable broker instruction."""
 
@@ -369,13 +373,13 @@ def execute_acceptance_chain(
         report["driver_status"] = "DUPLICATE_SEND_REFUSED"
         report["broker_submissions"] = 0
         report["executable_trade"] = False
-        _write_evidence(report)
+        _write_evidence(report, evidence_path)
         return report
     if result.outcome is SendOutcome.UNKNOWN:
         report["driver_status"] = "SEND_UNKNOWN_REQUIRES_RECONCILIATION"
         report["broker_submissions"] = 0
         report["executable_trade"] = False
-        _write_evidence(report)
+        _write_evidence(report, evidence_path)
         return report
     if result.outcome is not SendOutcome.SENT:
         report["driver_status"] = "SEND_NOT_ACCEPTED"
@@ -385,7 +389,7 @@ def execute_acceptance_chain(
         report["driver_status"] = "MISSING_RECEIPT"
         report["broker_submissions"] = 0
         report["executable_trade"] = False
-        _write_evidence(report)
+        _write_evidence(report, evidence_path)
         return report
     reply_grant = CapabilityGrant(
         capability="GMAIL_REPLY_INTAKE",
@@ -422,14 +426,18 @@ def execute_acceptance_chain(
         report["broker_submissions"] = 0
         report["executable_trade"] = False
         report["economic_approval_recorded"] = False
-        _write_evidence(report)
+        _write_evidence(report, evidence_path)
         return report
     correlated = _correlate_reply(replies[0].body, email, sender, replies[0].from_header)
     report["request_correlated"] = correlated["request_id"] == email.request_id
     report["digest_correlated"] = True
     report["revision_correlated"] = True
     report["attended_confirmation"] = True
-    recorded = _record_acceptance_only(email.request_id, replies[0].message_id)
+    recorded = _record_acceptance_only(
+        email.request_id,
+        replies[0].message_id,
+        evidence_path,
+    )
     report["acceptance_recorded"] = recorded == "NEW"
     report["approval_replay"] = recorded == "REPLAY"
     replay = intake.fetch(email.outgoing_message_id, email.request_id)
@@ -438,7 +446,7 @@ def execute_acceptance_chain(
     report["broker_submissions"] = 0
     report["executable_trade"] = False
     report["economic_approval_recorded"] = False
-    _write_evidence(report)
+    _write_evidence(report, evidence_path)
     del live
     return report
 
@@ -669,10 +677,15 @@ def _correlate_reply(
     }
 
 
-def _record_acceptance_only(request_id: str, reply_id: str) -> str:
+def _record_acceptance_only(
+    request_id: str,
+    reply_id: str,
+    evidence_path: Path | None = None,
+) -> str:
+    path = evidence_path or _EVIDENCE
     payload: dict[str, object] = {}
-    if _EVIDENCE.is_file():
-        loaded = json.loads(_EVIDENCE.read_text(encoding="utf-8"))
+    if path.is_file():
+        loaded = json.loads(path.read_text(encoding="utf-8"))
         if type(loaded) is dict:
             payload = loaded
     consumed = payload.get("consumed_reply_ids", [])
@@ -690,11 +703,12 @@ def _record_acceptance_only(request_id: str, reply_id: str) -> str:
             "broker_submissions": 0,
         }
     )
-    _EVIDENCE.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     return "NEW"
 
 
-def _write_evidence(report: dict[str, object]) -> None:
+def _write_evidence(report: dict[str, object], evidence_path: Path | None = None) -> None:
+    path = evidence_path or _EVIDENCE
     payload = {
         "broker_submissions": 0,
         "driver_status": report.get("driver_status"),
@@ -706,12 +720,12 @@ def _write_evidence(report: dict[str, object]) -> None:
         "list_calls": report.get("list_calls", 0),
     }
     existing: dict[str, object] = {}
-    if _EVIDENCE.is_file():
-        loaded = json.loads(_EVIDENCE.read_text(encoding="utf-8"))
+    if path.is_file():
+        loaded = json.loads(path.read_text(encoding="utf-8"))
         if type(loaded) is dict:
             existing = loaded
     existing.update(payload)
-    _EVIDENCE.write_text(json.dumps(existing, indent=2, sort_keys=True), encoding="utf-8")
+    path.write_text(json.dumps(existing, indent=2, sort_keys=True), encoding="utf-8")
 
 
 def _wait_for_loopback_code(expected_state: str, port: int) -> str:

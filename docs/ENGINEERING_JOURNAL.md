@@ -3,6 +3,24 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-25 — Lane 3A commissioning packet bind
+
+### Scope
+
+Bind the canonical commissioning packet and Lane 1 handoff to the published
+independently verified source. Add an explicit approval-replay assertion.
+This entry does not accept ADR-0019, does not integrate canonical main, and
+does not perform OAuth, credential enrollment, Gmail, broker submission, or
+`LIVE`.
+
+### Starting evidence
+
+Published source `7419ad227148a3313a69b2a153490240445e6f6d` /
+`38a942c54a015048a12cf9c5dbae62b4ada5de8c`, verifier
+`0661837f-7a01-4fbd-90a8-9cf5b1ddc440`. Canonical main
+`7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+`35598d2f9c89116e441311f7db7a1082244a7616`.
+
 ## 2026-12-24 — Lane 3A commissioning successor merge onto origin/main 7f27241
 
 ### Scope

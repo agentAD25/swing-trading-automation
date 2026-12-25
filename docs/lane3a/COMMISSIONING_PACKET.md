@@ -16,12 +16,12 @@ prints the current HEAD commit and tree. A dirty worktree fails closed.
 The ignored local mailbox file must be present in that worktree and must
 not be committed.
 
-Independently verified merge source:
+Independently verified published source before this packet bind:
 
-`ada4d32a7600d6805133f583f0b1c6cce5a70a7c` /
-`63b0a02cab61508bc03691005f08dba82e0d7e7e`
+`7419ad227148a3313a69b2a153490240445e6f6d` /
+`38a942c54a015048a12cf9c5dbae62b4ada5de8c`
 
-Verifier: `7775d289-19e4-4fe7-9e88-75f5f682af5a`
+Verifier: `0661837f-7a01-4fbd-90a8-9cf5b1ddc440`
 
 That verification is not transferred to this packet descendant. Launch the
 tree printed by the driver. This packet descendant cannot embed its own hash.
