@@ -10,7 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from swingtrade.lane4a.admission import OperationalGrant, _eligibility_code, evaluate_eligibility
-from swingtrade.lane4a.digest import canonical_token
+from swingtrade.lane4a.digest import canonical_token, require_digest
 from swingtrade.lane4a.errors import TradeCompletionDurabilityRejected
 from swingtrade.lane4a.store import _audit, _require_open, load_economics
 from swingtrade.lane4a.types import AUTHORIZES_SUBMISSION, TRUST_BOUNDARY, ApprovalState
@@ -41,6 +41,10 @@ def persist_protected_plan(
     current = _require_open(connection, approval_request_id, recorded_at)
     if current.campaign_id != grant.campaign_id:
         raise TradeCompletionDurabilityRejected("CAMPAIGN_BINDING_MISMATCH")
+    if grant.account_namespace.strip() == "":
+        raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_ABSENT")
+    require_digest(grant.account_binding, code="ACCOUNT_BINDING_MISMATCH")
+    require_digest(grant.campaign_binding, code="CAMPAIGN_BINDING_MISMATCH")
     if current.approval_receipt_id is None or current.current_economics_digest is None:
         raise TradeCompletionDurabilityRejected("APPROVAL_RECEIPT_ABSENT")
     economics = load_economics(connection, approval_request_id, current.completion_revision)

@@ -29,6 +29,7 @@ v3 adds durable:
 - exit reservations, including UNKNOWN hold
 - concurrent exit arbitration
 - account and campaign bindings stored on the execution handoff
+- reconciliation claim after pre-dispatch, without resubmission
 
 Unfilled entry quantity is not an open position. Native OCO coverage is not
 double-counted.

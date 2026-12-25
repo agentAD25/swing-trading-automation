@@ -14,6 +14,7 @@ from swingtrade.lane4a.admission import admit_handoff
 from swingtrade.lane4a.consumer import (
     arbitrate_competing_exit,
     claim_exclusive_attempt,
+    claim_reconciliation_attempt,
     consumer_contract,
     hold_unknown_exit,
     persist_fill_event,
@@ -99,6 +100,7 @@ def _fill(
         ),
         lease_owner=owner,
         claim_generation=claim.claim_generation,
+        now=NOW,
     )
 
 
@@ -159,6 +161,7 @@ def test_partial_exit_and_quantity_conservation(pg_engine) -> None:
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
             recorded_at=NOW,
+            now=NOW,
         )
         snapshot = read_position_accounting(connection, view.admission.handoff_id)
         assert reserved.state == "RESERVED"
@@ -194,6 +197,7 @@ def test_oco_coverage_is_not_double_counted(pg_engine) -> None:
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
             recorded_at=NOW,
+            now=NOW,
         )
         reserve_exit_quantity(
             connection,
@@ -206,6 +210,7 @@ def test_oco_coverage_is_not_double_counted(pg_engine) -> None:
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
             recorded_at=NOW,
+            now=NOW,
         )
         snapshot = read_position_accounting(connection, view.admission.handoff_id)
         assert snapshot.outstanding_exit_reservations == Decimal("1")
@@ -227,6 +232,7 @@ def test_unknown_exit_does_not_release_reservation(pg_engine) -> None:
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
             recorded_at=NOW,
+            now=NOW,
         )
         held = hold_unknown_exit(
             connection,
@@ -234,6 +240,7 @@ def test_unknown_exit_does_not_release_reservation(pg_engine) -> None:
             account_binding=ACCOUNT,
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
+            now=NOW,
         )
         assert held.state == "UNKNOWN"
         with pytest.raises(TradeCompletionDurabilityRejected) as caught:
@@ -244,6 +251,7 @@ def test_unknown_exit_does_not_release_reservation(pg_engine) -> None:
                 lease_owner="worker_a",
                 claim_generation=claim.claim_generation,
                 reason="CANCELLED",
+                now=NOW,
             )
         assert caught.value.code == "UNKNOWN_RESERVATION_HELD"
         snapshot = read_position_accounting(connection, view.admission.handoff_id)
@@ -300,6 +308,7 @@ def test_stale_generation_cannot_record_fill(pg_engine) -> None:
                 ),
                 lease_owner="worker_a",
                 claim_generation=claim.claim_generation + 1,
+                now=NOW,
             )
         assert caught.value.code == "STALE_CLAIM_GENERATION"
 
@@ -327,6 +336,7 @@ def test_concurrent_exit_arbitration(pg_engine) -> None:
             lease_owner="worker_a",
             claim_generation=generation,
             recorded_at=NOW,
+            now=NOW,
         )
         second.execute(text("SET LOCAL lock_timeout = '1000ms'"))
         with pytest.raises(
@@ -349,6 +359,7 @@ def test_concurrent_exit_arbitration(pg_engine) -> None:
                 lease_owner="worker_a",
                 claim_generation=generation,
                 recorded_at=NOW,
+                now=NOW,
             )
         tx1.commit()
         tx2.rollback()
@@ -369,6 +380,7 @@ def test_concurrent_exit_arbitration(pg_engine) -> None:
             lease_owner="worker_a",
             claim_generation=generation,
             recorded_at=NOW,
+            now=NOW,
         )
         snapshot = read_position_accounting(connection, handoff_id)
         replay = arbitrate_competing_exit(
@@ -383,6 +395,7 @@ def test_concurrent_exit_arbitration(pg_engine) -> None:
             lease_owner="worker_a",
             claim_generation=generation,
             recorded_at=NOW,
+            now=NOW,
         )
         assert lost.outcome == "LOST"
         assert snapshot.outstanding_exit_reservations == Decimal("1")
@@ -462,6 +475,7 @@ def test_timed_and_conditional_reservations_compete_with_stop(pg_engine) -> None
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
             recorded_at=NOW,
+            now=NOW,
         )
         timed = arbitrate_competing_exit(
             connection,
@@ -475,6 +489,7 @@ def test_timed_and_conditional_reservations_compete_with_stop(pg_engine) -> None
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
             recorded_at=NOW + timedelta(seconds=1),
+            now=NOW,
         )
         conditional = arbitrate_competing_exit(
             connection,
@@ -488,7 +503,245 @@ def test_timed_and_conditional_reservations_compete_with_stop(pg_engine) -> None
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
             recorded_at=NOW + timedelta(seconds=2),
+            now=NOW,
         )
         assert stop.outcome == "WON"
         assert timed.outcome == "LOST"
         assert conditional.outcome == "LOST"
+
+
+def test_multiple_targets_cannot_exceed_open_position(pg_engine) -> None:
+    with pg_engine.begin() as connection:
+        _request, view, claim = _ready(connection, "tgts0001")
+        _fill(connection, view, claim, fill_id="entry_full", qty="1")
+        reserve_exit_quantity(
+            connection,
+            view.admission.handoff_id,
+            reservation_id="res_tgt_a",
+            exit_kind="TARGET",
+            quantity=Decimal("0.4"),
+            coverage_group=None,
+            account_binding=ACCOUNT,
+            lease_owner="worker_a",
+            claim_generation=claim.claim_generation,
+            recorded_at=NOW,
+            now=NOW,
+        )
+        reserve_exit_quantity(
+            connection,
+            view.admission.handoff_id,
+            reservation_id="res_tgt_b",
+            exit_kind="TARGET",
+            quantity=Decimal("0.4"),
+            coverage_group=None,
+            account_binding=ACCOUNT,
+            lease_owner="worker_a",
+            claim_generation=claim.claim_generation,
+            recorded_at=NOW,
+            now=NOW,
+        )
+        with pytest.raises(TradeCompletionDurabilityRejected) as caught:
+            reserve_exit_quantity(
+                connection,
+                view.admission.handoff_id,
+                reservation_id="res_tgt_c",
+                exit_kind="TARGET",
+                quantity=Decimal("0.4"),
+                coverage_group=None,
+                account_binding=ACCOUNT,
+                lease_owner="worker_a",
+                claim_generation=claim.claim_generation,
+                recorded_at=NOW,
+                now=NOW,
+            )
+        assert caught.value.code == "OVERFILL_DENIED"
+        snapshot = read_position_accounting(connection, view.admission.handoff_id)
+        assert snapshot.outstanding_exit_reservations == Decimal("0.8")
+        assert snapshot.remaining_available_exit_qty == Decimal("0.2")
+
+
+def test_cancel_replace_releases_then_reserves(pg_engine) -> None:
+    with pg_engine.begin() as connection:
+        _request, view, claim = _ready(connection, "repl0001")
+        _fill(connection, view, claim, fill_id="entry_full", qty="1")
+        reserve_exit_quantity(
+            connection,
+            view.admission.handoff_id,
+            reservation_id="res_old_stop",
+            exit_kind="STOP",
+            quantity=Decimal("1"),
+            coverage_group=None,
+            account_binding=ACCOUNT,
+            lease_owner="worker_a",
+            claim_generation=claim.claim_generation,
+            recorded_at=NOW,
+            now=NOW,
+        )
+        released = release_exit(
+            connection,
+            "res_old_stop",
+            account_binding=ACCOUNT,
+            lease_owner="worker_a",
+            claim_generation=claim.claim_generation,
+            reason="REPLACED",
+            now=NOW,
+        )
+        replacement = reserve_exit_quantity(
+            connection,
+            view.admission.handoff_id,
+            reservation_id="res_new_stop",
+            exit_kind="CANCEL_REPLACE",
+            quantity=Decimal("1"),
+            coverage_group=None,
+            account_binding=ACCOUNT,
+            lease_owner="worker_a",
+            claim_generation=claim.claim_generation,
+            recorded_at=NOW,
+            now=NOW,
+        )
+        snapshot = read_position_accounting(connection, view.admission.handoff_id)
+        assert released.state == "RELEASED"
+        assert replacement.state == "RESERVED"
+        assert snapshot.outstanding_exit_reservations == Decimal("1")
+
+
+def test_expired_lease_requires_reconciliation_claim(pg_engine) -> None:
+    with pg_engine.begin() as connection:
+        _request, view, claim = _ready(connection, "lease001")
+        handoff_id = view.admission.handoff_id
+        generation = claim.claim_generation
+    later = NOW + timedelta(seconds=31)
+    with pg_engine.begin() as connection:
+        with pytest.raises(TradeCompletionDurabilityRejected) as expired:
+            persist_fill_event(
+                connection,
+                handoff_id,
+                FillEvent(
+                    broker_fill_id="late_fill",
+                    broker_order_id="brokerentry1",
+                    client_order_id=view.admission.client_order_id,
+                    role="ENTRY",
+                    cumulative_qty=Decimal("1"),
+                    observed_at=later,
+                    account_binding=ACCOUNT,
+                ),
+                lease_owner="worker_a",
+                claim_generation=generation,
+                now=later,
+            )
+        assert expired.value.code == "LEASE_EXPIRED"
+        recovered = claim_reconciliation_attempt(
+            connection, handoff_id, lease_owner="worker_b", now=later
+        )
+        assert recovered.claim_generation == generation + 1
+        assert recovered.broker_state == "SUBMISSION_NOTED"
+        applied = persist_fill_event(
+            connection,
+            handoff_id,
+            FillEvent(
+                broker_fill_id="late_fill",
+                broker_order_id="brokerentry1",
+                client_order_id=view.admission.client_order_id,
+                role="ENTRY",
+                cumulative_qty=Decimal("1"),
+                observed_at=later,
+                account_binding=ACCOUNT,
+            ),
+            lease_owner="worker_b",
+            claim_generation=recovered.claim_generation,
+            now=later,
+        )
+        reserved = arbitrate_competing_exit(
+            connection,
+            handoff_id,
+            trigger_kind="STOP",
+            reservation_id="res_recover_stop",
+            exit_kind="STOP",
+            quantity=Decimal("1"),
+            coverage_group=None,
+            account_binding=ACCOUNT,
+            lease_owner="worker_b",
+            claim_generation=recovered.claim_generation,
+            recorded_at=later,
+            now=later,
+        )
+        view_after = reconcile_handoff_view(connection, handoff_id)
+        assert applied.applied_delta == Decimal("1")
+        assert reserved.outcome == "WON"
+        assert view_after["may_resubmit"] is False
+        with pytest.raises(TradeCompletionDurabilityRejected) as reclaim:
+            claim_exclusive_attempt(
+                connection, handoff_id, lease_owner="worker_b", now=later
+            )
+        assert reclaim.value.code == "RECONCILIATION_ONLY"
+
+
+def test_duplicate_outbox_claim_replays_same_generation(pg_engine) -> None:
+    with pg_engine.begin() as connection:
+        request, _frozen = _open_approved(connection, "dupclaim1")
+        view = require_admitted_handoff(
+            connection,
+            request,
+            grant=grant(),
+            recorded_at=NOW,
+            event_id="event_dupclaim1",
+        )
+        first = claim_exclusive_attempt(
+            connection, view.admission.handoff_id, lease_owner="worker_a", now=NOW
+        )
+        replay = claim_exclusive_attempt(
+            connection, view.admission.handoff_id, lease_owner="worker_a", now=NOW
+        )
+        assert replay.claim_generation == first.claim_generation
+        assert view.account_binding == ACCOUNT
+
+
+def test_oco_fill_cancels_sibling_reservation(pg_engine) -> None:
+    with pg_engine.begin() as connection:
+        _request, view, claim = _ready(connection, "ocofill1")
+        _fill(connection, view, claim, fill_id="entry_full", qty="1")
+        reserve_exit_quantity(
+            connection,
+            view.admission.handoff_id,
+            reservation_id="res_stop_fill",
+            exit_kind="STOP",
+            quantity=Decimal("1"),
+            coverage_group="oco_fill_1",
+            account_binding=ACCOUNT,
+            lease_owner="worker_a",
+            claim_generation=claim.claim_generation,
+            recorded_at=NOW,
+            now=NOW,
+        )
+        reserve_exit_quantity(
+            connection,
+            view.admission.handoff_id,
+            reservation_id="res_tgt_fill",
+            exit_kind="TARGET",
+            quantity=Decimal("1"),
+            coverage_group="oco_fill_1",
+            account_binding=ACCOUNT,
+            lease_owner="worker_a",
+            claim_generation=claim.claim_generation,
+            recorded_at=NOW,
+            now=NOW,
+        )
+        _fill(
+            connection,
+            view,
+            claim,
+            fill_id="stop_fill",
+            qty="1",
+            role="EXIT",
+            order_id="brokerexit02",
+        )
+        sibling = connection.execute(
+            text(
+                "SELECT state FROM lane4a_exit_reservations "
+                "WHERE reservation_id = 'res_tgt_fill'"
+            )
+        ).scalar()
+        snapshot = read_position_accounting(connection, view.admission.handoff_id)
+        assert sibling == "CANCELLED"
+        assert snapshot.open_position == Decimal("0")
+        assert snapshot.outstanding_exit_reservations == Decimal("0")

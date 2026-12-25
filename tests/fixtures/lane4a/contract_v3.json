@@ -11,6 +11,7 @@
     "require_authenticated_approval",
     "require_admitted_handoff",
     "claim_exclusive_attempt",
+    "claim_reconciliation_attempt",
     "persist_pre_dispatch",
     "persist_unknown",
     "persist_fill_event",

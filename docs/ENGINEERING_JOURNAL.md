@@ -3,6 +3,35 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-25 — Lane 4A accounting lease, reconciliation, and stored account binding
+
+### Scope
+
+Correct confirmed v3 accounting defects on
+`cursor/db-lane4a-trade-completion-durability` without rewriting
+`b5e8edc6f8d4a9fcb8af9f4beead1a897975015b`. This entry does not merge PR
+#185 or PR #188, does not change `migrations/env.py`, does not migrate
+operational PostgreSQL, and does not submit a broker order.
+
+### Confirmed defects
+
+- Fill, reservation, and arbitration mutations did not reject an expired
+  lease.
+- After `SUBMISSION_NOTED`, execution claim is reconciliation-only, so a
+  restarted worker could not take accounting ownership.
+- Consumer admission returned the caller grant account binding rather than
+  the stored handoff binding.
+- Native OCO sibling reservations were marked filled instead of cancelled.
+
+### Repair
+
+- Accounting mutations now require owner, generation, unexpired lease, and
+  stored account/intent binding.
+- `claim_reconciliation_attempt` takes accounting ownership after
+  pre-dispatch and does not authorize resubmission.
+- `require_admitted_handoff` returns the stored account binding.
+- OCO sibling reservations cancel when the covering leg fills.
+
 ## 2026-12-25 — Lane 4A durable execution accounting and Lane 2A contract
 
 ### Scope

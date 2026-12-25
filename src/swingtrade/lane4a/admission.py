@@ -13,7 +13,7 @@ from sqlalchemy.engine import Connection
 
 from swingtrade.execution_ledger import LedgerConflict, LedgerRejected, LedgerUnavailable
 from swingtrade.execution_ledger_paper import PaperIntent, record_paper_intent
-from swingtrade.lane4a.digest import canonical_token
+from swingtrade.lane4a.digest import canonical_token, require_digest
 from swingtrade.lane4a.errors import (
     TradeCompletionDurabilityConflict,
     TradeCompletionDurabilityRejected,
@@ -222,6 +222,10 @@ def _require_caller_bindings(grant: OperationalGrant | None) -> None:
         raise TradeCompletionDurabilityRejected("LIVE_DESTINATION_DENIED")
     if grant.host != PAPER_HOST or grant.environment != PAPER_ENVIRONMENT:
         raise TradeCompletionDurabilityRejected("HOST_DENIED")
+    if grant.account_namespace.strip() == "":
+        raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_ABSENT")
+    require_digest(grant.account_binding, code="ACCOUNT_BINDING_MISMATCH")
+    require_digest(grant.campaign_binding, code="CAMPAIGN_BINDING_MISMATCH")
 
 
 def _eligibility_code(

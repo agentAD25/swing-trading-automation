@@ -30,13 +30,19 @@ from swingtrade.lane4a.errors import TradeCompletionDurabilityRejected
 from swingtrade.lane4a.handoff import (
     HandoffClaim,
     claim_handoff,
+    claim_reconciliation,
     consume_handoff,
     note_submission,
     record_unknown_broker_outcome,
     recover_handoff,
 )
 from swingtrade.lane4a.protection import ProtectedPlanResult, persist_protected_plan
-from swingtrade.lane4a.store import ApprovalSnapshot, load_economics, load_request
+from swingtrade.lane4a.store import (
+    ApprovalSnapshot,
+    load_economics,
+    load_handoff_account,
+    load_request,
+)
 from swingtrade.lane4a.types import AUTHORIZES_SUBMISSION, CONTRACT_VERSION, TRUST_BOUNDARY
 
 
@@ -99,12 +105,17 @@ def require_admitted_handoff(
     economics = load_economics(connection, approval_request_id, approval.completion_revision)
     if economics is None:
         raise TradeCompletionDurabilityRejected("ECONOMICS_ABSENT")
+    stored = load_handoff_account(connection, admission.handoff_id)
+    if stored["account_binding"] != grant.account_binding:
+        raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_MISMATCH")
+    if stored["campaign_id"] != grant.campaign_id:
+        raise TradeCompletionDurabilityRejected("CAMPAIGN_BINDING_MISMATCH")
     return AdmittedHandoffView(
         approval=approval,
         admission=admission,
         economics_digest=str(economics["economics_digest"]),
-        account_binding=grant.account_binding,
-        campaign_id=grant.campaign_id,
+        account_binding=stored["account_binding"],
+        campaign_id=stored["campaign_id"],
         authorizes_submission=False,
     )
 
@@ -118,6 +129,23 @@ def claim_exclusive_attempt(
     lease_seconds: int = 30,
 ) -> HandoffClaim:
     return claim_handoff(
+        connection,
+        handoff_id,
+        lease_owner=lease_owner,
+        now=now,
+        lease_seconds=lease_seconds,
+    )
+
+
+def claim_reconciliation_attempt(
+    connection: Connection,
+    handoff_id: str,
+    *,
+    lease_owner: str,
+    now: datetime,
+    lease_seconds: int = 30,
+) -> HandoffClaim:
+    return claim_reconciliation(
         connection,
         handoff_id,
         lease_owner=lease_owner,
@@ -167,6 +195,7 @@ def persist_fill_event(
     *,
     lease_owner: str,
     claim_generation: int,
+    now: datetime,
 ) -> FillApplyResult:
     return record_fill_event(
         connection,
@@ -174,6 +203,7 @@ def persist_fill_event(
         event,
         lease_owner=lease_owner,
         claim_generation=claim_generation,
+        now=now,
     )
 
 
@@ -189,6 +219,7 @@ def reserve_exit_quantity(
     lease_owner: str,
     claim_generation: int,
     recorded_at: datetime,
+    now: datetime,
 ) -> ExitReservation:
     return reserve_exit(
         connection,
@@ -201,6 +232,7 @@ def reserve_exit_quantity(
         lease_owner=lease_owner,
         claim_generation=claim_generation,
         recorded_at=recorded_at,
+        now=now,
     )
 
 
@@ -211,6 +243,7 @@ def hold_unknown_exit(
     account_binding: str,
     lease_owner: str,
     claim_generation: int,
+    now: datetime,
 ) -> ExitReservation:
     return mark_exit_unknown(
         connection,
@@ -218,6 +251,7 @@ def hold_unknown_exit(
         account_binding=account_binding,
         lease_owner=lease_owner,
         claim_generation=claim_generation,
+        now=now,
     )
 
 
@@ -229,6 +263,7 @@ def release_exit(
     lease_owner: str,
     claim_generation: int,
     reason: str,
+    now: datetime,
 ) -> ExitReservation:
     return release_exit_reservation(
         connection,
@@ -237,6 +272,7 @@ def release_exit(
         lease_owner=lease_owner,
         claim_generation=claim_generation,
         reason=reason,
+        now=now,
     )
 
 
@@ -253,6 +289,7 @@ def arbitrate_competing_exit(
     lease_owner: str,
     claim_generation: int,
     recorded_at: datetime,
+    now: datetime,
 ) -> ArbitrationResult:
     return arbitrate_exit(
         connection,
@@ -266,6 +303,7 @@ def arbitrate_competing_exit(
         lease_owner=lease_owner,
         claim_generation=claim_generation,
         recorded_at=recorded_at,
+        now=now,
     )
 
 

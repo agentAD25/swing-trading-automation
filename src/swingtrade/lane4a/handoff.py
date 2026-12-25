@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -125,6 +126,62 @@ def claim_handoff(
     )
     claimed = _lock_handoff(connection, handoff_id)
     return _claim_from_row(claimed, next_state.value, binding)
+
+
+def claim_reconciliation(
+    connection: Connection,
+    handoff_id: str,
+    *,
+    lease_owner: str,
+    now: datetime,
+    lease_seconds: int = 30,
+) -> HandoffClaim:
+    """Take exclusive accounting ownership after pre-dispatch. Does not resubmit."""
+
+    _require_transaction(connection)
+    _require_lease_seconds(lease_seconds)
+    if lease_owner.strip() == "":
+        raise TradeCompletionDurabilityRejected("LEASE_OWNER_REJECTED")
+    row = _lock_handoff(connection, handoff_id)
+    binding = _require_live_binding(connection, row, now)
+    _require_stored_account_binding(connection, row)
+    current = BrokerExecutionState(str(row["broker_state"]))
+    if current not in _RECONCILE_ONLY_STATES:
+        raise TradeCompletionDurabilityRejected("RECONCILIATION_CLAIM_REJECTED")
+    expires = row["lease_expires_at"]
+    owner = row["lease_owner"]
+    generation = int(str(row["claim_generation"]))
+    if owner == lease_owner and isinstance(expires, datetime) and expires > now:
+        return _claim_from_row(row, current.value, binding)
+    if isinstance(expires, datetime) and expires > now and owner not in {None, lease_owner}:
+        raise TradeCompletionDurabilityConflict("HANDOFF_LEASE_HELD")
+    generation += 1
+    lease_until = now + timedelta(seconds=lease_seconds)
+    try:
+        connection.execute(
+            text(
+                "UPDATE lane4a_execution_handoffs SET lease_owner = :owner, "
+                "lease_expires_at = :expires, claim_generation = :generation "
+                "WHERE handoff_id = :id"
+            ),
+            {
+                "owner": lease_owner,
+                "expires": lease_until,
+                "generation": generation,
+                "id": handoff_id,
+            },
+        )
+    except SQLAlchemyError:
+        raise TradeCompletionDurabilityUnavailable() from None
+    _audit(
+        connection,
+        "execution_handoff",
+        handoff_id,
+        "RECONCILIATION_CLAIMED",
+        {"generation": generation, "may_resubmit": False},
+    )
+    claimed = _lock_handoff(connection, handoff_id)
+    return _claim_from_row(claimed, current.value, binding)
 
 
 def note_submission(
@@ -277,6 +334,9 @@ def recover_handoff(connection: Connection, handoff_id: str) -> dict[str, object
         "restart_class": lifecycle.restart_class,
         "authorizes_submission": False,
         "may_resubmit": False,
+        "account_namespace": row.get("account_namespace"),
+        "account_binding": row.get("account_binding"),
+        "campaign_binding": row.get("campaign_binding"),
         "reconciliation_only": str(row["broker_state"])
         in {state.value for state in _RECONCILE_ONLY_STATES},
     }
@@ -306,6 +366,32 @@ def _require_execution_lease(
     if current not in allowed:
         raise TradeCompletionDurabilityRejected("ILLEGAL_TRANSITION")
     return row, binding
+
+
+def _require_stored_account_binding(
+    connection: Connection, row: dict[str, object]
+) -> None:
+    if not row.get("account_binding") or not row.get("account_namespace"):
+        raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_ABSENT")
+    if not row.get("campaign_binding"):
+        raise TradeCompletionDurabilityRejected("CAMPAIGN_BINDING_MISMATCH")
+    intent = connection.execute(
+        text("SELECT canonical_intent FROM order_intents WHERE intent_id = :id"),
+        {"id": row["intent_id"]},
+    ).mappings().first()
+    if intent is None:
+        raise TradeCompletionDurabilityRejected("INTENT_BINDING_MISMATCH")
+    payload = intent["canonical_intent"]
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+    if payload.get("account_binding") != str(row["account_binding"]):
+        raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_MISMATCH")
+    if payload.get("account_namespace") != str(row["account_namespace"]):
+        raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_MISMATCH")
+    if payload.get("campaign_binding") != str(row["campaign_binding"]):
+        raise TradeCompletionDurabilityRejected("CAMPAIGN_BINDING_MISMATCH")
+    if payload.get("campaign_id") != str(row["campaign_id"]):
+        raise TradeCompletionDurabilityRejected("CAMPAIGN_BINDING_MISMATCH")
 
 
 def _require_identity_binding(connection: Connection, row: dict[str, object]) -> str:

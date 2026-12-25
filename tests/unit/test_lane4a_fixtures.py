@@ -31,4 +31,5 @@ def test_contract_fixture_contains_required_cases() -> None:
     assert current["contract_version"] == "lane4a.trade_completion.3"
     assert current["authorizes_submission"] is False
     assert "persist_fill_event" in current["consumer_apis"]
+    assert "claim_reconciliation_attempt" in current["consumer_apis"]
     assert current["protected_operationally_executable"] is False

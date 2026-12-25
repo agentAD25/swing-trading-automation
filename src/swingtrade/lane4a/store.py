@@ -554,6 +554,27 @@ def load_request(connection: Connection, approval_request_id: str) -> ApprovalSn
     )
 
 
+def load_handoff_account(connection: Connection, handoff_id: str) -> dict[str, str]:
+    row = _one(
+        connection,
+        "SELECT account_namespace, account_binding, campaign_id, campaign_binding "
+        "FROM lane4a_execution_handoffs WHERE handoff_id = :id",
+        {"id": handoff_id},
+    )
+    if row is None:
+        raise TradeCompletionDurabilityRejected("HANDOFF_ABSENT")
+    if not row.get("account_binding") or not row.get("account_namespace"):
+        raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_ABSENT")
+    if not row.get("campaign_binding"):
+        raise TradeCompletionDurabilityRejected("CAMPAIGN_BINDING_MISMATCH")
+    return {
+        "account_namespace": str(row["account_namespace"]),
+        "account_binding": str(row["account_binding"]),
+        "campaign_id": str(row["campaign_id"]),
+        "campaign_binding": str(row["campaign_binding"]),
+    }
+
+
 def load_economics(
     connection: Connection, approval_request_id: str, completion_revision: int
 ) -> dict[str, Any] | None:

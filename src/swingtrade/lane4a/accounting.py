@@ -16,8 +16,14 @@ from swingtrade.lane4a.errors import (
     TradeCompletionDurabilityRejected,
     TradeCompletionDurabilityUnavailable,
 )
-from swingtrade.lane4a.handoff import _lock_handoff, _require_identity_binding
+from swingtrade.lane4a.handoff import (
+    _RECONCILE_ONLY_STATES,
+    _lock_handoff,
+    _require_identity_binding,
+    _require_stored_account_binding,
+)
 from swingtrade.lane4a.store import _audit
+from swingtrade.lane4a.types import BrokerExecutionState
 
 _ACTIVE_RESERVATION = frozenset({"RESERVED", "UNKNOWN"})
 _TERMINAL_RESERVATION = frozenset({"FILLED", "RELEASED", "CANCELLED"})
@@ -93,6 +99,7 @@ def record_fill_event(
     *,
     lease_owner: str,
     claim_generation: int,
+    now: datetime,
 ) -> FillApplyResult:
     row = _require_accounted_handoff(
         connection,
@@ -100,6 +107,8 @@ def record_fill_event(
         lease_owner=lease_owner,
         claim_generation=claim_generation,
         account_binding=event.account_binding,
+        now=now,
+        require_dispatched=True,
     )
     if event.client_order_id != str(row["client_order_id"]) and event.role == "ENTRY":
         raise TradeCompletionDurabilityRejected("BROKER_IDENTITY_CONFLICT")
@@ -183,7 +192,7 @@ def record_fill_event(
 def read_position(connection: Connection, handoff_id: str) -> PositionSnapshot:
     row = _lock_handoff(connection, handoff_id)
     _require_identity_binding(connection, row)
-    _require_stored_account(row)
+    _require_stored_account_binding(connection, row)
     accounting = _lock_accounting(connection, handoff_id)
     requested = _qty(accounting["requested_entry_qty"])
     entry = _qty(accounting["cumulative_entry_fills"])
@@ -221,6 +230,7 @@ def reserve_exit(
     lease_owner: str,
     claim_generation: int,
     recorded_at: datetime,
+    now: datetime,
 ) -> ExitReservation:
     _require_accounted_handoff(
         connection,
@@ -228,6 +238,8 @@ def reserve_exit(
         lease_owner=lease_owner,
         claim_generation=claim_generation,
         account_binding=account_binding,
+        now=now,
+        require_dispatched=True,
     )
     if exit_kind not in _EXIT_KINDS:
         raise TradeCompletionDurabilityRejected("EXIT_KIND_REJECTED")
@@ -296,6 +308,7 @@ def mark_exit_unknown(
     account_binding: str,
     lease_owner: str,
     claim_generation: int,
+    now: datetime,
 ) -> ExitReservation:
     row = _lock_reservation(connection, reservation_id)
     _require_accounted_handoff(
@@ -304,6 +317,8 @@ def mark_exit_unknown(
         lease_owner=lease_owner,
         claim_generation=claim_generation,
         account_binding=account_binding,
+        now=now,
+        require_dispatched=True,
     )
     if str(row["state"]) in _TERMINAL_RESERVATION:
         raise TradeCompletionDurabilityRejected("EXIT_INTENT_TERMINAL")
@@ -324,6 +339,7 @@ def release_exit_reservation(
     lease_owner: str,
     claim_generation: int,
     reason: str,
+    now: datetime,
 ) -> ExitReservation:
     if reason not in {"CANCELLED", "REJECTED", "REPLACED", "FILLED"}:
         raise TradeCompletionDurabilityRejected("EXIT_RELEASE_REASON_REJECTED")
@@ -335,6 +351,8 @@ def release_exit_reservation(
         lease_owner=lease_owner,
         claim_generation=claim_generation,
         account_binding=account_binding,
+        now=now,
+        require_dispatched=True,
     )
     if str(row["state"]) == "UNKNOWN":
         raise TradeCompletionDurabilityRejected("UNKNOWN_RESERVATION_HELD")
@@ -376,6 +394,7 @@ def arbitrate_exit(
     lease_owner: str,
     claim_generation: int,
     recorded_at: datetime,
+    now: datetime,
 ) -> ArbitrationResult:
     _require_accounted_handoff(
         connection,
@@ -383,6 +402,8 @@ def arbitrate_exit(
         lease_owner=lease_owner,
         claim_generation=claim_generation,
         account_binding=account_binding,
+        now=now,
+        require_dispatched=True,
     )
     arbitration_id = canonical_token("arb", f"{handoff_id}|{trigger_kind}|{reservation_id}")
     existing = _one(
@@ -411,6 +432,7 @@ def arbitrate_exit(
             lease_owner=lease_owner,
             claim_generation=claim_generation,
             recorded_at=recorded_at,
+            now=now,
         )
         outcome = "WON"
         winner = reserved.reservation_id
@@ -443,24 +465,26 @@ def _require_accounted_handoff(
     lease_owner: str,
     claim_generation: int,
     account_binding: str,
+    now: datetime,
+    require_dispatched: bool,
 ) -> dict[str, object]:
     row = _lock_handoff(connection, handoff_id)
     _require_identity_binding(connection, row)
-    _require_stored_account(row)
+    _require_stored_account_binding(connection, row)
     if str(row["account_binding"]) != account_binding:
         raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_MISMATCH")
     if row["lease_owner"] != lease_owner:
         raise TradeCompletionDurabilityConflict("HANDOFF_LEASE_HELD")
     if int(str(row["claim_generation"])) != claim_generation:
         raise TradeCompletionDurabilityConflict("STALE_CLAIM_GENERATION")
+    expires = row["lease_expires_at"]
+    if not isinstance(expires, datetime) or expires <= now:
+        raise TradeCompletionDurabilityRejected("LEASE_EXPIRED")
+    if require_dispatched:
+        current = BrokerExecutionState(str(row["broker_state"]))
+        if current not in _RECONCILE_ONLY_STATES:
+            raise TradeCompletionDurabilityRejected("FILL_BEFORE_DISPATCH")
     return row
-
-
-def _require_stored_account(row: dict[str, object]) -> None:
-    if not row.get("account_binding") or not row.get("account_namespace"):
-        raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_ABSENT")
-    if not row.get("campaign_binding"):
-        raise TradeCompletionDurabilityRejected("CAMPAIGN_BINDING_MISMATCH")
 
 
 def _lock_accounting(connection: Connection, handoff_id: str) -> dict[str, object]:
@@ -570,11 +594,16 @@ def _consume_reservations(
             if coverage:
                 connection.execute(
                     text(
-                        "UPDATE lane4a_exit_reservations SET state = 'FILLED' "
+                        "UPDATE lane4a_exit_reservations SET state = 'CANCELLED' "
                         "WHERE handoff_id = :handoff AND coverage_group = :coverage "
+                        "AND reservation_id <> :id "
                         "AND state IN ('RESERVED', 'UNKNOWN')"
                     ),
-                    {"handoff": handoff_id, "coverage": coverage},
+                    {
+                        "handoff": handoff_id,
+                        "coverage": coverage,
+                        "id": row["reservation_id"],
+                    },
                 )
             remaining -= qty
         else:
@@ -588,6 +617,27 @@ def _consume_reservations(
                     "id": row["reservation_id"],
                 },
             )
+            coverage = connection.execute(
+                text(
+                    "SELECT coverage_group FROM lane4a_exit_reservations "
+                    "WHERE reservation_id = :id"
+                ),
+                {"id": row["reservation_id"]},
+            ).scalar()
+            if coverage:
+                connection.execute(
+                    text(
+                        "UPDATE lane4a_exit_reservations SET state = 'CANCELLED' "
+                        "WHERE handoff_id = :handoff AND coverage_group = :coverage "
+                        "AND reservation_id <> :id "
+                        "AND state IN ('RESERVED', 'UNKNOWN')"
+                    ),
+                    {
+                        "handoff": handoff_id,
+                        "coverage": coverage,
+                        "id": row["reservation_id"],
+                    },
+                )
             remaining = Decimal("0")
 
 

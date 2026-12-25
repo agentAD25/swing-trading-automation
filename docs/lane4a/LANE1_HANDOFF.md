@@ -12,6 +12,7 @@ This packet is specialist evidence. It is not integration approval.
   `765a347452a8cad6004fb8aff66ddf966f3c4922` /
   `65f3b4f3a7312ff302dbc4f70baee29bfd4d597f`
 - Branch: `cursor/db-lane4a-trade-completion-durability`
+- Existing draft PR: `#189`
 - Successor SHA/tree: attested after this commit
 - Lane 3A PR #185 remains unmerged
 
