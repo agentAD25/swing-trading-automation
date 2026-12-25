@@ -165,8 +165,10 @@ def admit_handoff(
             text(
                 "INSERT INTO lane4a_execution_handoffs ("
                 "handoff_id, approval_receipt_id, intent_id, client_order_id, campaign_id, "
-                "economics_digest, admission_digest, broker_state) VALUES ("
-                ":handoff, :receipt, :intent, :client, :campaign, :econ, :digest, :broker)"
+                "economics_digest, admission_digest, broker_state, account_namespace, "
+                "account_binding, campaign_binding, requested_entry_qty) VALUES ("
+                ":handoff, :receipt, :intent, :client, :campaign, :econ, :digest, :broker, "
+                ":account_namespace, :account_binding, :campaign_binding, :qty)"
             ),
             {
                 "handoff": handoff_id,
@@ -177,7 +179,20 @@ def admit_handoff(
                 "econ": current.current_economics_digest,
                 "digest": admission.digest,
                 "broker": BrokerExecutionState.ADMITTED.value,
+                "account_namespace": grant.account_namespace,
+                "account_binding": grant.account_binding,
+                "campaign_binding": grant.campaign_binding,
+                "qty": str(payload["quantity"]),
             },
+        )
+        connection.execute(
+            text(
+                "INSERT INTO lane4a_position_accounting ("
+                "handoff_id, requested_entry_qty, cumulative_entry_fills, "
+                "cumulative_exit_fills, outstanding_exit_reservations, accounting_revision) "
+                "VALUES (:handoff, :qty, '0', '0', '0', 1)"
+            ),
+            {"handoff": handoff_id, "qty": str(payload["quantity"])},
         )
         _record_intended_protection(connection, handoff_id, payload)
         approval = transition_approval(
@@ -336,7 +351,8 @@ def _existing_handoff(
     row = connection.execute(
         text(
             "SELECT intent_id, client_order_id, campaign_id, economics_digest, "
-            "approval_receipt_id FROM lane4a_execution_handoffs WHERE handoff_id = :id"
+            "approval_receipt_id, account_namespace, account_binding, campaign_binding "
+            "FROM lane4a_execution_handoffs WHERE handoff_id = :id"
         ),
         {"id": handoff_id},
     ).mappings().first()
@@ -366,6 +382,12 @@ def _existing_handoff(
         raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_MISMATCH")
     if payload.get("account_namespace") != grant.account_namespace:
         raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_MISMATCH")
+    if str(row["account_binding"] or "") != grant.account_binding:
+        raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_MISMATCH")
+    if str(row["account_namespace"] or "") != grant.account_namespace:
+        raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_MISMATCH")
+    if str(row["campaign_binding"] or "") != grant.campaign_binding:
+        raise TradeCompletionDurabilityRejected("CAMPAIGN_BINDING_MISMATCH")
     return AdmissionResult(
         handoff_id=handoff_id,
         intent_id=str(row["intent_id"]),

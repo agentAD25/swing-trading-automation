@@ -75,6 +75,10 @@ CREATE TABLE IF NOT EXISTS lane4a_execution_handoffs (
     lease_expires_at TIMESTAMPTZ,
     claim_generation INTEGER NOT NULL DEFAULT 0,
     broker_state TEXT NOT NULL,
+    account_namespace TEXT,
+    account_binding CHAR(64),
+    campaign_binding CHAR(64),
+    requested_entry_qty TEXT,
     UNIQUE (approval_receipt_id, economics_digest)
 );
 
@@ -110,4 +114,70 @@ CREATE TABLE IF NOT EXISTS lane4a_audit_events (
     kind TEXT NOT NULL,
     payload JSONB NOT NULL,
     UNIQUE (aggregate_type, aggregate_id, aggregate_version)
+);
+
+ALTER TABLE lane4a_execution_handoffs
+    ADD COLUMN IF NOT EXISTS account_namespace TEXT;
+ALTER TABLE lane4a_execution_handoffs
+    ADD COLUMN IF NOT EXISTS account_binding CHAR(64);
+ALTER TABLE lane4a_execution_handoffs
+    ADD COLUMN IF NOT EXISTS campaign_binding CHAR(64);
+ALTER TABLE lane4a_execution_handoffs
+    ADD COLUMN IF NOT EXISTS requested_entry_qty TEXT;
+
+CREATE TABLE IF NOT EXISTS lane4a_fill_events (
+    fill_event_id TEXT PRIMARY KEY,
+    handoff_id TEXT NOT NULL REFERENCES lane4a_execution_handoffs (handoff_id),
+    broker_order_id TEXT NOT NULL,
+    client_order_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    cumulative_qty TEXT NOT NULL,
+    incremental_qty TEXT NOT NULL,
+    observed_at TIMESTAMPTZ NOT NULL,
+    payload_digest CHAR(64) NOT NULL,
+    applied BOOLEAN NOT NULL,
+    UNIQUE (handoff_id, broker_order_id, fill_event_id)
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_position_accounting (
+    handoff_id TEXT PRIMARY KEY REFERENCES lane4a_execution_handoffs (handoff_id),
+    requested_entry_qty TEXT NOT NULL,
+    cumulative_entry_fills TEXT NOT NULL,
+    cumulative_exit_fills TEXT NOT NULL,
+    outstanding_exit_reservations TEXT NOT NULL,
+    accounting_revision INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_exit_reservations (
+    reservation_id TEXT PRIMARY KEY,
+    handoff_id TEXT NOT NULL REFERENCES lane4a_execution_handoffs (handoff_id),
+    exit_kind TEXT NOT NULL,
+    quantity TEXT NOT NULL,
+    state TEXT NOT NULL,
+    coverage_group TEXT,
+    created_at TIMESTAMPTZ NOT NULL,
+    UNIQUE (handoff_id, reservation_id)
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_exit_arbitrations (
+    arbitration_id TEXT PRIMARY KEY,
+    handoff_id TEXT NOT NULL REFERENCES lane4a_execution_handoffs (handoff_id),
+    trigger_kind TEXT NOT NULL,
+    winner_reservation_id TEXT,
+    outcome TEXT NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_protected_plans (
+    plan_id TEXT PRIMARY KEY,
+    approval_receipt_id TEXT NOT NULL UNIQUE REFERENCES lane4a_approval_receipts (approval_receipt_id),
+    approval_request_id TEXT NOT NULL REFERENCES lane4a_approval_requests (approval_request_id),
+    economics_digest CHAR(64) NOT NULL,
+    campaign_id TEXT NOT NULL,
+    account_namespace TEXT NOT NULL,
+    account_binding CHAR(64) NOT NULL,
+    intended_protection JSONB NOT NULL,
+    operationally_executable BOOLEAN NOT NULL DEFAULT FALSE,
+    authorizes_submission BOOLEAN NOT NULL DEFAULT FALSE,
+    recorded_at TIMESTAMPTZ NOT NULL
 );

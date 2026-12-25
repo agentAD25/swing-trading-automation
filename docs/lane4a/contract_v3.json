@@ -1,0 +1,6 @@
+{
+  "contract_version": "lane4a.trade_completion.3",
+  "authorizes_submission": false,
+  "protected_operationally_executable": false,
+  "consumer_module": "swingtrade.lane4a.consumer"
+}

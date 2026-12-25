@@ -1,59 +1,40 @@
-# Lane 1 handoff — Lane 4A trade-completion durability
+# Lane 1 handoff — Lane 4A execution accounting
 
 This packet is specialist evidence. It is not integration approval.
 
 ## Identities
 
-- Canonical main: `f081791705498fff14bf064e9ef2357307f83ad4` /
-  `017fc4cd055a7b53346f41f92aa599fe75b07010`
-- Preserved certified predecessor: `df3e0ce6daa51229966f947c6c06534ae04089b2` /
-  `d8822d45c20be91f24d5623c34eb0dcbec90f80b`
+- Canonical main: `7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+  `35598d2f9c89116e441311f7db7a1082244a7616`
+- Preserved Lane 4A predecessor: `b5e8edc6f8d4a9fcb8af9f4beead1a897975015b` /
+  `fb592f4980b5aec561af0d1b571eba49c2ca7e61`
+- Lane 2A certified consumer: PR #188
+  `765a347452a8cad6004fb8aff66ddf966f3c4922` /
+  `65f3b4f3a7312ff302dbc4f70baee29bfd4d597f`
 - Branch: `cursor/db-lane4a-trade-completion-durability`
-- Successor SHA/tree: attested after this commit; this file cannot embed its
-  own hash
-- Lane 3A PR #185 remains unmerged:
-  `c214937ca5225047dc1733cf5b2dd95bd4834023` /
-  `468281e60b023d669cdd7c9c18133c9392a32dfb`
+- Successor SHA/tree: attested after this commit
+- Lane 3A PR #185 remains unmerged
 
-## Schema and contract
+## Contract
 
-- Contract: `docs/lane4a/CONTRACT.md` (`lane4a.trade_completion.2`)
-- Additive SQL: `src/swingtrade/lane4a/schema.sql`
-- Canonical Alembic chain is unchanged (`0001`–`0004`)
-- Guarded entry point `migrations/env.py` is unchanged
-- Proposed review artifact: `docs/lane4a/PROPOSED_MIGRATION.md`
-
-## Confirmed corrections
-
-- UNKNOWN and SUBMISSION_NOTED cannot be reclaimed as executable claims
-- Lease fencing requires owner, generation, bounded duration, and expiration
-- Consume derives approval identity from the persisted receipt
-- Caller grant dataclasses are not operational proof
-- Required protection remains non-executable and is not downgraded
-
-## Migration governance implications
-
-Lane 4A prepared disposable upgrade evidence and a proposed 0005 review stub.
-Guarded-chain acceptance remains a Lane 1 decision. Do not run
-`alembic upgrade head` against operational PostgreSQL from this branch.
-
-## Shared documentation reconciliation
-
-`docs/CURRENT_STATE.md` and `docs/ENGINEERING_JOURNAL.md` record this
-candidate. `docs/WORKSTREAM_*.md` remain Lane 1 owned.
+- `lane4a.trade_completion.3`
+- Consumer interface: `docs/lane4a/CONSUMER.md`
+- Guarded Alembic chain unchanged (`0001`–`0004`)
+- Proposed 0005 remains review-only
 
 ## Remaining integration decisions
 
 1. Independent exact-tree verification of the successor
-2. Lane 1 guarded-allowlist change if 0005 is accepted
-3. Operator grant before any operational migration
-4. Lane 2A consumer update to contract v2
+2. Reconcile this branch with current canonical main `7f27241`
+3. Guarded-allowlist change if 0005 is accepted
+4. Operator grant before operational migration
+5. Lane 2A adapter wiring after Lane 4A integration
 
-## Recommended integration sequence
+## Recommended sequence
 
-1. Integrate Lane 3A PR #185 only after its own independent verification and
-   Operator decision. Lane 4A does not merge it.
-2. Integrate Lane 4A persistence after independent verification of the
-   successor, not the predecessor.
-3. Lane 2A consumes `tests/fixtures/lane4a/contract_v2.json`.
-4. Operational schema application is a separate attended grant.
+1. Integrate Lane 3A PR #185 only after its own verification and Operator
+   decision
+2. Integrate this Lane 4A successor after independent verification
+3. Lane 2A replaces `SyntheticDurabilityPort` with
+   `swingtrade.lane4a.consumer`
+4. Operational schema application remains a separate attended grant

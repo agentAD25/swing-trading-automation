@@ -35,7 +35,7 @@ CANONICAL_TABLES = (
     "order_intents",
     "instruction_receipts",
 )
-LANE4A_TABLES = (
+LANE4A_V2_TABLES = (
     "lane4a_trade_ideas",
     "lane4a_approval_requests",
     "lane4a_send_attempts",
@@ -46,6 +46,13 @@ LANE4A_TABLES = (
     "lane4a_broker_orders",
     "lane4a_reconciliations",
     "lane4a_audit_events",
+)
+LANE4A_TABLES = LANE4A_V2_TABLES + (
+    "lane4a_fill_events",
+    "lane4a_position_accounting",
+    "lane4a_exit_reservations",
+    "lane4a_exit_arbitrations",
+    "lane4a_protected_plans",
 )
 DISPOSABLE_TABLES = CANONICAL_TABLES + LANE4A_TABLES
 FORBIDDEN_CLIENT_PORTS = frozenset({5432, 5433, 55433})
@@ -90,12 +97,17 @@ def apply_lane4a_schema(
 
     _refuse_operational_database(connection)
     present = _present_tables(connection, LANE4A_TABLES)
-    if present and present != set(LANE4A_TABLES):
+    present_v2 = _present_tables(connection, LANE4A_V2_TABLES)
+    if present_v2 and present_v2 != set(LANE4A_V2_TABLES):
         raise TradeCompletionDurabilityRejected("PARTIAL_SCHEMA_REJECTED")
-    if present == set(LANE4A_TABLES):
-        _require_canonical_tables(connection)
-        return
+    if present and present != set(LANE4A_TABLES) and present_v2 != set(LANE4A_V2_TABLES):
+        raise TradeCompletionDurabilityRejected("PARTIAL_SCHEMA_REJECTED")
     _require_canonical_tables(connection)
+    if present == set(LANE4A_TABLES) and fail_after is None:
+        sql = SCHEMA_SQL.read_text(encoding="utf-8")
+        for statement in _statements(sql):
+            connection.execute(text(statement))
+        return
     sql = SCHEMA_SQL.read_text(encoding="utf-8")
     statements = _statements(sql)
     for index, statement in enumerate(statements, start=1):

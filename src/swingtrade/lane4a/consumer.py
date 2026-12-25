@@ -1,0 +1,317 @@
+"""Typed Lane 2A consumption interface for Lane 4A durability.
+
+The caller owns the connection and commit. This module does not submit
+orders, open sockets, or treat a caller account identifier as authentication.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy.engine import Connection
+
+from swingtrade.lane4a.accounting import (
+    ArbitrationResult,
+    ExitReservation,
+    FillApplyResult,
+    FillEvent,
+    PositionSnapshot,
+    arbitrate_exit,
+    mark_exit_unknown,
+    read_position,
+    record_fill_event,
+    release_exit_reservation,
+    reserve_exit,
+)
+from swingtrade.lane4a.admission import AdmissionResult, OperationalGrant, admit_handoff
+from swingtrade.lane4a.errors import TradeCompletionDurabilityRejected
+from swingtrade.lane4a.handoff import (
+    HandoffClaim,
+    claim_handoff,
+    consume_handoff,
+    note_submission,
+    record_unknown_broker_outcome,
+    recover_handoff,
+)
+from swingtrade.lane4a.protection import ProtectedPlanResult, persist_protected_plan
+from swingtrade.lane4a.store import ApprovalSnapshot, load_economics, load_request
+from swingtrade.lane4a.types import AUTHORIZES_SUBMISSION, CONTRACT_VERSION, TRUST_BOUNDARY
+
+
+@dataclass(frozen=True)
+class ConsumerContract:
+    contract_version: str
+    authorizes_submission: bool
+    trust_boundary: str
+    operational_permission_required: bool
+
+
+@dataclass(frozen=True)
+class AdmittedHandoffView:
+    approval: ApprovalSnapshot
+    admission: AdmissionResult
+    economics_digest: str
+    account_binding: str
+    campaign_id: str
+    authorizes_submission: bool
+
+
+def consumer_contract() -> ConsumerContract:
+    return ConsumerContract(
+        contract_version=CONTRACT_VERSION,
+        authorizes_submission=AUTHORIZES_SUBMISSION,
+        trust_boundary=TRUST_BOUNDARY,
+        operational_permission_required=True,
+    )
+
+
+def require_authenticated_approval(
+    connection: Connection, approval_request_id: str
+) -> ApprovalSnapshot:
+    current = load_request(connection, approval_request_id)
+    if current is None:
+        raise TradeCompletionDurabilityRejected("REQUEST_ABSENT")
+    if current.approval_receipt_id is None or not current.attended_confirmed:
+        raise TradeCompletionDurabilityRejected("DURABLE_APPROVAL_REQUIRED")
+    if current.revoked:
+        raise TradeCompletionDurabilityRejected("APPROVAL_REVOKED")
+    return current
+
+
+def require_admitted_handoff(
+    connection: Connection,
+    approval_request_id: str,
+    *,
+    grant: OperationalGrant,
+    recorded_at: datetime,
+    event_id: str,
+) -> AdmittedHandoffView:
+    approval = require_authenticated_approval(connection, approval_request_id)
+    admission = admit_handoff(
+        connection,
+        approval_request_id,
+        grant=grant,
+        recorded_at=recorded_at,
+        event_id=event_id,
+    )
+    economics = load_economics(connection, approval_request_id, approval.completion_revision)
+    if economics is None:
+        raise TradeCompletionDurabilityRejected("ECONOMICS_ABSENT")
+    return AdmittedHandoffView(
+        approval=approval,
+        admission=admission,
+        economics_digest=str(economics["economics_digest"]),
+        account_binding=grant.account_binding,
+        campaign_id=grant.campaign_id,
+        authorizes_submission=False,
+    )
+
+
+def claim_exclusive_attempt(
+    connection: Connection,
+    handoff_id: str,
+    *,
+    lease_owner: str,
+    now: datetime,
+    lease_seconds: int = 30,
+) -> HandoffClaim:
+    return claim_handoff(
+        connection,
+        handoff_id,
+        lease_owner=lease_owner,
+        now=now,
+        lease_seconds=lease_seconds,
+    )
+
+
+def persist_pre_dispatch(
+    connection: Connection,
+    handoff_id: str,
+    *,
+    lease_owner: str,
+    claim_generation: int,
+    now: datetime,
+) -> HandoffClaim:
+    return note_submission(
+        connection,
+        handoff_id,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        now=now,
+    )
+
+
+def persist_unknown(
+    connection: Connection,
+    handoff_id: str,
+    *,
+    lease_owner: str,
+    claim_generation: int,
+    now: datetime,
+) -> HandoffClaim:
+    return record_unknown_broker_outcome(
+        connection,
+        handoff_id,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        now=now,
+    )
+
+
+def persist_fill_event(
+    connection: Connection,
+    handoff_id: str,
+    event: FillEvent,
+    *,
+    lease_owner: str,
+    claim_generation: int,
+) -> FillApplyResult:
+    return record_fill_event(
+        connection,
+        handoff_id,
+        event,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+    )
+
+
+def reserve_exit_quantity(
+    connection: Connection,
+    handoff_id: str,
+    *,
+    reservation_id: str,
+    exit_kind: str,
+    quantity: Decimal,
+    coverage_group: str | None,
+    account_binding: str,
+    lease_owner: str,
+    claim_generation: int,
+    recorded_at: datetime,
+) -> ExitReservation:
+    return reserve_exit(
+        connection,
+        handoff_id,
+        reservation_id=reservation_id,
+        exit_kind=exit_kind,
+        quantity=quantity,
+        coverage_group=coverage_group,
+        account_binding=account_binding,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        recorded_at=recorded_at,
+    )
+
+
+def hold_unknown_exit(
+    connection: Connection,
+    reservation_id: str,
+    *,
+    account_binding: str,
+    lease_owner: str,
+    claim_generation: int,
+) -> ExitReservation:
+    return mark_exit_unknown(
+        connection,
+        reservation_id,
+        account_binding=account_binding,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+    )
+
+
+def release_exit(
+    connection: Connection,
+    reservation_id: str,
+    *,
+    account_binding: str,
+    lease_owner: str,
+    claim_generation: int,
+    reason: str,
+) -> ExitReservation:
+    return release_exit_reservation(
+        connection,
+        reservation_id,
+        account_binding=account_binding,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        reason=reason,
+    )
+
+
+def arbitrate_competing_exit(
+    connection: Connection,
+    handoff_id: str,
+    *,
+    trigger_kind: str,
+    reservation_id: str,
+    exit_kind: str,
+    quantity: Decimal,
+    coverage_group: str | None,
+    account_binding: str,
+    lease_owner: str,
+    claim_generation: int,
+    recorded_at: datetime,
+) -> ArbitrationResult:
+    return arbitrate_exit(
+        connection,
+        handoff_id,
+        trigger_kind=trigger_kind,
+        reservation_id=reservation_id,
+        exit_kind=exit_kind,
+        quantity=quantity,
+        coverage_group=coverage_group,
+        account_binding=account_binding,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        recorded_at=recorded_at,
+    )
+
+
+def read_position_accounting(
+    connection: Connection, handoff_id: str
+) -> PositionSnapshot:
+    return read_position(connection, handoff_id)
+
+
+def reconcile_handoff_view(
+    connection: Connection, handoff_id: str
+) -> dict[str, object]:
+    recovered = recover_handoff(connection, handoff_id)
+    recovered["position"] = read_position(connection, handoff_id)
+    recovered["authorizes_submission"] = False
+    recovered["may_resubmit"] = False
+    return recovered
+
+
+def consume_admitted_handoff(
+    connection: Connection,
+    handoff_id: str,
+    *,
+    lease_owner: str,
+    claim_generation: int,
+    now: datetime,
+) -> HandoffClaim:
+    return consume_handoff(
+        connection,
+        handoff_id,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        now=now,
+    )
+
+
+def store_protected_plan(
+    connection: Connection,
+    approval_request_id: str,
+    *,
+    grant: OperationalGrant | None,
+    recorded_at: datetime,
+) -> ProtectedPlanResult:
+    return persist_protected_plan(
+        connection,
+        approval_request_id,
+        grant=grant,
+        recorded_at=recorded_at,
+    )

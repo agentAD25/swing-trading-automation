@@ -14,7 +14,11 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.pool import NullPool
 
-from swingtrade.lane4a.install import apply_canonical_and_lane4a, assert_disposable_client_url
+from swingtrade.lane4a.install import (
+    apply_canonical_and_lane4a,
+    apply_lane4a_schema,
+    assert_disposable_client_url,
+)
 
 URL_ENV = "LANE4A_DISPOSABLE_POSTGRES_URL"
 FORBIDDEN_PORTS = {5432, 5433, 55433}
@@ -46,13 +50,17 @@ def prepare(engine: Engine) -> None:
         ).scalar()
         if exists is None:
             apply_canonical_and_lane4a(connection)
+        else:
+            apply_lane4a_schema(connection)
 
 
 def truncate_lane4a(engine: Engine) -> None:
     with engine.begin() as connection:
         connection.execute(
             text(
-                "TRUNCATE lane4a_reconciliations, lane4a_broker_orders, "
+                "TRUNCATE lane4a_exit_arbitrations, lane4a_exit_reservations, "
+                "lane4a_fill_events, lane4a_position_accounting, lane4a_protected_plans, "
+                "lane4a_reconciliations, lane4a_broker_orders, "
                 "lane4a_execution_handoffs, lane4a_approval_receipts, "
                 "lane4a_economics_revisions, lane4a_replies, lane4a_send_attempts, "
                 "lane4a_approval_requests, lane4a_trade_ideas, lane4a_audit_events, "

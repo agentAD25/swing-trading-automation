@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_V1 = ROOT / "tests" / "fixtures" / "lane4a" / "contract_v1.json"
 FIXTURE_V2 = ROOT / "tests" / "fixtures" / "lane4a" / "contract_v2.json"
+FIXTURE_V3 = ROOT / "tests" / "fixtures" / "lane4a" / "contract_v3.json"
 
 
 def test_contract_fixture_contains_required_cases() -> None:
@@ -26,3 +27,8 @@ def test_contract_fixture_contains_required_cases() -> None:
     assert payload["fixtures"]["A"]["expected_eligibility"] == "ELIGIBLE"
     assert payload["fixtures"]["E"]["expected_eligibility"] == "PROTECTION_UNSUPPORTED"
     assert payload["lease"]["max_seconds"] == 300
+    current = json.loads(FIXTURE_V3.read_text(encoding="utf-8"))
+    assert current["contract_version"] == "lane4a.trade_completion.3"
+    assert current["authorizes_submission"] is False
+    assert "persist_fill_event" in current["consumer_apis"]
+    assert current["protected_operationally_executable"] is False

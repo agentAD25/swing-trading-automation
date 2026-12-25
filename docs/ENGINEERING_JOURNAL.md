@@ -3,6 +3,25 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-25 — Lane 4A durable execution accounting and Lane 2A contract
+
+### Scope
+
+Extend the certified Lane 4A v2 persistence contract so Lane 2A can replace
+`SyntheticDurabilityPort` after integration. This entry does not merge PR
+#185 or PR #188, does not change `migrations/env.py`, does not migrate
+operational PostgreSQL, and does not submit a broker order.
+
+### Evidence
+
+- Inspected Lane 2A `765a347452a8cad6004fb8aff66ddf966f3c4922` /
+  `65f3b4f3a7312ff302dbc4f70baee29bfd4d597f` read-only.
+- Contract bumped to `lane4a.trade_completion.3`.
+- Consumer interface: `src/swingtrade/lane4a/consumer.py` and
+  `docs/lane4a/CONSUMER.md`.
+- Disposable PostgreSQL used `127.0.0.1:55434` only.
+- Protected-instruction operational denial is retained.
+
 ## 2026-12-24 — Lane 4A handoff safety closure and migration readiness
 
 ### Scope
