@@ -133,7 +133,7 @@ def test_upgrade_from_populated_revision_0004_preserves_canonical_rows() -> None
         assert events == "event_keep_0001"
         assert idem == "idem_keep_0001"
         assert outbox == "CREATED"
-        assert inventory["alembic_version"] == "0004_instruction_receipts"
+        assert inventory["alembic_version"] == "0005_trade_completion_approval"
         assert "lane4a_execution_handoffs" in inventory["lane4a_tables"]
     finally:
         engine.dispose()

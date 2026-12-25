@@ -128,7 +128,13 @@ def upgrade_from_revision_0004(connection: Connection) -> None:
         raise TradeCompletionDurabilityRejected("REVISION_INCOMPATIBLE")
     if version is None:
         _ensure_alembic_version(connection, "0004_instruction_receipts")
-    apply_lane4a_schema(connection)
+    context = MigrationContext.configure(connection)
+    with Operations.context(context):
+        module = cast(Any, _load_revision("0005_trade_completion_approval"))
+        module.upgrade()
+    if _present_tables(connection, LANE4A_TABLES) != set(LANE4A_TABLES):
+        raise TradeCompletionDurabilityRejected("PARTIAL_SCHEMA_REJECTED")
+    _stamp_alembic_version(connection, "0005_trade_completion_approval")
 
 
 def grant_application_role(connection: Connection, role: str) -> None:
@@ -174,6 +180,21 @@ def _present_tables(connection: Connection, tables: tuple[str, ...]) -> set[str]
         if exists == table:
             found.add(table)
     return found
+
+
+def _stamp_alembic_version(connection: Connection, revision: str) -> None:
+    current = _alembic_version(connection)
+    if current is None:
+        _ensure_alembic_version(connection, revision)
+        return
+    if current == revision:
+        return
+    if current != "0004_instruction_receipts" or revision != "0005_trade_completion_approval":
+        raise TradeCompletionDurabilityRejected("REVISION_INCOMPATIBLE")
+    connection.execute(
+        text("UPDATE alembic_version SET version_num = :revision"),
+        {"revision": revision},
+    )
 
 
 def _ensure_alembic_version(connection: Connection, revision: str) -> None:

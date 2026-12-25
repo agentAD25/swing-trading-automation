@@ -107,10 +107,10 @@ def test_timezone_naive_instant_rejected() -> None:
     assert caught.value.code == "TIMEZONE_REQUIRED"
 
 
-def test_schema_sql_is_additive_and_not_an_alembic_revision() -> None:
+def test_schema_sql_is_additive_and_0005_is_explicit() -> None:
     versions = list((ROOT / "migrations" / "versions").glob("*.py"))
     names = {path.name for path in versions}
-    assert "0005_trade_completion_approval.py" not in names
+    assert "0005_trade_completion_approval.py" in names
     sql = (ROOT / "src" / "swingtrade" / "lane4a" / "schema.sql").read_text(encoding="utf-8")
     assert "lane4a_approval_requests" in sql
     assert "DROP TABLE" not in sql

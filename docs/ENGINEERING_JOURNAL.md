@@ -3,6 +3,27 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-25 — Lane 1 explicit revision-0005 allowlist successor
+
+### Scope
+
+Prepare the minimal guarded Alembic recognition of
+`0005_trade_completion_approval` after the PR #189 reconcile onto
+`7f27241`. Destination `head` stays `0003`. Development bootstrap HEAD
+stays `0004`. This entry does not migrate operational PostgreSQL and
+does not open `ORDER_DURABILITY_UNAVAILABLE`.
+
+### Change
+
+Add the functional 0005 revision under `migrations/versions/`, extend
+`migrations/env.py` with an explicit 0004→0005 step, stamp disposable
+upgrades to 0005, and keep `migrations_dev` chain at 0004.
+
+### Non-effects
+
+Ports `5432` and `5433` were not used. `LIVE` remains denied. This
+entry does not embed its own hash.
+
 ## 2026-12-25 — Lane 1 PR #189 history-preserving reconcile onto 7f27241
 
 ### Scope

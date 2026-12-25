@@ -108,6 +108,9 @@ def revision_chain(versions: Path | None = None) -> tuple[tuple[str, str | None]
         revision_id = revision.revision
         if type(revision_id) is not str:
             raise DevSchemaRejected("CHAIN_ORDER_REJECTED")
+        allowed = {item for item, _parent in dev_plan.CHAIN}
+        if revision_id not in allowed:
+            continue
         pairs.append((revision_id, down))
     return tuple(reversed(pairs))
 
