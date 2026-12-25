@@ -2,6 +2,15 @@
 .env
 .env.*
 !.env.example
+.lane3a.local.json
+.lane3a-reply-checkpoint.json
+.lane3a-reply-budget.json
+.lane3a-reply-budget.json.lock
+.lane3a-approvals.json
+.lane3a-send-attempts.json
+.lane3a-grant.json
+.lane3a-oauth-client.json
+.lane3a-acceptance.json
 *.pem
 *.key
 credentials.*
