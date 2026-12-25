@@ -3,6 +3,27 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-25 — Lane 1 ADR-0019 Option A acceptance record
+
+### Scope
+
+Record Operator decision
+`OPERATOR_ADR0019_LANE3A_OFFLINE_WINDOWS_CREDENTIAL_CUSTODY_OPTION_A_ACCEPTED`
+on a separate attestation descendant of the PR #185 reconcile onto
+`7f27241`. This entry does not rewrite certified `9261393`, does not
+fast-forward canonical main, and does not enroll credentials.
+
+### Decision
+
+Option A Accepted. Dedicated Lane 3A target, production StatsEdge
+isolation, Desktop PKCE S256, `gmail.readonly` plus `gmail.send`,
+PAPER-only, zero brokerage, `LIVE` denied.
+
+### Non-effects
+
+No OAuth, Credential Manager, Gmail, Alpaca, or PostgreSQL operation.
+This entry does not embed its own hash.
+
 ## 2026-12-25 — Lane 1 PR #185 history-preserving reconcile onto 7f27241
 
 ### Scope

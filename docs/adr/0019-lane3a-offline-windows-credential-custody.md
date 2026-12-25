@@ -1,6 +1,6 @@
 # ADR-0019: Lane 3A offline Windows credential custody
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 - Sole Phase 1 decider: Human Operator
 - Scope: Offline Lane 3A Gmail refresh-token custody, Desktop OAuth shapes, and commissioning activation
@@ -60,13 +60,30 @@ token must not be expanded or overwritten.
 
 ## Decision
 
-Leave blank while status is `Proposed`.
+Option A is accepted.
+
+The Operator issued
+`OPERATOR_ADR0019_LANE3A_OFFLINE_WINDOWS_CREDENTIAL_CUSTODY_OPTION_A_ACCEPTED`
+for independently verified PR #185 descendant
+`92613935bbe6a91db4432a05ee146a552116c0ae`, tree
+`6291188530ce75543a3fcf8c3c5c963ffe8ce26d`, verifier
+`cef8a65b-9dcb-43da-8611-fc4432235377`. This record is a separate
+attestation descendant and does not rewrite that certified tree.
+
+Accepted Option A is the Lane 3A custody design: dedicated target
+`swing-trading/lane3a/gmail/dev/refresh-token`, `CRED_TYPE_GENERIC`,
+`CRED_PERSIST_LOCAL_MACHINE` for the current Windows user, collision
+refusal, separate renewal authority, Desktop OAuth PKCE S256, scopes
+`gmail.readonly` and `gmail.send`, production StatsEdge isolation,
+source-bound commissioning, PAPER-only, zero brokerage, `LIVE` denied.
+
+This Decision is design/policy acceptance only. It does not enroll a
+credential, open Google consent, send mail, or authorize Alpaca.
 
 ## Consequences
 
-If later accepted, Lane 3A has a named custody target distinct from StatsEdge.
-Acceptance still would not authorize real credential access or Gmail network
-use.
+Lane 3A has a named custody target distinct from StatsEdge. Acceptance
+does not authorize real credential access or Gmail network use.
 
 ## Validation and rollback
 
