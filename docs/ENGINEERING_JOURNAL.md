@@ -3,6 +3,22 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-25 — Lane 3A ADR-0019 policy continuity correction
+
+### Scope
+
+Correct PR #190 packet language so the already-issued Operator ADR-0019
+Option A design/policy decision is not described as a missing acceptance.
+This descendant does not rewrite `docs/adr/0019-lane3a-offline-windows-credential-custody.md`,
+does not import Lane 1 successor `828ab105`, and does not perform OAuth,
+enrollment, Gmail, broker submission, or `LIVE`.
+
+### Non-effects
+
+This branch's ADR file remains Proposed. Lane 1 preserves the Accepted
+record during canonical reconciliation. This entry does not embed its own
+hash.
+
 ## 2026-12-25 — Lane 3A commissioning packet bind
 
 ### Scope

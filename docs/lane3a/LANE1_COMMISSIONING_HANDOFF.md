@@ -13,14 +13,16 @@ Lane 3A does not self-certify integration and does not merge canonical main.
 - Lane 1 reconciled candidate, unmodified:
   `92613935bbe6a91db4432a05ee146a552116c0ae` /
   `6291188530ce75543a3fcf8c3c5c963ffe8ce26d`
-- Independently verified published source before this packet bind:
+- Certified executable predecessor:
   `7419ad227148a3313a69b2a153490240445e6f6d` /
   `38a942c54a015048a12cf9c5dbae62b4ada5de8c`
-- Verifier: `0661837f-7a01-4fbd-90a8-9cf5b1ddc440`
-- Result: `INDEPENDENT_EXACT_TREE_PASS`
+- Predecessor verifier: `0661837f-7a01-4fbd-90a8-9cf5b1ddc440`
+- Parent published packet bind:
+  `744cb5c9ebd350000d9fbfcdab7835bf771910b2` /
+  `56f2b0ee024ad8d0f32f8ed8efc833518320705d`
 
-A later packet descendant needs its own exact-tree verification. Prior PASS
-artifacts are not transferred.
+This policy-continuity descendant needs its own exact-tree verification.
+Prior PASS artifacts are not transferred.
 
 ## Closed gaps
 
@@ -30,9 +32,14 @@ artifacts are not transferred.
 
 ## Remaining Operator / Lane 1 decisions
 
-- ADR-0019 remains Proposed.
-- Integration of this successor remains unauthorized.
-- Sender confirmation remains pending.
+- Exact integration of this independently certified successor remains
+  unauthorized until Lane 1 names it. Lane 1 preserves the Accepted
+  ADR-0019 Option A record from `828ab105` during reconciliation.
+- This specialist branch keeps `docs/adr/0019-lane3a-offline-windows-credential-custody.md`
+  Status Proposed and does not rewrite that Lane 1 record.
+- Sender confirmation remains pending authenticated Gmail profile evidence.
+- Actual Google OAuth consent, Lane 3A-only enrollment, and real Gmail
+  sending remain separate operational gates.
 - One bounded Gmail test send is already authorized after those gates.
 
 ## Launch
@@ -43,5 +50,7 @@ Set-Location "D:\SwingTrade\lane3a-commissioning-driver"
 powershell -NoProfile -File .\scripts\lane3a_commissioning_driver.ps1
 ```
 
-While ADR-0019 remains Proposed, the driver exits 2, reports
-`ADR0019_PROPOSED`, and makes zero Gmail or credential calls.
+While this branch's ADR-0019 file remains Proposed, the driver exits 2,
+reports `ADR0019_PROPOSED`, and makes zero Gmail or credential calls.
+The Operator already issued Option A as design/policy; that is not a
+missing design decision.

@@ -1,7 +1,8 @@
 # Lane 3A attended Windows commissioning packet
 
-Classification until ADR-0019 acceptance, integration, sender confirmation,
-OAuth consent, custody enrollment, and source-bound grants are effective:
+Classification until Lane 1 integration of this certified source, sender
+confirmation, OAuth consent, custody enrollment, and source-bound grants
+are effective:
 
 `LANE3A_COMMISSIONING_DRIVER_SOURCE_PENDING_OPERATIONAL_GATES`
 
@@ -16,15 +17,20 @@ prints the current HEAD commit and tree. A dirty worktree fails closed.
 The ignored local mailbox file must be present in that worktree and must
 not be committed.
 
-Independently verified published source before this packet bind:
+Parent published head before this policy-continuity correction:
+
+`744cb5c9ebd350000d9fbfcdab7835bf771910b2` /
+`56f2b0ee024ad8d0f32f8ed8efc833518320705d`
+
+Certified executable predecessor:
 
 `7419ad227148a3313a69b2a153490240445e6f6d` /
 `38a942c54a015048a12cf9c5dbae62b4ada5de8c`
 
-Verifier: `0661837f-7a01-4fbd-90a8-9cf5b1ddc440`
+Predecessor verifier: `0661837f-7a01-4fbd-90a8-9cf5b1ddc440`
 
-That verification is not transferred to this packet descendant. Launch the
-tree printed by the driver. This packet descendant cannot embed its own hash.
+Those PASSes are not transferred to this descendant. Launch the tree
+printed by the driver. This descendant cannot embed its own hash.
 
 Worktree: `D:\SwingTrade\lane3a-commissioning-driver`
 
@@ -54,8 +60,15 @@ Set-Location "D:\SwingTrade\lane3a-commissioning-driver"
 powershell -NoProfile -File .\scripts\lane3a_commissioning_driver.ps1
 ```
 
-While ADR-0019 remains Proposed, the driver reports `ADR0019_PROPOSED`,
-exits 2, and makes zero Gmail or credential calls.
+The Operator already issued
+`OPERATOR_ADR0019_LANE3A_OFFLINE_WINDOWS_CREDENTIAL_CUSTODY_OPTION_A_ACCEPTED`
+as design/policy. Lane 1 recorded Accepted Option A on successor
+`828ab1053d4d3f42a7a3cd6a7d6a391ad98efeff`. This specialist branch keeps
+the ADR file Status Proposed so Lane 1 can preserve that Accepted record
+during canonical reconciliation. This branch does not silently import or
+rewrite that record. While this branch's ADR file remains Proposed, the
+driver reports `ADR0019_PROPOSED`, exits 2, and makes zero Gmail or
+credential calls.
 
 When every required gate is effective, the same command continues through
 Desktop OAuth, Lane 3A-only enrollment, source-bound grants, one send,
@@ -71,11 +84,15 @@ rejection. It does not flip `TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED`.
 
 ## Required Operator actions after this source is certified
 
-1. Accept ADR-0019 Option A for Lane 3A custody.
-2. Confirm the authenticated Gmail sender is the configured mailbox.
-3. Complete Google Desktop OAuth consent for both required scopes.
-4. Allow Lane 3A-only refresh-token enrollment at the Lane 3A target.
-5. Send one genuine reply to the commissioning request.
+1. Confirm the authenticated Gmail sender is the configured mailbox.
+2. Complete Google Desktop OAuth consent for both required scopes.
+3. Allow Lane 3A-only refresh-token enrollment at the Lane 3A target.
+4. Send one genuine reply to the commissioning request.
+
+ADR-0019 Option A is already accepted as design/policy. It is not a
+second design decision. Actual Google OAuth consent, credential
+enrollment, sender confirmation, and real Gmail sending remain separate
+operational gates.
 
 The Operator already authorized one bounded Gmail test send after those
 gates. Integration of this successor remains a separate Lane 1 decision.
