@@ -3,6 +3,124 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-26 — Lane 1 PR #189 guarded 0005 onto e95fe0c/185/190 history-preserving merge
+
+### Scope
+
+Merge independently verified Lane 4A coordinator candidate `f475f70`
+onto the PR #185/#190/`e95fe0c` descendant. Specialist GitHub head
+`c38601e` is not imported and is not mutated.
+
+### Evidence
+
+Conflicts were coordinator docs only. Guarded 0005 remains explicit from
+current 0004 only. Destination `head` remains 0003. Development HEAD
+remains 0004. Writer blob and campaign ceilings remain. Parent PASS is
+not transferred. No operational PostgreSQL migration, broker submission,
+or `LIVE`.
+
+
+## 2026-12-25 — Lane 1 explicit revision-0005 allowlist successor
+
+### Scope
+
+Prepare the minimal guarded Alembic recognition of
+`0005_trade_completion_approval` after the PR #189 reconcile onto
+`7f27241`. Destination `head` stays `0003`. Development bootstrap HEAD
+stays `0004`. This entry does not migrate operational PostgreSQL and
+does not open `ORDER_DURABILITY_UNAVAILABLE`.
+
+### Change
+
+Add the functional 0005 revision under `migrations/versions/`, extend
+`migrations/env.py` with an explicit 0004→0005 step, stamp disposable
+upgrades to 0005, and keep `migrations_dev` chain at 0004.
+
+### Non-effects
+
+Ports `5432` and `5433` were not used. `LIVE` remains denied. This
+entry does not embed its own hash.
+
+## 2026-12-25 — Lane 1 PR #189 history-preserving reconcile onto 7f27241
+
+### Scope
+
+Combine independently certified Lane 4A PR #189 with canonical main
+`7f27241` (PR #187). Conflicts were limited to coordinator docs. This
+entry does not fast-forward canonical main, does not migrate operational
+PostgreSQL, and does not open `ORDER_DURABILITY_UNAVAILABLE`.
+
+### Starting evidence
+
+PR #189 `b5e8edc6f8d4a9fcb8af9f4beead1a897975015b` /
+`fb592f4980b5aec561af0d1b571eba49c2ca7e61`, verifier
+`0c6745c0-bb82-4427-b899-46ec8fd4df1a`. Canonical main
+`7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+`35598d2f9c89116e441311f7db7a1082244a7616`. Parent PASS artifacts are
+not transferred.
+
+### Change
+
+Normal merge commit. Keep Lane 4A durability source and Lane 2
+mixed-history recovery. Guarded Alembic chain remains `0001`–`0004` on
+this merge.
+
+### Non-effects
+
+Production Gmail checkout remains `70e20d19`. Lane 2A and Lane 3A
+branches were not modified. `LIVE` remains denied. This entry does not
+embed its own hash.
+
+## 2026-12-24 — Lane 4A handoff safety closure and migration readiness
+
+### Scope
+
+Repair confirmed Lane 4A source defects on
+`cursor/db-lane4a-trade-completion-durability` without rewriting certified
+history `df3e0ce6daa51229966f947c6c06534ae04089b2`. This entry does not merge
+PR #185, does not change `migrations/env.py`, does not migrate operational
+PostgreSQL, and does not submit a broker order.
+
+### Confirmed defects
+
+- `claim_handoff()` could rewrite UNKNOWN or later broker states to CLAIMED.
+- `_require_lease()` checked owner only.
+- `consume_handoff()` trusted a caller-supplied approval request identity.
+- Submission and consume were not fenced by generation or legal state.
+- A caller-constructed `OperationalGrant` was treated as admission proof.
+- Protected instructions could be classified ELIGIBLE.
+
+### Evidence
+
+- Contract bumped to `lane4a.trade_completion.2`.
+- Disposable PostgreSQL used `127.0.0.1:55434` / `lane4a_disposable` with C
+  collation so canonical tick-key bounds remain visible.
+- Guarded Alembic chain remains `0001`–`0004`. Proposed 0005 is review-only.
+- Operational ports `5432` and `5433` were not used.
+
+## 2026-12-24 — Lane 4A durable trade-completion approval and execution handoff
+
+### Scope
+
+Implement Lane 4A durable approval, economics binding, atomic PAPER admission,
+and Lane 2A handoff persistence on an isolated branch from canonical main
+`f081791705498fff14bf064e9ef2357307f83ad4` /
+`017fc4cd055a7b53346f41f92aa599fe75b07010`. This entry does not merge PR #185,
+does not migrate operational PostgreSQL, and does not submit a broker order.
+
+### Evidence
+
+- Consulted unmerged PR #185 head `c214937ca5225047dc1733cf5b2dd95bd4834023` /
+  `468281e60b023d669cdd7c9c18133c9392a32dfb` read-only.
+- Reused `instruction_receipts`, `order_intents`, `domain_events`,
+  `idempotency_records`, `outbox_items`, and `record_paper_intent`.
+- Additive schema is `src/swingtrade/lane4a/schema.sql`. Guarded Alembic chain
+  is unchanged.
+- Focused Lane 4A tests, Lane 4 unit regressions, Ruff, and mypy were run on
+  the isolated worktree. Disposable PostgreSQL used `127.0.0.1:55434` /
+  `lane4a_disposable` only.
+- Operational ports `5432` and `5433` were not used.
+
 ## 2026-12-26 — Lane 1 PR #190 onto e95fe0c/185 history-preserving merge
 
 ### Scope

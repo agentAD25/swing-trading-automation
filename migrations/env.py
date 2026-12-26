@@ -37,6 +37,7 @@ ALLOWED_REVISIONS: Final[tuple[str, str, str]] = (
     "0003_durable_dry_run_observation",
 )
 EXPLICIT_RECEIPT_REVISION: Final = "0004_instruction_receipts"
+EXPLICIT_LANE4A_REVISION: Final = "0005_trade_completion_approval"
 IDENTITY_SQL: Final = (
     "SELECT current_user, current_database(), inet_server_addr()::text, inet_server_port()"
 )
@@ -60,6 +61,7 @@ _CODES: Final = frozenset(
         "wrong_system_identifier",
         "unsupported_revision",
         "revision_0004",
+        "revision_0005",
         "identity_check_failed",
         "connection_replaced",
         "wrong_credential",
@@ -262,6 +264,12 @@ def _is_0004(revision: str) -> bool:
     return revision.startswith("0004") and revision != EXPLICIT_RECEIPT_REVISION
 
 
+def _is_0005(revision: str) -> bool:
+    """Reject every 0005 identifier except the one explicit Lane 4A revision."""
+
+    return revision.startswith("0005") and revision != EXPLICIT_LANE4A_REVISION
+
+
 def parse_target(raw: str) -> Target:
     """Accept only the dedicated loopback receipt-test target."""
 
@@ -332,6 +340,8 @@ def _assert_revision_files(revisions: Sequence[tuple[str, str | None]]) -> None:
             _reject("unsupported_revision")
         if _is_0004(revision) or (type(down) is str and _is_0004(down)):
             _reject("revision_0004")
+        if _is_0005(revision) or (type(down) is str and _is_0005(down)):
+            _reject("revision_0005")
         if revision in seen:
             _reject("unsupported_revision")
         seen[revision] = down
@@ -342,7 +352,9 @@ def _assert_revision_files(revisions: Sequence[tuple[str, str | None]]) -> None:
     }
     with_receipt = dict(unrestricted)
     with_receipt[EXPLICIT_RECEIPT_REVISION] = ALLOWED_REVISIONS[2]
-    if seen != unrestricted and seen != with_receipt:
+    with_lane4a = dict(with_receipt)
+    with_lane4a[EXPLICIT_LANE4A_REVISION] = EXPLICIT_RECEIPT_REVISION
+    if seen != unrestricted and seen != with_receipt and seen != with_lane4a:
         _reject("unsupported_revision")
 
 
@@ -355,6 +367,10 @@ def _unwrap_revision(value: object) -> object:
 
 
 def _classify_known_revision(value: str) -> str:
+    if value == EXPLICIT_LANE4A_REVISION:
+        return value
+    if _is_0005(value):
+        _reject("revision_0005")
     if value == EXPLICIT_RECEIPT_REVISION:
         return value
     if _is_0004(value):
@@ -379,6 +395,10 @@ def _normalize_destination(value: object) -> str:
     value = _unwrap_revision(value)
     if type(value) is not str or value == "":
         _reject("unsupported_revision")
+    if value == EXPLICIT_LANE4A_REVISION:
+        return value
+    if _is_0005(value):
+        _reject("revision_0005")
     if value == EXPLICIT_RECEIPT_REVISION:
         return value
     if _is_0004(value):
@@ -402,6 +422,10 @@ def _screen_before_connect(
 
     _assert_revision_files(revisions)
     normalized = _normalize_destination(destination)
+    if normalized == EXPLICIT_LANE4A_REVISION:
+        if EXPLICIT_LANE4A_REVISION not in {revision for revision, _down in revisions}:
+            _reject("revision_0005")
+        return
     if normalized == EXPLICIT_RECEIPT_REVISION:
         if EXPLICIT_RECEIPT_REVISION not in {revision for revision, _down in revisions}:
             _reject("revision_0004")
@@ -415,21 +439,30 @@ def validate_revision_transition(
     destination: object,
     revisions: Sequence[tuple[str, str | None]],
 ) -> str:
-    """Allow an unrestricted prefix, or the one explicit receipt step from 0003.
+    """Allow an unrestricted prefix, the explicit receipt step from 0003, or
+    the explicit Lane 4A step from 0004.
 
     Destination ``head`` remains ``0003_durable_dry_run_observation``. It does
-    not select ``0004_instruction_receipts``.
+    not select ``0004_instruction_receipts`` or ``0005_trade_completion_approval``.
     """
 
     _assert_revision_files(revisions)
     normalized_current = _normalize_current(current)
     normalized_destination = _normalize_destination(destination)
+    if normalized_destination == EXPLICIT_LANE4A_REVISION:
+        if EXPLICIT_LANE4A_REVISION not in {revision for revision, _down in revisions}:
+            _reject("revision_0005")
+        if normalized_current != EXPLICIT_RECEIPT_REVISION:
+            _reject("revision_0005")
+        return normalized_destination
     if normalized_destination == EXPLICIT_RECEIPT_REVISION:
         if EXPLICIT_RECEIPT_REVISION not in {revision for revision, _down in revisions}:
             _reject("revision_0004")
         if normalized_current != ALLOWED_REVISIONS[2]:
             _reject("revision_0004")
         return normalized_destination
+    if normalized_current == EXPLICIT_LANE4A_REVISION:
+        _reject("revision_0005")
     if normalized_current == EXPLICIT_RECEIPT_REVISION:
         _reject("revision_0004")
     current_index = (
@@ -481,6 +514,8 @@ def _revision_pairs(proxy: object) -> list[tuple[str, str | None]]:
     ok, walked = _call(lambda: list(script.walk_revisions()))
     if not ok:
         text_value = _exception_text(walked)
+        if "0005" in text_value:
+            _reject("revision_0005")
         if "0004" in text_value:
             _reject("revision_0004")
         _reject("unsupported_revision")
@@ -491,6 +526,8 @@ def _revision_pairs(proxy: object) -> list[tuple[str, str | None]]:
         if type(revision) is not str:
             _reject("unsupported_revision")
         if isinstance(down, tuple):
+            if any(type(item) is str and _is_0005(item) for item in down):
+                _reject("revision_0005")
             if any(type(item) is str and _is_0004(item) for item in down):
                 _reject("revision_0004")
             _reject("unsupported_revision")
@@ -511,6 +548,8 @@ def _read_destination(proxy: object) -> object:
     ok, value = _call(lambda: proxy.get_revision_argument())
     if ok:
         return value
+    if "0005" in _exception_text(value):
+        _reject("revision_0005")
     if "0004" in _exception_text(value):
         _reject("revision_0004")
     _reject("unsupported_revision")
@@ -527,6 +566,8 @@ def _offline_current(proxy: object) -> object:
     text_value = _exception_text(value).lower()
     if "no starting revision" in text_value:
         return None
+    if "0005" in text_value:
+        _reject("revision_0005")
     if "0004" in text_value:
         _reject("revision_0004")
     _reject("unsupported_revision")
@@ -784,6 +825,8 @@ def run_migrations_offline() -> None:
     try:
         _refuse_libpq_overrides()
         raw_destination = _raw_destination(proxy)
+        if _normalize_destination(raw_destination) == EXPLICIT_LANE4A_REVISION:
+            _reject("revision_0005")
         if _normalize_destination(raw_destination) == EXPLICIT_RECEIPT_REVISION:
             _reject("revision_0004")
         destination = validate_revision_transition(
@@ -831,7 +874,11 @@ def run_migrations_online() -> None:
         _verify_identity(connection)
         current = _database_revision(connection)
         resolved = validate_revision_transition(current, raw_destination, pairs)
-        if resolved != EXPLICIT_RECEIPT_REVISION and resolved not in ALLOWED_REVISIONS:
+        if (
+            resolved != EXPLICIT_RECEIPT_REVISION
+            and resolved != EXPLICIT_LANE4A_REVISION
+            and resolved not in ALLOWED_REVISIONS
+        ):
             _reject("unsupported_revision")
         _pin_migration_target(proxy, resolved)
         _configure_and_run(proxy, connection)

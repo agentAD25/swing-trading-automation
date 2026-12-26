@@ -543,6 +543,10 @@ def _receipt_pairs() -> list[tuple[str, str | None]]:
     return [(env.EXPLICIT_RECEIPT_REVISION, HEAD), *VALID_PAIRS]
 
 
+def _lane4a_pairs() -> list[tuple[str, str | None]]:
+    return [(env.EXPLICIT_LANE4A_REVISION, env.EXPLICIT_RECEIPT_REVISION), *_receipt_pairs()]
+
+
 def _pinned_target(state: dict[str, object]) -> str:
     proxy = state["proxy"]
     assert isinstance(proxy, _Proxy)
@@ -551,6 +555,26 @@ def _pinned_target(state: dict[str, object]) -> str:
     proxy.context_opts["fn"]((), None)
     assert proxy.script.upgrade_targets == [target]
     return target
+
+
+def test_head_does_not_select_revision_0005() -> None:
+    pairs = _lane4a_pairs()
+    assert env.validate_revision_transition(None, "head", pairs) == HEAD
+    assert env.validate_revision_transition(HEAD, "head", pairs) == HEAD
+    assert (
+        env.validate_revision_transition(
+            env.EXPLICIT_RECEIPT_REVISION, env.EXPLICIT_LANE4A_REVISION, pairs
+        )
+        == env.EXPLICIT_LANE4A_REVISION
+    )
+    with pytest.raises(env.AlembicTargetRejected) as caught:
+        env.validate_revision_transition(HEAD, env.EXPLICIT_LANE4A_REVISION, pairs)
+    assert caught.value.code == "revision_0005"
+    with pytest.raises(env.AlembicTargetRejected) as bogus:
+        env.validate_revision_transition(
+            env.EXPLICIT_RECEIPT_REVISION, "0005_unapproved", pairs
+        )
+    assert bogus.value.code == "revision_0005"
 
 
 def test_head_does_not_upgrade_through_revision_0004(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -642,6 +666,16 @@ def test_repository_revision_chain() -> None:
             env.ALLOWED_REVISIONS[1], env.EXPLICIT_RECEIPT_REVISION, pairs
         )
     assert earlier.value.code == "revision_0004"
+    assert (
+        env.validate_revision_transition(
+            env.EXPLICIT_RECEIPT_REVISION, env.EXPLICIT_LANE4A_REVISION, pairs
+        )
+        == env.EXPLICIT_LANE4A_REVISION
+    )
+    with pytest.raises(env.AlembicTargetRejected) as from_head:
+        env.validate_revision_transition(HEAD, env.EXPLICIT_LANE4A_REVISION, pairs)
+    assert from_head.value.code == "revision_0005"
+    assert env.validate_revision_transition(None, "head", pairs) == HEAD
 
 
 def test_failed_identity_check(monkeypatch: pytest.MonkeyPatch) -> None:
