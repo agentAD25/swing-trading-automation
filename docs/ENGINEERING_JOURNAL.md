@@ -3,6 +3,138 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-26 — Lane 1 PR #185 onto e95fe0c history-preserving merge
+
+### Scope
+
+Merge independently verified PR #185 / ADR-0019 Accepted descendant
+`828ab105` onto canonical `e95fe0c` without rewriting specialist source.
+This entry does not enroll credentials, open Google consent, send mail,
+submit a broker order, migrate operational PostgreSQL, or authorize
+`LIVE`.
+
+### Evidence
+
+Conflicts were coordinator docs only. Original certified ancestor
+`92613935` is preserved. Lane 1 ADR-0019 Option A Accepted remains on
+`828ab105`. PR #191 DRY_RUN preservation remains. Production checkout
+remains `70e20d19`. Parent PASS artifacts are not transferred.
+
+
+## 2026-12-25 — Lane 1 ADR-0019 Option A acceptance record
+
+### Scope
+
+Record Operator decision
+`OPERATOR_ADR0019_LANE3A_OFFLINE_WINDOWS_CREDENTIAL_CUSTODY_OPTION_A_ACCEPTED`
+on a separate attestation descendant of the PR #185 reconcile onto
+`7f27241`. This entry does not rewrite certified `9261393`, does not
+fast-forward canonical main, and does not enroll credentials.
+
+### Decision
+
+Option A Accepted. Dedicated Lane 3A target, production StatsEdge
+isolation, Desktop PKCE S256, `gmail.readonly` plus `gmail.send`,
+PAPER-only, zero brokerage, `LIVE` denied.
+
+### Non-effects
+
+No OAuth, Credential Manager, Gmail, Alpaca, or PostgreSQL operation.
+This entry does not embed its own hash.
+
+## 2026-12-25 — Lane 1 PR #185 history-preserving reconcile onto 7f27241
+
+### Scope
+
+Combine independently certified PR #185 descendant `9261393` with canonical
+main `7f27241` (PR #187). Conflicts were limited to coordinator docs. This
+entry does not fast-forward canonical main, does not silently accept
+ADR-0019 on the certified `9261393` tree, does not enroll credentials, and
+does not send Gmail.
+
+### Starting evidence
+
+`92613935bbe6a91db4432a05ee146a552116c0ae` /
+`6291188530ce75543a3fcf8c3c5c963ffe8ce26d`, verifier
+`cef8a65b-9dcb-43da-8611-fc4432235377`. Canonical main
+`7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+`35598d2f9c89116e441311f7db7a1082244a7616`. Exact FF of `9261393` was
+stopped because main advanced. Parent PASS artifacts are not transferred.
+
+### Change
+
+Normal merge commit. Keep Lane 3A custody/OAuth source and Lane 2
+mixed-history recovery. ADR-0019 remains Proposed on this merge.
+
+### Non-effects
+
+Production Gmail checkout remains `70e20d19`. Lane 2A and Lane 4A branches
+were not modified. `LIVE` remains denied. This entry does not embed its
+own hash.
+
+## 2026-12-24 — Lane 1 PR #185 history-preserving reconcile onto f081791
+
+### Scope
+
+Combine independently certified Lane 3A PR #185 with canonical main
+`f081791` (PR #184). Conflicts were limited to coordinator docs. This
+entry does not fast-forward canonical main, does not accept ADR-0019,
+does not enroll credentials, and does not send Gmail.
+
+### Starting evidence
+
+PR #185 `c214937ca5225047dc1733cf5b2dd95bd4834023` /
+`468281e60b023d669cdd7c9c18133c9392a32dfb`, verifier
+`205a7e04-7572-406c-b9c8-92f50936e2d1`. Canonical main
+`f081791705498fff14bf064e9ef2357307f83ad4` /
+`017fc4cd055a7b53346f41f92aa599fe75b07010`. GitHub `mergeable=false`
+/`dirty` was the two-file coordinator conflict, not a specialist-source
+conflict. Parent PASS artifacts are not transferred.
+
+### Change
+
+Normal merge commit. Keep Lane 3A custody/OAuth source and Lane 2
+cross-day recovery. ADR-0019 remains Proposed.
+
+### Non-effects
+
+Production Gmail checkout remains `70e20d19`. Installed Lane 2 runtime
+was not modified. Lane 2A and Lane 4A branches were not modified.
+`LIVE` remains denied. This entry does not embed its own hash.
+
+## 2026-12-24 — Lane 3A native custody and OAuth source candidate
+
+### Scope
+
+Implement offline Lane 3A Windows Credential Manager custody for
+`swing-trading/lane3a/gmail/dev/refresh-token`, a separate Desktop OAuth path
+requesting `gmail.readonly` and `gmail.send`, and a commissioning activation
+contract that leaves `TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED=False`. This
+entry does not enroll a real credential, perform OAuth consent, call Gmail,
+submit a broker order, or integrate canonical main.
+
+### Starting evidence
+
+Lane 3A parent `c1e43b71239b88b984480fee2590198366e18c40` / tree
+`b6996703225108535ed2b18874d0bc90bb6f4070`. Canonical `origin/main`
+`7e55bd5975d7d0d4f4883ac9a12b0693ba6dc99d` / tree
+`dfe07f1f247f1d3113ac8c95b436852a2522be71`. Production checkout
+`70e20d191d0f0abe9a5ad12562fafc2aaee2b63a`. Google Desktop OAuth
+documentation accessed 2026-12-24 states incremental authorization is not
+supported for installed apps.
+
+### Work
+
+Added Lane 3A-owned custody, native bindings, OAuth, token, and activation
+modules. Production StatsEdge custody allowlist and native reader were not
+expanded. Real Windows Credential Manager access remains fail-closed without
+later operational authorization. ADR-0019 is Proposed.
+
+### Safety
+
+No real credential was read or written. No Gmail network call was made. `LIVE`
+remains unauthorized. Production checkout was not modified.
+
 ## 2026-12-24 — Lane 2 P0 operational historical DRY_RUN contract remediation
 
 ### Scope
@@ -350,6 +482,7 @@ of `origin/main`, the named S remains an ancestor, HEAD eligibility blob
 equals `f6200ba6`, and the window is current. Instruction-specific Lane 3
 grant and authentic executable handoff remain unfilled. `LIVE` remains
 unauthorized. This entry does not embed its own hash.
+
 ## 2026-12-23 — Lane 2 Track A fill reconciliation and successive-instruction closure
 
 ### Scope
@@ -439,6 +572,7 @@ Two-track runner tests require a clean tree and were re-run after commit.
 
 Installed runtime `D:\SwingTrade\lane2-paper-runtime` was not modified.
 `LIVE` remains denied. Historical Test A remains quarantined.
+
 ## 2026-12-22 — Lane 3 Dual S+A Tuesday/Wednesday economic-admission restoration
 
 ### Scope
@@ -6881,6 +7015,7 @@ Windows working-tree digest failures are not classified as passes.
 Linux Python 3.12 and the full suite were `NOT_RUN`. Independent
 verification of the exact later SHA/tree is still required before
 Lane 1 integration review. This entry does not embed its own hash.
+
 ## 2026-12-12 — Lane 3 ADR-0014 Option A research-candidate delivery
 
 Operator decision `OPERATOR_ADR0014_GMAIL_RESEARCH_DELIVERY_OPTION_A_ACCEPTED`
@@ -6919,6 +7054,7 @@ The certified Gmail source blob changes. Public JSON remains bound to Commit S
 amendment. Live `_require_live_anchor()` fail-closes until both are integrated
 together. This entry does not contact a provider, reset checkpoints, change the
 Windows task, or enable `LIVE`. It does not embed its own hash.
+
 ## 2026-12-12 — Lane 3 ADR-0014 public-authorization amendment
 
 Parent is independently verified source Commit S
@@ -6937,6 +7073,7 @@ source file is not edited. Live `_require_live_anchor()` still
 fail-closes until both commits are an ancestor of canonical main
 together. This entry does not deploy Windows, contact a provider,
 or enable `LIVE`. It does not embed its own hash.
+
 ## 2026-12-12 — Lane 3 ADR-0014 research-delivery hardening
 
 Descendant of `9ee0b61`. Prior source `a98f89b` and authorization
@@ -6962,6 +7099,7 @@ Focused offline tests were 333 passed, 0 failed, 0 skipped. Ruff
 returned 0 findings. Linux Python 3.12 and the full suite were
 `NOT_RUN`. This entry does not contact a provider, reset checkpoints,
 or enable `LIVE`. It does not embed its own hash.
+
 ## 2026-12-12 — Lane 3 ADR-0014 public-authorization amendment A2
 
 Parent is independently verified S2
@@ -6978,6 +7116,7 @@ and revocation flag are unchanged. The Gmail source file is not
 edited. Prior S `a98f89b` and A `9ee0b61` remain ancestors. This
 entry does not deploy Windows, contact a provider, or enable `LIVE`.
 It does not embed its own hash.
+
 ## 2026-12-12 — Lane 3 Monday existing-mail parser and bounded recovery
 
 Parent canonical main is `95709ebc7c6a8a3c7583856f11216a341e7dbed2`, tree
@@ -7014,6 +7153,7 @@ Focused offline tests `test_signal_candidate.py`,
 returned 0 findings. Linux Python 3.12 and the full suite were `NOT_RUN`.
 This entry does not contact a provider, reset checkpoints, or enable
 `LIVE`. It does not embed its own hash.
+
 ## 2026-12-12 — Lane 3 MRNA PDF false-ticker correction
 
 Parent canonical main is `b9b2a8f7b493d30cc0723a8f0a8d56574ad87bd9`, tree
@@ -7046,6 +7186,7 @@ Focused offline tests `test_signal_candidate.py`, `test_gmail_local_connect.py`,
 passed. Ruff returned 0 findings. Linux Python 3.12 and the full suite were
 `NOT_RUN`. This entry does not contact a provider, reset checkpoints, or enable
 `LIVE`. It does not embed its own hash.
+
 ## 2026-12-12 — PR #152 M13.1 canonical integration
 
 Operator decision `LANE1_PR150_M13_1_RECONCILED_EXACT_INTEGRATION_AUTHORIZED`
@@ -7292,6 +7433,7 @@ Focused offline tests `test_fixture_postgres_receipt_consumer.py`,
 `test_postgres_receipt_store.py` passed. Ruff returned 0 findings. This
 entry does not contact a provider, migrate a database, or enable `LIVE`.
 It does not embed its own hash.
+
 ## 2026-12-15 — Lane 3 fixture PostgreSQL receipt-consumer transaction safety
 
 Canonical baseline is `e7c1ad2f39e7d5da2d7001fe1d1a103a530cf3d5`, tree
@@ -8111,4 +8253,3 @@ and observation requirements are unchanged.
 This successor is not independently verified, not canonical, and not
 installed on `D:\SwingTrade\lane2-paper-runtime`. `LIVE` remains
 unauthorized. This entry does not embed its own hash.
-
