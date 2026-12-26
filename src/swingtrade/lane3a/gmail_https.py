@@ -143,7 +143,40 @@ def default_live_opener(activation: object | None = None) -> object:
         raise TradeCompletionRejected("FEATURE_GATE_CONSTANT_MUTATION_DENIED")
     if not commissioning_active(activation):
         raise TradeCompletionRejected("TRADE_COMPLETION_EMAIL_WORKFLOW_DISABLED")
+    return _build_tls_opener()
 
+
+def oauth_commissioning_opener(*, adr_accepted: object) -> object:
+    """TLS opener for Desktop token exchange and profile verification only."""
+
+    from swingtrade.lane3a.gate import TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED
+
+    if TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED is True:
+        raise TradeCompletionRejected("FEATURE_GATE_CONSTANT_MUTATION_DENIED")
+    if adr_accepted is not True:
+        raise TradeCompletionRejected("ADR0019_PROPOSED")
+    return _build_tls_opener()
+
+
+class OAuthOnlyHttps:
+    """Restrict commissioning OAuth HTTPS to token and profile endpoints."""
+
+    def __init__(self, inner: HttpsTransport) -> None:
+        self._inner = inner
+
+    def exchange(
+        self,
+        method: str,
+        url: str,
+        body: bytes = b"",
+        bearer: str | None = None,
+    ) -> tuple[int, bytes]:
+        if url not in {TOKEN_URL, PROFILE_URL}:
+            raise TradeCompletionRejected("GMAIL_ENDPOINT_REJECTED")
+        return self._inner.exchange(method, url, body, bearer)
+
+
+def _build_tls_opener() -> object:
     import ssl
     from http.client import HTTPResponse
     from urllib.request import (

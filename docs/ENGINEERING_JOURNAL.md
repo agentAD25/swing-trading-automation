@@ -3,6 +3,113 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-26 — Lane 1 PR #190 onto e95fe0c/185 history-preserving merge
+
+### Scope
+
+Merge independently verified PR #190 commissioning-driver successor
+`abbcc40` (parent `744cb5c`) onto the PR #185/`e95fe0c` descendant
+without reimplementing the driver or GET-budget controls.
+
+### Evidence
+
+Conflicts were coordinator docs only. Five-GET budget and default-denied
+workflow remain. Lane 1 ADR-0019 Accepted remains on `828ab105`.
+Specialist ADR-0019 file remains Proposed. Parent PASS is not transferred.
+No Gmail provider operation, broker submission, or `LIVE`.
+
+
+## 2026-12-25 — Lane 3A ADR-0019 policy continuity correction
+
+### Scope
+
+Correct PR #190 packet language so the already-issued Operator ADR-0019
+Option A design/policy decision is not described as a missing acceptance.
+This descendant does not rewrite `docs/adr/0019-lane3a-offline-windows-credential-custody.md`,
+does not import Lane 1 successor `828ab105`, and does not perform OAuth,
+enrollment, Gmail, broker submission, or `LIVE`.
+
+### Non-effects
+
+This branch's ADR file remains Proposed. Lane 1 preserves the Accepted
+record during canonical reconciliation. This entry does not embed its own
+hash.
+
+## 2026-12-25 — Lane 3A commissioning packet bind
+
+### Scope
+
+Bind the canonical commissioning packet and Lane 1 handoff to the published
+independently verified source. Add an explicit approval-replay assertion.
+This entry does not accept ADR-0019, does not integrate canonical main, and
+does not perform OAuth, credential enrollment, Gmail, broker submission, or
+`LIVE`.
+
+### Starting evidence
+
+Published source `7419ad227148a3313a69b2a153490240445e6f6d` /
+`38a942c54a015048a12cf9c5dbae62b4ada5de8c`, verifier
+`0661837f-7a01-4fbd-90a8-9cf5b1ddc440`. Canonical main
+`7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+`35598d2f9c89116e441311f7db7a1082244a7616`.
+
+## 2026-12-24 — Lane 3A commissioning successor merge onto origin/main 7f27241
+
+### Scope
+
+History-preserving merge of independently verified Lane 3A commissioning
+source onto current canonical main. Conflicts were limited to coordinator
+docs. This entry does not accept ADR-0019, does not integrate canonical
+main, and does not perform OAuth, credential enrollment, Gmail, broker
+submission, or `LIVE`.
+
+### Starting evidence
+
+Lane 3A source `7ec407becc1ed92e05ab6b8ea35d4f4fa4352e00` /
+`9fad58d84a68128dcebbe6f6b1552f20c19c0156`, verifier
+`d3288cf7-c99f-4019-9a13-7d87ac78c3de`. Canonical main
+`7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+`35598d2f9c89116e441311f7db7a1082244a7616`. Parent verification is not
+transferred to the merge descendant.
+
+## 2026-12-24 — Lane 3A attended driver completion and durable GET enforcement
+
+### Scope
+
+Complete the attended commissioning driver through OAuth, enrollment, one
+send, bounded intake, correlation, acceptance-only recording, and rollback.
+Enforce the durable reply budget at the live Gmail HTTP GET/list boundary so
+direct port calls cannot bypass `GmailReplyIntake`. This entry does not
+accept ADR-0019, does not integrate canonical main, and does not perform
+OAuth, credential enrollment, Gmail send/read, broker submission, or `LIVE`.
+
+### Starting evidence
+
+Prior successor `cc019674a7093c2a06f07fefb53562ca37972297` /
+`a74beb3cd89fb651e468576d5b9f64e0a63e14e9`. Independent verifier
+`f9cae31e-dc38-4326-bb69-0f16b0b20392` returned FAIL because the PowerShell
+wrapper exited 0 on a fail-closed driver and because reattested
+`origin/main` had moved to `7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+`35598d2f9c89116e441311f7db7a1082244a7616`. Parent remains Lane 1
+reconciled `92613935bbe6a91db4432a05ee146a552116c0ae`.
+
+## 2026-12-24 — Lane 3A commissioning driver and live GET-budget successor
+
+### Scope
+
+Add an attended Lane 3A commissioning driver and enforce the reply GET/list
+budget on `LiveGmailPort`. This successor does not accept ADR-0019, does not
+integrate canonical main, and does not perform OAuth, credential enrollment,
+Gmail send/read, broker submission, or `LIVE`.
+
+### Starting evidence
+
+Lane 1 reconciled candidate `92613935bbe6a91db4432a05ee146a552116c0ae` /
+`6291188530ce75543a3fcf8c3c5c963ffe8ce26d`, verifier
+`cef8a65b-9dcb-43da-8611-fc4432235377`. Canonical main
+`f081791705498fff14bf064e9ef2357307f83ad4` /
+`017fc4cd055a7b53346f41f92aa599fe75b07010`.
+
 ## 2026-12-26 — Lane 1 PR #185 onto e95fe0c history-preserving merge
 
 ### Scope
