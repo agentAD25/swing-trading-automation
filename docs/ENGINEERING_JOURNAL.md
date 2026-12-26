@@ -3,6 +3,121 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-26 — Lane 1 PR #188 onto e95fe0c/185/190/189 history-preserving merge
+
+### Scope
+
+Merge independently verified Lane 2A PR #188 `765a347` onto the
+PR #185/#190/#189/`e95fe0c` descendant. ADR-0020 remains Proposed.
+
+### Evidence
+
+Conflicts were coordinator docs only. Restricted approved-trade consumer
+and fail-closed protective-exit denials remain. Unattended SELL remains
+denied. Parent PASS is not transferred. No broker submission, operational
+PostgreSQL migration, or `LIVE`.
+
+
+## 2026-12-24 — Lane 2A approved-trade and protective-exit lifecycle
+
+### Scope
+
+Implemented a versioned Lane 2A consumer for an authenticated, durably
+admitted Operator-approved trade instruction. Unprotected AAPL BUY 1 LIMIT
+DAY entries reuse the certified Lane 2 lifecycle. Protective, multi-target,
+and timed exits are modeled offline and remain economically unauthorized.
+
+### Evidence
+
+- Canonical main attested `f081791705498fff14bf064e9ef2357307f83ad4` /
+  `017fc4cd055a7b53346f41f92aa599fe75b07010`.
+- Lane 3A PR #185 inspected read-only at
+  `c214937ca5225047dc1733cf5b2dd95bd4834023` /
+  `468281e60b023d669cdd7c9c18133c9392a32dfb`. Not merged or imported.
+- Alpaca order docs accessed 2026-12-24:
+  `https://docs.alpaca.markets/docs/orders-at-alpaca` and
+  `https://docs.alpaca.markets/reference/postorder`.
+
+### Readiness
+
+Not independently verified, not canonical, not installed. No broker POST.
+`LIVE` remains unauthorized. This entry does not embed its own hash.
+
+## 2026-12-24 — Lane 2A approval integrity and lifecycle hardening
+
+### Scope
+
+Corrected confirmed Lane 2A approval-digest, self-admission, fill-replay,
+expiration-recovery, protective-coverage, timed-exit, and grant-evaluation
+defects on PR #188. This entry does not submit a PAPER order, does not
+mutate operational PostgreSQL, does not install the runtime, and does not
+authorize `LIVE`.
+
+### Evidence
+
+- Starting Lane 2A identity `7083eb447a1bcbdcd590893abaa6e39857362716` /
+  `1591c1c4ab9cd540d326d761dac0a240f03d10f0`.
+- Canonical main remained `f081791705498fff14bf064e9ef2357307f83ad4` /
+  `017fc4cd055a7b53346f41f92aa599fe75b07010`.
+- Lane 4A branch-local source `df3e0ce6daa51229966f947c6c06534ae04089b2` /
+  `d8822d45c20be91f24d5623c34eb0dcbec90f80b` inspected read-only.
+- Behavioral reproductions on the predecessor tree confirmed digest
+  omission, lifecycle self-admission, expiration blocking recovery,
+  duplicate target-fill reduction, timed-exit position mutation, and held
+  legs classified `PROTECTED`.
+
+### Readiness
+
+Not independently verified, not canonical, not installed. Production
+entrypoint remains unwired. `LIVE` remains unauthorized. This entry does
+not embed its own hash.
+
+## 2026-12-24 — Lane 2A attestation after canonical main advanced
+
+### Scope
+
+Record that canonical main advanced during Lane 2A hardening. This branch
+was not rebased, merged, or rewritten.
+
+### Evidence
+
+- Prior start identity remained `f081791705498fff14bf064e9ef2357307f83ad4` /
+  `017fc4cd055a7b53346f41f92aa599fe75b07010`.
+- Current `origin/main` is `7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+  `35598d2f9c89116e441311f7db7a1082244a7616`, matching PR #187 head.
+- Successor files: mixed-history recovery, production runtime listing, and
+  shared current-state/journal records.
+- Lane 2A did not modify `alpaca_paper_historical_recovery.py` or
+  `alpaca_paper_production_runtime.py`.
+
+### Readiness
+
+Lane 1 reconciliation of shared governance files is required before
+integration. This entry does not embed its own hash.
+
+## 2026-12-24 — Lane 2A reinspection of Lane 4A successor
+
+### Scope
+
+Reinspect published Lane 4A after that branch advanced. Lane 2A did not
+modify Lane 4A source.
+
+### Evidence
+
+- Previous inspected identity `df3e0ce6daa51229966f947c6c06534ae04089b2` /
+  `d8822d45c20be91f24d5623c34eb0dcbec90f80b`.
+- Current published identity `b5e8edc6f8d4a9fcb8af9f4beead1a897975015b` /
+  `fb592f4980b5aec561af0d1b571eba49c2ca7e61`.
+- Contract advanced from `lane4a.trade_completion.1` to
+  `lane4a.trade_completion.2`.
+- Protected instructions now fail closed as `PROTECTION_UNSUPPORTED`.
+- Fill-event and position-accounting fields remain unpublished.
+
+### Readiness
+
+`LANE2A_EXTERNAL_CONTRACT_DEPENDENCY_PENDING` remains. This entry does not
+embed its own hash.
+
 ## 2026-12-26 — Lane 1 PR #189 guarded 0005 onto e95fe0c/185/190 history-preserving merge
 
 ### Scope
