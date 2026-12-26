@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_contract_version_and_submission_flag() -> None:
-    assert CONTRACT_VERSION == "lane4a.trade_completion.3"
+    assert CONTRACT_VERSION == "lane4a.trade_completion.4"
     assert AUTHORIZES_SUBMISSION is False
 
 
@@ -113,6 +113,9 @@ def test_schema_sql_is_additive_and_not_an_alembic_revision() -> None:
     assert "0005_trade_completion_approval.py" not in names
     sql = (ROOT / "src" / "swingtrade" / "lane4a" / "schema.sql").read_text(encoding="utf-8")
     assert "lane4a_approval_requests" in sql
+    assert "lane4a_broker_order_accounting" in sql
+    assert "lane4a_exit_observations" in sql
+    assert "lane4a_accounting_discrepancies" in sql
     assert "DROP TABLE" not in sql
     assert "instruction_receipts" not in sql
 

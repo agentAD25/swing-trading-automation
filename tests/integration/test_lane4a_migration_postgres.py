@@ -135,6 +135,9 @@ def test_upgrade_from_populated_revision_0004_preserves_canonical_rows() -> None
         assert outbox == "CREATED"
         assert inventory["alembic_version"] == "0004_instruction_receipts"
         assert "lane4a_execution_handoffs" in inventory["lane4a_tables"]
+        assert "lane4a_broker_order_accounting" in inventory["lane4a_tables"]
+        assert "lane4a_exit_observations" in inventory["lane4a_tables"]
+        assert "lane4a_accounting_discrepancies" in inventory["lane4a_tables"]
     finally:
         engine.dispose()
 

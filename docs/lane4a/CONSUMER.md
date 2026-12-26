@@ -1,6 +1,6 @@
-# Lane 4A v3 consumer interface
+# Lane 4A v4 consumer interface
 
-Contract: `lane4a.trade_completion.3`
+Contract: `lane4a.trade_completion.4`
 
 Module: `swingtrade.lane4a.consumer`
 
@@ -13,6 +13,10 @@ Lane 2A certified consumer inspected read-only:
 `765a347452a8cad6004fb8aff66ddf966f3c4922` /
 `65f3b4f3a7312ff302dbc4f70baee29bfd4d597f`.
 
+v3 remains a historical fixture. Lane 2A must consume v4 after Lane 1
+integrates this successor. Do not integrate a stale v2 or v3 consumer as the
+final accounting contract.
+
 ## Transaction boundary
 
 1. Open one connection and begin a transaction.
@@ -20,6 +24,9 @@ Lane 2A certified consumer inspected read-only:
 3. Commit only after the function returns.
 4. Treat any exception as no durable success.
 5. After commit, recover from a new connection.
+
+Lock order for accounting mutations is handoff, then position accounting,
+then reservation rows.
 
 ## Required types
 
@@ -29,10 +36,11 @@ Lane 2A certified consumer inspected read-only:
 | `ApprovalSnapshot` | durable approval identity, receipt, revision, campaign, states |
 | `AdmittedHandoffView` | `approval`, `admission`, `economics_digest`, stored `account_binding`, `campaign_id`, `authorizes_submission=false` |
 | `HandoffClaim` | `handoff_id`, `intent_id`, `client_order_id`, `lease_owner`, `claim_generation`, `broker_state`, `consumed`, `admission_digest`, `approval_request_id`, `authorizes_submission=false` |
-| `FillEvent` | `broker_fill_id`, `broker_order_id`, `client_order_id`, `role` (`ENTRY`/`EXIT`), `cumulative_qty`, `observed_at`, `account_binding` |
-| `FillApplyResult` | `fill_event_id`, `inserted`, `applied_delta`, `replay` |
-| `PositionSnapshot` | requested, filled, unfilled, reserved, open, remaining available, revision, stored account and campaign |
-| `ExitReservation` | `reservation_id`, `handoff_id`, `exit_kind`, `quantity`, `state`, `coverage_group` |
+| `FillEvent` | `broker_fill_id`, `broker_order_id`, `client_order_id`, `role` (`ENTRY`/`EXIT`), `cumulative_qty`, `observed_at`, `account_binding`, `reservation_id` required for `EXIT` |
+| `FillApplyResult` | `fill_event_id`, `inserted`, `applied_delta`, `replay`, `frozen` |
+| `PositionSnapshot` | requested, filled, unfilled, reserved, open, remaining available, revision, stored account and campaign, `execution_frozen` |
+| `ExitReservation` | `reservation_id`, `handoff_id`, `exit_kind`, remaining `quantity`, `state`, `coverage_group`, `client_order_id`, `broker_order_id`, `original_quantity`, `filled_quantity` |
+| `ExitObservation` | `observation_id`, `reservation_id`, `broker_order_id`, `client_order_id`, `kind`, `observed_at`, `account_binding` |
 | `ArbitrationResult` | `arbitration_id`, `winner_reservation_id`, `outcome` (`WON`/`LOST`), `replay` |
 | `ProtectedPlanResult` | `plan_id`, `eligibility=PROTECTION_UNSUPPORTED`, `operationally_executable=false`, `authorizes_submission=false` |
 
@@ -41,9 +49,95 @@ The durable identity is the value stored on the execution handoff and PAPER
 intent. A later caller value is accepted only when it matches that stored
 binding.
 
+## Exact method signatures
+
+```text
+consumer_contract() -> ConsumerContract
+
+require_authenticated_approval(connection, approval_request_id) -> ApprovalSnapshot
+
+require_admitted_handoff(
+    connection, approval_request_id, *, grant, recorded_at, event_id
+) -> AdmittedHandoffView
+
+claim_exclusive_attempt(
+    connection, handoff_id, *, lease_owner, now, lease_seconds=30
+) -> HandoffClaim
+
+claim_reconciliation_attempt(
+    connection, handoff_id, *, lease_owner, now, lease_seconds=30
+) -> HandoffClaim
+
+persist_pre_dispatch(
+    connection, handoff_id, *, lease_owner, claim_generation, now
+) -> HandoffClaim
+
+persist_unknown(
+    connection, handoff_id, *, lease_owner, claim_generation, now
+) -> HandoffClaim
+
+persist_fill_event(
+    connection, handoff_id, event: FillEvent, *, lease_owner, claim_generation, now
+) -> FillApplyResult
+
+reserve_exit_quantity(
+    connection, handoff_id, *, reservation_id, exit_kind, quantity,
+    coverage_group, account_binding, client_order_id, lease_owner,
+    claim_generation, recorded_at, now
+) -> ExitReservation
+
+bind_exit_order(
+    connection, reservation_id, *, broker_order_id, client_order_id,
+    account_binding, lease_owner, claim_generation, now
+) -> ExitReservation
+
+persist_exit_observation(
+    connection, observation: ExitObservation, *, lease_owner, claim_generation, now
+) -> ExitObservation
+
+persist_coverage_evidence(
+    connection, handoff_id, *, coverage_group, reservation_ids, account_binding,
+    lease_owner, claim_generation, now
+) -> None
+
+start_cancel_replace(
+    connection, reservation_id, *, replacement_reservation_id,
+    replacement_client_order_id, account_binding, lease_owner,
+    claim_generation, recorded_at, now
+) -> ExitReservation
+
+hold_unknown_exit(
+    connection, reservation_id, *, account_binding, lease_owner,
+    claim_generation, now
+) -> ExitReservation
+
+release_exit(
+    connection, reservation_id, *, account_binding, lease_owner,
+    claim_generation, reason, now, observation_id
+) -> ExitReservation
+
+arbitrate_competing_exit(
+    connection, handoff_id, *, trigger_kind, reservation_id, exit_kind,
+    quantity, coverage_group, account_binding, client_order_id, lease_owner,
+    claim_generation, recorded_at, now
+) -> ArbitrationResult
+
+read_position_accounting(connection, handoff_id) -> PositionSnapshot
+
+reconcile_handoff_view(connection, handoff_id) -> dict
+
+consume_admitted_handoff(
+    connection, handoff_id, *, lease_owner, claim_generation, now
+) -> HandoffClaim
+
+store_protected_plan(
+    connection, approval_request_id, *, grant, recorded_at
+) -> ProtectedPlanResult
+```
+
 ## Lane 2A field mapping
 
-| Lane 2A consumer need | Lane 4A v3 |
+| Lane 2A consumer need | Lane 4A v4 |
 | --- | --- |
 | `DurabilityPort.require_authenticated_approval` | `require_authenticated_approval(connection, approval_request_id)` |
 | `DurabilityPort.require_admitted_handoff` | `require_admitted_handoff(...)` then `read_position_accounting` |
@@ -51,16 +145,29 @@ binding.
 | `DurabilityPort.persist_pre_dispatch` | `persist_pre_dispatch` using the admitted `client_order_id` |
 | `DurabilityPort.persist_ack` | `reconcile_handoff_view`; broker ack is not a second identity |
 | `DurabilityPort.persist_state` / fill quantities | `persist_fill_event` then `read_position_accounting` |
-| `DurabilityPort.record_exit_intent` | `reserve_exit_quantity` / `hold_unknown_exit` / `release_exit` / `arbitrate_competing_exit` |
+| `DurabilityPort.record_exit_intent` | `reserve_exit_quantity` then `bind_exit_order`; UNKNOWN uses `hold_unknown_exit`; release uses `persist_exit_observation` then `release_exit` |
 | `DurabilityPort.restart_view` | `reconcile_handoff_view` |
 | Lane 2A `fill_event_id` | `FillEvent.broker_fill_id` |
-| Lane 2A cumulative fill quantity | `FillEvent.cumulative_qty` |
+| Lane 2A cumulative fill quantity | per-order `FillEvent.cumulative_qty` for that exact `broker_order_id` |
+| Lane 2A exit reservation identity | `FillEvent.reservation_id` bound to the same `client_order_id` and `broker_order_id` |
 | Lane 2A `account_id` | stored `account_binding` digest, not a raw caller account id |
-| Lane 2A `PositionAccounting` snapshot | `PositionSnapshot` fields of the same names |
+| Lane 2A `PositionAccounting` snapshot | `PositionSnapshot` fields of the same names, plus `execution_frozen` |
 
 Lane 2A currently converts some incremental exit observations to a cumulative
 quantity before `apply_exit_fill`. The Lane 4A consumer requires that
-cumulative quantity.
+cumulative quantity to be scoped to the exact broker order.
+
+## v3 to v4 consumer changes
+
+These v3 methods gained required fields:
+
+- `reserve_exit_quantity` requires `client_order_id`
+- `arbitrate_competing_exit` requires `client_order_id`
+- `release_exit` requires `observation_id` of a durable bound observation
+- `FillEvent.reservation_id` is required for `EXIT`
+
+New methods: `bind_exit_order`, `persist_exit_observation`,
+`persist_coverage_evidence`, `start_cancel_replace`.
 
 ## Approval and admission
 
@@ -97,8 +204,16 @@ claim_generation=, now=)`
 Identity is `broker_order_id|broker_fill_id|role`.
 Duplicate identity with the same payload replays with `applied_delta=0`.
 The same identity with a different payload raises `FILL_EVENT_CONFLICT`.
+The same identity against another handoff raises `FILL_EVENT_HANDOFF_CONFLICT`.
 A later lower cumulative quantity is stored and does not reduce accounting.
+The incremental economic effect is computed from that broker order's previous
+accepted cumulative quantity, then aggregated into the handoff position.
+EXIT fills consume only the bound reservation. They do not consume
+reservations by creation order.
 Fills before pre-dispatch raise `FILL_BEFORE_DISPATCH`.
+If a broker observation would overfill the entry or open position, the
+discrepancy is persisted, `execution_frozen` is set, and further reservation
+eligibility is refused with `EXECUTION_FROZEN`.
 
 ## Position accounting
 
@@ -111,29 +226,40 @@ Fills before pre-dispatch raise `FILL_BEFORE_DISPATCH`.
 - open position
 - outstanding exit reservations
 - remaining available exit quantity
+- `execution_frozen`
 
 Unfilled entry is not an open position.
 
 ## Exit reservations
 
-- `reserve_exit_quantity(..., now=)`
+- `reserve_exit_quantity(..., client_order_id=, now=)`
+- `bind_exit_order(..., broker_order_id=, client_order_id=, now=)`
 - `hold_unknown_exit(..., now=)` keeps the reservation
-- `release_exit(..., reason=, now=)` refuses `UNKNOWN`
+- `persist_exit_observation(...)` records broker-derived evidence
+- `release_exit(..., reason=, observation_id=, now=)` requires matching
+  durable evidence. A caller reason alone raises `RELEASE_EVIDENCE_REQUIRED`.
+  UNKNOWN may be released only after confirmed evidence.
+- `start_cancel_replace(...)` keeps the original reservation
+  `REPLACE_PENDING` until confirmed replacement evidence arrives.
 - Allowed kinds: `STOP`, `TARGET`, `TIMED`, `CONDITIONAL`, `OCO`,
   `CANCEL_REPLACE`
-- Native OCO/bracket coverage uses one `coverage_group` and is not double
-  counted. A fill on one OCO leg cancels the sibling reservation.
+- Native OCO/bracket coverage uses one `coverage_group`. Coverage is
+  de-duplicated only after `persist_coverage_evidence` verifies bound broker
+  orders. A fill on one OCO leg does not cancel the sibling.
 
 ## Concurrent arbitration
 
-`arbitrate_competing_exit(..., now=)` locks the handoff and accounting rows.
-The first successful reservation wins. A later competing full-size exit
-returns `LOST`. Replay of the same trigger returns the original outcome.
+`arbitrate_competing_exit(..., client_order_id=, now=)` locks the handoff and
+accounting rows. The first successful reservation wins. A later competing
+full-size exit returns `LOST`. Replay of the same trigger with the same
+payload returns the original outcome. A changed payload raises
+`ARBITRATION_CONFLICT`.
 
 ## Reconciliation
 
 `reconcile_handoff_view` returns recovery state, stored account binding, and
-the position snapshot. `may_resubmit` remains false. UNKNOWN stays UNKNOWN.
+the position snapshot. `may_resubmit` remains false. UNKNOWN stays UNKNOWN
+until confirmed broker evidence is persisted.
 
 ## State transitions
 
@@ -143,10 +269,10 @@ the position snapshot. `may_resubmit` remains false. UNKNOWN stays UNKNOWN.
 4. Pre-dispatch persistence (`SUBMISSION_NOTED`)
 5. Optional UNKNOWN, still reconciliation-only
 6. Reconciliation claim after crash or lease expiry
-7. Fill events update monotonic position accounting
-8. Exit reservation or arbitration
+7. Fill events update monotonic per-order and position accounting
+8. Exit reservation, bind, or arbitration
 9. UNKNOWN exit holds the reservation
-10. Confirmed cancel/replace/fill releases or consumes the reservation
+10. Confirmed cancel/replace/fill evidence releases or consumes the reservation
 11. Protected plans may be stored; admission remains `PROTECTION_UNSUPPORTED`
 
 ## Protected instructions
@@ -158,6 +284,9 @@ the position snapshot. `may_resubmit` remains false. UNKNOWN stays UNKNOWN.
 Distinguish stored intended protection from approved entry intent, economic
 authorization, broker submission, broker-accepted protection, actual
 coverage, protection gaps, and final closure.
+
+Protected, timed, multi-target, and conditional exits remain operationally
+denied.
 
 ## Operational permission
 

@@ -9,14 +9,17 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from swingtrade.lane4a.accounting import FillEvent
+from swingtrade.lane4a.accounting import ExitObservation, FillEvent
 from swingtrade.lane4a.admission import admit_handoff
 from swingtrade.lane4a.consumer import (
     arbitrate_competing_exit,
+    bind_exit_order,
     claim_exclusive_attempt,
     claim_reconciliation_attempt,
     consumer_contract,
     hold_unknown_exit,
+    persist_coverage_evidence,
+    persist_exit_observation,
     persist_fill_event,
     persist_pre_dispatch,
     persist_unknown,
@@ -25,6 +28,7 @@ from swingtrade.lane4a.consumer import (
     release_exit,
     require_admitted_handoff,
     reserve_exit_quantity,
+    start_cancel_replace,
     store_protected_plan,
 )
 from swingtrade.lane4a.errors import (
@@ -85,6 +89,8 @@ def _fill(
     owner: str = "worker_a",
     account: str = ACCOUNT,
     order_id: str = "brokerentry1",
+    reservation_id: str | None = None,
+    client_order_id: str | None = None,
 ):
     return persist_fill_event(
         connection,
@@ -92,11 +98,12 @@ def _fill(
         FillEvent(
             broker_fill_id=fill_id,
             broker_order_id=order_id,
-            client_order_id=view.admission.client_order_id,
+            client_order_id=client_order_id or view.admission.client_order_id,
             role=role,
             cumulative_qty=Decimal(qty),
             observed_at=NOW,
             account_binding=account,
+            reservation_id=reservation_id,
         ),
         lease_owner=owner,
         claim_generation=claim.claim_generation,
@@ -104,9 +111,39 @@ def _fill(
     )
 
 
-def test_consumer_contract_is_v3_and_denies_submission() -> None:
+def _reserve(connection, view, claim, reservation_id: str, kind: str, qty: str, coverage=None):
+    return reserve_exit_quantity(
+        connection,
+        view.admission.handoff_id,
+        reservation_id=reservation_id,
+        exit_kind=kind,
+        quantity=Decimal(qty),
+        coverage_group=coverage,
+        account_binding=ACCOUNT,
+        client_order_id=reservation_id,
+        lease_owner="worker_a",
+        claim_generation=claim.claim_generation,
+        recorded_at=NOW,
+        now=NOW,
+    )
+
+
+def _bind(connection, claim, reservation_id: str, broker_order_id: str):
+    return bind_exit_order(
+        connection,
+        reservation_id,
+        broker_order_id=broker_order_id,
+        client_order_id=reservation_id,
+        account_binding=ACCOUNT,
+        lease_owner="worker_a",
+        claim_generation=claim.claim_generation,
+        now=NOW,
+    )
+
+
+def test_consumer_contract_is_v4_and_denies_submission() -> None:
     contract = consumer_contract()
-    assert contract.contract_version == CONTRACT_VERSION == "lane4a.trade_completion.3"
+    assert contract.contract_version == CONTRACT_VERSION == "lane4a.trade_completion.4"
     assert contract.authorizes_submission is False
     assert AUTHORIZES_SUBMISSION is False
     assert contract.operational_permission_required is True
@@ -141,28 +178,20 @@ def test_duplicate_and_out_of_order_fill_replay(pg_engine) -> None:
         with pytest.raises(TradeCompletionDurabilityConflict) as conflict:
             _fill(connection, view, claim, fill_id="fill_a", qty="0.5")
         assert conflict.value.code == "FILL_EVENT_CONFLICT"
-        with pytest.raises(TradeCompletionDurabilityRejected) as overfill:
-            _fill(connection, view, claim, fill_id="fill_d", qty="1.1")
-        assert overfill.value.code == "OVERFILL_DENIED"
+        overfill = _fill(connection, view, claim, fill_id="fill_d", qty="1.1")
+        frozen = read_position_accounting(connection, view.admission.handoff_id)
+        assert overfill.frozen is True
+        assert overfill.applied_delta == Decimal("0")
+        assert frozen.execution_frozen is True
+        assert frozen.cumulative_entry_fills == Decimal("1")
 
 
 def test_partial_exit_and_quantity_conservation(pg_engine) -> None:
     with pg_engine.begin() as connection:
         _request, view, claim = _ready(connection, "exit0001")
         _fill(connection, view, claim, fill_id="entry_full", qty="1")
-        reserved = reserve_exit_quantity(
-            connection,
-            view.admission.handoff_id,
-            reservation_id="res_target_1",
-            exit_kind="TARGET",
-            quantity=Decimal("0.4"),
-            coverage_group=None,
-            account_binding=ACCOUNT,
-            lease_owner="worker_a",
-            claim_generation=claim.claim_generation,
-            recorded_at=NOW,
-            now=NOW,
-        )
+        reserved = _reserve(connection, view, claim, "res_target_1", "TARGET", "0.4")
+        _bind(connection, claim, "res_target_1", "brokerexit01")
         snapshot = read_position_accounting(connection, view.admission.handoff_id)
         assert reserved.state == "RESERVED"
         assert snapshot.outstanding_exit_reservations == Decimal("0.4")
@@ -175,6 +204,8 @@ def test_partial_exit_and_quantity_conservation(pg_engine) -> None:
             qty="0.4",
             role="EXIT",
             order_id="brokerexit01",
+            reservation_id="res_target_1",
+            client_order_id="res_target_1",
         )
         after = read_position_accounting(connection, view.admission.handoff_id)
         assert after.cumulative_exit_fills == Decimal("0.4")
@@ -186,30 +217,20 @@ def test_oco_coverage_is_not_double_counted(pg_engine) -> None:
     with pg_engine.begin() as connection:
         _request, view, claim = _ready(connection, "oco00001")
         _fill(connection, view, claim, fill_id="entry_full", qty="1")
-        reserve_exit_quantity(
+        _reserve(connection, view, claim, "res_stop_oco", "STOP", "1", "oco_group_1")
+        _reserve(connection, view, claim, "res_tgt_oco", "TARGET", "1", "oco_group_1")
+        unverified = read_position_accounting(connection, view.admission.handoff_id)
+        assert unverified.outstanding_exit_reservations == Decimal("2")
+        _bind(connection, claim, "res_stop_oco", "brokerstopoco")
+        _bind(connection, claim, "res_tgt_oco", "brokertgtoco")
+        persist_coverage_evidence(
             connection,
             view.admission.handoff_id,
-            reservation_id="res_stop_oco",
-            exit_kind="STOP",
-            quantity=Decimal("1"),
             coverage_group="oco_group_1",
+            reservation_ids=("res_stop_oco", "res_tgt_oco"),
             account_binding=ACCOUNT,
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
-            recorded_at=NOW,
-            now=NOW,
-        )
-        reserve_exit_quantity(
-            connection,
-            view.admission.handoff_id,
-            reservation_id="res_tgt_oco",
-            exit_kind="TARGET",
-            quantity=Decimal("1"),
-            coverage_group="oco_group_1",
-            account_binding=ACCOUNT,
-            lease_owner="worker_a",
-            claim_generation=claim.claim_generation,
-            recorded_at=NOW,
             now=NOW,
         )
         snapshot = read_position_accounting(connection, view.admission.handoff_id)
@@ -229,6 +250,7 @@ def test_unknown_exit_does_not_release_reservation(pg_engine) -> None:
             quantity=Decimal("1"),
             coverage_group=None,
             account_binding=ACCOUNT,
+            client_order_id="res_unknown_1",
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
             recorded_at=NOW,
@@ -253,7 +275,7 @@ def test_unknown_exit_does_not_release_reservation(pg_engine) -> None:
                 reason="CANCELLED",
                 now=NOW,
             )
-        assert caught.value.code == "UNKNOWN_RESERVATION_HELD"
+        assert caught.value.code == "RELEASE_EVIDENCE_REQUIRED"
         snapshot = read_position_accounting(connection, view.admission.handoff_id)
         assert snapshot.outstanding_exit_reservations == Decimal("1")
 
@@ -333,6 +355,7 @@ def test_concurrent_exit_arbitration(pg_engine) -> None:
             quantity=Decimal("1"),
             coverage_group=None,
             account_binding=ACCOUNT,
+            client_order_id="res_stop_arb",
             lease_owner="worker_a",
             claim_generation=generation,
             recorded_at=NOW,
@@ -356,6 +379,7 @@ def test_concurrent_exit_arbitration(pg_engine) -> None:
                 quantity=Decimal("1"),
                 coverage_group=None,
                 account_binding=ACCOUNT,
+                client_order_id="res_tgt_arb",
                 lease_owner="worker_a",
                 claim_generation=generation,
                 recorded_at=NOW,
@@ -377,6 +401,7 @@ def test_concurrent_exit_arbitration(pg_engine) -> None:
             quantity=Decimal("1"),
             coverage_group=None,
             account_binding=ACCOUNT,
+            client_order_id="res_tgt_arb",
             lease_owner="worker_a",
             claim_generation=generation,
             recorded_at=NOW,
@@ -392,6 +417,7 @@ def test_concurrent_exit_arbitration(pg_engine) -> None:
             quantity=Decimal("1"),
             coverage_group=None,
             account_binding=ACCOUNT,
+            client_order_id="res_stop_arb",
             lease_owner="worker_a",
             claim_generation=generation,
             recorded_at=NOW,
@@ -472,6 +498,7 @@ def test_timed_and_conditional_reservations_compete_with_stop(pg_engine) -> None
             quantity=Decimal("1"),
             coverage_group=None,
             account_binding=ACCOUNT,
+            client_order_id="res_stop_time",
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
             recorded_at=NOW,
@@ -486,6 +513,7 @@ def test_timed_and_conditional_reservations_compete_with_stop(pg_engine) -> None
             quantity=Decimal("1"),
             coverage_group=None,
             account_binding=ACCOUNT,
+            client_order_id="res_timed_1",
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
             recorded_at=NOW + timedelta(seconds=1),
@@ -500,6 +528,7 @@ def test_timed_and_conditional_reservations_compete_with_stop(pg_engine) -> None
             quantity=Decimal("1"),
             coverage_group=None,
             account_binding=ACCOUNT,
+            client_order_id="res_cond_1",
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
             recorded_at=NOW + timedelta(seconds=2),
@@ -522,6 +551,7 @@ def test_multiple_targets_cannot_exceed_open_position(pg_engine) -> None:
             quantity=Decimal("0.4"),
             coverage_group=None,
             account_binding=ACCOUNT,
+            client_order_id="res_tgt_a",
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
             recorded_at=NOW,
@@ -535,6 +565,7 @@ def test_multiple_targets_cannot_exceed_open_position(pg_engine) -> None:
             quantity=Decimal("0.4"),
             coverage_group=None,
             account_binding=ACCOUNT,
+            client_order_id="res_tgt_b",
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
             recorded_at=NOW,
@@ -549,6 +580,7 @@ def test_multiple_targets_cannot_exceed_open_position(pg_engine) -> None:
                 quantity=Decimal("0.4"),
                 coverage_group=None,
                 account_binding=ACCOUNT,
+                client_order_id="res_tgt_c",
                 lease_owner="worker_a",
                 claim_generation=claim.claim_generation,
                 recorded_at=NOW,
@@ -564,17 +596,34 @@ def test_cancel_replace_releases_then_reserves(pg_engine) -> None:
     with pg_engine.begin() as connection:
         _request, view, claim = _ready(connection, "repl0001")
         _fill(connection, view, claim, fill_id="entry_full", qty="1")
-        reserve_exit_quantity(
+        _reserve(connection, view, claim, "res_old_stop", "STOP", "1")
+        pending = start_cancel_replace(
             connection,
-            view.admission.handoff_id,
-            reservation_id="res_old_stop",
-            exit_kind="STOP",
-            quantity=Decimal("1"),
-            coverage_group=None,
+            "res_old_stop",
+            replacement_reservation_id="res_new_stop",
+            replacement_client_order_id="res_new_stop",
             account_binding=ACCOUNT,
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
             recorded_at=NOW,
+            now=NOW,
+        )
+        held = read_position_accounting(connection, view.admission.handoff_id)
+        assert pending.state == "REPLACE_PENDING"
+        assert held.outstanding_exit_reservations == Decimal("2")
+        persist_exit_observation(
+            connection,
+            ExitObservation(
+                observation_id="obs_replace_old",
+                reservation_id="res_old_stop",
+                broker_order_id="brokeroldstop",
+                client_order_id="res_old_stop",
+                kind="REPLACED",
+                observed_at=NOW,
+                account_binding=ACCOUNT,
+            ),
+            lease_owner="worker_a",
+            claim_generation=claim.claim_generation,
             now=NOW,
         )
         released = release_exit(
@@ -585,23 +634,10 @@ def test_cancel_replace_releases_then_reserves(pg_engine) -> None:
             claim_generation=claim.claim_generation,
             reason="REPLACED",
             now=NOW,
-        )
-        replacement = reserve_exit_quantity(
-            connection,
-            view.admission.handoff_id,
-            reservation_id="res_new_stop",
-            exit_kind="CANCEL_REPLACE",
-            quantity=Decimal("1"),
-            coverage_group=None,
-            account_binding=ACCOUNT,
-            lease_owner="worker_a",
-            claim_generation=claim.claim_generation,
-            recorded_at=NOW,
-            now=NOW,
+            observation_id="obs_replace_old",
         )
         snapshot = read_position_accounting(connection, view.admission.handoff_id)
         assert released.state == "RELEASED"
-        assert replacement.state == "RESERVED"
         assert snapshot.outstanding_exit_reservations == Decimal("1")
 
 
@@ -660,6 +696,7 @@ def test_expired_lease_requires_reconciliation_claim(pg_engine) -> None:
             quantity=Decimal("1"),
             coverage_group=None,
             account_binding=ACCOUNT,
+            client_order_id="res_recover_stop",
             lease_owner="worker_b",
             claim_generation=recovered.claim_generation,
             recorded_at=later,
@@ -700,30 +737,18 @@ def test_oco_fill_cancels_sibling_reservation(pg_engine) -> None:
     with pg_engine.begin() as connection:
         _request, view, claim = _ready(connection, "ocofill1")
         _fill(connection, view, claim, fill_id="entry_full", qty="1")
-        reserve_exit_quantity(
+        _reserve(connection, view, claim, "res_stop_fill", "STOP", "1", "oco_fill_1")
+        _reserve(connection, view, claim, "res_tgt_fill", "TARGET", "1", "oco_fill_1")
+        _bind(connection, claim, "res_stop_fill", "brokerexit02")
+        _bind(connection, claim, "res_tgt_fill", "brokerexit03")
+        persist_coverage_evidence(
             connection,
             view.admission.handoff_id,
-            reservation_id="res_stop_fill",
-            exit_kind="STOP",
-            quantity=Decimal("1"),
             coverage_group="oco_fill_1",
+            reservation_ids=("res_stop_fill", "res_tgt_fill"),
             account_binding=ACCOUNT,
             lease_owner="worker_a",
             claim_generation=claim.claim_generation,
-            recorded_at=NOW,
-            now=NOW,
-        )
-        reserve_exit_quantity(
-            connection,
-            view.admission.handoff_id,
-            reservation_id="res_tgt_fill",
-            exit_kind="TARGET",
-            quantity=Decimal("1"),
-            coverage_group="oco_fill_1",
-            account_binding=ACCOUNT,
-            lease_owner="worker_a",
-            claim_generation=claim.claim_generation,
-            recorded_at=NOW,
             now=NOW,
         )
         _fill(
@@ -734,6 +759,8 @@ def test_oco_fill_cancels_sibling_reservation(pg_engine) -> None:
             qty="1",
             role="EXIT",
             order_id="brokerexit02",
+            reservation_id="res_stop_fill",
+            client_order_id="res_stop_fill",
         )
         sibling = connection.execute(
             text(
@@ -742,6 +769,6 @@ def test_oco_fill_cancels_sibling_reservation(pg_engine) -> None:
             )
         ).scalar()
         snapshot = read_position_accounting(connection, view.admission.handoff_id)
-        assert sibling == "CANCELLED"
+        assert sibling == "RESERVED"
         assert snapshot.open_position == Decimal("0")
-        assert snapshot.outstanding_exit_reservations == Decimal("0")
+        assert snapshot.outstanding_exit_reservations == Decimal("1")

@@ -14,13 +14,18 @@ from sqlalchemy.engine import Connection
 
 from swingtrade.lane4a.accounting import (
     ArbitrationResult,
+    ExitObservation,
     ExitReservation,
     FillApplyResult,
     FillEvent,
     PositionSnapshot,
     arbitrate_exit,
+    begin_cancel_replace,
+    bind_exit_broker_order,
     mark_exit_unknown,
     read_position,
+    record_coverage_evidence,
+    record_exit_observation,
     record_fill_event,
     release_exit_reservation,
     reserve_exit,
@@ -216,6 +221,7 @@ def reserve_exit_quantity(
     quantity: Decimal,
     coverage_group: str | None,
     account_binding: str,
+    client_order_id: str,
     lease_owner: str,
     claim_generation: int,
     recorded_at: datetime,
@@ -228,6 +234,95 @@ def reserve_exit_quantity(
         exit_kind=exit_kind,
         quantity=quantity,
         coverage_group=coverage_group,
+        account_binding=account_binding,
+        client_order_id=client_order_id,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        recorded_at=recorded_at,
+        now=now,
+    )
+
+
+def bind_exit_order(
+    connection: Connection,
+    reservation_id: str,
+    *,
+    broker_order_id: str,
+    client_order_id: str,
+    account_binding: str,
+    lease_owner: str,
+    claim_generation: int,
+    now: datetime,
+) -> ExitReservation:
+    return bind_exit_broker_order(
+        connection,
+        reservation_id,
+        broker_order_id=broker_order_id,
+        client_order_id=client_order_id,
+        account_binding=account_binding,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        now=now,
+    )
+
+
+def persist_exit_observation(
+    connection: Connection,
+    observation: ExitObservation,
+    *,
+    lease_owner: str,
+    claim_generation: int,
+    now: datetime,
+) -> ExitObservation:
+    return record_exit_observation(
+        connection,
+        observation,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        now=now,
+    )
+
+
+def persist_coverage_evidence(
+    connection: Connection,
+    handoff_id: str,
+    *,
+    coverage_group: str,
+    reservation_ids: tuple[str, ...],
+    account_binding: str,
+    lease_owner: str,
+    claim_generation: int,
+    now: datetime,
+) -> None:
+    record_coverage_evidence(
+        connection,
+        handoff_id,
+        coverage_group=coverage_group,
+        reservation_ids=reservation_ids,
+        account_binding=account_binding,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        now=now,
+    )
+
+
+def start_cancel_replace(
+    connection: Connection,
+    reservation_id: str,
+    *,
+    replacement_reservation_id: str,
+    replacement_client_order_id: str,
+    account_binding: str,
+    lease_owner: str,
+    claim_generation: int,
+    recorded_at: datetime,
+    now: datetime,
+) -> ExitReservation:
+    return begin_cancel_replace(
+        connection,
+        reservation_id,
+        replacement_reservation_id=replacement_reservation_id,
+        replacement_client_order_id=replacement_client_order_id,
         account_binding=account_binding,
         lease_owner=lease_owner,
         claim_generation=claim_generation,
@@ -264,6 +359,7 @@ def release_exit(
     claim_generation: int,
     reason: str,
     now: datetime,
+    observation_id: str | None = None,
 ) -> ExitReservation:
     return release_exit_reservation(
         connection,
@@ -273,6 +369,7 @@ def release_exit(
         claim_generation=claim_generation,
         reason=reason,
         now=now,
+        observation_id=observation_id,
     )
 
 
@@ -286,6 +383,7 @@ def arbitrate_competing_exit(
     quantity: Decimal,
     coverage_group: str | None,
     account_binding: str,
+    client_order_id: str,
     lease_owner: str,
     claim_generation: int,
     recorded_at: datetime,
@@ -300,6 +398,7 @@ def arbitrate_competing_exit(
         quantity=quantity,
         coverage_group=coverage_group,
         account_binding=account_binding,
+        client_order_id=client_order_id,
         lease_owner=lease_owner,
         claim_generation=claim_generation,
         recorded_at=recorded_at,

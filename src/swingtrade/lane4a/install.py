@@ -47,12 +47,17 @@ LANE4A_V2_TABLES = (
     "lane4a_reconciliations",
     "lane4a_audit_events",
 )
-LANE4A_TABLES = LANE4A_V2_TABLES + (
+LANE4A_V3_TABLES = LANE4A_V2_TABLES + (
     "lane4a_fill_events",
     "lane4a_position_accounting",
     "lane4a_exit_reservations",
     "lane4a_exit_arbitrations",
     "lane4a_protected_plans",
+)
+LANE4A_TABLES = LANE4A_V3_TABLES + (
+    "lane4a_broker_order_accounting",
+    "lane4a_exit_observations",
+    "lane4a_accounting_discrepancies",
 )
 DISPOSABLE_TABLES = CANONICAL_TABLES + LANE4A_TABLES
 FORBIDDEN_CLIENT_PORTS = frozenset({5432, 5433, 55433})

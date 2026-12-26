@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS lane4a_execution_handoffs (
     account_binding CHAR(64),
     campaign_binding CHAR(64),
     requested_entry_qty TEXT,
+    execution_frozen BOOLEAN NOT NULL DEFAULT FALSE,
     UNIQUE (approval_receipt_id, economics_digest)
 );
 
@@ -124,6 +125,8 @@ ALTER TABLE lane4a_execution_handoffs
     ADD COLUMN IF NOT EXISTS campaign_binding CHAR(64);
 ALTER TABLE lane4a_execution_handoffs
     ADD COLUMN IF NOT EXISTS requested_entry_qty TEXT;
+ALTER TABLE lane4a_execution_handoffs
+    ADD COLUMN IF NOT EXISTS execution_frozen BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS lane4a_fill_events (
     fill_event_id TEXT PRIMARY KEY,
@@ -136,8 +139,15 @@ CREATE TABLE IF NOT EXISTS lane4a_fill_events (
     observed_at TIMESTAMPTZ NOT NULL,
     payload_digest CHAR(64) NOT NULL,
     applied BOOLEAN NOT NULL,
+    account_binding CHAR(64),
+    reservation_id TEXT,
     UNIQUE (handoff_id, broker_order_id, fill_event_id)
 );
+
+ALTER TABLE lane4a_fill_events
+    ADD COLUMN IF NOT EXISTS account_binding CHAR(64);
+ALTER TABLE lane4a_fill_events
+    ADD COLUMN IF NOT EXISTS reservation_id TEXT;
 
 CREATE TABLE IF NOT EXISTS lane4a_position_accounting (
     handoff_id TEXT PRIMARY KEY REFERENCES lane4a_execution_handoffs (handoff_id),
@@ -156,8 +166,37 @@ CREATE TABLE IF NOT EXISTS lane4a_exit_reservations (
     state TEXT NOT NULL,
     coverage_group TEXT,
     created_at TIMESTAMPTZ NOT NULL,
+    account_binding CHAR(64),
+    claim_generation INTEGER,
+    client_order_id TEXT,
+    broker_order_id TEXT,
+    original_quantity TEXT,
+    filled_quantity TEXT,
+    coverage_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    replacement_reservation_id TEXT,
     UNIQUE (handoff_id, reservation_id)
 );
+
+ALTER TABLE lane4a_exit_reservations
+    ADD COLUMN IF NOT EXISTS account_binding CHAR(64);
+ALTER TABLE lane4a_exit_reservations
+    ADD COLUMN IF NOT EXISTS claim_generation INTEGER;
+ALTER TABLE lane4a_exit_reservations
+    ADD COLUMN IF NOT EXISTS client_order_id TEXT;
+ALTER TABLE lane4a_exit_reservations
+    ADD COLUMN IF NOT EXISTS broker_order_id TEXT;
+ALTER TABLE lane4a_exit_reservations
+    ADD COLUMN IF NOT EXISTS original_quantity TEXT;
+ALTER TABLE lane4a_exit_reservations
+    ADD COLUMN IF NOT EXISTS filled_quantity TEXT;
+ALTER TABLE lane4a_exit_reservations
+    ADD COLUMN IF NOT EXISTS coverage_verified BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE lane4a_exit_reservations
+    ADD COLUMN IF NOT EXISTS replacement_reservation_id TEXT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS lane4a_exit_reservations_broker_uidx
+    ON lane4a_exit_reservations (account_binding, broker_order_id)
+    WHERE broker_order_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS lane4a_exit_arbitrations (
     arbitration_id TEXT PRIMARY KEY,
@@ -165,6 +204,43 @@ CREATE TABLE IF NOT EXISTS lane4a_exit_arbitrations (
     trigger_kind TEXT NOT NULL,
     winner_reservation_id TEXT,
     outcome TEXT NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL,
+    payload_digest CHAR(64)
+);
+
+ALTER TABLE lane4a_exit_arbitrations
+    ADD COLUMN IF NOT EXISTS payload_digest CHAR(64);
+
+CREATE TABLE IF NOT EXISTS lane4a_broker_order_accounting (
+    handoff_id TEXT NOT NULL REFERENCES lane4a_execution_handoffs (handoff_id),
+    account_binding CHAR(64) NOT NULL,
+    broker_order_id TEXT NOT NULL,
+    client_order_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    reservation_id TEXT,
+    accepted_cumulative_qty TEXT NOT NULL,
+    claim_generation INTEGER NOT NULL,
+    PRIMARY KEY (handoff_id, broker_order_id, role),
+    UNIQUE (account_binding, broker_order_id, role)
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_exit_observations (
+    observation_id TEXT PRIMARY KEY,
+    handoff_id TEXT NOT NULL REFERENCES lane4a_execution_handoffs (handoff_id),
+    reservation_id TEXT NOT NULL REFERENCES lane4a_exit_reservations (reservation_id),
+    account_binding CHAR(64) NOT NULL,
+    broker_order_id TEXT NOT NULL,
+    client_order_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    payload_digest CHAR(64) NOT NULL,
+    observed_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_accounting_discrepancies (
+    discrepancy_id TEXT PRIMARY KEY,
+    handoff_id TEXT NOT NULL REFERENCES lane4a_execution_handoffs (handoff_id),
+    kind TEXT NOT NULL,
+    payload JSONB NOT NULL,
     recorded_at TIMESTAMPTZ NOT NULL
 );
 

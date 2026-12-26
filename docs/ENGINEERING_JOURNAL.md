@@ -3,6 +3,36 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-26 — Lane 4A multi-order accounting and exit reservation safety
+
+### Scope
+
+Correct confirmed v3 execution-accounting defects on
+`cursor/db-lane4a-trade-completion-durability` without rewriting
+`c38601e14101dc4c23cdbec6c80c214c2a3c591d`. This entry does not merge PR
+#185 or PR #188, does not change `migrations/env.py`, does not migrate
+operational PostgreSQL, and does not submit a broker order.
+
+### Confirmed defects
+
+- EXIT cumulative fills were compared with the handoff-wide exit quantity.
+- `_consume_reservations()` consumed active reservations by creation order.
+- An OCO fill marked the sibling reservation cancelled without broker
+  cancellation evidence.
+- `release_exit_reservation()` accepted a caller-provided reason as proof
+  that exposure had disappeared.
+
+### Repair
+
+- Per-order cumulative accounting is scoped to the exact broker order and
+  stored account binding.
+- EXIT fills require an immutable reservation binding and do not mutate
+  unrelated reservations.
+- OCO sibling exposure remains until confirmed broker evidence.
+- Reservation release requires a durable bound observation.
+- Contract bumped to `lane4a.trade_completion.4`.
+- Proposed 0005 review schema now includes the v4 accounting tables.
+
 ## 2026-12-25 — Lane 4A accounting lease, reconciliation, and stored account binding
 
 ### Scope

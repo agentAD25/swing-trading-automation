@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_V1 = ROOT / "tests" / "fixtures" / "lane4a" / "contract_v1.json"
 FIXTURE_V2 = ROOT / "tests" / "fixtures" / "lane4a" / "contract_v2.json"
 FIXTURE_V3 = ROOT / "tests" / "fixtures" / "lane4a" / "contract_v3.json"
+FIXTURE_V4 = ROOT / "tests" / "fixtures" / "lane4a" / "contract_v4.json"
 
 
 def test_contract_fixture_contains_required_cases() -> None:
@@ -27,9 +28,16 @@ def test_contract_fixture_contains_required_cases() -> None:
     assert payload["fixtures"]["A"]["expected_eligibility"] == "ELIGIBLE"
     assert payload["fixtures"]["E"]["expected_eligibility"] == "PROTECTION_UNSUPPORTED"
     assert payload["lease"]["max_seconds"] == 300
-    current = json.loads(FIXTURE_V3.read_text(encoding="utf-8"))
-    assert current["contract_version"] == "lane4a.trade_completion.3"
+    historical_v3 = json.loads(FIXTURE_V3.read_text(encoding="utf-8"))
+    assert historical_v3["contract_version"] == "lane4a.trade_completion.3"
+    current = json.loads(FIXTURE_V4.read_text(encoding="utf-8"))
+    assert current["contract_version"] == "lane4a.trade_completion.4"
     assert current["authorizes_submission"] is False
     assert "persist_fill_event" in current["consumer_apis"]
+    assert "bind_exit_order" in current["consumer_apis"]
+    assert "persist_exit_observation" in current["consumer_apis"]
     assert "claim_reconciliation_attempt" in current["consumer_apis"]
     assert current["protected_operationally_executable"] is False
+    blob = FIXTURE_V4.read_text(encoding="utf-8").lower()
+    for banned in ("password", "refresh_token", "api_key", "secret"):
+        assert banned not in blob
