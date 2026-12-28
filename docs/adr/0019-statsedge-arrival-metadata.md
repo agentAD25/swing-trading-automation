@@ -1,6 +1,6 @@
 # ADR-0019: Privacy-minimized StatsEdge arrival metadata
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 - Sole Phase 1 decider: Human Operator
 - Scope: Non-executable local arrival-time metadata for labeled StatsEdge
@@ -91,9 +91,31 @@ persistence contract requires arrival metadata.
 
 ## Decision
 
-Leave blank while status is `Proposed`. Implementation in this descendant
-follows revised Option A as Operator-directed source-only development. It is
-not production deployment and does not accept this ADR.
+Operator decision `OPERATOR_ADR0019_STATSEDGE_ARRIVAL_METADATA_OPTION_A_ACCEPTED`
+binds independently verified implementation ancestor
+`b229d5394721231c5c6edafcb854e785e7110527` /
+`4f361dec15a4f89ad82fc8aa777f4c8bc82b786e`, verifier
+`ac914429-871d-406b-be34-f4cf7aae0062`. This record is a separate
+attestation descendant and does not rewrite that certified tree.
+
+Accepted Option A is the revised best-effort StatsEdge arrival-metadata
+design: optional HMAC-sealed `lane3.arrival.1` rows after inspect,
+authenticated publish, and required ADR-0014 research persist; isolated
+metadata faults become `TELEMETRY_GAP`; no extra Gmail LIST/GET; no
+coupling of optional metadata to authenticated publication or mandatory
+research persistence; no metadata-only checkpoint denial; no raw Gmail
+body, subject, sender, or provider identifiers; no economic order intent;
+no broker execution; no polling or scheduler change; `LIVE` denied.
+
+This Decision is design/policy acceptance only. It is not Windows Gmail
+deployment, not a polling-cadence change, and not canonical integration.
+
+This file is **not** interchangeable with Lane 3A custody ADR-0019
+(`docs/adr/0019-lane3a-offline-windows-credential-custody.md`, Operator
+decision
+`OPERATOR_ADR0019_LANE3A_OFFLINE_WINDOWS_CREDENTIAL_CUSTODY_OPTION_A_ACCEPTED`).
+The numbers collide; the filenames, scopes, and Operator tokens remain
+distinct. This descendant does not renumber either identity.
 
 ## Consequences
 
@@ -116,8 +138,10 @@ installing the descendant and leaving the six-slot task unchanged.
 
 ## Unresolved questions
 
-- Operator acceptance of this ADR.
-- Lane 1 integration and later Windows deployment authorization.
+- Lane 1 exact integration of the reconciled `e95fe0c` descendant after a
+  new independent PASS and a new Operator grant naming that SHA/tree.
+- Later Windows Gmail instrumentation deployment, separate from
+  integration and from any polling-cadence change.
 - Whether 90-day retention is long enough for a cadence decision.
 
 ## Evidence

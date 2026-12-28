@@ -3,6 +3,22 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-28 — Lane 1 ADR-0019 arrival-metadata Option A acceptance record
+
+### Scope
+
+Record already-issued Operator decision
+`OPERATOR_ADR0019_STATSEDGE_ARRIVAL_METADATA_OPTION_A_ACCEPTED` on a
+separate descendant of the PR #186/`e95fe0c` merge. Do not rewrite
+certified `b229d539`. Do not promote canonical main.
+
+### Policy distinction
+
+Telemetry ADR file `docs/adr/0019-statsedge-arrival-metadata.md` is now
+Accepted Option A. Lane 3A custody ADR-0019 remains a distinct filename
+and a distinct Operator token. Neither identity is renumbered. This is
+not Windows Gmail deployment and not a scheduler change.
+
 ## 2026-12-28 — Lane 1 PR #186 onto e95fe0c history-preserving merge
 
 ### Scope
