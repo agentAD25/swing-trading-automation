@@ -206,6 +206,26 @@ def _progress(
         writer.close()  # type: ignore[attr-defined]
 
 
+def _insert_preservation_stub(engine: object, created: list[str]) -> str:
+    intent_id = f"intent_{uuid4().hex[:10]}_keep"
+    writer = _open(engine)
+    try:
+        writer.execute(  # type: ignore[attr-defined]
+            insert(OrderIntentRow).values(
+                idempotency_key=f"keep_{uuid4().hex[:10]}_row",
+                intent_id=intent_id,
+                input_digest="ab" * 32,
+                canonical_intent={"mode": "DRY_RUN"},
+                canonical_observation={"mode": "DRY_RUN"},
+            )
+        )
+        writer.commit()  # type: ignore[attr-defined]
+    finally:
+        writer.close()  # type: ignore[attr-defined]
+    created.append(intent_id)
+    return intent_id
+
+
 def _insert_dry_run(engine: object, created: list[str]) -> str:
     intent_id = f"intent_dry_{uuid4().hex[:10]}"
     candidate = OrderIntent(
@@ -264,6 +284,7 @@ def test_mixed_history_listing_preserves_dry_run_and_recovers_paper() -> None:
     other_account = f"acct{uuid4().hex[:8]}"
     try:
         dry_id = _insert_dry_run(engine, created)
+        stub_id = _insert_preservation_stub(engine, created)
         parent_order, parent_intent = _admit(
             engine,
             campaign=campaign,
@@ -386,6 +407,7 @@ def test_mixed_history_listing_preserves_dry_run_and_recovers_paper() -> None:
             listed = list_durable_admissions(reader, ledger=ledger)
             listed_ids = {str(row.get("intent_id")) for row in listed}
             assert dry_id not in listed_ids
+            assert stub_id not in listed_ids
             assert parent_intent.intent_id in listed_ids
             recovered = recover_historical_instruction(
                 ledger=ledger,
@@ -399,6 +421,9 @@ def test_mixed_history_listing_preserves_dry_run_and_recovers_paper() -> None:
             with pytest.raises(GrantError) as dry_denied:
                 load_durable_admission(reader, dry_id, ledger=ledger)
             assert dry_denied.value.reason == "HISTORICAL_IDENTITY_MALFORMED"
+            with pytest.raises(GrantError) as stub_denied:
+                load_durable_admission(reader, stub_id, ledger=ledger)
+            assert stub_denied.value.reason == "HISTORICAL_IDENTITY_MALFORMED"
             with pytest.raises(GrantError) as test_a:
                 recover_historical_instruction(
                     ledger=ledger,
@@ -467,7 +492,15 @@ def test_mixed_history_listing_preserves_dry_run_and_recovers_paper() -> None:
                 ),
                 {"intent_id": dry_id},
             ).scalar()
+            stub_payload = remaining.execute(  # type: ignore[attr-defined]
+                text(
+                    "SELECT canonical_intent FROM order_intents "
+                    "WHERE intent_id = :intent_id"
+                ),
+                {"intent_id": stub_id},
+            ).scalar()
             assert payload == "DRY_RUN"
+            assert stub_payload == {"mode": "DRY_RUN"}
         finally:
             remaining.close()  # type: ignore[attr-defined]
     finally:
@@ -725,6 +758,7 @@ def test_track_c_close_context_recovers_parent_across_mixed_history() -> None:
     account = f"acct{uuid4().hex[:8]}"
     try:
         dry_id = _insert_dry_run(engine, created)
+        _insert_preservation_stub(engine, created)
         parent_order, parent_intent = _admit(
             engine,
             campaign=campaign,
@@ -797,6 +831,7 @@ def test_track_c_public_cli_recovers_mixed_history_and_submits_once(
     calls: list[dict[str, str]] = []
     try:
         _insert_dry_run(engine, created)
+        _insert_preservation_stub(engine, created)
         _parent_order, parent_intent = _admit(
             engine,
             campaign=campaign,
@@ -1010,5 +1045,248 @@ def test_track_c_public_cli_recovers_mixed_history_and_submits_once(
             reader.close()  # type: ignore[attr-defined]
     finally:
         _cleanup(engine, created, [])
+        engine.dispose()
+
+
+def test_preservation_stub_listing_succeeds_and_direct_recovery_is_denied() -> None:
+    engine = _engine()
+    created: list[str] = []
+    campaign = f"camp{uuid4().hex[:8]}"
+    account = f"acct{uuid4().hex[:8]}"
+    try:
+        stub_id = _insert_preservation_stub(engine, created)
+        _order, intent = _admit(
+            engine,
+            campaign=campaign,
+            account=account,
+            instruction=_PARENT,
+            observed_at=_DAY1,
+            limit_price=Decimal("342"),
+            created=created,
+        )
+        _progress(engine, intent.intent_id, outcome="FILL")
+        reader = _open(engine)
+        ledger = IntegratedPaperLedger()
+        try:
+            listed = list_durable_admissions(reader, ledger=ledger)
+            listed_ids = {str(row.get("intent_id")) for row in listed}
+            assert stub_id not in listed_ids
+            assert intent.intent_id in listed_ids
+            with pytest.raises(GrantError) as denied:
+                load_durable_admission(reader, stub_id, ledger=ledger)
+            assert denied.value.reason == "HISTORICAL_IDENTITY_MALFORMED"
+        finally:
+            reader.close()  # type: ignore[attr-defined]
+        remaining = _open(engine)
+        try:
+            payload = remaining.execute(  # type: ignore[attr-defined]
+                text("SELECT canonical_intent FROM order_intents WHERE intent_id = :intent_id"),
+                {"intent_id": stub_id},
+            ).scalar()
+            assert payload == {"mode": "DRY_RUN"}
+        finally:
+            remaining.close()  # type: ignore[attr-defined]
+    finally:
+        _cleanup(engine, created, [])
+        engine.dispose()
+
+
+def test_preservation_stub_with_economic_linkage_fails_closed() -> None:
+    engine = _engine()
+    created: list[str] = []
+    extra: list[str] = []
+    try:
+        stub_id = _insert_preservation_stub(engine, created)
+        consume_key = f"v1:paper_release_consume:{stub_id}:" + "88" * 32
+        extra.append(consume_key)
+        writer = _open(engine)
+        try:
+            writer.execute(  # type: ignore[attr-defined]
+                text(
+                    "INSERT INTO idempotency_records (key, input_digest, canonical_result) "
+                    "VALUES (:key, :digest, CAST(:result AS json))"
+                ),
+                {
+                    "key": consume_key,
+                    "digest": "99" * 32,
+                    "result": json.dumps(
+                        {
+                            "kind": "paper_release_consume",
+                            "intent_id": stub_id,
+                            "instruction_id": "direct_aapl_stub_link",
+                            "release_id": "aa" * 32,
+                        }
+                    ),
+                },
+            )
+            writer.commit()  # type: ignore[attr-defined]
+        finally:
+            writer.close()  # type: ignore[attr-defined]
+        reader = _open(engine)
+        try:
+            with pytest.raises(GrantError) as linked:
+                list_durable_admissions(reader, ledger=IntegratedPaperLedger())
+            assert linked.value.reason == "HISTORICAL_IDENTITY_MALFORMED"
+        finally:
+            reader.close()  # type: ignore[attr-defined]
+    finally:
+        _cleanup(engine, created, extra)
+        engine.dispose()
+
+
+def test_older_paper_shape_and_preservation_stub_list_together() -> None:
+    engine = _engine()
+    created: list[str] = []
+    extra: list[str] = []
+    campaign = f"camp{uuid4().hex[:8]}"
+    account = f"acct{uuid4().hex[:8]}"
+    try:
+        stub_id = _insert_preservation_stub(engine, created)
+        _insert_dry_run(engine, created)
+        _order, intent = _admit(
+            engine,
+            campaign=campaign,
+            account=account,
+            instruction=_PARENT,
+            observed_at=_DAY1,
+            limit_price=Decimal("342"),
+            created=created,
+        )
+        _progress(engine, intent.intent_id, outcome="FILL")
+        older_id = f"intent_old_{uuid4().hex[:10]}"
+        older_key = f"v1:paper_admit:{older_id}:" + "66" * 32
+        created.append(older_id)
+        extra.append(older_key)
+        older_intent = {
+            "account_binding": "a" * 64,
+            "account_namespace": "acctns",
+            "admission_key": older_key,
+            "campaign_binding": "b" * 64,
+            "campaign_id": "campns",
+            "client_order_id": "client_old",
+            "correlation_id": "corr_old",
+            "daily_risk_id": "day_old",
+            "decision_id": "dec_old",
+            "environment": AUTHORIZED_ENVIRONMENT,
+            "instrument_id": "ins_old",
+            "intent_id": older_id,
+            "limit_price": "342",
+            "mode": "PAPER",
+            "quantity": "1",
+            "session_id": "sess_old",
+            "side": "BUY",
+            "symbol": "AAPL",
+        }
+        older_admit = {
+            "account_binding": "a" * 64,
+            "account_namespace": "acctns",
+            "admission_key": older_key,
+            "attempt_state": "ADMITTED",
+            "authorizes_submission": False,
+            "binding_key": "v1:paper_client:old:" + "77" * 32,
+            "campaign_binding": "b" * 64,
+            "campaign_id": "campns",
+            "client_order_id": "client_old",
+            "correlation_id": "corr_old",
+            "daily_risk_id": "day_old",
+            "decision_id": "dec_old",
+            "digest": "66" * 32,
+            "environment": AUTHORIZED_ENVIRONMENT,
+            "event_id": "evt_old",
+            "fill_quantity": "",
+            "idempotency_key": older_key,
+            "instrument_id": "ins_old",
+            "intent_id": older_id,
+            "limit_price": "342",
+            "mode": "PAPER",
+            "outcome": "NONE",
+            "quantity": "1",
+            "session_id": "sess_old",
+            "side": "BUY",
+            "symbol": "AAPL",
+        }
+        writer = _open(engine)
+        try:
+            writer.execute(  # type: ignore[attr-defined]
+                insert(OrderIntentRow).values(
+                    idempotency_key=older_key,
+                    intent_id=older_id,
+                    input_digest="66" * 32,
+                    canonical_intent=older_intent,
+                    canonical_observation={"mode": "PAPER", "state": "ADMITTED"},
+                )
+            )
+            writer.execute(  # type: ignore[attr-defined]
+                text(
+                    "INSERT INTO idempotency_records (key, input_digest, canonical_result) "
+                    "VALUES (:key, :digest, CAST(:result AS json))"
+                ),
+                {
+                    "key": older_key,
+                    "digest": "66" * 32,
+                    "result": json.dumps(older_admit),
+                },
+            )
+            writer.commit()  # type: ignore[attr-defined]
+        finally:
+            writer.close()  # type: ignore[attr-defined]
+        reader = _open(engine)
+        ledger = IntegratedPaperLedger()
+        try:
+            listed = list_durable_admissions(reader, ledger=ledger)
+            listed_ids = {str(row.get("intent_id")) for row in listed}
+            assert stub_id not in listed_ids
+            assert intent.intent_id in listed_ids
+            assert older_id in listed_ids
+            recovered = recover_historical_admission(
+                ledger=ledger,
+                connection=reader,
+                intent_id=intent.intent_id,
+                campaign_id=campaign,
+                account_id=account,
+            )
+            assert str(getattr(recovered.recovered, "outcome", "")) == "FILL"
+            with pytest.raises(GrantError) as denied:
+                load_durable_admission(reader, stub_id, ledger=ledger)
+            assert denied.value.reason == "HISTORICAL_IDENTITY_MALFORMED"
+        finally:
+            reader.close()  # type: ignore[attr-defined]
+    finally:
+        _cleanup(engine, created, extra)
+        engine.dispose()
+
+
+def test_unknown_dry_run_schema_fails_closed() -> None:
+    engine = _engine()
+    created: list[str] = []
+    extra: list[str] = []
+    try:
+        unknown_id = f"intent_unk_{uuid4().hex[:10]}"
+        unknown_key = f"keep_{uuid4().hex[:10]}_row"
+        created.append(unknown_id)
+        extra.append(unknown_key)
+        writer = _open(engine)
+        try:
+            writer.execute(  # type: ignore[attr-defined]
+                insert(OrderIntentRow).values(
+                    idempotency_key=unknown_key,
+                    intent_id=unknown_id,
+                    input_digest="ab" * 32,
+                    canonical_intent={"mode": "DRY_RUN", "note": "unknown"},
+                    canonical_observation={"mode": "DRY_RUN"},
+                )
+            )
+            writer.commit()  # type: ignore[attr-defined]
+        finally:
+            writer.close()  # type: ignore[attr-defined]
+        reader = _open(engine)
+        try:
+            with pytest.raises(GrantError) as unknown:
+                list_durable_admissions(reader, ledger=IntegratedPaperLedger())
+            assert unknown.value.reason == "HISTORICAL_IDENTITY_MALFORMED"
+        finally:
+            reader.close()  # type: ignore[attr-defined]
+    finally:
+        _cleanup(engine, created, extra)
         engine.dispose()
 
