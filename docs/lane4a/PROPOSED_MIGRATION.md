@@ -3,7 +3,7 @@
 Status: proposal only. Not an accepted Alembic revision. Not operational
 authority.
 
-This proposal is the v4 accounting schema. A stale v2 or v3 0005 review
+This proposal is the v5 accounting schema. A stale v2, v3, or v4 0005 review
 artifact is not the final Lane 4A migration proposal.
 
 ## Why a proposal is required
@@ -30,12 +30,13 @@ the chain. Lane 4A therefore did not modify `migrations/env.py` or
 The review stub is `docs/lane4a/proposed/0005_trade_completion_approval.py`.
 Its `upgrade()` raises `PROPOSED_REVISION_NOT_AUTHORIZED`.
 
-## v4 schema contents
+## v5 schema contents
 
-Additive Lane 4A tables include the v3 set plus:
+Additive Lane 4A tables include the v4 set plus:
 
 - `lane4a_broker_order_accounting`
 - `lane4a_exit_observations`
+- `lane4a_native_oco_evidence`
 - `lane4a_accounting_discrepancies`
 
 Additive columns include `execution_frozen`, fill `account_binding` and

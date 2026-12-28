@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_contract_version_and_submission_flag() -> None:
-    assert CONTRACT_VERSION == "lane4a.trade_completion.4"
+    assert CONTRACT_VERSION == "lane4a.trade_completion.5"
     assert AUTHORIZES_SUBMISSION is False
 
 
@@ -116,6 +116,7 @@ def test_schema_sql_is_additive_and_not_an_alembic_revision() -> None:
     assert "lane4a_broker_order_accounting" in sql
     assert "lane4a_exit_observations" in sql
     assert "lane4a_accounting_discrepancies" in sql
+    assert "lane4a_native_oco_evidence" in sql
     assert "DROP TABLE" not in sql
     assert "instruction_receipts" not in sql
 

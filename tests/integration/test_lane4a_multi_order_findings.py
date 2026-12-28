@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from swingtrade.lane4a.accounting import ExitObservation, FillEvent
+from swingtrade.lane4a.accounting import ExitObservation, FillEvent, NativeOcoEvidence
 from swingtrade.lane4a.consumer import (
     arbitrate_competing_exit,
     bind_exit_order,
@@ -20,6 +20,7 @@ from swingtrade.lane4a.consumer import (
     persist_coverage_evidence,
     persist_exit_observation,
     persist_fill_event,
+    persist_native_oco_evidence,
     read_position_accounting,
     reconcile_handoff_view,
     release_exit,
@@ -115,6 +116,28 @@ def _reserve(connection, view, claim, reservation_id, kind, qty, coverage=None):
     )
 
 
+def _native_oco(connection, view, claim, coverage, reservation_a, reservation_b):
+    return persist_native_oco_evidence(
+        connection,
+        NativeOcoEvidence(
+            evidence_id=f"oco_{reservation_a}",
+            handoff_id=view.admission.handoff_id,
+            coverage_group=coverage,
+            account_binding=ACCOUNT,
+            reservation_id_a=reservation_a,
+            reservation_id_b=reservation_b,
+            client_order_id_a=reservation_a,
+            client_order_id_b=reservation_b,
+            broker_order_id_a="",
+            broker_order_id_b="",
+            observed_at=NOW,
+        ),
+        lease_owner="worker_a",
+        claim_generation=claim.claim_generation,
+        now=NOW,
+    )
+
+
 def _bind(connection, claim, reservation_id, broker_order_id):
     return bind_exit_order(
         connection,
@@ -141,7 +164,7 @@ def test_independent_exit_orders_use_per_order_cumulative_qty(pg_engine) -> None
             role="ENTRY",
             order_id="brokerentry10",
         )
-        _reserve(connection, view, claim, "res_tgt_a", "TARGET", "4")
+        _reserve(connection, view, claim, "res_tgt_a", "TARGET", "5")
         _reserve(connection, view, claim, "res_tgt_b", "TARGET", "3")
         _bind(connection, claim, "res_tgt_a", "brokertgta01")
         _bind(connection, claim, "res_tgt_b", "brokertgtb01")
@@ -268,6 +291,7 @@ def test_oco_fill_does_not_infer_sibling_cancellation(pg_engine) -> None:
             role="ENTRY",
             order_id="brokerentry1",
         )
+        _native_oco(connection, view, claim, "oco_find_1", "res_stop_oco", "res_tgt_oco")
         _reserve(connection, view, claim, "res_stop_oco", "STOP", "1", "oco_find_1")
         _reserve(connection, view, claim, "res_tgt_oco", "TARGET", "1", "oco_find_1")
         _bind(connection, claim, "res_stop_oco", "brokerstop001")
@@ -419,6 +443,7 @@ def test_unexpected_sibling_fill_freezes_execution(pg_engine) -> None:
             role="ENTRY",
             order_id="brokerentry1",
         )
+        _native_oco(connection, view, claim, "oco_sib_1", "res_stop_sib", "res_tgt_sib")
         _reserve(connection, view, claim, "res_stop_sib", "STOP", "1", "oco_sib_1")
         _reserve(connection, view, claim, "res_tgt_sib", "TARGET", "1", "oco_sib_1")
         _bind(connection, claim, "res_stop_sib", "brokerstopsib")
@@ -725,6 +750,9 @@ def test_partial_oco_unknown_pending_and_confirmed_sibling_cancel(pg_engine) -> 
             role="ENTRY",
             order_id="brokerentry1",
         )
+        _native_oco(
+            connection, view, claim, "oco_part_1", "res_stop_part", "res_tgt_part"
+        )
         _reserve(connection, view, claim, "res_stop_part", "STOP", "1", "oco_part_1")
         _reserve(connection, view, claim, "res_tgt_part", "TARGET", "1", "oco_part_1")
         _bind(connection, claim, "res_stop_part", "brokerstopprt")
@@ -836,6 +864,7 @@ def test_restart_preserves_unresolved_oco_sibling(pg_engine) -> None:
             role="ENTRY",
             order_id="brokerentry1",
         )
+        _native_oco(connection, view, claim, "oco_rst_1", "res_stop_rst", "res_tgt_rst")
         _reserve(connection, view, claim, "res_stop_rst", "STOP", "1", "oco_rst_1")
         _reserve(connection, view, claim, "res_tgt_rst", "TARGET", "1", "oco_rst_1")
         _bind(connection, claim, "res_stop_rst", "brokerstoprst")

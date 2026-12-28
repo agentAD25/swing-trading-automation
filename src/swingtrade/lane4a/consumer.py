@@ -18,6 +18,7 @@ from swingtrade.lane4a.accounting import (
     ExitReservation,
     FillApplyResult,
     FillEvent,
+    NativeOcoEvidence,
     PositionSnapshot,
     arbitrate_exit,
     begin_cancel_replace,
@@ -27,6 +28,7 @@ from swingtrade.lane4a.accounting import (
     record_coverage_evidence,
     record_exit_observation,
     record_fill_event,
+    record_native_oco_evidence,
     release_exit_reservation,
     reserve_exit,
 )
@@ -277,6 +279,23 @@ def persist_exit_observation(
     return record_exit_observation(
         connection,
         observation,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        now=now,
+    )
+
+
+def persist_native_oco_evidence(
+    connection: Connection,
+    evidence: NativeOcoEvidence,
+    *,
+    lease_owner: str,
+    claim_generation: int,
+    now: datetime,
+) -> NativeOcoEvidence:
+    return record_native_oco_evidence(
+        connection,
+        evidence,
         lease_owner=lease_owner,
         claim_generation=claim_generation,
         now=now,

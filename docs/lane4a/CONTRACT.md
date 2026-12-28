@@ -1,7 +1,7 @@
 # Lane 4A trade-completion durability contract
 
-- Contract version: `lane4a.trade_completion.4`
-- Previous versions: `lane4a.trade_completion.1`, `.2`, and `.3` remain as
+- Contract version: `lane4a.trade_completion.5`
+- Previous versions: `lane4a.trade_completion.1` through `.4` remain as
   historical fixtures
 - Upstream schema consulted: `lane3a.completion.1` from unmerged PR #185
 - Lane 2A consumer inspected: PR #188
@@ -22,17 +22,14 @@ Lane 4A does not import `swingtrade.lane3a` or `swingtrade.lane2a`.
 
 ## Execution accounting
 
-v4 keeps the v3 fill-event, position, reservation, and arbitration tables and
-adds:
+v5 keeps the v4 per-order fill, reservation binding, observation-bound
+release, and discrepancy-freeze rules and adds:
 
-- per-broker-order cumulative fill accounting scoped to the authenticated
-  account binding
-- immutable reservation binding to account, handoff, client-order identity,
-  and broker-order identity
-- durable exit observations required before reservation release
-- coverage verification before mutually exclusive OCO de-duplication
-- discrepancy persistence and `execution_frozen` when broker evidence
-  contradicts position or coverage
+- native OCO evidence required before coverage de-duplication
+- denial of unverified coverage-group over-reservation
+- reservation-quantity overfill freeze with observed versus accepted
+  accounting
+- preservation of delayed fills after terminal reservation release
 
 Unfilled entry quantity is not an open position. An OCO sibling fill does
 not infer broker cancellation of the other leg.
@@ -47,7 +44,7 @@ conditional exits remain operationally denied.
 ## Consumer interface
 
 Lane 2A consumes `swingtrade.lane4a.consumer` as specified in
-`docs/lane4a/CONSUMER.md` and `tests/fixtures/lane4a/contract_v4.json`.
+`docs/lane4a/CONSUMER.md` and `tests/fixtures/lane4a/contract_v5.json`.
 
 ## Fixtures
 
@@ -55,3 +52,4 @@ Lane 2A consumes `swingtrade.lane4a.consumer` as specified in
 - `tests/fixtures/lane4a/contract_v2.json`
 - `tests/fixtures/lane4a/contract_v3.json`
 - `tests/fixtures/lane4a/contract_v4.json`
+- `tests/fixtures/lane4a/contract_v5.json`

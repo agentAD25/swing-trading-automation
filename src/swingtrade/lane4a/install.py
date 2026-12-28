@@ -57,6 +57,7 @@ LANE4A_V3_TABLES = LANE4A_V2_TABLES + (
 LANE4A_TABLES = LANE4A_V3_TABLES + (
     "lane4a_broker_order_accounting",
     "lane4a_exit_observations",
+    "lane4a_native_oco_evidence",
     "lane4a_accounting_discrepancies",
 )
 DISPOSABLE_TABLES = CANONICAL_TABLES + LANE4A_TABLES

@@ -58,8 +58,9 @@ def truncate_lane4a(engine: Engine) -> None:
     with engine.begin() as connection:
         connection.execute(
             text(
-                "TRUNCATE lane4a_accounting_discrepancies, lane4a_exit_observations, "
-                "lane4a_broker_order_accounting, lane4a_exit_arbitrations, "
+                "TRUNCATE lane4a_accounting_discrepancies, lane4a_native_oco_evidence, "
+                "lane4a_exit_observations, lane4a_broker_order_accounting, "
+                "lane4a_exit_arbitrations, "
                 "lane4a_exit_reservations, lane4a_fill_events, lane4a_position_accounting, "
                 "lane4a_protected_plans, lane4a_reconciliations, lane4a_broker_orders, "
                 "lane4a_execution_handoffs, lane4a_approval_receipts, "

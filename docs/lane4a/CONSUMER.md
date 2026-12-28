@@ -1,6 +1,6 @@
-# Lane 4A v4 consumer interface
+# Lane 4A v5 consumer interface
 
-Contract: `lane4a.trade_completion.4`
+Contract: `lane4a.trade_completion.5`
 
 Module: `swingtrade.lane4a.consumer`
 
@@ -13,9 +13,13 @@ Lane 2A certified consumer inspected read-only:
 `765a347452a8cad6004fb8aff66ddf966f3c4922` /
 `65f3b4f3a7312ff302dbc4f70baee29bfd4d597f`.
 
-v3 remains a historical fixture. Lane 2A must consume v4 after Lane 1
-integrates this successor. Do not integrate a stale v2 or v3 consumer as the
-final accounting contract.
+v4 remains a historical fixture. Lane 2A must consume v5 after Lane 1
+integrates this successor. Do not integrate a stale v2, v3, or v4 consumer
+as the final accounting contract.
+
+v5 adds `NativeOcoEvidence` and `persist_native_oco_evidence`. Existing v4
+method signatures are otherwise preserved. A caller-supplied coverage group
+no longer authorizes over-reservation or coverage de-duplication.
 
 ## Transaction boundary
 
@@ -41,6 +45,7 @@ then reservation rows.
 | `PositionSnapshot` | requested, filled, unfilled, reserved, open, remaining available, revision, stored account and campaign, `execution_frozen` |
 | `ExitReservation` | `reservation_id`, `handoff_id`, `exit_kind`, remaining `quantity`, `state`, `coverage_group`, `client_order_id`, `broker_order_id`, `original_quantity`, `filled_quantity` |
 | `ExitObservation` | `observation_id`, `reservation_id`, `broker_order_id`, `client_order_id`, `kind`, `observed_at`, `account_binding` |
+| `NativeOcoEvidence` | `evidence_id`, `handoff_id`, `coverage_group`, `account_binding`, `reservation_id_a`, `reservation_id_b`, `client_order_id_a`, `client_order_id_b`, `broker_order_id_a`, `broker_order_id_b`, `observed_at` |
 | `ArbitrationResult` | `arbitration_id`, `winner_reservation_id`, `outcome` (`WON`/`LOST`), `replay` |
 | `ProtectedPlanResult` | `plan_id`, `eligibility=PROTECTION_UNSUPPORTED`, `operationally_executable=false`, `authorizes_submission=false` |
 
@@ -95,6 +100,10 @@ persist_exit_observation(
     connection, observation: ExitObservation, *, lease_owner, claim_generation, now
 ) -> ExitObservation
 
+persist_native_oco_evidence(
+    connection, evidence: NativeOcoEvidence, *, lease_owner, claim_generation, now
+) -> NativeOcoEvidence
+
 persist_coverage_evidence(
     connection, handoff_id, *, coverage_group, reservation_ids, account_binding,
     lease_owner, claim_generation, now
@@ -137,7 +146,7 @@ store_protected_plan(
 
 ## Lane 2A field mapping
 
-| Lane 2A consumer need | Lane 4A v4 |
+| Lane 2A consumer need | Lane 4A v5 |
 | --- | --- |
 | `DurabilityPort.require_authenticated_approval` | `require_authenticated_approval(connection, approval_request_id)` |
 | `DurabilityPort.require_admitted_handoff` | `require_admitted_handoff(...)` then `read_position_accounting` |
@@ -156,6 +165,32 @@ store_protected_plan(
 Lane 2A currently converts some incremental exit observations to a cumulative
 quantity before `apply_exit_fill`. The Lane 4A consumer requires that
 cumulative quantity to be scoped to the exact broker order.
+
+## Native OCO evidence
+
+Lane 2A owns broker normalization. Lane 4A accepts only the typed
+`NativeOcoEvidence` record. Persist that evidence before reserving a second
+full-size OCO leg. `persist_coverage_evidence` de-duplicates coverage only
+when the persisted evidence matches account, group membership, distinct
+client-order identities, and distinct bound broker-order identities.
+
+A caller-supplied coverage group without native evidence is accounted as
+independent exposure. Two bound broker orders with the same caller group
+do not establish native OCO semantics.
+
+## Individual reservation overfill
+
+If a broker fill exceeds the bound reservation quantity, Lane 4A stores the
+observed fill, leaves accepted accounting unchanged, records
+`RESERVATION_OVERFILL`, and freezes further execution.
+
+## Terminal observations and delayed fills
+
+A delayed fill after confirmed cancellation is persisted. Accepted position
+accounting may update, and execution freezes with
+`LATE_FILL_AFTER_TERMINAL`. Conflicting `CANCELLED` and `FILLED`
+observations freeze with `CONFLICTING_TERMINAL_OBSERVATION`. Reconciliation
+remains possible. `may_resubmit` remains false.
 
 ## v3 to v4 consumer changes
 

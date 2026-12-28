@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from swingtrade.lane4a.accounting import ExitObservation, FillEvent
+from swingtrade.lane4a.accounting import ExitObservation, FillEvent, NativeOcoEvidence
 from swingtrade.lane4a.admission import admit_handoff
 from swingtrade.lane4a.consumer import (
     arbitrate_competing_exit,
@@ -21,6 +21,7 @@ from swingtrade.lane4a.consumer import (
     persist_coverage_evidence,
     persist_exit_observation,
     persist_fill_event,
+    persist_native_oco_evidence,
     persist_pre_dispatch,
     persist_unknown,
     read_position_accounting,
@@ -128,6 +129,37 @@ def _reserve(connection, view, claim, reservation_id: str, kind: str, qty: str, 
     )
 
 
+def _native_oco(
+    connection,
+    view,
+    claim,
+    coverage_group: str,
+    reservation_a: str,
+    reservation_b: str,
+    broker_a: str = "",
+    broker_b: str = "",
+):
+    return persist_native_oco_evidence(
+        connection,
+        NativeOcoEvidence(
+            evidence_id=f"oco_{reservation_a}",
+            handoff_id=view.admission.handoff_id,
+            coverage_group=coverage_group,
+            account_binding=ACCOUNT,
+            reservation_id_a=reservation_a,
+            reservation_id_b=reservation_b,
+            client_order_id_a=reservation_a,
+            client_order_id_b=reservation_b,
+            broker_order_id_a=broker_a,
+            broker_order_id_b=broker_b,
+            observed_at=NOW,
+        ),
+        lease_owner="worker_a",
+        claim_generation=claim.claim_generation,
+        now=NOW,
+    )
+
+
 def _bind(connection, claim, reservation_id: str, broker_order_id: str):
     return bind_exit_order(
         connection,
@@ -143,7 +175,7 @@ def _bind(connection, claim, reservation_id: str, broker_order_id: str):
 
 def test_consumer_contract_is_v4_and_denies_submission() -> None:
     contract = consumer_contract()
-    assert contract.contract_version == CONTRACT_VERSION == "lane4a.trade_completion.4"
+    assert contract.contract_version == CONTRACT_VERSION == "lane4a.trade_completion.5"
     assert contract.authorizes_submission is False
     assert AUTHORIZES_SUBMISSION is False
     assert contract.operational_permission_required is True
@@ -217,6 +249,9 @@ def test_oco_coverage_is_not_double_counted(pg_engine) -> None:
     with pg_engine.begin() as connection:
         _request, view, claim = _ready(connection, "oco00001")
         _fill(connection, view, claim, fill_id="entry_full", qty="1")
+        _native_oco(
+            connection, view, claim, "oco_group_1", "res_stop_oco", "res_tgt_oco"
+        )
         _reserve(connection, view, claim, "res_stop_oco", "STOP", "1", "oco_group_1")
         _reserve(connection, view, claim, "res_tgt_oco", "TARGET", "1", "oco_group_1")
         unverified = read_position_accounting(connection, view.admission.handoff_id)
@@ -737,6 +772,9 @@ def test_oco_fill_cancels_sibling_reservation(pg_engine) -> None:
     with pg_engine.begin() as connection:
         _request, view, claim = _ready(connection, "ocofill1")
         _fill(connection, view, claim, fill_id="entry_full", qty="1")
+        _native_oco(
+            connection, view, claim, "oco_fill_1", "res_stop_fill", "res_tgt_fill"
+        )
         _reserve(connection, view, claim, "res_stop_fill", "STOP", "1", "oco_fill_1")
         _reserve(connection, view, claim, "res_tgt_fill", "TARGET", "1", "oco_fill_1")
         _bind(connection, claim, "res_stop_fill", "brokerexit02")

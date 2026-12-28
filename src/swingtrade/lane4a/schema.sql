@@ -236,6 +236,22 @@ CREATE TABLE IF NOT EXISTS lane4a_exit_observations (
     observed_at TIMESTAMPTZ NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS lane4a_native_oco_evidence (
+    evidence_id TEXT PRIMARY KEY,
+    handoff_id TEXT NOT NULL REFERENCES lane4a_execution_handoffs (handoff_id),
+    coverage_group TEXT NOT NULL,
+    account_binding CHAR(64) NOT NULL,
+    reservation_id_a TEXT NOT NULL,
+    reservation_id_b TEXT NOT NULL,
+    client_order_id_a TEXT NOT NULL,
+    client_order_id_b TEXT NOT NULL,
+    broker_order_id_a TEXT NOT NULL,
+    broker_order_id_b TEXT NOT NULL,
+    payload_digest CHAR(64) NOT NULL,
+    observed_at TIMESTAMPTZ NOT NULL,
+    UNIQUE (handoff_id, coverage_group)
+);
+
 CREATE TABLE IF NOT EXISTS lane4a_accounting_discrepancies (
     discrepancy_id TEXT PRIMARY KEY,
     handoff_id TEXT NOT NULL REFERENCES lane4a_execution_handoffs (handoff_id),

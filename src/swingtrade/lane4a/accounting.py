@@ -35,6 +35,7 @@ _RELEASE_KINDS = frozenset({"CANCELLED", "REJECTED", "REPLACED", "FILLED"})
 _OBSERVATION_KINDS = _RELEASE_KINDS | frozenset(
     {"CANCEL_PENDING", "OCO_GROUP", "ACKNOWLEDGED"}
 )
+_FILLABLE_RESERVATION = _ACTIVE_RESERVATION | _TERMINAL_RESERVATION
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,21 @@ class ArbitrationResult:
     winner_reservation_id: str | None
     outcome: str
     replay: bool
+
+
+@dataclass(frozen=True)
+class NativeOcoEvidence:
+    evidence_id: str
+    handoff_id: str
+    coverage_group: str
+    account_binding: str
+    reservation_id_a: str
+    reservation_id_b: str
+    client_order_id_a: str
+    client_order_id_b: str
+    broker_order_id_a: str
+    broker_order_id_b: str
+    observed_at: datetime
 
 
 def fill_event_identity(
@@ -215,7 +231,38 @@ def record_fill_event(
                 applied = True
         else:
             open_position = entry - exit_fills
-            if delta > open_position:
+            remaining = (
+                Decimal("0")
+                if reservation is None
+                else _qty(reservation["quantity"])
+            )
+            original = (
+                remaining
+                if reservation is None
+                else _qty(reservation.get("original_quantity") or reservation["quantity"])
+            )
+            filled_qty = (
+                Decimal("0")
+                if reservation is None
+                else _qty(reservation.get("filled_quantity") or "0")
+            )
+            if filled_qty + delta > original or delta > remaining:
+                _freeze_discrepancy(
+                    connection,
+                    handoff_id,
+                    "RESERVATION_OVERFILL",
+                    {
+                        "event": event_id,
+                        "reservation_id": event.reservation_id,
+                        "observed": format(qty, "f"),
+                        "accepted": format(previous, "f"),
+                        "remaining": format(remaining, "f"),
+                    },
+                    now,
+                )
+                frozen = True
+                delta = Decimal("0")
+            elif delta > open_position:
                 _freeze_discrepancy(
                     connection,
                     handoff_id,
@@ -233,6 +280,22 @@ def record_fill_event(
                 _apply_bound_exit_fill(connection, reservation, delta)
                 exit_fills = exit_fills + delta
                 applied = True
+                if reservation is not None and str(reservation["state"]) in {
+                    "CANCELLED",
+                    "RELEASED",
+                }:
+                    _freeze_discrepancy(
+                        connection,
+                        handoff_id,
+                        "LATE_FILL_AFTER_TERMINAL",
+                        {
+                            "event": event_id,
+                            "reservation_id": event.reservation_id,
+                            "state": str(reservation["state"]),
+                        },
+                        now,
+                    )
+                    frozen = True
         if applied:
             _execute(
                 connection,
@@ -349,9 +412,17 @@ def reserve_exit(
         return _reservation_from_row(existing)
     snapshot = read_position(connection, handoff_id)
     projected = _projected_outstanding(connection, handoff_id, qty, coverage_group)
-    if projected > snapshot.open_position and coverage_group is None:
+    native_pair = _native_oco_allows_reservation(
+        connection,
+        handoff_id,
+        reservation_id=reservation_id,
+        coverage_group=coverage_group,
+        account_binding=account_binding,
+        client_order_id=client_order_id,
+    )
+    if projected > snapshot.open_position and not native_pair:
         raise TradeCompletionDurabilityRejected("OVERFILL_DENIED")
-    if coverage_group is not None and qty > snapshot.open_position:
+    if qty > snapshot.open_position:
         raise TradeCompletionDurabilityRejected("OVERFILL_DENIED")
     _execute(
         connection,
@@ -383,7 +454,7 @@ def reserve_exit(
         _qty(accounting["cumulative_exit_fills"]),
         reserved,
         int(str(accounting["accounting_revision"])) + 1,
-        allow_over_reserved=coverage_group is not None,
+        allow_over_reserved=native_pair,
     )
     _audit(connection, "execution_handoff", handoff_id, "EXIT_RESERVED", {"id": reservation_id})
     loaded = _lock_reservation(connection, reservation_id)
@@ -536,7 +607,119 @@ def record_exit_observation(
             "observed": observation.observed_at,
         },
     )
+    kinds = {
+        str(row[0])
+        for row in connection.execute(
+            text(
+                "SELECT kind FROM lane4a_exit_observations "
+                "WHERE reservation_id = :id"
+            ),
+            {"id": observation.reservation_id},
+        )
+    }
+    if "CANCELLED" in kinds and "FILLED" in kinds:
+        _freeze_discrepancy(
+            connection,
+            handoff_id,
+            "CONFLICTING_TERMINAL_OBSERVATION",
+            {"reservation_id": observation.reservation_id},
+            now,
+        )
     return observation
+
+
+def record_native_oco_evidence(
+    connection: Connection,
+    evidence: NativeOcoEvidence,
+    *,
+    lease_owner: str,
+    claim_generation: int,
+    now: datetime,
+) -> NativeOcoEvidence:
+    _require_accounted_handoff(
+        connection,
+        evidence.handoff_id,
+        lease_owner=lease_owner,
+        claim_generation=claim_generation,
+        account_binding=evidence.account_binding,
+        now=now,
+        require_dispatched=True,
+    )
+    if evidence.coverage_group.strip() == "":
+        raise TradeCompletionDurabilityRejected("COVERAGE_EVIDENCE_REQUIRED")
+    if (
+        evidence.reservation_id_a.strip() == ""
+        or evidence.reservation_id_b.strip() == ""
+        or evidence.reservation_id_a == evidence.reservation_id_b
+        or evidence.client_order_id_a.strip() == ""
+        or evidence.client_order_id_b.strip() == ""
+        or evidence.client_order_id_a == evidence.client_order_id_b
+    ):
+        raise TradeCompletionDurabilityRejected("COVERAGE_EVIDENCE_REQUIRED")
+    if (
+        evidence.broker_order_id_a
+        and evidence.broker_order_id_b
+        and evidence.broker_order_id_a == evidence.broker_order_id_b
+    ):
+        raise TradeCompletionDurabilityRejected("BROKER_IDENTITY_CONFLICT")
+    _lock_accounting(connection, evidence.handoff_id)
+    digest = sha256_hex(
+        "|".join(
+            (
+                evidence.evidence_id,
+                evidence.handoff_id,
+                evidence.coverage_group,
+                evidence.account_binding,
+                evidence.reservation_id_a,
+                evidence.reservation_id_b,
+                evidence.client_order_id_a,
+                evidence.client_order_id_b,
+                evidence.broker_order_id_a,
+                evidence.broker_order_id_b,
+            )
+        )
+    )
+    existing = _one(
+        connection,
+        "SELECT payload_digest FROM lane4a_native_oco_evidence WHERE evidence_id = :id",
+        {"id": evidence.evidence_id},
+    )
+    if existing is not None:
+        if str(existing["payload_digest"]) != digest:
+            raise TradeCompletionDurabilityConflict("NATIVE_OCO_EVIDENCE_CONFLICT")
+        return evidence
+    group = _one(
+        connection,
+        "SELECT evidence_id FROM lane4a_native_oco_evidence "
+        "WHERE handoff_id = :handoff AND coverage_group = :coverage",
+        {"handoff": evidence.handoff_id, "coverage": evidence.coverage_group},
+    )
+    if group is not None:
+        raise TradeCompletionDurabilityConflict("NATIVE_OCO_EVIDENCE_CONFLICT")
+    _execute(
+        connection,
+        "INSERT INTO lane4a_native_oco_evidence ("
+        "evidence_id, handoff_id, coverage_group, account_binding, reservation_id_a, "
+        "reservation_id_b, client_order_id_a, client_order_id_b, broker_order_id_a, "
+        "broker_order_id_b, payload_digest, observed_at) VALUES ("
+        ":id, :handoff, :coverage, :account, :resa, :resb, :clia, :clib, :brk_a, "
+        ":brk_b, :digest, :observed)",
+        {
+            "id": evidence.evidence_id,
+            "handoff": evidence.handoff_id,
+            "coverage": evidence.coverage_group,
+            "account": evidence.account_binding,
+            "resa": evidence.reservation_id_a,
+            "resb": evidence.reservation_id_b,
+            "clia": evidence.client_order_id_a,
+            "clib": evidence.client_order_id_b,
+            "brk_a": evidence.broker_order_id_a,
+            "brk_b": evidence.broker_order_id_b,
+            "digest": digest,
+            "observed": evidence.observed_at,
+        },
+    )
+    return evidence
 
 
 def record_coverage_evidence(
@@ -562,20 +745,50 @@ def record_coverage_evidence(
     if coverage_group.strip() == "" or len(reservation_ids) < 2:
         raise TradeCompletionDurabilityRejected("COVERAGE_EVIDENCE_REQUIRED")
     _lock_accounting(connection, handoff_id)
+    evidence = _load_native_oco_evidence(connection, handoff_id, coverage_group)
+    if evidence is None:
+        raise TradeCompletionDurabilityRejected("NATIVE_OCO_EVIDENCE_REQUIRED")
+    if str(evidence["account_binding"]) != account_binding:
+        raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_MISMATCH")
+    expected_ids = {
+        str(evidence["reservation_id_a"]),
+        str(evidence["reservation_id_b"]),
+    }
+    if set(reservation_ids) != expected_ids or len(set(reservation_ids)) != 2:
+        raise TradeCompletionDurabilityRejected("COVERAGE_EVIDENCE_REQUIRED")
+    expected_brokers = {
+        str(evidence["reservation_id_a"]): str(evidence["broker_order_id_a"] or ""),
+        str(evidence["reservation_id_b"]): str(evidence["broker_order_id_b"] or ""),
+    }
+    expected_clients = {
+        str(evidence["reservation_id_a"]): str(evidence["client_order_id_a"]),
+        str(evidence["reservation_id_b"]): str(evidence["client_order_id_b"]),
+    }
+    seen_brokers: set[str] = set()
     for reservation_id in reservation_ids:
         row = _lock_reservation(connection, reservation_id)
         if str(row["handoff_id"]) != handoff_id:
             raise TradeCompletionDurabilityRejected("EXIT_RESERVATION_ABSENT")
         if str(row.get("coverage_group") or "") != coverage_group:
             raise TradeCompletionDurabilityRejected("COVERAGE_EVIDENCE_REQUIRED")
-        if not row.get("broker_order_id"):
+        broker_order_id = str(row.get("broker_order_id") or "")
+        client_order_id = str(row.get("client_order_id") or "")
+        if broker_order_id == "" or client_order_id != expected_clients[reservation_id]:
             raise TradeCompletionDurabilityRejected("COVERAGE_EVIDENCE_REQUIRED")
+        recorded_broker = expected_brokers[reservation_id]
+        if recorded_broker not in {"", broker_order_id}:
+            raise TradeCompletionDurabilityRejected("BROKER_IDENTITY_CONFLICT")
+        if broker_order_id in seen_brokers:
+            raise TradeCompletionDurabilityRejected("COVERAGE_EVIDENCE_REQUIRED")
+        seen_brokers.add(broker_order_id)
         _execute(
             connection,
             "UPDATE lane4a_exit_reservations SET coverage_verified = TRUE "
             "WHERE reservation_id = :id",
             {"id": reservation_id},
         )
+    if len(seen_brokers) != 2:
+        raise TradeCompletionDurabilityRejected("COVERAGE_EVIDENCE_REQUIRED")
     accounting = _lock_accounting(connection, handoff_id)
     reserved = _outstanding_reservations(connection, handoff_id)
     _write_accounting(
@@ -947,7 +1160,7 @@ def _require_bound_exit(
         raise TradeCompletionDurabilityRejected("BROKER_ORDER_UNBOUND")
     if str(bound) != event.broker_order_id:
         raise TradeCompletionDurabilityRejected("BROKER_IDENTITY_CONFLICT")
-    if str(row["state"]) not in _ACTIVE_RESERVATION | {"FILLED"}:
+    if str(row["state"]) not in _FILLABLE_RESERVATION:
         raise TradeCompletionDurabilityRejected("EXIT_INTENT_TERMINAL")
     return row
 
@@ -1058,6 +1271,51 @@ def _outstanding_reservations(connection: Connection, handoff_id: str) -> Decima
         else:
             total += qty
     return total + sum(grouped.values(), Decimal("0"))
+
+
+def _load_native_oco_evidence(
+    connection: Connection, handoff_id: str, coverage_group: str
+) -> dict[str, object] | None:
+    return _one(
+        connection,
+        "SELECT * FROM lane4a_native_oco_evidence "
+        "WHERE handoff_id = :handoff AND coverage_group = :coverage",
+        {"handoff": handoff_id, "coverage": coverage_group},
+    )
+
+
+def _native_oco_allows_reservation(
+    connection: Connection,
+    handoff_id: str,
+    *,
+    reservation_id: str,
+    coverage_group: str | None,
+    account_binding: str,
+    client_order_id: str,
+) -> bool:
+    if coverage_group is None or coverage_group.strip() == "":
+        return False
+    evidence = _load_native_oco_evidence(connection, handoff_id, coverage_group)
+    if evidence is None:
+        return False
+    if str(evidence["account_binding"]) != account_binding:
+        return False
+    pair = {
+        str(evidence["reservation_id_a"]): str(evidence["client_order_id_a"]),
+        str(evidence["reservation_id_b"]): str(evidence["client_order_id_b"]),
+    }
+    if pair.get(reservation_id) != client_order_id:
+        return False
+    rows = connection.execute(
+        text(
+            "SELECT reservation_id FROM lane4a_exit_reservations "
+            "WHERE handoff_id = :id AND coverage_group = :coverage"
+        ),
+        {"id": handoff_id, "coverage": coverage_group},
+    ).mappings().all()
+    members = {str(row["reservation_id"]) for row in rows}
+    members.add(reservation_id)
+    return members <= set(pair) and len(members) <= 2
 
 
 def _projected_outstanding(

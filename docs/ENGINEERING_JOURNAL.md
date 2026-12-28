@@ -3,6 +3,33 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-28 — Lane 4A v5 adversarial accounting certification
+
+### Scope
+
+Repair demonstrated v4 accounting defects on
+`cursor/db-lane4a-trade-completion-durability` without rewriting
+`db46b61add7ce10d4ba93defef5538335cdcc925`. This entry does not merge PR
+#185 or PR #188, does not change `migrations/env.py`, does not migrate
+operational PostgreSQL, and does not submit a broker order.
+
+### Confirmed defects
+
+- A caller-supplied coverage group bypassed the aggregate reservation limit.
+- Two bound broker orders with the same caller group de-duplicated coverage.
+- A fill exceeding an individual reservation was accepted when the open
+  position remained sufficient.
+- A delayed fill after confirmed cancellation was rejected and not stored.
+
+### Repair
+
+- Unverified coverage groups no longer authorize over-reservation.
+- Native OCO de-duplication requires persisted `NativeOcoEvidence`.
+- Reservation overfill stores the observation, leaves accepted accounting
+  unchanged, and freezes execution.
+- Delayed fills after terminal release are preserved and freeze execution.
+- Contract bumped to `lane4a.trade_completion.5`.
+
 ## 2026-12-26 — Lane 4A multi-order accounting and exit reservation safety
 
 ### Scope
