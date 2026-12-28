@@ -1,0 +1,287 @@
+"""Combined-tree helpers for Lane 2A v5 consumer tests.
+
+Lane 4A source is loaded from the certified sibling checkout. These helpers
+never target operational PostgreSQL ports or databases.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.engine.url import make_url
+from sqlalchemy.pool import NullPool
+
+from swingtrade.lane2a.contract import ApprovedTradeHandoff, lane3a_economics_digest
+from swingtrade.lane2a.lane4a_adapter import LANE4A_OBSERVED_COMMIT, LANE4A_OBSERVED_TREE
+from swingtrade.lane2a.lane4a_consumer import Lane4AConsumerBinding
+
+URL_ENV = "LANE4A_DISPOSABLE_POSTGRES_URL"
+LANE4A_ROOT_ENV = "LANE4A_SOURCE_ROOT"
+DEFAULT_LANE4A_ROOT = Path(r"D:\SwingTrade\lane4a-trade-completion-durability")
+FORBIDDEN_PORTS = {5432, 5433, 55433}
+NOW = datetime(2026, 12, 24, 15, 0, tzinfo=UTC)
+EXPIRES = NOW + timedelta(hours=4)
+DIGEST_A = "aa" * 32
+FINGERPRINT = "cc" * 32
+BINDING = "ab" * 32
+ACCOUNT = "cd" * 32
+PAPER_HOST = "paper-api.alpaca.markets"
+
+
+def _git(root: Path, *args: str) -> str:
+    import subprocess
+
+    completed = subprocess.run(
+        ["git", *args],
+        cwd=str(root),
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        raise AssertionError(completed.stderr)
+    return completed.stdout.strip()
+
+
+def extend_lane4a_package_path() -> Path:
+    """Load Lane 4A beside Lane 2A without replacing the Lane 2A package."""
+
+    root = Path(os.environ.get(LANE4A_ROOT_ENV, str(DEFAULT_LANE4A_ROOT)))
+    src = root / "src"
+    package = src / "swingtrade" / "lane4a"
+    lane4a_swingtrade = src / "swingtrade"
+    if not package.is_dir():
+        raise AssertionError("LANE4A_CERTIFIED_SOURCE_UNAVAILABLE")
+    if str(src) not in sys.path:
+        sys.path.append(str(src))
+    import swingtrade
+
+    package_paths = [str(item) for item in swingtrade.__path__]
+    if str(lane4a_swingtrade) not in package_paths:
+        swingtrade.__path__.append(str(lane4a_swingtrade))
+    return root
+
+
+def ensure_certified_lane4a_source() -> Path:
+    """Attest the certified Lane 4A commit and tree after extending the package path."""
+
+    root = extend_lane4a_package_path()
+    head = _git(root, "rev-parse", "HEAD")
+    tree = _git(root, "rev-parse", "HEAD^{tree}")
+    if head != LANE4A_OBSERVED_COMMIT or tree != LANE4A_OBSERVED_TREE:
+        raise AssertionError("LANE4A_CERTIFIED_SOURCE_MISMATCH")
+    return root
+
+
+def disposable_url() -> str:
+    raw = os.getenv(URL_ENV, "")
+    if raw == "":
+        raise AssertionError("LANE4A_DISPOSABLE_POSTGRES_URL_UNSET")
+    parsed = make_url(raw)
+    if parsed.host not in {"127.0.0.1"}:
+        raise AssertionError("disposable target must be loopback")
+    if parsed.port in FORBIDDEN_PORTS or parsed.port is None:
+        raise AssertionError("disposable target must not use operational ports")
+    if parsed.database in {"swingtrade_receipt_dev", "swingtrade_receipt_test"}:
+        raise AssertionError("disposable target must not use operational databases")
+    return raw
+
+
+def engine() -> Engine:
+    ensure_certified_lane4a_source()
+    return create_engine(disposable_url(), poolclass=NullPool, future=True)
+
+
+ensure_certified_lane4a_source()
+
+
+def prepare(engine: Engine) -> None:
+    from swingtrade.lane4a.install import apply_canonical_and_lane4a, apply_lane4a_schema
+
+    with engine.begin() as connection:
+        exists = connection.execute(
+            text("SELECT to_regclass('public.lane4a_approval_requests')")
+        ).scalar()
+        if exists is None:
+            apply_canonical_and_lane4a(connection)
+        else:
+            apply_lane4a_schema(connection)
+
+
+def truncate_lane4a(engine: Engine) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "TRUNCATE lane4a_accounting_discrepancies, lane4a_native_oco_evidence, "
+                "lane4a_exit_observations, lane4a_broker_order_accounting, "
+                "lane4a_exit_arbitrations, "
+                "lane4a_exit_reservations, lane4a_fill_events, lane4a_position_accounting, "
+                "lane4a_protected_plans, lane4a_reconciliations, lane4a_broker_orders, "
+                "lane4a_execution_handoffs, lane4a_approval_receipts, "
+                "lane4a_economics_revisions, lane4a_replies, lane4a_send_attempts, "
+                "lane4a_approval_requests, lane4a_trade_ideas, lane4a_audit_events, "
+                "outbox_items, order_intents, idempotency_records, domain_events "
+                "RESTART IDENTITY CASCADE"
+            )
+        )
+
+
+def binding() -> Lane4AConsumerBinding:
+    return Lane4AConsumerBinding(
+        campaign_id="campaign_paper_001",
+        campaign_binding=BINDING,
+        account_namespace="account_synthetic",
+        account_binding=ACCOUNT,
+        environment="alpaca_paper",
+        host=PAPER_HOST,
+        session_id="session_paper_001",
+        daily_risk_id="risk_paper_000001",
+    )
+
+
+def seed_approved(connection: object, suffix: str) -> str:
+    from swingtrade.lane4a.schema import freeze_revision
+    from swingtrade.lane4a.store import (
+        accept_approval,
+        authenticate_reply,
+        bind_economics,
+        prepare_request,
+        record_idea,
+        record_reply,
+        record_send_intent,
+        record_send_outcome,
+    )
+
+    idea = f"idea_{suffix}"
+    request = f"apr_{suffix}"
+    record_idea(
+        connection,  # type: ignore[arg-type]
+        source_instruction_id=idea,
+        source_content_digest=DIGEST_A,
+        source_fingerprint=FINGERPRINT,
+        recorded_at=NOW,
+    )
+    prepare_request(
+        connection,  # type: ignore[arg-type]
+        approval_request_id=request,
+        source_instruction_id=idea,
+        source_content_digest=DIGEST_A,
+        campaign_id="campaign_paper_001",
+        completion_revision=1,
+        expires_at=EXPIRES,
+    )
+    outgoing = f"out_{suffix}"
+    record_send_intent(
+        connection,  # type: ignore[arg-type]
+        request,
+        outgoing_message_id=outgoing,
+        recorded_at=NOW,
+    )
+    record_send_outcome(
+        connection,  # type: ignore[arg-type]
+        request,
+        outgoing_message_id=outgoing,
+        outcome="SENT",
+        recorded_at=NOW,
+    )
+    record_reply(
+        connection,  # type: ignore[arg-type]
+        request,
+        reply_id=f"reply_{suffix}",
+        source_content_digest=DIGEST_A,
+        recorded_at=NOW,
+    )
+    authenticate_reply(
+        connection,  # type: ignore[arg-type]
+        request,
+        reply_id=f"reply_{suffix}",
+        recorded_at=NOW,
+    )
+    frozen = freeze_revision(
+        source_instruction_id=idea,
+        source_content_digest=DIGEST_A,
+        source_fingerprint=FINGERPRINT,
+        approval_request_id=request,
+        completion_revision=1,
+        instrument="AAPL",
+        side="BUY",
+        quantity=Decimal("1"),
+        entry_order_type="LIMIT",
+        entry_limit_price=Decimal("190.50"),
+        time_in_force="DAY",
+        entry_valid_until=EXPIRES,
+        stop_loss_price=None,
+        stop_trigger_type="NONE",
+        targets=(),
+        time_rules=(),
+        campaign_id="campaign_paper_001",
+        approval_identity="attended_confirm_0001",
+        approval_expiration=EXPIRES,
+        timezone="America/New_York",
+        calendar="XNYS",
+        field_provenance=(
+            ("instrument", "STATSEDGE_SOURCE"),
+            ("side", "STATSEDGE_SOURCE"),
+            ("quantity", "OPERATOR_SUPPLIED"),
+            ("entry_order_type", "OPERATOR_SUPPLIED"),
+            ("entry_limit_price", "OPERATOR_SUPPLIED"),
+            ("time_in_force", "OPERATOR_SUPPLIED"),
+        ),
+    )
+    bind_economics(connection, frozen, recorded_at=NOW)  # type: ignore[arg-type]
+    accept_approval(
+        connection,  # type: ignore[arg-type]
+        request,
+        economics_digest=frozen.economics_digest,
+        recorded_at=NOW,
+    )
+    return request
+
+
+def lane2a_handoff(suffix: str, request_id: str) -> ApprovedTradeHandoff:
+    item = ApprovedTradeHandoff(
+        schema_version="lane3a.completion.1",
+        source_instruction_id=f"idea_{suffix}",
+        source_content_digest=DIGEST_A,
+        source_fingerprint=FINGERPRINT,
+        completion_revision=1,
+        approval_request_id=request_id,
+        approval_identity="attended_confirm_0001",
+        approval_receipt_digest="c" * 64,
+        approval_expiration=EXPIRES,
+        campaign_id="campaign_paper_001",
+        account_id="acct",
+        durable_admission_id=f"adm-{suffix}",
+        outbox_delivery_id=f"out-{suffix}",
+        instrument="AAPL",
+        side="BUY",
+        quantity=Decimal("1"),
+        entry_order_type="LIMIT",
+        entry_limit_price=Decimal("190.50"),
+        time_in_force="DAY",
+        entry_valid_until=EXPIRES,
+        max_notional=Decimal("500"),
+        stop_loss_price=None,
+        stop_trigger_type=None,
+        take_profit_targets=(),
+        time_rules=(),
+        host=PAPER_HOST,
+        economic_authorization_ref="CURRENT_AAPL_BUY_1_LIMIT_DAY",
+        broker_idempotency_identity=f"idem-{suffix}",
+        entry_eligible=True,
+        exit_eligible=True,
+        attended_confirmation=True,
+        durable_approval=True,
+        authenticated=True,
+        gmail_callback=False,
+        instruction_status="APPROVED_DURABLY_ADMITTED",
+    )
+    from dataclasses import replace
+
+    return replace(item, upstream_approval_digest=lane3a_economics_digest(item))

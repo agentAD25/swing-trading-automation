@@ -1,9 +1,10 @@
 """Read-only Lane 4A consumer mapping. Does not import unmerged Lane 4A runtime.
 
-Lane 4A owns schema, admission, and outbox leases. This adapter records the
-latest observed published consumer interface Lane 2A will consume after
-independent certification and Lane 1 integration. Operational PostgreSQL is
-not opened here. Source compatibility is not operational authorization.
+Lane 4A owns schema, admission, and outbox leases. This module records the
+certified published v5 consumer interface. The isolated persistence adapter
+lives in ``lane4a_consumer`` and is not production runtime wiring.
+Operational PostgreSQL is not opened here. Source compatibility is not
+operational authorization.
 """
 
 from __future__ import annotations
@@ -26,10 +27,11 @@ LANE4A_HISTORICAL_V2_COMMIT = "b5e8edc6f8d4a9fcb8af9f4beead1a897975015b"
 LANE4A_HISTORICAL_V2_TREE = "fb592f4980b5aec561af0d1b571eba49c2ca7e61"
 LANE4A_AUTHORIZES_SUBMISSION = False
 LANE4A_TRUST_BOUNDARY = "LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT"
-LANE4A_INDEPENDENT_CERTIFICATION = "PENDING"
+LANE4A_INDEPENDENT_CERTIFICATION = "INDEPENDENT_EXACT_TREE_PASS"
+LANE4A_INDEPENDENT_VERIFIER = "9e881e90-d400-4190-adf3-473030a61003"
 LANE4A_REMAINING_DEPENDENCY = (
-    "Independent exact-tree certification of observed Lane 4A v5 "
-    f"{LANE4A_OBSERVED_COMMIT} / {LANE4A_OBSERVED_TREE}, then Lane 1 integration."
+    "Lane 1 integration of certified Lane 4A v5 "
+    f"{LANE4A_OBSERVED_COMMIT} / {LANE4A_OBSERVED_TREE}."
 )
 
 # Historical aliases retained so older Lane 2A records can still name the
@@ -124,9 +126,9 @@ REQUIRED_LANE4A_FIELDS = (
 
 REMAINING_DEPENDENCIES = (
     LANE4A_REMAINING_DEPENDENCY,
-    "Lane 1 integration of a certified Lane 4A successor",
     "Guarded operational migration of the accepted 0005 schema",
     "Later specific economic authority for protected SELL execution",
+    "Production runtime wiring remains unauthorized",
 )
 
 # Kept for snapshot compatibility. v4 publishes the accounting fields that

@@ -57,10 +57,14 @@ evidence. Direct synthetic position mutation is not execution proof.
 
 ## Durability
 
-Lane 4A owns PostgreSQL schema. This branch uses a versioned synthetic
-durability port for offline tests. The typed adapter records the observed
-Lane 4A consumer contract `lane4a.trade_completion.5` without importing
-Lane 4A runtime. Assignment-time v4 `lane4a.trade_completion.4` is
-historical. Independent certification of the observed published source
-remains pending. Production entrypoint is not wired. Source compatibility
-is not operational authorization.
+Lane 4A owns PostgreSQL schema. Offline lifecycle tests still use a
+versioned synthetic durability port. The isolated
+`Lane4ADurabilityAdapter` consumes certified
+`lane4a.trade_completion.5` at
+`d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+`06c5d3589273dd74dc02645e480759ad34552528`. Assignment-time v4
+`lane4a.trade_completion.4` is historical. Combined tests load that
+certified source beside Lane 2A and do not import it into the installed
+runtime. Production entrypoint is not wired. Source compatibility is not
+operational authorization. Genuine broker-native OCO evidence is not
+originated here.

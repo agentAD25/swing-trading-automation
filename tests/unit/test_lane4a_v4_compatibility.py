@@ -105,11 +105,23 @@ def test_published_consumer_signatures_match_adapter() -> None:
 
 
 def test_lane2a_runtime_does_not_import_lane4a() -> None:
-    root = _REPO_ROOT / "src" / "swingtrade" / "lane2a"
-    for path in root.rglob("*.py"):
+    runtime_root = _REPO_ROOT / "src" / "swingtrade"
+    for path in runtime_root.rglob("*.py"):
+        if "lane2a" in path.parts or "lane4a" in path.parts:
+            continue
         text = path.read_text(encoding="utf-8")
-        assert "import swingtrade.lane4a" not in text
-        assert "from swingtrade.lane4a" not in text
+        assert "swingtrade.lane4a" not in text
+        assert "swingtrade.lane2a" not in text
+    adapter = (_REPO_ROOT / "src" / "swingtrade" / "lane2a" / "lane4a_adapter.py").read_text(
+        encoding="utf-8"
+    )
+    consumer = (_REPO_ROOT / "src" / "swingtrade" / "lane2a" / "lane4a_consumer.py").read_text(
+        encoding="utf-8"
+    )
+    assert "import swingtrade.lane4a" not in adapter
+    assert "from swingtrade.lane4a" not in adapter
+    assert "import swingtrade.lane4a" not in consumer
+    assert "from swingtrade.lane4a" not in consumer
 
 
 def test_fill_identity_is_scoped_to_broker_order_and_role() -> None:

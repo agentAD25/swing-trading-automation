@@ -27,12 +27,16 @@ Required later Operator decisions before operational use:
 
 - Independently certified Lane 4A durable approval, admission, outbox,
   fill, reservation, and position-accounting storage listed in
-  `LANE4A_HANDOFF.md`. Observed published head
+  `LANE4A_HANDOFF.md`. Certified published head
   `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
   `06c5d3589273dd74dc02645e480759ad34552528`
-  (`lane4a.trade_completion.5`) is not independently certified.
+  (`lane4a.trade_completion.5`) received
+  `INDEPENDENT_EXACT_TREE_PASS` from verifier
+  `9e881e90-d400-4190-adf3-473030a61003`.
   Assignment-time v4 `db46b61add7ce10d4ba93defef5538335cdcc925` /
   `421181c826295240199438d02c8a6ba14540b0e3` is historical.
+  Lane 1 integration, guarded operational migration, and production
+  runtime wiring remain outstanding.
 - Existing operational release, writer, and campaign gates
 - Production CLI/runtime wiring. Current classification:
   `PRODUCTION_ENTRYPOINT_NOT_WIRED`

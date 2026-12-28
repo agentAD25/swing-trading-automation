@@ -2,13 +2,15 @@
 
 Lane 2A does not author migrations. Lane 4A owns schema.
 
-Observed published Lane 4A source inspected read-only:
+Certified published Lane 4A source inspected read-only:
 
 - Branch: `cursor/db-lane4a-trade-completion-durability`
-- Observed commit: `d047a300a5b57b27b9e8938143351689a4d3ddb8`
-- Observed tree: `06c5d3589273dd74dc02645e480759ad34552528`
+- Certified commit: `d047a300a5b57b27b9e8938143351689a4d3ddb8`
+- Certified tree: `06c5d3589273dd74dc02645e480759ad34552528`
 - Contract: `lane4a.trade_completion.5`
 - Consumer module: `swingtrade.lane4a.consumer`
+- Independent verifier: `9e881e90-d400-4190-adf3-473030a61003`
+- Independent verdict: `INDEPENDENT_EXACT_TREE_PASS`
 - Assignment-time v4 identity, now historical:
   `db46b61add7ce10d4ba93defef5538335cdcc925` /
   `421181c826295240199438d02c8a6ba14540b0e3`
@@ -17,18 +19,16 @@ Observed published Lane 4A source inspected read-only:
   `b5e8edc6f8d4a9fcb8af9f4beead1a897975015b` /
   `fb592f4980b5aec561af0d1b571eba49c2ca7e61`
 - Trust boundary: `LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT`
-- Independent exact-tree certification of the observed v5 head: pending.
-  Lane 4A `docs/CURRENT_STATE.md` does not claim that verification.
 
-Do not treat v2, v3, or v4 as the final accounting contract. Do not invent
-a finalized certified source identity. Do not import Lane 4A runtime until
-Lane 1 integrates a certified successor.
+Do not treat v2, v3, or v4 as the final accounting contract. Do not import
+Lane 4A into the installed runtime until Lane 1 integrates the certified
+successor. Isolated combined tests may load the certified Lane 4A source
+beside Lane 2A.
 
 ## Compatible published interfaces
 
-Lane 2A maps `DurabilityPort` onto these typed consumer functions after
-certification and Lane 1 integration. The caller owns the PostgreSQL
-transaction. `authorizes_submission` remains false.
+Lane 2A `Lane4ADurabilityAdapter` consumes these typed functions. The caller
+owns the PostgreSQL transaction. `authorizes_submission` remains false.
 
 - Authenticated durable approval: `require_authenticated_approval`
 - Durable admitted handoff: `require_admitted_handoff` then
@@ -66,26 +66,31 @@ protection. Caller `OperationalGrant` bindings are not an operational grant.
 Protected plans may be stored with `PROTECTION_UNSUPPORTED` and
 `operationally_executable=false`.
 
+If the certified API reports an accounting conflict after writing freeze or
+discrepancy evidence, the adapter commits that safety evidence and then
+re-raises. Genuine broker-native OCO evidence cannot be originated in this
+isolated scope. The adapter persists only caller-supplied distinct client
+and broker identities and otherwise fails closed.
+
 ## Remaining dependency
 
-The observed published consumer includes the v4 accounting fields and the
+The certified published consumer includes the v4 accounting fields and the
 v5 native OCO evidence requirement. Lane 2A still keeps
-`SyntheticDurabilityPort` for offline tests and does not open operational
-PostgreSQL. Production adapter wiring remains false.
+`SyntheticDurabilityPort` for offline lifecycle tests. Production adapter
+wiring remains false. Isolated disposable PostgreSQL tests are not
+operational migration.
 
 Exact remaining dependency:
 
-1. Independent exact-tree certification of
+1. Lane 1 integration of certified Lane 4A v5
    `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
    `06c5d3589273dd74dc02645e480759ad34552528`
-2. Lane 1 integration of that certified successor
-3. Guarded operational migration of the accepted 0005 schema
-4. Later specific economic authority before any protected SELL path
+2. Guarded operational migration of the accepted 0005 schema
+3. Later specific economic authority before any protected SELL path
+4. Production runtime wiring, which remains unauthorized
 
-Assignment-time v4 `db46b61` / `421181c8` is historical. Independent
-certification of that v4 source was not found, and Lane 4A later published
-v5. Until the remaining gates pass, source compatibility is not operational
-authorization.
+Assignment-time v4 `db46b61` / `421181c8` is historical. Source
+compatibility is not operational authorization.
 
 ## Consumer contract
 

@@ -3,6 +3,41 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-28 — Lane 2A isolated Lane 4A v5 persistence consumer
+
+### Scope
+
+Implement the typed Lane 2A consumer of certified Lane 4A v5 durability
+APIs in isolated development scope. This entry does not submit a PAPER
+order, does not mutate operational PostgreSQL, does not wire the installed
+runtime, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `9610cf3cff3700dfa5810157c6d4fa1c643c0948` /
+  `1f076aab0348e4e4d877f83c3a4893dd26a29810`.
+- Certified Lane 4A v5 `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528`.
+- Independent verifier `9e881e90-d400-4190-adf3-473030a61003` returned
+  `INDEPENDENT_EXACT_TREE_PASS` for that Lane 4A tree, with 173 passed and
+  one designed skip. The skip is not a pass.
+- Combined tests load certified Lane 4A source beside Lane 2A. The
+  installed runtime still does not import Lane 4A.
+
+### Change
+
+`Lane4ADurabilityAdapter` opens a caller-owned transaction, invokes the
+certified consumer, and commits. Freeze and discrepancy evidence is
+committed when a later accounting conflict is raised. Native OCO
+persistence requires supplied distinct broker identities.
+
+### Readiness
+
+Production adapter wiring remains false. Lane 1 integration, guarded
+operational migration, and later economic authority remain outstanding.
+Genuine broker-native OCO observation is unavailable in this isolated
+scope. This entry does not embed its own hash.
+
 ## 2026-12-28 — Lane 2A remaining-dependency wording correction
 
 ### Scope

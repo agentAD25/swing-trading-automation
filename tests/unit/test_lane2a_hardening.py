@@ -395,7 +395,7 @@ def test_lane4a_published_contract_snapshot() -> None:
     assert snapshot.published_tree == "06c5d3589273dd74dc02645e480759ad34552528"
     assert snapshot.authorizes_submission is False
     assert snapshot.production_adapter_wired is False
-    assert snapshot.independent_certification == "PENDING"
+    assert snapshot.independent_certification == "INDEPENDENT_EXACT_TREE_PASS"
     assert "claim_exclusive_attempt" in snapshot.required_apis
     assert "claim_reconciliation_attempt" in snapshot.required_apis
     assert "persist_fill_event" in snapshot.required_apis
