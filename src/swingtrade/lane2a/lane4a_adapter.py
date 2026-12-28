@@ -1,9 +1,9 @@
-"""Read-only Lane 4A v4 contract mapping. Does not import unmerged Lane 4A runtime.
+"""Read-only Lane 4A consumer mapping. Does not import unmerged Lane 4A runtime.
 
 Lane 4A owns schema, admission, and outbox leases. This adapter records the
-published v4 consumer interface Lane 2A will consume after independent
-certification and Lane 1 integration. Operational PostgreSQL is not opened
-here. Source compatibility is not operational authorization.
+latest observed published consumer interface Lane 2A will consume after
+independent certification and Lane 1 integration. Operational PostgreSQL is
+not opened here. Source compatibility is not operational authorization.
 """
 
 from __future__ import annotations
@@ -13,11 +13,13 @@ from decimal import Decimal
 
 from swingtrade.lane2a.errors import Lane2ARejected
 
-LANE4A_CONTRACT_VERSION = "lane4a.trade_completion.4"
+LANE4A_CONTRACT_VERSION = "lane4a.trade_completion.5"
 LANE4A_SCHEMA_VERSION = "lane3a.completion.1"
 LANE4A_CONSUMER_MODULE = "swingtrade.lane4a.consumer"
-LANE4A_OBSERVED_COMMIT = "db46b61add7ce10d4ba93defef5538335cdcc925"
-LANE4A_OBSERVED_TREE = "421181c826295240199438d02c8a6ba14540b0e3"
+LANE4A_OBSERVED_COMMIT = "d047a300a5b57b27b9e8938143351689a4d3ddb8"
+LANE4A_OBSERVED_TREE = "06c5d3589273dd74dc02645e480759ad34552528"
+LANE4A_HISTORICAL_V4_COMMIT = "db46b61add7ce10d4ba93defef5538335cdcc925"
+LANE4A_HISTORICAL_V4_TREE = "421181c826295240199438d02c8a6ba14540b0e3"
 LANE4A_CERTIFIED_V3_COMMIT = "c38601e14101dc4c23cdbec6c80c214c2a3c591d"
 LANE4A_CERTIFIED_V3_TREE = "0249fe58cb8eee23079890d441f570d6231d49ce"
 LANE4A_HISTORICAL_V2_COMMIT = "b5e8edc6f8d4a9fcb8af9f4beead1a897975015b"
@@ -26,7 +28,7 @@ LANE4A_AUTHORIZES_SUBMISSION = False
 LANE4A_TRUST_BOUNDARY = "LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT"
 LANE4A_INDEPENDENT_CERTIFICATION = "PENDING"
 LANE4A_REMAINING_DEPENDENCY = (
-    "Independent exact-tree certification of observed Lane 4A v4 "
+    "Independent exact-tree certification of observed Lane 4A v5 "
     f"{LANE4A_OBSERVED_COMMIT} / {LANE4A_OBSERVED_TREE}, then Lane 1 integration."
 )
 
@@ -47,6 +49,7 @@ REQUIRED_LANE4A_APIS = (
     "reserve_exit_quantity",
     "bind_exit_order",
     "persist_exit_observation",
+    "persist_native_oco_evidence",
     "persist_coverage_evidence",
     "start_cancel_replace",
     "hold_unknown_exit",
@@ -58,7 +61,7 @@ REQUIRED_LANE4A_APIS = (
     "store_protected_plan",
 )
 
-REQUIRED_V4_SIGNATURE_TOKENS: dict[str, tuple[str, ...]] = {
+REQUIRED_CONSUMER_SIGNATURE_TOKENS: dict[str, tuple[str, ...]] = {
     "require_authenticated_approval": ("connection", "approval_request_id"),
     "require_admitted_handoff": ("grant", "recorded_at", "event_id"),
     "claim_exclusive_attempt": ("lease_owner", "now"),
@@ -69,6 +72,7 @@ REQUIRED_V4_SIGNATURE_TOKENS: dict[str, tuple[str, ...]] = {
     "reserve_exit_quantity": ("client_order_id", "account_binding", "reservation_id"),
     "bind_exit_order": ("broker_order_id", "client_order_id", "account_binding"),
     "persist_exit_observation": ("lease_owner", "claim_generation", "now"),
+    "persist_native_oco_evidence": ("lease_owner", "claim_generation", "now"),
     "release_exit": ("observation_id", "account_binding"),
     "arbitrate_competing_exit": ("client_order_id", "account_binding"),
     "hold_unknown_exit": ("account_binding",),
@@ -88,6 +92,7 @@ DURABILITY_PORT_MAPPING: dict[str, tuple[str, ...]] = {
         "bind_exit_order",
         "hold_unknown_exit",
         "persist_exit_observation",
+        "persist_native_oco_evidence",
         "release_exit",
     ),
     "restart_view": ("reconcile_handoff_view",),
@@ -114,6 +119,7 @@ REQUIRED_LANE4A_FIELDS = (
     "reservation_id",
     "observation_id",
     "execution_frozen",
+    "evidence_id",
 )
 
 REMAINING_DEPENDENCIES = (
@@ -245,14 +251,35 @@ def require_exit_fill_binding(
 
 
 def require_exit_reservation_identity(*, client_order_id: str) -> None:
-    """v4 reserve and arbitration require the intended client order identity."""
+    """Reserve and arbitration require the intended client order identity."""
 
     if client_order_id == "":
         raise Lane2ARejected("EXIT_ORDER_IDENTITY_REQUIRED")
 
 
+def require_native_oco_evidence(
+    *,
+    client_order_id_a: str,
+    client_order_id_b: str,
+    broker_order_id_a: str,
+    broker_order_id_b: str,
+) -> None:
+    """v5 native OCO de-duplication requires distinct bound broker identities."""
+
+    identities = (
+        client_order_id_a,
+        client_order_id_b,
+        broker_order_id_a,
+        broker_order_id_b,
+    )
+    if any(item == "" for item in identities):
+        raise Lane2ARejected("NATIVE_OCO_EVIDENCE_REQUIRED")
+    if client_order_id_a == client_order_id_b or broker_order_id_a == broker_order_id_b:
+        raise Lane2ARejected("NATIVE_OCO_EVIDENCE_REQUIRED")
+
+
 def require_release_observation(observation_id: str | None) -> None:
-    """v4 reservation release requires durable bound observation evidence."""
+    """Reservation release requires durable bound observation evidence."""
 
     if observation_id is None or observation_id == "":
         raise Lane2ARejected("RELEASE_EVIDENCE_REQUIRED")

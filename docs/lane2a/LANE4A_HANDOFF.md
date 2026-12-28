@@ -5,24 +5,26 @@ Lane 2A does not author migrations. Lane 4A owns schema.
 Observed published Lane 4A source inspected read-only:
 
 - Branch: `cursor/db-lane4a-trade-completion-durability`
-- Observed commit: `db46b61add7ce10d4ba93defef5538335cdcc925`
-- Observed tree: `421181c826295240199438d02c8a6ba14540b0e3`
-- Contract: `lane4a.trade_completion.4`
+- Observed commit: `d047a300a5b57b27b9e8938143351689a4d3ddb8`
+- Observed tree: `06c5d3589273dd74dc02645e480759ad34552528`
+- Contract: `lane4a.trade_completion.5`
 - Consumer module: `swingtrade.lane4a.consumer`
-- Certified v3 predecessor: `c38601e14101dc4c23cdbec6c80c214c2a3c591d` /
-  `0249fe58cb8eee23079890d441f570d6231d49ce`
+- Assignment-time v4 identity, now historical:
+  `db46b61add7ce10d4ba93defef5538335cdcc925` /
+  `421181c826295240199438d02c8a6ba14540b0e3`
+  (`lane4a.trade_completion.4`)
 - Historical v2 identity, not the current accounting contract:
   `b5e8edc6f8d4a9fcb8af9f4beead1a897975015b` /
   `fb592f4980b5aec561af0d1b571eba49c2ca7e61`
 - Trust boundary: `LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT`
-- Independent exact-tree certification of the observed v4 head: pending.
+- Independent exact-tree certification of the observed v5 head: pending.
   Lane 4A `docs/CURRENT_STATE.md` does not claim that verification.
 
-Do not treat v2 or v3 as the final accounting contract. Do not invent a
-finalized certified v4 source identity. Do not import Lane 4A runtime until
+Do not treat v2, v3, or v4 as the final accounting contract. Do not invent
+a finalized certified source identity. Do not import Lane 4A runtime until
 Lane 1 integrates a certified successor.
 
-## Compatible published v4 interfaces
+## Compatible published interfaces
 
 Lane 2A maps `DurabilityPort` onto these typed consumer functions after
 certification and Lane 1 integration. The caller owns the PostgreSQL
@@ -49,6 +51,8 @@ transaction. `authorizes_submission` remains false.
 - Unknown exit freeze: `hold_unknown_exit`
 - Competing exit arbitration: `arbitrate_competing_exit` with
   `client_order_id`
+- Native OCO evidence: `persist_native_oco_evidence` before coverage
+  de-duplication
 - Remaining-position reconstruction: `read_position_accounting`
 - Restart and duplicate-event handling: `reconcile_handoff_view` and
   fill-event identity `broker_order_id|broker_fill_id|role`
@@ -64,20 +68,23 @@ Protected plans may be stored with `PROTECTION_UNSUPPORTED` and
 
 ## Remaining dependency
 
-The observed v4 consumer publishes the accounting fields that v2 lacked.
-Lane 2A still keeps `SyntheticDurabilityPort` for offline tests and does
-not open operational PostgreSQL. Production adapter wiring remains false.
+The observed published consumer includes the v4 accounting fields and the
+v5 native OCO evidence requirement. Lane 2A still keeps
+`SyntheticDurabilityPort` for offline tests and does not open operational
+PostgreSQL. Production adapter wiring remains false.
 
-Exact remaining v4 dependency:
+Exact remaining dependency:
 
 1. Independent exact-tree certification of
-   `db46b61add7ce10d4ba93defef5538335cdcc925` /
-   `421181c826295240199438d02c8a6ba14540b0e3`
+   `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+   `06c5d3589273dd74dc02645e480759ad34552528`
 2. Lane 1 integration of that certified successor
 3. Guarded operational migration of the accepted 0005 schema
 4. Later specific economic authority before any protected SELL path
 
-Until those gates pass, source compatibility is not operational
+Assignment-time v4 `db46b61` / `421181c8` is historical. Independent
+certification of that v4 source was not found, and Lane 4A later published
+v5. Until the remaining gates pass, source compatibility is not operational
 authorization.
 
 ## Consumer contract

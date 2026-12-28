@@ -3,6 +3,43 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-28 — Lane 2A observed Lane 4A consumer advanced from v4 to v5
+
+### Scope
+
+Record that the published Lane 4A branch advanced during Lane 2A
+verification, and update the typed adapter to the newly observed consumer.
+This entry does not alter the Lane 4A branch, does not submit a PAPER
+order, does not mutate operational PostgreSQL, and does not authorize
+`LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `c54275bdf710530a1b8d13fa684a127c1e608a8b` /
+  `7829d82834cf37bbe74c2f4e55844a30fe825e0c`.
+- Independent verifier of that parent returned
+  `INDEPENDENT_EXACT_TREE_FAIL` because the live Lane 4A branch moved.
+- Assignment-time v4 identity `db46b61add7ce10d4ba93defef5538335cdcc925` /
+  `421181c826295240199438d02c8a6ba14540b0e3` remains historical.
+- Newly observed Lane 4A head `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528` publishes
+  `lane4a.trade_completion.5` and adds `persist_native_oco_evidence`.
+- Lane 4A current-state does not claim independent exact-tree verification
+  of the v5 descendant.
+
+### Change
+
+The adapter now records the observed v5 consumer. Compatibility tests
+attest the recorded commit and tree instead of requiring the remote branch
+name to remain frozen.
+
+### Readiness
+
+`LANE2A_IMPORT_ISOLATION_REPAIRED_LANE4A_V4_CERTIFICATION_PENDING` remains
+the assignment classification because neither v4 nor the successor v5
+source is independently certified. Production entrypoint remains unwired.
+`LIVE` remains unauthorized. This entry does not embed its own hash.
+
 ## 2026-12-28 — Lane 2A combined-session import isolation and Lane 4A v4 mapping
 
 ### Scope

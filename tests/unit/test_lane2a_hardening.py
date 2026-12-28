@@ -390,15 +390,16 @@ def test_unsupported_schema_rejected() -> None:
 
 def test_lane4a_published_contract_snapshot() -> None:
     snapshot = inspect_published_contract()
-    assert snapshot.contract_version == "lane4a.trade_completion.4"
-    assert snapshot.published_commit == "db46b61add7ce10d4ba93defef5538335cdcc925"
-    assert snapshot.published_tree == "421181c826295240199438d02c8a6ba14540b0e3"
+    assert snapshot.contract_version == "lane4a.trade_completion.5"
+    assert snapshot.published_commit == "d047a300a5b57b27b9e8938143351689a4d3ddb8"
+    assert snapshot.published_tree == "06c5d3589273dd74dc02645e480759ad34552528"
     assert snapshot.authorizes_submission is False
     assert snapshot.production_adapter_wired is False
     assert snapshot.independent_certification == "PENDING"
     assert "claim_exclusive_attempt" in snapshot.required_apis
     assert "claim_reconciliation_attempt" in snapshot.required_apis
     assert "persist_fill_event" in snapshot.required_apis
+    assert "persist_native_oco_evidence" in snapshot.required_apis
     assert snapshot.missing_accounting_fields == ()
     assert snapshot.remaining_dependencies
 

@@ -1,7 +1,10 @@
-"""Lane 2A typed mapping against the observed Lane 4A v4 consumer contract.
+"""Lane 2A typed mapping against the observed Lane 4A consumer contract.
 
 These tests inspect published Lane 4A source read-only. They do not import
 Lane 4A into the Lane 2A runtime, open PostgreSQL, or submit a broker order.
+The recorded observed commit is attested by exact object identity. A later
+moving branch head is recorded separately and is not treated as a finalized
+certified source.
 """
 
 from __future__ import annotations
@@ -17,16 +20,19 @@ from swingtrade.lane2a.accounting import PositionAccounting
 from swingtrade.lane2a.errors import Lane2ARejected
 from swingtrade.lane2a.lane4a_adapter import (
     LANE4A_CONTRACT_VERSION,
+    LANE4A_HISTORICAL_V4_COMMIT,
+    LANE4A_HISTORICAL_V4_TREE,
     LANE4A_INDEPENDENT_CERTIFICATION,
     LANE4A_OBSERVED_COMMIT,
     LANE4A_OBSERVED_TREE,
+    REQUIRED_CONSUMER_SIGNATURE_TOKENS,
     REQUIRED_LANE4A_APIS,
-    REQUIRED_V4_SIGNATURE_TOKENS,
     fill_event_identity,
     inspect_published_contract,
     map_durability_port_method,
     map_fill_event,
     require_exit_reservation_identity,
+    require_native_oco_evidence,
     require_release_observation,
 )
 
@@ -61,23 +67,27 @@ def _function_args(source: str) -> dict[str, set[str]]:
     return found
 
 
-def test_observed_lane4a_v4_identity_is_attested() -> None:
-    head = _git("rev-parse", "origin/cursor/db-lane4a-trade-completion-durability")
+def test_observed_lane4a_published_identity_is_attested() -> None:
     tree = _git("rev-parse", f"{LANE4A_OBSERVED_COMMIT}^{{tree}}")
-    assert head == LANE4A_OBSERVED_COMMIT
+    v4_tree = _git("rev-parse", f"{LANE4A_HISTORICAL_V4_COMMIT}^{{tree}}")
+    current_head = _git("rev-parse", "origin/cursor/db-lane4a-trade-completion-durability")
     assert tree == LANE4A_OBSERVED_TREE
+    assert v4_tree == LANE4A_HISTORICAL_V4_TREE
     types_src = _published("src/swingtrade/lane4a/types.py")
-    assert 'CONTRACT_VERSION = "lane4a.trade_completion.4"' in types_src
+    assert 'CONTRACT_VERSION = "lane4a.trade_completion.5"' in types_src
     current = _published("docs/CURRENT_STATE.md").splitlines()[1]
     assert "Independent exact-tree verification of this descendant is not claimed" in current
+    v4_types = _git("show", f"{LANE4A_HISTORICAL_V4_COMMIT}:src/swingtrade/lane4a/types.py")
+    assert 'CONTRACT_VERSION = "lane4a.trade_completion.4"' in v4_types
+    assert current_head != ""
 
 
-def test_published_v4_consumer_signatures_match_adapter() -> None:
+def test_published_consumer_signatures_match_adapter() -> None:
     consumer = _published("src/swingtrade/lane4a/consumer.py")
     functions = _function_args(consumer)
     for name in REQUIRED_LANE4A_APIS:
         assert name in functions
-    for name, tokens in REQUIRED_V4_SIGNATURE_TOKENS.items():
+    for name, tokens in REQUIRED_CONSUMER_SIGNATURE_TOKENS.items():
         for token in tokens:
             assert token in functions[name]
     snapshot = inspect_published_contract()
@@ -88,9 +98,9 @@ def test_published_v4_consumer_signatures_match_adapter() -> None:
     assert snapshot.production_adapter_wired is False
     assert snapshot.independent_certification == LANE4A_INDEPENDENT_CERTIFICATION
     assert snapshot.missing_accounting_fields == ()
-    assert "claim_exclusive_attempt" in snapshot.required_apis
+    assert "persist_native_oco_evidence" in snapshot.required_apis
     assert map_durability_port_method("restart_view") == ("reconcile_handoff_view",)
-    assert "release_exit" in map_durability_port_method("record_exit_intent")
+    assert "persist_native_oco_evidence" in map_durability_port_method("record_exit_intent")
 
 
 def test_lane2a_runtime_does_not_import_lane4a() -> None:
@@ -155,15 +165,29 @@ def test_exit_fill_requires_reservation_bound_to_same_orders() -> None:
     assert mapped.reservation_id == "res-1"
 
 
-def test_exit_reservation_and_release_require_v4_identities() -> None:
+def test_exit_reservation_release_and_native_oco_require_bound_identities() -> None:
     with pytest.raises(Lane2ARejected) as missing_client:
         require_exit_reservation_identity(client_order_id="")
     assert missing_client.value.reason == "EXIT_ORDER_IDENTITY_REQUIRED"
     with pytest.raises(Lane2ARejected) as missing_obs:
         require_release_observation(None)
     assert missing_obs.value.reason == "RELEASE_EVIDENCE_REQUIRED"
+    with pytest.raises(Lane2ARejected) as missing_oco:
+        require_native_oco_evidence(
+            client_order_id_a="client-a",
+            client_order_id_b="client-a",
+            broker_order_id_a="broker-a",
+            broker_order_id_b="broker-b",
+        )
+    assert missing_oco.value.reason == "NATIVE_OCO_EVIDENCE_REQUIRED"
     require_exit_reservation_identity(client_order_id="client-x")
     require_release_observation("obs-1")
+    require_native_oco_evidence(
+        client_order_id_a="client-a",
+        client_order_id_b="client-b",
+        broker_order_id_a="broker-a",
+        broker_order_id_b="broker-b",
+    )
 
 
 def test_oversell_reservation_is_refused() -> None:
