@@ -58,5 +58,8 @@ evidence. Direct synthetic position mutation is not execution proof.
 ## Durability
 
 Lane 4A owns PostgreSQL schema. This branch uses a versioned synthetic
-durability port for offline tests and records remaining Lane 4A gaps in
-`LANE4A_HANDOFF.md`. Production entrypoint is not wired.
+durability port for offline tests. The typed adapter records the observed
+Lane 4A v4 consumer contract `lane4a.trade_completion.4` without importing
+Lane 4A runtime. Independent certification of that v4 source remains
+pending. Production entrypoint is not wired. Source compatibility is not
+operational authorization.

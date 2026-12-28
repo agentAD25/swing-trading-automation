@@ -25,9 +25,11 @@ Required later Operator decisions before operational use:
 
 ## Runtime dependencies
 
-- Lane 4A durable approval, admission, outbox, ack, and exit-intent storage
-- Lane 4A fill-event, reservation, and position-accounting fields listed in
-  `LANE4A_HANDOFF.md`
+- Independently certified Lane 4A v4 durable approval, admission, outbox,
+  fill, reservation, and position-accounting storage listed in
+  `LANE4A_HANDOFF.md`. Observed published head
+  `db46b61add7ce10d4ba93defef5538335cdcc925` /
+  `421181c826295240199438d02c8a6ba14540b0e3` is not independently certified.
 - Existing operational release, writer, and campaign gates
 - Production CLI/runtime wiring. Current classification:
   `PRODUCTION_ENTRYPOINT_NOT_WIRED`
@@ -45,11 +47,13 @@ Lane 2A does not modify:
 - durable campaign admission
 - production release authorization
 
-PR #187 is now canonical main `7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
-`35598d2f9c89116e441311f7db7a1082244a7616`. Lane 2A remains based on
+Canonical main is `e95fe0c45b6ca0c50e298322372c4c835e277d49` /
+`77f005fce92215c6b4ec2c9e1a7680f3f70dff0f`. Lane 2A remains based on
 `f081791705498fff14bf064e9ef2357307f83ad4` and was not rebased. Lane 1 must
 reconcile shared current-state and journal records before integration.
-Lane 2A remains a consumer of the certified Lane 2 entry path.
+Lane 2A remains a consumer of the certified Lane 2 entry path. Combined
+sessions that already imported Lane 3A must not use a process-global
+`sys.modules` assertion as the Lane 2A isolation proof.
 
 ## Integration sequencing
 

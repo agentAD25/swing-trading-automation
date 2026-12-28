@@ -3,6 +3,47 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-28 — Lane 2A combined-session import isolation and Lane 4A v4 mapping
+
+### Scope
+
+Repair the demonstrated Lane 2A combined-session import-isolation test and
+prepare the smallest typed Lane 2A adapter to the observed Lane 4A v4
+consumer contract. This entry does not repeat approved-trade lifecycle
+engineering, does not submit a PAPER order, does not mutate operational
+PostgreSQL, does not alter the Lane 4A branch, and does not authorize
+`LIVE`.
+
+### Evidence
+
+- Starting Lane 2A identity `765a347452a8cad6004fb8aff66ddf966f3c4922` /
+  `65f3b4f3a7312ff302dbc4f70baee29bfd4d597f`.
+- Failed combined candidate `167eddda39390455f016890b07a1976d523f8db5` /
+  `3844a178e35343ab634ddb2a4150835f7dac59bf`. Standalone isolation passed.
+  After Lane 3A tests imported `swingtrade.lane3a`, the process-global
+  assertion `"swingtrade.lane3a" not in sys.modules` failed.
+- Canonical main `e95fe0c45b6ca0c50e298322372c4c835e277d49` /
+  `77f005fce92215c6b4ec2c9e1a7680f3f70dff0f`.
+- Observed Lane 4A v4 head `db46b61add7ce10d4ba93defef5538335cdcc925` /
+  `421181c826295240199438d02c8a6ba14540b0e3`, contract
+  `lane4a.trade_completion.4`. Lane 4A current-state does not claim
+  independent exact-tree verification of that descendant.
+
+### Change
+
+The isolation test now starts a fresh interpreter, imports only the local
+Lane 2A contract path, validates `lane3a.completion.1`, and fails if that
+child process loaded Lane 3A or loaded the contract from another tree.
+The adapter records the v4 consumer mapping and keeps
+`production_adapter_wired=false`.
+
+### Readiness
+
+`LANE2A_IMPORT_ISOLATION_REPAIRED_LANE4A_V4_CERTIFICATION_PENDING` is the
+intended classification until Lane 4A v4 is independently certified.
+Production entrypoint remains unwired. `LIVE` remains unauthorized. This
+entry does not embed its own hash.
+
 ## 2026-12-24 — Lane 2 P0 cross-day production lifecycle recovery
 
 ### Scope

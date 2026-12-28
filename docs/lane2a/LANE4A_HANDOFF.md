@@ -2,55 +2,88 @@
 
 Lane 2A does not author migrations. Lane 4A owns schema.
 
-Published Lane 4A source inspected read-only:
+Observed published Lane 4A source inspected read-only:
 
 - Branch: `cursor/db-lane4a-trade-completion-durability`
-- Commit: `b5e8edc6f8d4a9fcb8af9f4beead1a897975015b`
-- Tree: `fb592f4980b5aec561af0d1b571eba49c2ca7e61`
-- Contract: `lane4a.trade_completion.2`
-- Previous inspected identity: `df3e0ce6daa51229966f947c6c06534ae04089b2` /
-  `d8822d45c20be91f24d5623c34eb0dcbec90f80b` (`lane4a.trade_completion.1`)
-- Publication: branch-local. No GitHub PR was found for this branch.
-- Merge-base with original Lane 2A baseline: `f081791705498fff14bf064e9ef2357307f83ad4`
+- Observed commit: `db46b61add7ce10d4ba93defef5538335cdcc925`
+- Observed tree: `421181c826295240199438d02c8a6ba14540b0e3`
+- Contract: `lane4a.trade_completion.4`
+- Consumer module: `swingtrade.lane4a.consumer`
+- Certified v3 predecessor: `c38601e14101dc4c23cdbec6c80c214c2a3c591d` /
+  `0249fe58cb8eee23079890d441f570d6231d49ce`
+- Historical v2 identity, not the current accounting contract:
+  `b5e8edc6f8d4a9fcb8af9f4beead1a897975015b` /
+  `fb592f4980b5aec561af0d1b571eba49c2ca7e61`
 - Trust boundary: `LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT`
+- Independent exact-tree certification of the observed v4 head: pending.
+  Lane 4A `docs/CURRENT_STATE.md` does not claim that verification.
 
-## Compatible published interfaces
+Do not treat v2 or v3 as the final accounting contract. Do not invent a
+finalized certified v4 source identity. Do not import Lane 4A runtime until
+Lane 1 integrates a certified successor.
 
-Lane 2A can consume these Lane 4A APIs after Lane 1 integration:
+## Compatible published v4 interfaces
 
-- `load_request` / `load_economics` for approval receipt and revision binding
-- `admit_handoff` for atomic campaign admission (`authorizes_submission=false`)
-- `claim_handoff` lease, owner, and generation
-- `note_submission` pre-dispatch persistence
-- `record_unknown_broker_outcome` / `recover_handoff` with `may_resubmit=false`
-- `consume_handoff` with receipt-derived approval request identity
+Lane 2A maps `DurabilityPort` onto these typed consumer functions after
+certification and Lane 1 integration. The caller owns the PostgreSQL
+transaction. `authorizes_submission` remains false.
+
+- Authenticated durable approval: `require_authenticated_approval`
+- Durable admitted handoff: `require_admitted_handoff` then
+  `read_position_accounting`
+- Exclusive submission claim: `claim_exclusive_attempt`
+- Reconciliation after uncertainty: `claim_reconciliation_attempt`,
+  `persist_unknown`, `reconcile_handoff_view`
+- Claim-generation fencing: `lease_owner` and `claim_generation` on every
+  mutation
+- Pre-dispatch persistence: `persist_pre_dispatch` using the admitted
+  `client_order_id`
+- Entry fill accounting: `persist_fill_event` with per-order cumulative
+  quantity
+- Exit reservation tied to client and broker order: `reserve_exit_quantity`
+  then `bind_exit_order`
+- Per-order cumulative EXIT fills: `FillEvent.reservation_id` bound to the
+  same `client_order_id` and `broker_order_id`
+- Durable exit observation before reservation release:
+  `persist_exit_observation` then `release_exit(..., observation_id=)`
+- Unknown exit freeze: `hold_unknown_exit`
+- Competing exit arbitration: `arbitrate_competing_exit` with
+  `client_order_id`
+- Remaining-position reconstruction: `read_position_accounting`
+- Restart and duplicate-event handling: `reconcile_handoff_view` and
+  fill-event identity `broker_order_id|broker_fill_id|role`
+
+Lane 2A `fill_event_id` maps to `FillEvent.broker_fill_id`. Lane 2A
+`account_id` maps only after conversion to the stored `account_binding`
+digest. A raw caller account identifier is not authentication.
 
 Approval is not admission. Intended protection is not broker-accepted
 protection. Caller `OperationalGrant` bindings are not an operational grant.
-Entry-only AAPL BUY 1 LIMIT DAY may be admitted. Required stop, targets,
-multiple targets, expiration, or conditional exit currently return
-`PROTECTION_UNSUPPORTED` and are not admitted as an unprotected entry.
+Protected plans may be stored with `PROTECTION_UNSUPPORTED` and
+`operationally_executable=false`.
 
-## Genuine remaining gaps
+## Remaining dependency
 
-The published Lane 4A v2 contract does not yet expose Lane 2A accounting
-fields required for fill-replay safety:
+The observed v4 consumer publishes the accounting fields that v2 lacked.
+Lane 2A still keeps `SyntheticDurabilityPort` for offline tests and does
+not open operational PostgreSQL. Production adapter wiring remains false.
 
-- Stable broker fill-event identity for partial and cumulative fills
-- Separate requested, filled, unfilled, reserved, and open-position quantities
-- Exit reservation records
-- Concurrent protective/timed exit arbitration records
-- Account identity stored on the execution handoff row itself
+Exact remaining v4 dependency:
 
-Lane 4A v2 also refuses protected-instruction admission. Offline Lane 2A
-protection modeling remains engineering-only and economically unauthorized.
+1. Independent exact-tree certification of
+   `db46b61add7ce10d4ba93defef5538335cdcc925` /
+   `421181c826295240199438d02c8a6ba14540b0e3`
+2. Lane 1 integration of that certified successor
+3. Guarded operational migration of the accepted 0005 schema
+4. Later specific economic authority before any protected SELL path
 
-Until those fields exist, Lane 2A keeps a synthetic testing store and does
-not open operational PostgreSQL.
+Until those gates pass, source compatibility is not operational
+authorization.
 
 ## Consumer contract
 
 Lane 2A consumes an already admitted outbox item. Duplicate delivery must
 replay, not resubmit. UNKNOWN submission requires reconciliation by stable
 `client_order_id`. Crash after POST must not mint a second broker identity.
-Stale lease generation must fail closed.
+Stale lease generation must fail closed. Unfilled entry is not an open
+position. Oversell reservation is refused.
