@@ -3,6 +3,29 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-28 — Lane 2A remaining-dependency wording correction
+
+### Scope
+
+Correct leftover adapter text that still named a historical Lane 4A v4
+successor after the published consumer advanced to v5. This entry does not
+submit a PAPER order, does not mutate operational PostgreSQL, and does not
+authorize `LIVE`.
+
+### Evidence
+
+- Parent `6a07e94333b2d4430803eebfac7e9edcea888888` /
+  `8be8943462ff5486c216fad3bf42030211fcb417`.
+- Independent verifier of that parent returned
+  `INDEPENDENT_EXACT_TREE_PASS` for that tree only.
+- Remaining dependency now names a certified Lane 4A successor, not a v4
+  successor.
+
+### Readiness
+
+Independent certification of observed Lane 4A v5 remains pending. This
+entry does not embed its own hash.
+
 ## 2026-12-28 — Lane 2A observed Lane 4A consumer advanced from v4 to v5
 
 ### Scope

@@ -124,7 +124,7 @@ REQUIRED_LANE4A_FIELDS = (
 
 REMAINING_DEPENDENCIES = (
     LANE4A_REMAINING_DEPENDENCY,
-    "Lane 1 integration of a certified Lane 4A v4 successor",
+    "Lane 1 integration of a certified Lane 4A successor",
     "Guarded operational migration of the accepted 0005 schema",
     "Later specific economic authority for protected SELL execution",
 )

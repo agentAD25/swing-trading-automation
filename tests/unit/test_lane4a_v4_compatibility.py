@@ -98,6 +98,7 @@ def test_published_consumer_signatures_match_adapter() -> None:
     assert snapshot.production_adapter_wired is False
     assert snapshot.independent_certification == LANE4A_INDEPENDENT_CERTIFICATION
     assert snapshot.missing_accounting_fields == ()
+    assert all("v4 successor" not in item for item in snapshot.remaining_dependencies)
     assert "persist_native_oco_evidence" in snapshot.required_apis
     assert map_durability_port_method("restart_view") == ("reconcile_handoff_view",)
     assert "persist_native_oco_evidence" in map_durability_port_method("record_exit_intent")
