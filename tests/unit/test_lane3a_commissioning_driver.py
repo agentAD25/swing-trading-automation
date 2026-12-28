@@ -17,6 +17,7 @@ from swingtrade.lane3a.gmail_activation import activate_commissioning
 from swingtrade.lane3a.gmail_authority import mailbox_hash
 from swingtrade.lane3a.gmail_budget import FileReplyBudget
 from swingtrade.lane3a.gmail_custody import Lane3ACredentialAdapter, MockLane3ACredentialPort
+from swingtrade.lane3a.gmail_driver import CAMPAIGN as DRIVER_CAMPAIGN
 from swingtrade.lane3a.gmail_driver import (
     execute_acceptance_chain,
     inspect_commissioning_gates,
@@ -31,6 +32,7 @@ from swingtrade.lane3a.gmail_grant import (
     SourceIdentity,
 )
 from swingtrade.lane3a.gmail_https import SEND_URL
+from swingtrade.lane3a.gmail_ledger import FileSendLedger
 from swingtrade.lane3a.gmail_live import LiveGmailPort
 from swingtrade.lane3a.gmail_mime import build_request_mime
 from swingtrade.lane3a.gmail_native import open_windows_native_port
@@ -179,15 +181,29 @@ def _live(https: InjectedHttps, budget: FileReplyBudget, source: SourceIdentity)
     )
 
 
-def test_driver_reports_proposed_adr_and_source_mismatch() -> None:
+def test_driver_reports_proposed_adr_and_source_mismatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     source = _source()
-    report = inspect_commissioning_gates(
+    monkeypatch.setattr("swingtrade.lane3a.gmail_driver.adr0019_accepted", lambda: False)
+    proposed = inspect_commissioning_gates(
         expected_commit=source.commit,
         expected_tree=source.tree,
     )
-    assert report["blocking_gate"] == "ADR0019_PROPOSED"
-    assert report["feature_gate"] is False
-    assert report["broker_submissions"] == 0
+    assert proposed["blocking_gate"] == "ADR0019_PROPOSED"
+    assert proposed["feature_gate"] is False
+    assert proposed["broker_submissions"] == 0
+    monkeypatch.setattr("swingtrade.lane3a.gmail_driver.adr0019_accepted", lambda: True)
+    monkeypatch.setattr(
+        "swingtrade.lane3a.gmail_driver.load_mail_roles",
+        lambda: ("pending@example.invalid", "pending@example.invalid", ""),
+    )
+    accepted = inspect_commissioning_gates(
+        expected_commit=source.commit,
+        expected_tree=source.tree,
+    )
+    assert accepted["adr0019_accepted"] is True
+    assert accepted["blocking_gate"] == "RECIPIENT_UNCONFIGURED"
     mismatch = inspect_commissioning_gates(expected_commit="0" * 40, expected_tree=source.tree)
     assert mismatch["blocking_gate"] == "SOURCE_IDENTITY_MISMATCH"
     closed = run_attended_commissioning(
@@ -203,6 +219,9 @@ def test_native_custody_and_broker_remain_closed() -> None:
     with pytest.raises(TradeCompletionRejected) as native:
         open_windows_native_port()
     assert native.value.code == "NATIVE_CUSTODY_UNAUTHORIZED"
+    with pytest.raises(TradeCompletionRejected) as boolean:
+        open_windows_native_port(operational_authorized=True)
+    assert boolean.value.code == "NATIVE_CUSTODY_UNAUTHORIZED"
     with pytest.raises(TradeCompletionRejected) as broker:
         refuse_broker_submission()
     assert broker.value.code == "BROKER_AUTHORIZATION_DENIED"
@@ -503,8 +522,15 @@ def test_live_destination_and_disabled_port(tmp_path: Path) -> None:
     assert live.value.code in {"MAILBOX_IDENTITY_REJECTED", "LIVE_DESTINATION_DENIED"}
 
 
-def test_production_entrypoint_stays_closed_with_injected_boundaries(tmp_path: Path) -> None:
+def test_production_entrypoint_stays_closed_with_injected_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del tmp_path
     source = _source()
+    inspected = inspect_commissioning_gates(
+        expected_commit=source.commit,
+        expected_tree=source.tree,
+    )
     closed = run_attended_commissioning(
         expected_commit=source.commit,
         expected_tree=source.tree,
@@ -515,20 +541,64 @@ def test_production_entrypoint_stays_closed_with_injected_boundaries(tmp_path: P
         now=NOW,
         allow_synthetic=True,
     )
-    assert closed["blocking_gate"] == "ADR0019_PROPOSED"
+    assert closed["blocking_gate"] == inspected["blocking_gate"]
+    assert closed["blocking_gate"] != "OPERATIONAL_AUTHORIZATION_PENDING"
     assert closed["gmail_network_calls"] == 0
     assert closed["driver_status"] == "FAIL_CLOSED"
+    monkeypatch.setattr("swingtrade.lane3a.gmail_driver.adr0019_accepted", lambda: True)
+    monkeypatch.setattr(
+        "swingtrade.lane3a.gmail_driver.load_mail_roles",
+        _configured_roles,
+    )
+    monkeypatch.setattr(
+        "swingtrade.lane3a.gmail_driver._OPERATIONAL",
+        Path("missing-operational.json"),
+    )
+    missing_authority = run_attended_commissioning(
+        expected_commit=source.commit,
+        expected_tree=source.tree,
+        custody=_custody(),
+        https=InjectedHttps(),
+        tokens=InjectedTokens(),
+        email=_email(),
+        now=NOW,
+        allow_synthetic=True,
+    )
+    assert missing_authority["blocking_gate"] == "OPERATIONAL_AUTHORITY_ABSENT"
+    assert missing_authority["gmail_network_calls"] == 0
+    assert missing_authority["driver_status"] == "FAIL_CLOSED"
 
 
-def test_missing_consent_and_oauth_opener_fail_closed() -> None:
+def _operational_file(path: Path, source: SourceIdentity, **overrides: object) -> Path:
+    payload = {
+        "capability": "LANE3A_OPERATIONAL_COMMISSIONING",
+        "authorized_commit": source.commit,
+        "authorized_tree": source.tree,
+        "campaign_id": DRIVER_CAMPAIGN,
+        "expires_at": EXPIRES,
+        "revoked": False,
+        "custody_target": LANE3A_CUSTODY_TARGET,
+        "oauth_enrollment_authorized": True,
+        "custody_authorized": True,
+    }
+    payload.update(overrides)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def test_missing_consent_and_oauth_opener_fail_closed(tmp_path: Path) -> None:
     from swingtrade.lane3a.gmail_driver import enroll_after_consent, execute_attended_chain
     from swingtrade.lane3a.gmail_https import oauth_commissioning_opener
+    from swingtrade.lane3a.gmail_operational import load_operational_authority
 
     with pytest.raises(TradeCompletionRejected) as opener:
         oauth_commissioning_opener(adr_accepted=False)
     assert opener.value.code == "ADR0019_PROPOSED"
+    with pytest.raises(TradeCompletionRejected) as accepted_only:
+        oauth_commissioning_opener(adr_accepted=True)
+    assert accepted_only.value.code == "OPERATIONAL_AUTHORITY_ABSENT"
     empty = Lane3ACredentialAdapter(MockLane3ACredentialPort())
-    with pytest.raises(TradeCompletionRejected) as consent:
+    with pytest.raises(TradeCompletionRejected) as missing_authority:
         enroll_after_consent(
             custody=empty,
             https=InjectedHttps(),
@@ -536,8 +606,28 @@ def test_missing_consent_and_oauth_opener_fail_closed() -> None:
             oauth=None,
             allow_synthetic=True,
         )
+    assert missing_authority.value.code == "OPERATIONAL_AUTHORITY_ABSENT"
+    source = _source()
+    authority = load_operational_authority(
+        _operational_file(tmp_path / "operational.json", source),
+        source=source,
+        now=NOW,
+        campaign_id=DRIVER_CAMPAIGN,
+    )
+    with pytest.raises(TradeCompletionRejected) as consent:
+        enroll_after_consent(
+            custody=empty,
+            https=InjectedHttps(),
+            sender=SENDER,
+            oauth=None,
+            allow_synthetic=True,
+            operational_authority=authority,
+            source=source,
+            now=NOW,
+            campaign_id=DRIVER_CAMPAIGN,
+        )
     assert consent.value.code == "GMAIL_OAUTH_LIVE_UNAUTHORIZED"
-    with pytest.raises(TradeCompletionRejected) as attended:
+    with pytest.raises(TradeCompletionRejected) as attended_missing:
         execute_attended_chain(
             report={"broker_submissions": 0},
             custody=empty,
@@ -551,6 +641,24 @@ def test_missing_consent_and_oauth_opener_fail_closed() -> None:
             ledger_path=Path("unused-ledger.json"),
             grant_path=Path("unused-grant.json"),
             checkpoint_path=Path("unused-checkpoint.json"),
+            operational_path=tmp_path / "absent-operational.json",
+        )
+    assert attended_missing.value.code == "OPERATIONAL_AUTHORITY_ABSENT"
+    with pytest.raises(TradeCompletionRejected) as attended:
+        execute_attended_chain(
+            report={"broker_submissions": 0},
+            custody=empty,
+            https=InjectedHttps(),
+            tokens=InjectedTokens(),
+            email=_email(),
+            now=NOW,
+            oauth=None,
+            allow_synthetic=True,
+            budget_path=Path("unused-budget.json"),
+            ledger_path=Path("unused-ledger.json"),
+            grant_path=_grant_file(tmp_path / "grant.json", source),
+            checkpoint_path=Path("unused-checkpoint.json"),
+            operational_path=tmp_path / "operational.json",
         )
     assert attended.value.code == "GMAIL_OAUTH_LIVE_UNAUTHORIZED"
 
@@ -701,6 +809,7 @@ def test_windows_driver_entrypoint_reports_proposed_adr() -> None:
     import subprocess
     import sys
 
+    inspected = inspect_commissioning_gates()
     completed = subprocess.run(
         [sys.executable, "scripts/lane3a_commissioning_driver.py"],
         cwd=Path(__file__).resolve().parents[2],
@@ -714,7 +823,7 @@ def test_windows_driver_entrypoint_reports_proposed_adr() -> None:
     )
     assert completed.returncode == 2
     payload = json.loads(completed.stdout.strip().splitlines()[-1])
-    assert payload["blocking_gate"] == "ADR0019_PROPOSED"
+    assert payload["blocking_gate"] == inspected["blocking_gate"]
     assert payload["gmail_network_calls"] == 0
     assert payload["broker_submissions"] == 0
     powershell = subprocess.run(
@@ -734,4 +843,192 @@ def test_windows_driver_entrypoint_reports_proposed_adr() -> None:
         assert powershell.returncode != 0
     else:
         assert powershell.returncode == 2
-        assert "ADR0019_PROPOSED" in powershell.stdout
+        assert str(inspected["blocking_gate"]) in powershell.stdout
+
+
+CONFIGURED_MAILBOX = "commissioning@lane3a.test"
+FUTURE_EXPIRY = 2_100_000_000
+
+
+def _configured_roles() -> tuple[str, str, str]:
+    return (CONFIGURED_MAILBOX, CONFIGURED_MAILBOX, CONFIGURED_MAILBOX)
+
+
+def test_accepted_adr_clears_only_the_design_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _source()
+    monkeypatch.setattr("swingtrade.lane3a.gmail_driver.adr0019_accepted", lambda: True)
+    monkeypatch.setattr(
+        "swingtrade.lane3a.gmail_driver.load_mail_roles",
+        lambda: (CONFIGURED_MAILBOX, CONFIGURED_MAILBOX, ""),
+    )
+    report = inspect_commissioning_gates(
+        expected_commit=source.commit,
+        expected_tree=source.tree,
+    )
+    assert report["adr0019_accepted"] is True
+    assert report["blocking_gate"] == "SENDER_UNCONFIRMED"
+    closed = run_attended_commissioning(
+        expected_commit=source.commit,
+        expected_tree=source.tree,
+        custody=_custody(),
+        https=InjectedHttps(),
+        tokens=InjectedTokens(),
+        email=_email(),
+        now=NOW,
+        allow_synthetic=True,
+    )
+    assert closed["blocking_gate"] == "SENDER_UNCONFIRMED"
+    assert closed["gmail_network_calls"] == 0
+    assert closed["driver_status"] == "FAIL_CLOSED"
+
+
+def test_missing_stale_revoked_and_wrong_source_authority_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from swingtrade.lane3a.gmail_driver import write_source_bound_grants
+    from swingtrade.lane3a.gmail_operational import (
+        authenticate_operational_document,
+        load_operational_authority,
+    )
+
+    source = _source()
+    monkeypatch.setattr("swingtrade.lane3a.gmail_driver.adr0019_accepted", lambda: True)
+    monkeypatch.setattr("swingtrade.lane3a.gmail_driver.load_mail_roles", _configured_roles)
+    missing = tmp_path / "missing-operational.json"
+    monkeypatch.setattr("swingtrade.lane3a.gmail_driver._OPERATIONAL", missing)
+    monkeypatch.setattr("swingtrade.lane3a.gmail_driver._GRANT", tmp_path / "grant.json")
+    _grant_file(tmp_path / "grant.json", source)
+    absent = inspect_commissioning_gates(
+        expected_commit=source.commit,
+        expected_tree=source.tree,
+    )
+    assert absent["blocking_gate"] == "OPERATIONAL_AUTHORITY_ABSENT"
+    closed = run_attended_commissioning(
+        expected_commit=source.commit,
+        expected_tree=source.tree,
+        custody=_custody(),
+        https=InjectedHttps(),
+        tokens=InjectedTokens(),
+        email=_email(),
+        now=NOW,
+        allow_synthetic=True,
+    )
+    assert closed["gmail_network_calls"] == 0
+    assert closed["driver_status"] == "FAIL_CLOSED"
+    stale = _operational_file(
+        tmp_path / "stale.json",
+        source,
+        expires_at=1,
+    )
+    monkeypatch.setattr("swingtrade.lane3a.gmail_driver._OPERATIONAL", stale)
+    assert inspect_commissioning_gates()["blocking_gate"] == "OPERATIONAL_AUTHORITY_EXPIRED"
+    revoked = _operational_file(
+        tmp_path / "revoked.json",
+        source,
+        revoked=True,
+        expires_at=FUTURE_EXPIRY,
+    )
+    monkeypatch.setattr("swingtrade.lane3a.gmail_driver._OPERATIONAL", revoked)
+    assert inspect_commissioning_gates()["blocking_gate"] == "OPERATIONAL_AUTHORITY_REVOKED"
+    wrong = _operational_file(
+        tmp_path / "wrong.json",
+        source,
+        authorized_commit="0" * 40,
+        expires_at=FUTURE_EXPIRY,
+    )
+    monkeypatch.setattr("swingtrade.lane3a.gmail_driver._OPERATIONAL", wrong)
+    assert inspect_commissioning_gates()["blocking_gate"] == "SOURCE_IDENTITY_MISMATCH"
+    with pytest.raises(TradeCompletionRejected) as minted:
+        authenticate_operational_document({"capability": "LANE3A_OPERATIONAL_COMMISSIONING"})
+    assert minted.value.code == "OPERATIONAL_AUTHORITY_ABSENT"
+    with pytest.raises(TradeCompletionRejected) as grants:
+        write_source_bound_grants(
+            tmp_path / "auto-grant.json",
+            source=source,
+            sender=CONFIGURED_MAILBOX,
+            recipient=CONFIGURED_MAILBOX,
+            now=NOW,
+            campaign_id=DRIVER_CAMPAIGN,
+        )
+    assert grants.value.code == "OPERATIONAL_AUTHORITY_ABSENT"
+    assert not (tmp_path / "auto-grant.json").is_file()
+    effective = _operational_file(
+        tmp_path / "effective.json",
+        source,
+        expires_at=FUTURE_EXPIRY,
+    )
+    loaded = load_operational_authority(
+        effective,
+        source=source,
+        now=NOW,
+        campaign_id=DRIVER_CAMPAIGN,
+    )
+    assert loaded.capability == "LANE3A_OPERATIONAL_COMMISSIONING"
+
+
+def test_missing_grant_after_operational_authority_denies_provider_operations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from swingtrade.lane3a.gmail_driver import execute_attended_chain
+
+    source = _source()
+    monkeypatch.setattr("swingtrade.lane3a.gmail_driver.adr0019_accepted", lambda: True)
+    monkeypatch.setattr("swingtrade.lane3a.gmail_driver.load_mail_roles", _configured_roles)
+    operational = _operational_file(
+        tmp_path / "operational.json",
+        source,
+        expires_at=FUTURE_EXPIRY,
+    )
+    monkeypatch.setattr("swingtrade.lane3a.gmail_driver._OPERATIONAL", operational)
+    monkeypatch.setattr("swingtrade.lane3a.gmail_driver._GRANT", tmp_path / "absent-grant.json")
+    report = inspect_commissioning_gates(
+        expected_commit=source.commit,
+        expected_tree=source.tree,
+    )
+    assert report["blocking_gate"] == "GRANT_ABSENT"
+    https = InjectedHttps()
+    with pytest.raises(TradeCompletionRejected) as missing:
+        execute_attended_chain(
+            report={"broker_submissions": 0},
+            custody=_custody(),
+            https=https,
+            tokens=InjectedTokens(),
+            email=_email(),
+            now=NOW,
+            oauth=None,
+            allow_synthetic=True,
+            budget_path=tmp_path / "budget.json",
+            ledger_path=tmp_path / "ledger.json",
+            grant_path=tmp_path / "absent-grant.json",
+            checkpoint_path=tmp_path / "checkpoint.json",
+            operational_path=operational,
+        )
+    assert missing.value.code == "GRANT_ABSENT"
+    assert https.calls == []
+
+
+def test_torn_send_ledger_fails_closed_and_preserves_unknown(tmp_path: Path) -> None:
+    ledger_path = tmp_path / "attempts.json"
+    ledger = FileSendLedger(ledger_path)
+    ledger.save(
+        {
+            "out-drive": {
+                "outgoing_message_id": "out-drive",
+                "request_id": "req-drive",
+                "outcome": "UNKNOWN",
+                "provider_ack_id": None,
+                "reason": "SEND_PENDING",
+            }
+        }
+    )
+    loaded = ledger.load()
+    assert loaded["out-drive"]["outcome"] == "UNKNOWN"
+    ledger_path.write_text("{torn", encoding="utf-8")
+    with pytest.raises(TradeCompletionRejected) as torn:
+        FileSendLedger(ledger_path).load()
+    assert torn.value.code == "SEND_LEDGER_INVALID"
+    restored = tmp_path / "restored.json"
+    FileSendLedger(restored).save(loaded)
+    restarted = FileSendLedger(restored).load()
+    assert restarted["out-drive"]["outcome"] == "UNKNOWN"
+    assert restarted["out-drive"]["reason"] == "SEND_PENDING"

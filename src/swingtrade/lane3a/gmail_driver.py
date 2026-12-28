@@ -46,6 +46,11 @@ from swingtrade.lane3a.gmail_oauth import (
     prepare_lane3a_oauth,
     require_oauth_authorization,
 )
+from swingtrade.lane3a.gmail_operational import (
+    inspect_operational_authority,
+    load_operational_authority,
+    require_operational_authority,
+)
 from swingtrade.lane3a.gmail_send import GmailSendAdapter
 from swingtrade.lane3a.gmail_tokens import Lane3ATokenProvider
 from swingtrade.lane3a.reply import parse_operator_reply
@@ -54,6 +59,7 @@ from swingtrade.lane3a.types import SendOutcome
 ROOT = Path(__file__).resolve().parents[3]
 _ADR = ROOT / "docs" / "adr" / "0019-lane3a-offline-windows-credential-custody.md"
 _GRANT = ROOT / ".lane3a-grant.json"
+_OPERATIONAL = ROOT / ".lane3a-operational.json"
 _PRODUCTION = Path(r"D:\swing-trading-automation")
 _PRODUCTION_HEAD = "70e20d191d0f0abe9a5ad12562fafc2aaee2b63a"
 _BUDGET = ROOT / ".lane3a-reply-budget.json"
@@ -121,6 +127,13 @@ def inspect_commissioning_gates(
             "reply_configured": reply_to != "" and not reply_to.endswith("@example.invalid"),
             "sender_confirmed": sender != "",
             "grant_file_present": _GRANT.is_file(),
+            "operational_authority_present": _OPERATIONAL.is_file(),
+            "operational_authority_status": inspect_operational_authority(
+                _OPERATIONAL,
+                source=source,
+                now=_now(),
+                campaign_id=CAMPAIGN,
+            ),
             "oauth_consent_executed": False,
             "credential_enrolled": False,
             "gmail_network_calls": 0,
@@ -151,6 +164,13 @@ def _blocking_gate(report: dict[str, object]) -> str:
         return "SENDER_UNCONFIRMED"
     if TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED is True:
         return "FEATURE_GATE_CONSTANT_MUTATION_DENIED"
+    authority_status = report.get("operational_authority_status")
+    if authority_status != "EFFECTIVE":
+        if type(authority_status) is str and authority_status != "":
+            return authority_status
+        return "OPERATIONAL_AUTHORITY_ABSENT"
+    if report.get("grant_file_present") is not True:
+        return "GRANT_ABSENT"
     return "OPERATIONAL_AUTHORIZATION_PENDING"
 
 
@@ -188,6 +208,7 @@ def run_attended_commissioning(
         grant_path=_GRANT,
         checkpoint_path=_CHECKPOINT,
         evidence_path=_EVIDENCE,
+        operational_path=_OPERATIONAL,
     )
 
 
@@ -207,12 +228,25 @@ def execute_attended_chain(
     checkpoint_path: Path,
     campaign_id: str = CAMPAIGN,
     evidence_path: Path | None = None,
+    operational_path: Path | None = None,
 ) -> dict[str, object]:
     """Post-gate attended chain. External boundaries may be injected for tests."""
 
     source = current_source()
     recipient, reply_to, sender = load_mail_roles()
     observed_now = _now() if now is None else now
+    authority = load_operational_authority(
+        operational_path or _OPERATIONAL,
+        source=source,
+        now=observed_now,
+        campaign_id=campaign_id,
+    )
+    require_operational_authority(
+        authority,
+        source=source,
+        now=observed_now,
+        campaign_id=campaign_id,
+    )
     if allow_synthetic:
         if email is None:
             raise TradeCompletionRejected("SYNTHETIC_BOUNDARY_REQUIRED")
@@ -229,11 +263,16 @@ def execute_attended_chain(
     injected_https = https is not None
     if live_custody is None:
         live_custody = Lane3ACredentialAdapter(
-            open_windows_native_port(operational_authorized=True)
+            open_windows_native_port(operational_authority=authority)
         )
     if live_https is None:
         live_https = OAuthOnlyHttps(
-            RestrictedGmailHttps(oauth_commissioning_opener(adr_accepted=adr0019_accepted()))
+            RestrictedGmailHttps(
+                oauth_commissioning_opener(
+                    adr_accepted=adr0019_accepted(),
+                    operational_authority=authority,
+                )
+            )
         )
     if not live_custody.present():
         enroll_after_consent(
@@ -242,18 +281,15 @@ def execute_attended_chain(
             sender=sender,
             oauth=oauth,
             allow_synthetic=allow_synthetic,
+            operational_authority=authority,
+            source=source,
+            now=observed_now,
+            campaign_id=campaign_id,
         )
         report["oauth_consent_executed"] = True
         report["credential_enrolled"] = True
     if not grant_path.is_file():
-        write_source_bound_grants(
-            grant_path,
-            source=source,
-            sender=sender,
-            recipient=recipient,
-            now=observed_now,
-            campaign_id=campaign_id,
-        )
+        raise TradeCompletionRejected("GRANT_ABSENT")
     activation = _activate(
         source,
         observed_now,
@@ -458,9 +494,21 @@ def enroll_after_consent(
     sender: str,
     oauth: dict[str, str] | None,
     allow_synthetic: bool,
+    operational_authority: object = None,
+    source: SourceIdentity | None = None,
+    now: int | None = None,
+    campaign_id: str = CAMPAIGN,
 ) -> dict[str, object]:
     """Complete Desktop OAuth and store the refresh token at the Lane 3A target."""
 
+    observed_source = current_source() if source is None else source
+    observed_now = _now() if now is None else now
+    require_operational_authority(
+        operational_authority,
+        source=observed_source,
+        now=observed_now,
+        campaign_id=campaign_id,
+    )
     if oauth is None and allow_synthetic:
         raise TradeCompletionRejected("GMAIL_OAUTH_LIVE_UNAUTHORIZED")
     if oauth is None:
@@ -512,7 +560,14 @@ def write_source_bound_grants(
     recipient: str,
     now: int,
     campaign_id: str,
+    operational_authority: object = None,
 ) -> None:
+    require_operational_authority(
+        operational_authority,
+        source=source,
+        now=now,
+        campaign_id=campaign_id,
+    )
     send = {
         "capability": "GMAIL_SEND",
         "scope": SEND_SCOPE,
@@ -545,13 +600,27 @@ def write_source_bound_grants(
 
 
 def open_live_boundaries_for_oauth() -> tuple[Lane3ACredentialAdapter, OAuthOnlyHttps]:
-    """Open native custody and a commissioning HTTPS transport after ADR acceptance."""
+    """Open native custody and a commissioning HTTPS transport after operational authority."""
 
     if not adr0019_accepted():
         raise TradeCompletionRejected("ADR0019_PROPOSED")
-    custody = Lane3ACredentialAdapter(open_windows_native_port(operational_authorized=True))
+    source = current_source()
+    authority = load_operational_authority(
+        _OPERATIONAL,
+        source=source,
+        now=_now(),
+        campaign_id=CAMPAIGN,
+    )
+    custody = Lane3ACredentialAdapter(
+        open_windows_native_port(operational_authority=authority)
+    )
     https = OAuthOnlyHttps(
-        RestrictedGmailHttps(oauth_commissioning_opener(adr_accepted=True))
+        RestrictedGmailHttps(
+            oauth_commissioning_opener(
+                adr_accepted=True,
+                operational_authority=authority,
+            )
+        )
     )
     return custody, https
 
@@ -561,7 +630,15 @@ def open_live_boundaries() -> tuple[Lane3ACredentialAdapter, RestrictedGmailHttp
 
     source = current_source()
     _recipient, _reply_to, sender = load_mail_roles()
-    custody = Lane3ACredentialAdapter(open_windows_native_port(operational_authorized=True))
+    authority = load_operational_authority(
+        _OPERATIONAL,
+        source=source,
+        now=_now(),
+        campaign_id=CAMPAIGN,
+    )
+    custody = Lane3ACredentialAdapter(
+        open_windows_native_port(operational_authority=authority)
+    )
     activation = activate_commissioning(
         source=source,
         now=_now(),

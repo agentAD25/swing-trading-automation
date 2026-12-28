@@ -9,6 +9,8 @@
 .lane3a-approvals.json
 .lane3a-send-attempts.json
 .lane3a-grant.json
+.lane3a-operational.json
+.lane3a-send-attempts.json.tmp
 .lane3a-oauth-client.json
 .lane3a-acceptance.json
 *.pem

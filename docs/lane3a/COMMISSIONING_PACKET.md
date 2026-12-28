@@ -1,10 +1,10 @@
 # Lane 3A attended Windows commissioning packet
 
 Classification until Lane 1 integration of this certified source, sender
-confirmation, OAuth consent, custody enrollment, and source-bound grants
-are effective:
+confirmation, operational authority, OAuth consent, custody enrollment, and
+source-bound grants are effective:
 
-`LANE3A_COMMISSIONING_DRIVER_SOURCE_PENDING_OPERATIONAL_GATES`
+`LANE3A_ACCEPTED_ADR0019_COMMISSIONING_SOURCE_PENDING_OPERATIONAL_GATES`
 
 Real addresses and secrets stay in ignored local files only. This packet does
 not itself perform OAuth consent, credential writes, Gmail provider calls,
@@ -17,19 +17,17 @@ prints the current HEAD commit and tree. A dirty worktree fails closed.
 The ignored local mailbox file must be present in that worktree and must
 not be committed.
 
-Parent published head before this policy-continuity correction:
+Parent published head before this repair:
 
-`744cb5c9ebd350000d9fbfcdab7835bf771910b2` /
-`56f2b0ee024ad8d0f32f8ed8efc833518320705d`
+`abbcc40848f04e2757d8246ab5fe07909e7f475d` /
+`cf0d49039c8818e5a1cab4d98766009041e9e0cb`
 
-Certified executable predecessor:
+Failed combined source that exposed the stale Proposed-ADR tests:
 
-`7419ad227148a3313a69b2a153490240445e6f6d` /
-`38a942c54a015048a12cf9c5dbae62b4ada5de8c`
+`167eddda39390455f016890b07a1976d523f8db5` /
+`3844a178e35343ab634ddb2a4150835f7dac59bf`
 
-Predecessor verifier: `0661837f-7a01-4fbd-90a8-9cf5b1ddc440`
-
-Those PASSes are not transferred to this descendant. Launch the tree
+Those identities are not transferred to this descendant. Launch the tree
 printed by the driver. This descendant cannot embed its own hash.
 
 Worktree: `D:\SwingTrade\lane3a-commissioning-driver`
@@ -66,14 +64,26 @@ as design/policy. Lane 1 recorded Accepted Option A on successor
 `828ab1053d4d3f42a7a3cd6a7d6a391ad98efeff`. This specialist branch keeps
 the ADR file Status Proposed so Lane 1 can preserve that Accepted record
 during canonical reconciliation. This branch does not silently import or
-rewrite that record. While this branch's ADR file remains Proposed, the
-driver reports `ADR0019_PROPOSED`, exits 2, and makes zero Gmail or
-credential calls.
+rewrite that record.
+
+While this branch's ADR file remains Proposed, the driver reports
+`ADR0019_PROPOSED`, exits 2, and makes zero Gmail or credential calls.
+When ADR-0019 is Accepted, that design gate clears and the driver still
+fails closed on the next unmet operational gate: recipient, sender,
+operational authority, or source-bound grants.
+
+Accepted ADR-0019 is not operational permission. Native custody, Desktop
+OAuth consent, token exchange, refresh-token write, and grant issuance
+require ignored `.lane3a-operational.json` bound to the exact commit and
+tree. A caller boolean, an Accepted ADR, or a one-send grant cannot
+substitute. Missing, stale, revoked, or wrong-source authority fails
+closed. The driver does not auto-create grants.
 
 When every required gate is effective, the same command continues through
 Desktop OAuth, Lane 3A-only enrollment, source-bound grants, one send,
 bounded reply intake, correlation, acceptance-only recording, and replay
 rejection. It does not flip `TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED`.
+An UNKNOWN send is persisted atomically and is not retried.
 
 ## Required identities
 
@@ -85,20 +95,24 @@ rejection. It does not flip `TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED`.
 ## Required Operator actions after this source is certified
 
 1. Confirm the authenticated Gmail sender is the configured mailbox.
-2. Complete Google Desktop OAuth consent for both required scopes.
-3. Allow Lane 3A-only refresh-token enrollment at the Lane 3A target.
-4. Send one genuine reply to the commissioning request.
+2. Issue source-exact operational authority for OAuth enrollment and Lane 3A
+   custody.
+3. Complete Google Desktop OAuth consent for both required scopes.
+4. Allow Lane 3A-only refresh-token enrollment at the Lane 3A target.
+5. Issue source-bound send and reply grants.
+6. Send one genuine reply to the commissioning request.
 
 ADR-0019 Option A is already accepted as design/policy. It is not a
-second design decision. Actual Google OAuth consent, credential
-enrollment, sender confirmation, and real Gmail sending remain separate
-operational gates.
+second design decision. Actual operational authority, Google OAuth
+consent, credential enrollment, sender confirmation, and real Gmail
+sending remain separate operational gates.
 
 The Operator already authorized one bounded Gmail test send after those
 gates. Integration of this successor remains a separate Lane 1 decision.
 
 ## Required grants and budgets
 
+- Separate operational authority for Desktop OAuth and Lane 3A custody
 - Separate Desktop OAuth consent for `gmail.readonly` and `gmail.send`
 - Lane 3A-only refresh-token enrollment
 - Source-bound send grant, budget 1
@@ -112,24 +126,25 @@ gates. Integration of this successor remains a separate Lane 1 decision.
 2. Confirm the authenticated Gmail sender.
 3. Verify the already configured recipient/reply mailbox.
 4. Confirm sender/recipient identity relationship.
-5. Complete Google Desktop OAuth consent. Do not bypass consent.
-6. Store the refresh token only at the Lane 3A target.
-7. Verify scope and mailbox identity without revealing secrets.
-8. Establish authentic send and reply grants.
-9. Activate commissioning without flipping the committed feature gate.
-10. Send exactly one approval-request message.
-11. Reconcile the actual provider response. If UNKNOWN, do not retry.
-12. Obtain one genuine Operator reply.
-13. Retrieve the reply within the list/GET budget.
-14. Validate request, digest, and revision correlation.
-15. Require attended confirmation. Do not manufacture economic approval from
+5. Verify source-exact operational authority.
+6. Complete Google Desktop OAuth consent. Do not bypass consent.
+7. Store the refresh token only at the Lane 3A target.
+8. Verify scope and mailbox identity without revealing secrets.
+9. Establish authentic send and reply grants.
+10. Activate commissioning without flipping the committed feature gate.
+11. Send exactly one approval-request message.
+12. Reconcile the actual provider response. If UNKNOWN, do not retry.
+13. Obtain one genuine Operator reply.
+14. Retrieve the reply within the list/GET budget.
+15. Validate request, digest, and revision correlation.
+16. Require attended confirmation. Do not manufacture economic approval from
     a test message.
-16. Record acceptance-only email evidence. Do not create an executable broker
+17. Record acceptance-only email evidence. Do not create an executable broker
     instruction.
-17. Replay the same reply and require no second approval.
-18. Verify no Alpaca submission.
-19. Produce sanitized acceptance evidence.
-20. Roll back Lane 3A grants only if required.
+18. Replay the same reply and require no second approval.
+19. Verify no Alpaca submission.
+20. Produce sanitized acceptance evidence.
+21. Roll back Lane 3A grants only if required.
 
 ## Rollback and UNKNOWN
 

@@ -3,6 +3,34 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-28 — Lane 3A accepted ADR-0019 commissioning repair
+
+### Scope
+
+Repair the three combined-suite failures in
+`tests/unit/test_lane3a_commissioning_driver.py` without weakening policy.
+Those tests unconditionally expected `ADR0019_PROPOSED` after Lane 1 recorded
+ADR-0019 Option A Accepted. This successor tests Proposed denial, Accepted
+design-gate clearance, and the actual next operational gate.
+
+Accepted ADR-0019 no longer opens native custody, Desktop OAuth, token
+exchange, refresh-token write, or grant issuance. Those operations require a
+separately authenticated, source-exact operational-authority file. The
+existing one-send grant remains a bounded send decision and does not authorize
+OAuth enrollment. The driver no longer auto-writes grants. `FileSendLedger`
+persists send attempts atomically before Gmail POST.
+
+This descendant does not rewrite
+`docs/adr/0019-lane3a-offline-windows-credential-custody.md`, does not perform
+OAuth, enrollment, Gmail, broker submission, or `LIVE`.
+
+### Non-effects
+
+- No real Gmail, OAuth consent, credential mutation, broker operation,
+  database migration, or `LIVE` activity.
+- Production StatsEdge custody remains isolated.
+- `TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED` remains False.
+
 ## 2026-12-25 — Lane 3A ADR-0019 policy continuity correction
 
 ### Scope

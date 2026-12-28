@@ -146,15 +146,22 @@ def default_live_opener(activation: object | None = None) -> object:
     return _build_tls_opener()
 
 
-def oauth_commissioning_opener(*, adr_accepted: object) -> object:
+def oauth_commissioning_opener(
+    *,
+    adr_accepted: object,
+    operational_authority: object = None,
+) -> object:
     """TLS opener for Desktop token exchange and profile verification only."""
 
     from swingtrade.lane3a.gate import TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED
+    from swingtrade.lane3a.gmail_operational import operational_authority_allowed
 
     if TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED is True:
         raise TradeCompletionRejected("FEATURE_GATE_CONSTANT_MUTATION_DENIED")
     if adr_accepted is not True:
         raise TradeCompletionRejected("ADR0019_PROPOSED")
+    if not operational_authority_allowed(operational_authority):
+        raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_ABSENT")
     return _build_tls_opener()
 
 

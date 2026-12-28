@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from swingtrade.lane3a.errors import TradeCompletionRejected
@@ -18,24 +19,31 @@ class FileSendLedger:
     def load(self) -> dict[str, object]:
         if not self.path.is_file():
             return {}
-        payload = json.loads(self.path.read_text(encoding="utf-8"))
+        try:
+            payload = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            raise TradeCompletionRejected("SEND_LEDGER_INVALID") from None
         if type(payload) is not dict:
             raise TradeCompletionRejected("SEND_LEDGER_INVALID")
         attempts: dict[str, object] = {}
         for key, value in payload.items():
             if type(value) is not dict:
                 raise TradeCompletionRejected("SEND_LEDGER_INVALID")
-            attempts[str(key)] = {
-                "outgoing_message_id": str(value["outgoing_message_id"]),
-                "request_id": str(value["request_id"]),
-                "outcome": str(value["outcome"]),
-                "provider_ack_id": value.get("provider_ack_id"),
-                "reason": str(value["reason"]),
-            }
+            try:
+                attempts[str(key)] = {
+                    "outgoing_message_id": str(value["outgoing_message_id"]),
+                    "request_id": str(value["request_id"]),
+                    "outcome": str(value["outcome"]),
+                    "provider_ack_id": value.get("provider_ack_id"),
+                    "reason": str(value["reason"]),
+                }
+            except KeyError:
+                raise TradeCompletionRejected("SEND_LEDGER_INVALID") from None
         return attempts
 
     def save(self, attempts: dict[str, object]) -> None:
-        self.path.write_text(json.dumps(attempts, indent=2, sort_keys=True), encoding="utf-8")
+        payload = json.dumps(attempts, indent=2, sort_keys=True).encode("utf-8")
+        _atomic_write(self.path, payload)
 
 
 class FileReplyCheckpoint:
@@ -65,3 +73,25 @@ class FileReplyCheckpoint:
             "lists_used": checkpoint.lists_used,
         }
         self.path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+
+
+def _atomic_write(path: Path, payload: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    if temporary.exists() or temporary.is_symlink():
+        raise TradeCompletionRejected("SEND_LEDGER_INVALID")
+    try:
+        descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except OSError:
+        raise TradeCompletionRejected("SEND_LEDGER_INVALID") from None
+    try:
+        os.write(descriptor, payload)
+        os.fsync(descriptor)
+    except OSError:
+        raise TradeCompletionRejected("SEND_LEDGER_INVALID") from None
+    finally:
+        os.close(descriptor)
+    try:
+        os.replace(temporary, path)
+    except OSError:
+        raise TradeCompletionRejected("SEND_LEDGER_INVALID") from None
