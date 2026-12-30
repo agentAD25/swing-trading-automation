@@ -396,9 +396,9 @@ def test_unsupported_schema_rejected() -> None:
 
 def test_lane4a_published_contract_snapshot() -> None:
     snapshot = inspect_published_contract()
-    assert snapshot.contract_version == "lane4a.trade_completion.5"
-    assert snapshot.published_commit == "d047a300a5b57b27b9e8938143351689a4d3ddb8"
-    assert snapshot.published_tree == "06c5d3589273dd74dc02645e480759ad34552528"
+    assert snapshot.contract_version == "lane4a.trade_completion.6"
+    assert snapshot.published_commit == "72b0470b7801584492f475ca0b869bf4581ba436"
+    assert snapshot.published_tree == "069dbd521356871752e51069d0089b8397b8d3b8"
     assert snapshot.authorizes_submission is False
     assert snapshot.production_adapter_wired is False
     assert snapshot.independent_certification == "INDEPENDENT_EXACT_TREE_PASS"

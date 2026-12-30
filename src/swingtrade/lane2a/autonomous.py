@@ -29,6 +29,7 @@ from swingtrade.lane2a.lifecycle import (
     _protection_from_broker,
     _result_from_record,
     confirm_entry_fill,
+    persist_durable_broker_held_exit,
     run_approved_trade_lifecycle,
 )
 from swingtrade.lane2a.native_oco import (
@@ -233,8 +234,29 @@ def reconcile_protective_exits(
             sibling_error = _require_sibling_cancellation(handoff, parent, siblings)
             if sibling_error is not None:
                 return _escalate(durability, handoff, record, sibling_error)
+            persist_event = getattr(durability, "persist_protection_event", None)
+            if callable(persist_event) and siblings:
+                persist_event(
+                    handoff.source_instruction_id,
+                    kind="SIBLING_CANCELLED",
+                    payload={
+                        "filled_broker_order_id": chosen.get("id"),
+                        "canceled_broker_order_ids": [item.get("id") for item in siblings],
+                    },
+                )
         try:
             _apply_leg_observation(record, chosen)
+            persist_durable_broker_held_exit(
+                durability,
+                handoff.source_instruction_id,
+                chosen,
+                exit_kind=(
+                    "STOP"
+                    if str(chosen.get("leg") or chosen.get("order_group_role") or "")
+                    in STOP_LEGS
+                    else "TARGET"
+                ),
+            )
         except Lane2ARejected as error:
             return _escalate(durability, handoff, record, error.reason)
         open_qty = record.accounting.open_position
@@ -260,6 +282,19 @@ def reconcile_protective_exits(
                 "POSITION_RECONCILIATION_REQUIRED",
             )
         if open_qty == 0 and observed_position == 0:
+            from swingtrade.lane2a.lifecycle import (
+                _confirm_durable_terminal_flat,
+                _release_canceled_sibling_reservation,
+            )
+
+            _release_canceled_sibling_reservation(
+                durability, handoff.source_instruction_id, parent, chosen
+            )
+            _confirm_durable_terminal_flat(
+                durability,
+                handoff.source_instruction_id,
+                observed_qty=observed_position,
+            )
             durability.persist_state(
                 handoff.source_instruction_id,
                 entry_state="FILLED",

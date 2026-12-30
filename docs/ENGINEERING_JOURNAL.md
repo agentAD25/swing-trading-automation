@@ -3,6 +3,64 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 2A v6 PostgreSQL-backed autonomous protected lifecycle
+
+### Scope
+
+Consume the independently verified Lane 4A v6 durability contract and the
+Lane 2 native serializer in isolated combined tests. Replace the final
+protected synthetic-persistence dependency with actual v6 PostgreSQL
+persistence. This entry does not submit a PAPER order, does not mutate
+operational PostgreSQL, does not activate a scheduler, and does not
+authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `1291924b1f35b48b803bd5bc40527ba1f3a64fd6` /
+  `7dfcb44798bcec218d7ac4d87a432064ac8f9813`.
+- Assignment-time canonical main `ad6dbe21e2b662d0dd8abad447e434eeb7d752d4` /
+  `ef794d28922c0e1687999025f82d31b99466e616` remains an ancestor of current
+  `origin/main` `17bd431c0de1c9ae1cc785cb41e19118c87c3167` /
+  `5934cdcd674264283674bfa40a8bab95b08246cc`. This branch was not rebased.
+- Assignment-time Lane 4A v6 publication
+  `e40a09eb7fc4d133173ca43126865e6e8060cc4e` /
+  `09399ddd0a2b8af0ad4f56de147392cea8ba9469`.
+- Newer certified Lane 4A successor
+  `72b0470b7801584492f475ca0b869bf4581ba436` /
+  `069dbd521356871752e51069d0089b8397b8d3b8`. Independent verifier
+  `52d8425a-9193-4142-ba02-c49d7a84705f` returned
+  `INDEPENDENT_EXACT_TREE_PASS` for that tree. Combined tests load a clean
+  detached checkout of that tree.
+- Lane 2 PR #196 `d117144cf44e9b46cc2fd7bcfa3cc497367c3cd7` /
+  `d9d3c951afe83a8720d1c78af1169d4a3d075ef5`. Independent verifier
+  `d642999d-2db8-4532-a5c0-6e3b4650dee0`. Canonical main now contains that
+  certified serializer.
+- Close-capacity on current main remains `lane4.close_capacity.2` with
+  `CLOSE_CAPACITY_POLICY_ACCEPTED=False`. Ceilings remain 3/day and
+  8/campaign. Option A remains unissued.
+- `py -3 -m pytest` retained focused suite: 96 passed.
+- `py -3 -m pytest tests/unit/test_lane2a_exit_accounting.py`: 18 passed.
+- Combined v5 durability suite against certified Lane 4A v6 and disposable
+  PostgreSQL on `127.0.0.1:55434`: 67 passed.
+- Combined v6 lifecycle suite: 18 passed, 0 failed, 0 skipped.
+- `py -3 -m ruff check` on Lane 2A source and corrected tests: passed.
+- `py -3 -m mypy --strict src/swingtrade/lane2a`: passed.
+- Failed cases: none in the recorded exclusive runs.
+- Skipped cases: none.
+- NOT_RUN: operational PAPER campaign, operational PostgreSQL, production
+  scheduler, LIVE.
+
+### Change
+
+The adapter pins `lane4a.trade_completion.6` and retrieves existing
+admission only. Isolated fixtures may call
+`admit_protected_developmental_handoff`. Restart reconstruction uses
+`reconstruct_fresh_process_lifecycle_view` and `read_per_order_accounting`.
+Observed fill prices, distinct EXPIRED/REJECTED/CANCELLED outcomes, stored
+recovery fields, parent/child identities, sibling cancellation, and
+broker/ledger terminal agreement are persisted. Production wiring remains
+closed.
+
 ## 2026-12-30 — Lane 2A autonomous exit accounting and provider-semantics correction
 
 ### Scope

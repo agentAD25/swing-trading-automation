@@ -197,7 +197,7 @@ def test_rejection_cancel_unknown_and_expiration_are_explicit(pg_engine) -> None
             "filled_qty": "0",
         },
     )
-    assert rejected.restart_view(rejected_handoff.source_instruction_id).entry_state == "CANCELLED"
+    assert rejected.restart_view(rejected_handoff.source_instruction_id).entry_state == "REJECTED"
     assert rejected.read_position(rejected_handoff.source_instruction_id).open_position == Decimal(
         "0"
     )
@@ -219,9 +219,8 @@ def test_rejection_cancel_unknown_and_expiration_are_explicit(pg_engine) -> None
 
 def test_expiration_and_undurable_exit_intent_fail_closed(pg_engine) -> None:
     expired, expired_handoff = _ready(pg_engine, "bindexp1")
-    with pytest.raises(Lane2ARejected) as caught:
-        expired.persist_state(expired_handoff.source_instruction_id, entry_state="EXPIRED")
-    assert caught.value.reason == "EXPIRATION_OBSERVATION_UNSUPPORTED"
+    expired.persist_state(expired_handoff.source_instruction_id, entry_state="EXPIRED")
+    assert expired.restart_view(expired_handoff.source_instruction_id).entry_state == "EXPIRED"
     with pytest.raises(Lane2ARejected) as unsupported:
         expired.record_exit_intent(expired_handoff.source_instruction_id, "exit-1", "FILLED")
     assert unsupported.value.reason == "EXIT_INTENT_NOT_DURABLE"

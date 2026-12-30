@@ -265,6 +265,7 @@ class SyntheticDurabilityPort:
         bound_client_order_id: str | None = None,
         bound_broker_order_id: str | None = None,
         cumulative_qty: Decimal | None = None,
+        fill_price: object | None = None,
     ) -> DurableTradeRecord:
         del (
             fill_event_id,
@@ -274,6 +275,7 @@ class SyntheticDurabilityPort:
             bound_client_order_id,
             bound_broker_order_id,
             cumulative_qty,
+            fill_price,
         )
         record = self.records[instruction_id]
         record.entry_state = entry_state

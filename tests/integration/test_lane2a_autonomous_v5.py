@@ -196,7 +196,7 @@ def test_16_wrong_account_fails_closed(pg_engine) -> None:
 
 
 def test_17_protected_v5_admission_and_grant_remain_closed(pg_engine) -> None:
-    handoff = bound_handoff(pg_engine, "auto00017", protected=True)
+    handoff = bound_handoff(pg_engine, "auto00017", protected=True, admit=False)
     with pytest.raises(TradeCompletionDurabilityRejected) as caught:
         admit_fixture(pg_engine, handoff.approval_request_id, "auto00017")
     assert caught.value.code == "PROTECTION_UNSUPPORTED"

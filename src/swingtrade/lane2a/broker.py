@@ -23,6 +23,7 @@ ALLOWED_REQUEST_FIELDS = frozenset(
         "order_class",
         "take_profit",
         "stop_loss",
+        "extended_hours",
     }
 )
 ACTIVE_LEG_STATUSES = frozenset({"accepted", "new", "partially_filled"})
@@ -134,6 +135,8 @@ class SyntheticLane2ABroker:
         order["status"] = "filled" if quantity == qty else "partially_filled"
         self._fill_seq += 1
         order["fill_event_id"] = f"{order['id']}:fill:{self._fill_seq}"
+        if order.get("limit_price") not in {None, ""}:
+            order["filled_avg_price"] = str(order["limit_price"])
         side = str(order["side"])
         if side == "buy":
             self.position += delta
@@ -165,6 +168,9 @@ class SyntheticLane2ABroker:
         chosen["filled_qty"] = canonical_decimal(qty)
         self._fill_seq += 1
         chosen["fill_event_id"] = f"{parent['id']}:{leg}:fill:{self._fill_seq}"
+        observed_price = chosen.get("limit_price") or chosen.get("stop_price")
+        if observed_price not in {None, ""}:
+            chosen["filled_avg_price"] = str(observed_price)
         self.position -= qty
         for item in legs:
             if isinstance(item, dict) and item is not chosen:

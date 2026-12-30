@@ -60,8 +60,8 @@ def _grant(**overrides: object):
     return engineering_grant(**values)
 
 
-def _seed(pg_engine, suffix: str, *, protected: bool = False):
-    return bound_handoff(pg_engine, suffix, protected=protected)
+def _seed(pg_engine, suffix: str, *, protected: bool = False, admit: bool = True):
+    return bound_handoff(pg_engine, suffix, protected=protected, admit=admit)
 
 
 def test_v5_unprotected_lifecycle_claim_intent_and_identity(pg_engine) -> None:
@@ -100,7 +100,7 @@ def test_v5_unprotected_lifecycle_claim_intent_and_identity(pg_engine) -> None:
 
 
 def test_v5_protected_admission_is_unsupported(pg_engine) -> None:
-    handoff = _seed(pg_engine, "chain0002", protected=True)
+    handoff = _seed(pg_engine, "chain0002", protected=True, admit=False)
     adapter = _adapter(pg_engine)
     broker = SyntheticLane2ABroker()
     with pytest.raises(Lane2ARejected) as caught:
@@ -294,7 +294,7 @@ def test_v5_confirmed_fill_and_protection_gap_fail_closed(pg_engine) -> None:
     assert filled.entry_state == "FILLED"
     position = adapter.read_position(handoff.source_instruction_id)
     assert position.open_position == Decimal("1")
-    protected = _seed(pg_engine, "chain0007", protected=True)
+    protected = _seed(pg_engine, "chain0007", protected=True, admit=False)
     with pytest.raises(Lane2ARejected) as gap:
         run_approved_trade_lifecycle(
             protected,

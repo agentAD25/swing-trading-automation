@@ -782,5 +782,5 @@ def test_v5_contract_cannot_silently_downgrade(pg_engine) -> None:
     adapter, _handoff = _ready(pg_engine, "v5p0001")
     contract = adapter._consumer.consumer_contract()
     assert contract.contract_version == LANE4A_CONTRACT_VERSION
-    assert contract.contract_version == "lane4a.trade_completion.5"
+    assert contract.contract_version == "lane4a.trade_completion.6"
     assert contract.authorizes_submission is False

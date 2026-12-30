@@ -1,4 +1,4 @@
-"""Typed Lane 2A consumer of certified Lane 4A v5 durability APIs.
+"""Typed Lane 2A consumer of published Lane 4A v6 durability APIs.
 
 The caller owns the engine. Each adapter call opens a transaction, invokes
 the Lane 4A consumer, and commits. Freeze and discrepancy evidence is
@@ -188,9 +188,22 @@ class Lane4ADurabilityAdapter:
 
         def _retrieve(connection: Connection) -> dict[str, str]:
             _lock_approval_request(connection, handoff.approval_request_id)
+            try:
+                admitted = self._consumer.require_existing_admission(
+                    connection,
+                    handoff.approval_request_id,
+                    grant=self._operational_grant(),
+                )
+            except Exception as error:
+                code = getattr(error, "code", None)
+                if code == "DURABLE_ADMISSION_REQUIRED":
+                    raise Lane2ARejected("DURABLE_ADMISSION_REQUIRED") from error
+                raise
             existing = _lookup_admission(connection, handoff.approval_request_id)
             if existing is None:
                 raise Lane2ARejected("DURABLE_ADMISSION_REQUIRED")
+            if existing["handoff_id"] != str(admitted.admission.handoff_id):
+                raise Lane2ARejected("ADMISSION_IDENTITY_MISMATCH")
             _lock_handoff_row(connection, existing["handoff_id"])
             _require_caller_matches_admission(handoff, existing, self._binding)
             stored_account = self._store.load_handoff_account(connection, existing["handoff_id"])
@@ -199,7 +212,11 @@ class Lane4ADurabilityAdapter:
             if stored_account["campaign_id"] != self._binding.campaign_id:
                 raise Lane2ARejected("CAMPAIGN_BINDING_MISMATCH")
             view = self._consumer.reconcile_handoff_view(connection, existing["handoff_id"])
-            if view.get("authorizes_submission") or LANE4A_AUTHORIZES_SUBMISSION:
+            if (
+                view.get("authorizes_submission")
+                or admitted.authorizes_submission
+                or LANE4A_AUTHORIZES_SUBMISSION
+            ):
                 raise Lane2ARejected("SUBMISSION_NOT_AUTHORIZED")
             return existing
 
@@ -234,10 +251,12 @@ class Lane4ADurabilityAdapter:
             if economics is None or economics.get("superseded"):
                 raise Lane2ARejected("ECONOMICS_ABSENT")
             stored_account = self._store.load_handoff_account(connection, str(row["handoff_id"]))
+            recovered = self._consumer.reconcile_handoff_view(connection, str(row["handoff_id"]))
             return {
                 "row": row,
                 "economics": economics,
                 "account": stored_account,
+                "recovered": recovered,
             }
 
         loaded = self._transact(_load)
@@ -246,11 +265,30 @@ class Lane4ADurabilityAdapter:
             raise Lane2ARejected("ACCOUNT_BINDING_MISMATCH")
         if loaded["account"]["campaign_id"] != self._binding.campaign_id:
             raise Lane2ARejected("CAMPAIGN_BINDING_MISMATCH")
-        handoff = _reconstruct_handoff(row, loaded["economics"], loaded["account"])
+        handoff = _reconstruct_handoff(
+            row, loaded["economics"], loaded["account"], loaded["recovered"]
+        )
         self._handoffs[instruction_id] = handoff
         self._handoff_ids[instruction_id] = str(row["handoff_id"])
         recovered_claim = _claim_from_row(row)
-        if recovered_claim is not None and recovered_claim.lease_owner == self._lease_owner:
+        restore_claim = (
+            recovered_claim is not None and recovered_claim.lease_owner == self._lease_owner
+        )
+        if restore_claim:
+            try:
+                fresh = self._transact(
+                    lambda connection: self._consumer.reconstruct_fresh_process_lifecycle_view(
+                        connection, str(row["handoff_id"]), now=self._now()
+                    ),
+                    handoff_id=str(row["handoff_id"]),
+                )
+            except Exception as error:
+                if getattr(error, "code", None) != "PROTECTED_LIFECYCLE_ABSENT":
+                    raise
+            else:
+                if fresh.lease_restored or fresh.require_fresh_reconciliation_claim:
+                    restore_claim = False
+        if restore_claim and recovered_claim is not None:
             self._claims[instruction_id] = recovered_claim
         return self.restart_view(instruction_id)
 
@@ -312,14 +350,22 @@ class Lane4ADurabilityAdapter:
         if status in {"unknown", ""}:
             self.persist_unknown(instruction_id)
             return
-        if status == "expired":
-            raise Lane2ARejected("EXPIRATION_OBSERVATION_UNSUPPORTED")
         current = self.restart_view(instruction_id)
-        if status in _REJECT_STATUSES:
+        if status == "expired":
+            if current.entry_state == "EXPIRED":
+                return
+            outcome = "EXPIRED"
+            broker_status = "expired"
+        elif status in {"canceled", "cancelled"}:
             if current.entry_state == "CANCELLED":
                 return
+            outcome = "CANCELLED"
+            broker_status = "canceled"
+        elif status in _REJECT_STATUSES:
+            if current.entry_state in {"REJECTED", "CANCELLED"}:
+                return
             outcome = "REJECTED"
-            broker_status = "rejected" if status == "rejected" else "canceled"
+            broker_status = "rejected"
         elif status in _ACK_STATUSES:
             if current.entry_state in {"ACKNOWLEDGED", "PARTIAL_FILL", "FILLED"}:
                 if current.broker_entry_id not in {None, broker_order_id}:
@@ -337,6 +383,8 @@ class Lane4ADurabilityAdapter:
             fill_quantity="0",
             outcome=outcome,
         )
+        if outcome == "ACKNOWLEDGED":
+            self._persist_parent_identity(instruction_id, broker_order_id)
 
     def persist_state(self, instruction_id: str, **kwargs: object) -> DurableTradeRecord:
         entry_state = str(kwargs.get("entry_state") or "")
@@ -379,9 +427,14 @@ class Lane4ADurabilityAdapter:
                     if kwargs.get("bound_broker_order_id") is not None
                     else None
                 ),
+                fill_price=_optional_price(kwargs.get("fill_price")),
             )
             handled = True
-        elif entry_state in {"FILLED", "PARTIALLY_FILLED"} and qty > 0:
+        elif (
+            entry_state in {"FILLED", "PARTIALLY_FILLED"}
+            and qty > 0
+            and kwargs.get("role") in {"ENTRY", "EXIT"}
+        ):
             raise Lane2ARejected("FILL_EVENT_IDENTITY_REQUIRED")
         if entry_state in {"ACKNOWLEDGED", "SUBMITTED"}:
             current = self.restart_view(instruction_id)
@@ -420,11 +473,29 @@ class Lane4ADurabilityAdapter:
                 )
                 handled = True
         elif entry_state == "EXPIRED":
-            raise Lane2ARejected("EXPIRATION_OBSERVATION_UNSUPPORTED")
+            current = self.restart_view(instruction_id)
+            if current.entry_state != "EXPIRED":
+                if broker_order_id == "":
+                    broker_order_id = current.broker_entry_id or current.client_order_id or ""
+                if broker_order_id == "":
+                    raise Lane2ARejected("ACK_IDENTITY_REQUIRED")
+                self.persist_ack(
+                    instruction_id,
+                    {
+                        "id": broker_order_id,
+                        "client_order_id": client_order_id,
+                        "status": "expired",
+                        "filled_qty": "0",
+                    },
+                )
+            handled = True
         elif entry_state in {"PREPARED", "CLAIMED", "ADMITTED"}:
             handled = True
         elif entry_state not in {"", "UNKNOWN", "FILLED", "PARTIALLY_FILLED"} and not handled:
             raise Lane2ARejected("UNSUPPORTED_STATE_TRANSITION")
+        protection_state = kwargs.get("protection_state")
+        if isinstance(protection_state, str) and protection_state != "":
+            self._persist_protection_observation(instruction_id, protection_state, kwargs)
         return self.restart_view(instruction_id)
 
     def record_exit_intent(self, instruction_id: str, intent_id: str, state: str) -> None:
@@ -447,27 +518,54 @@ class Lane4ADurabilityAdapter:
         handoff = self._handoffs[instruction_id]
         handoff_id = self._require_handoff_id(instruction_id)
 
-        def _read(connection: Connection) -> tuple[dict[str, object], Any, dict[str, Decimal]]:
+        def _read(
+            connection: Connection,
+        ) -> tuple[dict[str, object], Any, dict[str, Decimal], Any]:
             view = self._consumer.reconcile_handoff_view(connection, handoff_id)
             position = self._consumer.read_position_accounting(connection, handoff_id)
-            rows = connection.execute(
-                text(
-                    "SELECT broker_order_id, accepted_cumulative_qty "
-                    "FROM lane4a_broker_order_accounting "
-                    "WHERE handoff_id = :id AND role = 'EXIT'"
-                ),
-                {"id": handoff_id},
-            ).mappings()
-            order_exit_fills = {
-                str(row["broker_order_id"]): Decimal(str(row["accepted_cumulative_qty"]))
-                for row in rows
-            }
-            return view, position, order_exit_fills
+            protected = None
+            order_exit_fills: dict[str, Decimal] = {}
+            try:
+                fresh = self._consumer.reconstruct_fresh_process_lifecycle_view(
+                    connection, handoff_id, now=self._now()
+                )
+                protected = fresh
+                if fresh.authorizes_submission or fresh.may_resubmit:
+                    raise Lane2ARejected("SUBMISSION_NOT_AUTHORIZED")
+                for item in self._consumer.read_per_order_accounting(connection, handoff_id):
+                    if str(item.role) == "EXIT":
+                        order_exit_fills[str(item.broker_order_id)] = Decimal(
+                            str(item.accepted_cumulative_qty)
+                        )
+            except Lane2ARejected:
+                raise
+            except Exception as error:
+                if getattr(error, "code", None) != "PROTECTED_LIFECYCLE_ABSENT":
+                    raise
+                rows = connection.execute(
+                    text(
+                        "SELECT broker_order_id, accepted_cumulative_qty "
+                        "FROM lane4a_broker_order_accounting "
+                        "WHERE handoff_id = :id AND role = 'EXIT'"
+                    ),
+                    {"id": handoff_id},
+                ).mappings()
+                order_exit_fills = {
+                    str(row["broker_order_id"]): Decimal(str(row["accepted_cumulative_qty"]))
+                    for row in rows
+                }
+            return view, position, order_exit_fills, protected
 
-        view, position, order_exit_fills = self._transact(_read, handoff_id=handoff_id)
-        broker_order_id = str(view.get("broker_order_id") or "") or self._stored_broker_order_id(
-            handoff_id
+        view, position, order_exit_fills, protected = self._transact(
+            _read, handoff_id=handoff_id
         )
+        broker_order_id = str(view.get("broker_order_id") or "")
+        if broker_order_id == "" and protected is not None:
+            parent = getattr(protected, "parent_broker_order_id", None)
+            if parent not in {None, ""}:
+                broker_order_id = str(parent)
+        if broker_order_id == "":
+            broker_order_id = self._stored_broker_order_id(handoff_id) or ""
         accounting = PositionAccounting(
             requested_entry_qty=position.requested_entry_qty,
             cumulative_entry_fills=position.cumulative_entry_fills,
@@ -480,6 +578,42 @@ class Lane4ADurabilityAdapter:
         blocked = self._blocked_reasons.get(instruction_id)
         if position.execution_frozen:
             blocked = "EXECUTION_FROZEN"
+        protection_state = "UNPROTECTED"
+        closed = False
+        terminal = False
+        parent_id = broker_order_id
+        child_ids: dict[str, str] = {}
+        if protected is not None:
+            if protected.authorizes_submission or protected.operationally_executable:
+                raise Lane2ARejected("SUBMISSION_NOT_AUTHORIZED")
+            protection_state = {
+                "ACTIVE": "PROTECTED",
+                "BROKER_ACCEPTED": "PROTECTION_PENDING",
+                "FLAT": "CLOSED",
+                "INTENDED": "PROTECTION_PENDING",
+            }.get(str(protected.protection_state), str(protected.protection_state))
+            closed = bool(protected.position_flat_confirmed)
+            terminal = closed
+            if protected.parent_broker_order_id:
+                parent_id = str(protected.parent_broker_order_id)
+            role_map = {
+                "STOP": "stop_loss",
+                "TARGET": "take_profit",
+                "TARGET_1": "take_profit",
+                "stop_loss": "stop_loss",
+                "take_profit": "take_profit",
+            }
+            for child in protected.children:
+                role = role_map.get(str(child.get("role") or ""), "")
+                identity = str(child.get("broker_order_id") or "")
+                if role and identity:
+                    child_ids[role] = identity
+            for reservation in getattr(protected, "reservations", ()):
+                kind = str(reservation.get("exit_kind") or "")
+                identity = str(reservation.get("broker_order_id") or "")
+                role = "stop_loss" if kind == "STOP" else "take_profit" if kind == "TARGET" else ""
+                if role and identity:
+                    child_ids[role] = identity
         return DurableTradeRecord(
             handoff=handoff,
             admission_id=handoff_id,
@@ -493,14 +627,19 @@ class Lane4ADurabilityAdapter:
             pre_dispatch_committed=str(view.get("broker_state", ""))
             not in {"", "ADMITTED", "PREPARED", "CLAIMED"},
             entry_state=str(view.get("broker_state", "PREPARED")),
+            protection_state=protection_state,
             filled_qty=position.cumulative_entry_fills,
             remaining_qty=position.unfilled_entry_qty,
             client_order_id=str(view.get("client_order_id") or "") or None,
-            last_outcome=str(view.get("broker_state", "NONE")),
+            last_outcome=str(view.get("last_broker_outcome") or view.get("broker_state", "NONE")),
             accounting=accounting,
             blocked_reason=blocked,
             exit_intents=dict(self._exit_intents.get(instruction_id, {})),
-            broker_entry_id=broker_order_id,
+            broker_entry_id=parent_id,
+            known_parent_id=parent_id,
+            known_child_ids=child_ids,
+            closed=closed,
+            terminal_closure_confirmed=terminal,
         )
 
     def persist_unknown(self, instruction_id: str) -> DurableTradeRecord:
@@ -530,6 +669,7 @@ class Lane4ADurabilityAdapter:
         reservation_id: str | None = None,
         bound_client_order_id: str | None = None,
         bound_broker_order_id: str | None = None,
+        fill_price: Decimal | None = None,
     ) -> Any:
         mapped = map_fill_event(
             fill_event_id=fill_event_id,
@@ -541,6 +681,7 @@ class Lane4ADurabilityAdapter:
             reservation_id=reservation_id,
             bound_client_order_id=bound_client_order_id,
             bound_broker_order_id=bound_broker_order_id,
+            fill_price=fill_price,
         )
         claim = self._require_claim(instruction_id)
         accounting = self._accounting_module()
@@ -553,6 +694,7 @@ class Lane4ADurabilityAdapter:
             observed_at=self._now(),
             account_binding=mapped.account_binding,
             reservation_id=mapped.reservation_id,
+            fill_price=mapped.fill_price,
         )
         result = self._transact(
             lambda connection: self._consumer.persist_fill_event(
@@ -894,6 +1036,30 @@ class Lane4ADurabilityAdapter:
         record = self.restart_view(instruction_id)
         position = self.read_position(instruction_id)
         observation = self._oco_observations.get(instruction_id)
+        handoff_id = self._require_handoff_id(instruction_id)
+
+        def _protected(connection: Connection) -> dict[str, object]:
+            recovered = self._consumer.reconcile_handoff_view(connection, handoff_id)
+            economics = self._consumer.read_observed_fill_economics(connection, handoff_id)
+            protected = None
+            try:
+                protected = self._consumer.reconstruct_fresh_process_lifecycle_view(
+                    connection, handoff_id, now=self._now()
+                )
+            except Exception as error:
+                if getattr(error, "code", None) != "PROTECTED_LIFECYCLE_ABSENT":
+                    raise
+            return {
+                "recovered": recovered,
+                "economics": economics,
+                "protected": protected,
+            }
+
+        loaded = self._transact(_protected, handoff_id=handoff_id)
+        recovered = loaded["recovered"]
+        protected = loaded["protected"]
+        if not isinstance(recovered, Mapping):
+            raise Lane2ARejected("DURABLE_ADMISSION_REQUIRED")
         return {
             "instruction_id": instruction_id,
             "handoff_id": record.admission_id,
@@ -908,7 +1074,167 @@ class Lane4ADurabilityAdapter:
             "synthetic_oco_observation": observation is not None
             and observation.synthetic_boundary
             and not observation.genuine_broker_native_oco,
+            "receipt_digest": (
+                recovered.get("receipt_digest")
+                if recovered.get("receipt_digest") not in {None, ""}
+                else getattr(protected, "receipt_digest", None)
+            ),
+            "authorization_ref": (
+                recovered.get("authorization_ref")
+                if recovered.get("authorization_ref") not in {None, ""}
+                else getattr(protected, "authorization_ref", None)
+            ),
+            "max_notional": (
+                recovered.get("max_notional")
+                if recovered.get("max_notional") not in {None, ""}
+                else getattr(protected, "max_notional", None)
+            ),
+            "account_binding": (
+                recovered.get("account_binding")
+                if recovered.get("account_binding") not in {None, ""}
+                else getattr(protected, "account_binding", None)
+            ),
+            "broker_idempotency_identity": (
+                recovered.get("broker_idempotency_identity")
+                if recovered.get("broker_idempotency_identity") not in {None, ""}
+                else getattr(protected, "broker_idempotency_identity", None)
+            ),
+            "lease_restored": False
+            if protected is None
+            else bool(getattr(protected, "lease_restored", False)),
+            "require_fresh_reconciliation_claim": False
+            if protected is None
+            else bool(getattr(protected, "require_fresh_reconciliation_claim", False)),
+            "fill_economics": loaded["economics"],
+            "protection_state": None
+            if protected is None
+            else getattr(protected, "protection_state", None),
+            "parent_broker_order_id": None
+            if protected is None
+            else getattr(protected, "parent_broker_order_id", None),
         }
+
+    def _operational_grant(self) -> Any:
+        admission = importlib.import_module("swingtrade.lane4a.admission")
+        return admission.OperationalGrant(
+            campaign_id=self._binding.campaign_id,
+            campaign_binding=self._binding.campaign_binding,
+            account_namespace=self._binding.account_namespace,
+            account_binding=self._binding.account_binding,
+            environment=self._binding.environment,
+            host=self._binding.host,
+            session_id=self._binding.session_id,
+            daily_risk_id=self._binding.daily_risk_id,
+        )
+
+    def _persist_parent_identity(self, instruction_id: str, broker_order_id: str) -> None:
+        handoff_id = self._require_handoff_id(instruction_id)
+
+        def _write(connection: Connection) -> None:
+            try:
+                self._consumer.persist_parent_broker_identity(
+                    connection,
+                    handoff_id,
+                    broker_order_id=broker_order_id,
+                    recorded_at=self._now(),
+                )
+            except Exception as error:
+                if getattr(error, "code", None) != "PROTECTED_LIFECYCLE_ABSENT":
+                    raise
+
+        self._transact(_write, handoff_id=handoff_id)
+
+    def persist_broker_position_observation(
+        self,
+        instruction_id: str,
+        *,
+        observation_id: str,
+        evidence_kind: str,
+        broker_position_qty: str | None,
+    ) -> Any:
+        handoff_id = self._require_handoff_id(instruction_id)
+        return self._transact(
+            lambda connection: self._consumer.persist_broker_position_observation(
+                connection,
+                handoff_id,
+                observation_id=observation_id,
+                account_binding=self._binding.account_binding,
+                evidence_kind=evidence_kind,
+                broker_position_qty=broker_position_qty,
+                observed_at=self._now(),
+            ),
+            handoff_id=handoff_id,
+        )
+
+    def confirm_broker_ledger_terminal_agreement(self, instruction_id: str) -> Any:
+        handoff_id = self._require_handoff_id(instruction_id)
+        return self._transact(
+            lambda connection: self._consumer.confirm_broker_ledger_terminal_agreement(
+                connection,
+                handoff_id,
+                recorded_at=self._now(),
+            ),
+            handoff_id=handoff_id,
+        )
+
+    def persist_protection_event(
+        self,
+        instruction_id: str,
+        *,
+        kind: str,
+        payload: Mapping[str, object],
+    ) -> None:
+        handoff_id = self._require_handoff_id(instruction_id)
+
+        def _write(connection: Connection) -> None:
+            try:
+                self._consumer.persist_protection_event(
+                    connection,
+                    handoff_id,
+                    kind=kind,
+                    payload=dict(payload),
+                    recorded_at=self._now(),
+                )
+            except Exception as error:
+                if getattr(error, "code", None) != "PROTECTED_LIFECYCLE_ABSENT":
+                    raise
+
+        self._transact(_write, handoff_id=handoff_id)
+
+    def _persist_protection_observation(
+        self, instruction_id: str, protection_state: str, kwargs: Mapping[str, object]
+    ) -> None:
+        kind = {
+            "PROTECTED": "ACTIVATED",
+            "PROTECTION_PENDING": "BROKER_ACCEPTED",
+            "PROTECTION_GAP": "GAP",
+            "MISSING_PROTECTIVE_CHILD": "MISSING",
+            "CLOSED": "POSITION_FLAT",
+            "UNRESOLVED": "UNKNOWN",
+            "EXIT_PARTIALLY_FILLED": "ACTIVATED",
+        }.get(protection_state)
+        if kind is None:
+            return
+        handoff_id = self._require_handoff_id(instruction_id)
+        payload = {
+            "protection_state": protection_state,
+            "blocked_reason": kwargs.get("blocked_reason"),
+        }
+
+        def _write(connection: Connection) -> None:
+            try:
+                self._consumer.persist_protection_event(
+                    connection,
+                    handoff_id,
+                    kind=kind,
+                    payload=payload,
+                    recorded_at=self._now(),
+                )
+            except Exception as error:
+                if getattr(error, "code", None) != "PROTECTED_LIFECYCLE_ABSENT":
+                    raise
+
+        self._transact(_write, handoff_id=handoff_id)
 
     def _accounting_module(self) -> ModuleType:
         return importlib.import_module("swingtrade.lane4a.accounting")
@@ -1093,6 +1419,15 @@ def _extend_combined_lane4a_path() -> None:
         swingtrade.__path__.append(lane4a_swingtrade)
 
 
+def _optional_price(value: object) -> Decimal | None:
+    if value in {None, ""}:
+        return None
+    price = Decimal(str(value))
+    if not price.is_finite() or price <= 0:
+        raise Lane2ARejected("FILL_PRICE_REJECTED")
+    return price
+
+
 def _observation_event_id(instruction_id: str, kind: str) -> str:
     cleaned = "".join(
         char if char.isalnum() or char == "_" else "_" for char in instruction_id.lower()
@@ -1177,7 +1512,8 @@ def _lookup_instruction(connection: Connection, instruction_id: str) -> dict[str
                 "rec.economics_digest, h.handoff_id, h.intent_id, h.client_order_id, "
                 "h.lease_owner, h.claim_generation, h.lease_expires_at, h.broker_state, "
                 "h.account_namespace, h.account_binding, h.campaign_binding, "
-                "h.admission_digest, h.consumed "
+                "h.admission_digest, h.consumed, h.receipt_digest, h.max_notional, "
+                "h.authorization_ref, h.broker_idempotency_identity "
                 "FROM lane4a_approval_requests r "
                 "JOIN lane4a_approval_receipts rec "
                 "ON rec.approval_request_id = r.approval_request_id "
@@ -1279,10 +1615,26 @@ def _reconstruct_handoff(
     row: Mapping[str, Any],
     economics: Mapping[str, Any],
     account: Mapping[str, str],
+    recovered: Mapping[str, object] | None = None,
 ) -> ApprovedTradeHandoff:
     stored = economics["canonical_economics"]
     quantity = Decimal(str(stored["quantity"]))
     price = Decimal(str(stored["entry_limit_price"]))
+    recovered = recovered or {}
+    stored_notional = recovered.get("max_notional", row.get("max_notional"))
+    stored_auth = recovered.get("authorization_ref", row.get("authorization_ref"))
+    stored_idem = recovered.get(
+        "broker_idempotency_identity", row.get("broker_idempotency_identity")
+    )
+    stored_receipt = recovered.get("receipt_digest", row.get("receipt_digest"))
+    if stored_notional in {None, ""}:
+        raise Lane2ARejected("MAX_NOTIONAL_ABSENT")
+    if stored_auth in {None, ""}:
+        raise Lane2ARejected("AUTHORIZATION_REF_ABSENT")
+    if stored_idem in {None, ""}:
+        raise Lane2ARejected("BROKER_IDEMPOTENCY_ABSENT")
+    if stored_receipt in {None, ""}:
+        raise Lane2ARejected("RECEIPT_DIGEST_ABSENT")
     stop = stored.get("stop_loss_price")
     trigger = stored.get("stop_trigger_type")
     targets = tuple(
@@ -1311,7 +1663,7 @@ def _reconstruct_handoff(
         completion_revision=int(row["completion_revision"]),
         approval_request_id=str(row["approval_request_id"]),
         approval_identity=str(stored["approval_identity"]),
-        approval_receipt_digest=str(economics["economics_digest"]),
+        approval_receipt_digest=str(stored_receipt),
         approval_expiration=_parse_instant(stored.get("approval_expiration"))
         or datetime.fromisoformat(str(stored["approval_expiration"])),
         campaign_id=str(account["campaign_id"]),
@@ -1326,14 +1678,14 @@ def _reconstruct_handoff(
         time_in_force=str(stored["time_in_force"]),
         entry_valid_until=_parse_instant(stored.get("entry_valid_until"))
         or datetime.fromisoformat(str(stored["entry_valid_until"])),
-        max_notional=quantity * price,
+        max_notional=Decimal(str(stored_notional)),
         stop_loss_price=None if stop in {None, ""} else Decimal(str(stop)),
         stop_trigger_type=None if trigger in {None, "", "NONE"} else str(trigger),
         take_profit_targets=targets,
         time_rules=rules,
         host=str(stored["host"]),
-        economic_authorization_ref="RECOVERED_DURABLE_ADMISSION",
-        broker_idempotency_identity=str(row["client_order_id"]),
+        economic_authorization_ref=str(stored_auth),
+        broker_idempotency_identity=str(stored_idem),
         entry_eligible=True,
         exit_eligible=True,
         attended_confirmation=bool(row["attended_confirmed"]),

@@ -1,6 +1,6 @@
-"""Combined-tree helpers for Lane 2A v5 consumer tests.
+"""Combined-tree helpers for Lane 2A v6 consumer tests.
 
-Lane 4A source is loaded from the certified sibling checkout. These helpers
+Lane 4A source is loaded from the published sibling checkout. These helpers
 never target operational PostgreSQL ports or databases.
 """
 
@@ -24,7 +24,11 @@ from swingtrade.lane2a.lane4a_consumer import Lane4AConsumerBinding
 
 URL_ENV = "LANE4A_DISPOSABLE_POSTGRES_URL"
 LANE4A_ROOT_ENV = "LANE4A_SOURCE_ROOT"
-DEFAULT_LANE4A_ROOT = Path(r"D:\SwingTrade\lane4a-v5-certified-readonly")
+DEFAULT_LANE4A_ROOT = Path(r"D:\SwingTrade\lane4a-v6-72b0470-readonly")
+DEFAULT_LANE2_ROOT = Path(r"D:\SwingTrade\lane2-pr196-readonly")
+LANE2_ROOT_ENV = "LANE2_SOURCE_ROOT"
+LANE2_OBSERVED_COMMIT = "d117144cf44e9b46cc2fd7bcfa3cc497367c3cd7"
+LANE2_OBSERVED_TREE = "d9d3c951afe83a8720d1c78af1169d4a3d075ef5"
 FORBIDDEN_PORTS = {5432, 5433, 55433}
 NOW = datetime(2026, 12, 24, 15, 0, tzinfo=UTC)
 EXPIRES = NOW + timedelta(hours=4)
@@ -122,7 +126,10 @@ def truncate_lane4a(engine: Engine) -> None:
     with engine.begin() as connection:
         connection.execute(
             text(
-                "TRUNCATE lane4a_accounting_discrepancies, lane4a_native_oco_evidence, "
+                "TRUNCATE lane4a_broker_position_observations, "
+                "lane4a_fill_economics, lane4a_closing_economics, "
+                "lane4a_protection_events, lane4a_protected_lifecycles, "
+                "lane4a_accounting_discrepancies, lane4a_native_oco_evidence, "
                 "lane4a_exit_observations, lane4a_broker_order_accounting, "
                 "lane4a_exit_arbitrations, "
                 "lane4a_exit_reservations, lane4a_fill_events, lane4a_position_accounting, "
@@ -298,10 +305,13 @@ def stored_admission(engine: Engine, request_id: str) -> dict[str, str] | None:
     return {key: str(row[key]) for key in row.keys()}
 
 
-def admit_fixture(engine: Engine, request_id: str, suffix: str) -> dict[str, str]:
+def admit_fixture(
+    engine: Engine, request_id: str, suffix: str, *, protected: bool = False
+) -> dict[str, str]:
     """Seed a Lane 4A admission for isolated tests. Not lifecycle authority."""
 
     from swingtrade.lane4a.admission import OperationalGrant, admit_handoff
+    from swingtrade.lane4a.consumer import admit_protected_developmental_handoff
 
     grant = OperationalGrant(
         campaign_id=binding().campaign_id,
@@ -317,13 +327,24 @@ def admit_fixture(engine: Engine, request_id: str, suffix: str) -> dict[str, str
         char if char.isalnum() or char == "_" else "_" for char in suffix.lower()
     )
     with engine.begin() as connection:
-        admit_handoff(
-            connection,
-            request_id,
-            grant=grant,
-            recorded_at=NOW,
-            event_id=event_id[:64],
-        )
+        if protected:
+            admit_protected_developmental_handoff(
+                connection,
+                request_id,
+                grant=grant,
+                recorded_at=NOW,
+                event_id=event_id[:64],
+                max_notional="190.50",
+                authorization_ref="attended_confirm_0001",
+            )
+        else:
+            admit_handoff(
+                connection,
+                request_id,
+                grant=grant,
+                recorded_at=NOW,
+                event_id=event_id[:64],
+            )
     stored = stored_admission(engine, request_id)
     if stored is None:
         raise AssertionError("FIXTURE_ADMISSION_ABSENT")
@@ -399,7 +420,9 @@ def bound_handoff(
     with engine.begin() as connection:
         request = seed_approved(connection, suffix, protected=protected)
     digest = stored_receipt_digest(engine, request)
-    admission = admit_fixture(engine, request, suffix) if admit and not protected else None
+    admission = (
+        admit_fixture(engine, request, suffix, protected=protected) if admit else None
+    )
     return lane2a_handoff(
         suffix,
         request,
@@ -409,3 +432,29 @@ def bound_handoff(
         outbox_delivery_id=None if admission is None else admission["intent_id"],
         account_id="account_synthetic",
     )
+
+
+def extend_lane2_package_path() -> Path:
+    """Load the certified Lane 2 serializer beside Lane 2A."""
+
+    root = Path(os.environ.get(LANE2_ROOT_ENV, str(DEFAULT_LANE2_ROOT)))
+    src = root / "src"
+    package = src / "swingtrade" / "alpaca_paper_broker_serialize.py"
+    if not package.is_file():
+        raise AssertionError("LANE2_CERTIFIED_SOURCE_UNAVAILABLE")
+    head = _git(root, "rev-parse", "HEAD")
+    tree = _git(root, "rev-parse", "HEAD^{tree}")
+    if head != LANE2_OBSERVED_COMMIT or tree != LANE2_OBSERVED_TREE:
+        raise AssertionError("LANE2_CERTIFIED_SOURCE_MISMATCH")
+    dirty = _git(root, "status", "--porcelain")
+    if dirty:
+        raise AssertionError("LANE2_CERTIFIED_SOURCE_DIRTY")
+    if str(src) not in sys.path:
+        sys.path.append(str(src))
+    import swingtrade
+
+    lane2_swingtrade = str(src / "swingtrade")
+    package_paths = [str(item) for item in swingtrade.__path__]
+    if lane2_swingtrade not in package_paths:
+        swingtrade.__path__.append(lane2_swingtrade)
+    return root

@@ -4,17 +4,46 @@ Status: specialist packet. Not integration approval.
 
 ## Implementation scope
 
-Lane 2A adds `src/swingtrade/lane2a/` and offline tests. It reuses the
-certified Lane 2 entry lifecycle for currently authorized unprotected
-AAPL BUY 1 LIMIT DAY instructions. Protective, multi-target, and timed
-exits are implemented as fail-closed engineering support. The isolated
-lifecycle consumes `DurabilityPort`. The v5 adapter persists native OCO
-evidence only from a nested broker observation. Isolated DRY_RUN cannot
-originate genuine Alpaca native OCO.
+Lane 2A consumes independently verified Lane 4A v6 durability and the
+certified Lane 2 serializer in isolated combined tests. The execution
+consumer retrieves an existing admission with `require_existing_admission`
+and reconstructs committed state with
+`reconstruct_fresh_process_lifecycle_view`. Isolated protected fixtures may
+call `admit_protected_developmental_handoff`. That call is not operational
+submission authority.
 
-This branch does not change Lane 3A, Lane 4A, Lane 1, PR #187, or the
-installed Lane 2 runtime. PR #185 is not merged or imported. The isolated
-v5 consumer requires an existing durable admission and cannot create one.
+This branch does not change Lane 3A, Lane 4A, Lane 1, or the installed
+Lane 2 runtime. Production adapter wiring remains false.
+`authorizes_submission` remains false. `may_resubmit` remains false.
+
+## Identities
+
+- Parent Lane 2A: `1291924b1f35b48b803bd5bc40527ba1f3a64fd6` /
+  `7dfcb44798bcec218d7ac4d87a432064ac8f9813`
+- Assignment-time canonical main:
+  `ad6dbe21e2b662d0dd8abad447e434eeb7d752d4` /
+  `ef794d28922c0e1687999025f82d31b99466e616`
+- Current `origin/main`: `17bd431c0de1c9ae1cc785cb41e19118c87c3167` /
+  `5934cdcd674264283674bfa40a8bab95b08246cc`
+- Assignment-time Lane 4A v6:
+  `e40a09eb7fc4d133173ca43126865e6e8060cc4e` /
+  `09399ddd0a2b8af0ad4f56de147392cea8ba9469`
+- Certified Lane 4A successor consumed here:
+  `72b0470b7801584492f475ca0b869bf4581ba436` /
+  `069dbd521356871752e51069d0089b8397b8d3b8`
+- Lane 4A independent verifier: `52d8425a-9193-4142-ba02-c49d7a84705f`
+- Lane 2 PR #196: `d117144cf44e9b46cc2fd7bcfa3cc497367c3cd7` /
+  `d9d3c951afe83a8720d1c78af1169d4a3d075ef5`
+- Lane 2 independent verifier: `d642999d-2db8-4532-a5c0-6e3b4650dee0`
+- Successor SHA/tree: attested after this commit
+- Original PRs `#188` and `#189` are closed. This successor preserves that
+  ancestry and remains on `cursor/lane2a-approved-trade-lifecycle`.
+
+## Combined acceptance
+
+Isolated tests used disposable PostgreSQL on `127.0.0.1:55434` and a
+synthetic broker. Target fulfillment and stop fulfillment both closed
+without resubmission. This is not operational PAPER acceptance.
 
 ## Economic authorization still required
 
@@ -29,49 +58,21 @@ Required later Operator decisions before operational use:
 
 ## Runtime dependencies
 
-- Independently certified Lane 4A durable approval, admission, outbox,
-  fill, reservation, and position-accounting storage listed in
-  `LANE4A_HANDOFF.md`. Certified published head
-  `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
-  `06c5d3589273dd74dc02645e480759ad34552528`
-  (`lane4a.trade_completion.5`) received
-  `INDEPENDENT_EXACT_TREE_PASS` from verifier
-  `9e881e90-d400-4190-adf3-473030a61003`.
-  Assignment-time v4 `db46b61add7ce10d4ba93defef5538335cdcc925` /
-  `421181c826295240199438d02c8a6ba14540b0e3` is historical.
-  Lane 1 integration, guarded operational migration, and production
-  runtime wiring remain outstanding.
-- Existing operational release, writer, and campaign gates
+- Lane 1 integration of certified Lane 4A v6
+  `72b0470b7801584492f475ca0b869bf4581ba436` /
+  `069dbd521356871752e51069d0089b8397b8d3b8`
+- Guarded operational migration and application-role grants
 - Production CLI/runtime wiring. Current classification:
   `PRODUCTION_ENTRYPOINT_NOT_WIRED`
+- Close-capacity Option A remains unissued. Ceilings remain 3/day and
+  8/campaign.
 - No scheduled task is installed by this branch
-
-## PR #187 compatibility
-
-Lane 2A does not modify:
-
-- `src/swingtrade/alpaca_paper_historical_recovery.py`
-- `src/swingtrade/alpaca_paper_production_runtime.py`
-- mixed DRY_RUN/PAPER history classification
-- cross-day reconciliation
-- unattended StatsEdge dispatch
-- durable campaign admission
-- production release authorization
-
-Assignment-time canonical main was `e95fe0c45b6ca0c50e298322372c4c835e277d49` /
-`77f005fce92215c6b4ec2c9e1a7680f3f70dff0f`. Current `origin/main` is
-`1505d594f5f69aeca5740378d5a149ab40cb089d` /
-`c9d179769a94fe021a553632ed3461e218a28db2`. Lane 2A remains based on
-`f081791705498fff14bf064e9ef2357307f83ad4` and was not rebased. Lane 1 must
-reconcile shared current-state and journal records before integration.
-Lane 2A remains a consumer of the certified Lane 2 entry path. Combined
-sessions that already imported Lane 3A must not use a process-global
-`sys.modules` assertion as the Lane 2A isolation proof.
 
 ## Integration sequencing
 
 1. Independent exact-tree verification of this Lane 2A candidate
-2. Lane 1 review against PR #185, PR #187, and Lane 4A contracts
+2. Lane 1 review against Lane 4A v6 and Lane 2 PR #196
 3. Do not integrate before Lane 4A durability exists for production use
 4. Economic grants remain a separate Operator decision
 5. Do not promote Proposed ADR-0020
+6. Do not self-merge

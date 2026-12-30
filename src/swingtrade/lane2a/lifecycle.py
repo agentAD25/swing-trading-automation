@@ -493,6 +493,7 @@ def _submit_entry(
         broker_order_id=str(response.get("id", "")),
         cumulative_qty=filled_qty if filled_qty > 0 else None,
         role="ENTRY" if filled_qty > 0 else None,
+        fill_price=response.get("filled_avg_price"),
     )
     return ApprovedTradeResult(
         state,
@@ -554,6 +555,7 @@ def confirm_entry_fill(
         broker_order_id=str(response.get("id", "")),
         cumulative_qty=qty if qty > 0 else None,
         role="ENTRY" if qty > 0 else None,
+        fill_price=response.get("filled_avg_price"),
     )
     if handoff.protection_requested() and state == "FILLED" and record.client_order_id:
         plan = classify_protection(handoff)
@@ -606,6 +608,12 @@ def trigger_protective_leg(
         cumulative_qty=qty,
         execution_event=bool(filled_leg.get("fill_event_id")),
     )
+    persist_durable_broker_held_exit(
+        durability,
+        handoff.source_instruction_id,
+        filled_leg,
+        exit_kind="TARGET" if leg == "take_profit" else "STOP",
+    )
     open_qty = record.accounting.open_position
     durability.persist_state(
         handoff.source_instruction_id,
@@ -615,7 +623,10 @@ def trigger_protective_leg(
         protection_state="PROTECTED" if open_qty > 0 else record.protection_state,
         last_outcome="FILL",
     )
-    durability.record_exit_intent(handoff.source_instruction_id, f"{leg}", "FILLED")
+    _record_exit_intent_if_supported(
+        durability, handoff.source_instruction_id, f"{leg}", "FILLED"
+    )
+    _persist_sibling_cancellation(durability, handoff.source_instruction_id, parent, filled_leg)
     observed = broker.observe_position()
     if observed is None or observed != open_qty:
         durability.persist_state(
@@ -628,6 +639,14 @@ def trigger_protective_leg(
         raise Lane2ARejected("POSITION_RECONCILIATION_REQUIRED")
     closed = open_qty == 0 and observed == 0
     if closed:
+        _release_canceled_sibling_reservation(
+            durability, handoff.source_instruction_id, parent, filled_leg
+        )
+        _confirm_durable_terminal_flat(
+            durability,
+            handoff.source_instruction_id,
+            observed_qty=observed,
+        )
         durability.persist_state(
             handoff.source_instruction_id,
             entry_state="FILLED",
@@ -1079,6 +1098,28 @@ def _account_native_protection(
         coverage_group=observation.coverage_group,
         reservation_ids=(observation.reservation_id_a, observation.reservation_id_b),
     )
+    persist_event = getattr(durability, "persist_protection_event", None)
+    if callable(persist_event):
+        persist_event(
+            handoff.source_instruction_id,
+            kind="CHILD_BOUND",
+            payload={
+                "role": "STOP",
+                "broker_order_id": observation.broker_order_id_a,
+                "client_order_id": observation.client_order_id_a,
+                "reservation_id": observation.reservation_id_a,
+            },
+        )
+        persist_event(
+            handoff.source_instruction_id,
+            kind="CHILD_BOUND",
+            payload={
+                "role": "TARGET",
+                "broker_order_id": observation.broker_order_id_b,
+                "client_order_id": observation.client_order_id_b,
+                "reservation_id": observation.reservation_id_b,
+            },
+        )
 
 
 def _resolve_resting_protection(broker: SyntheticLane2ABroker, record: DurableTradeRecord) -> None:
@@ -1224,7 +1265,9 @@ def apply_multi_target_fill(
         protection = "PROTECTED"
     if remaining > 0:
         protection = "PROTECTION_GAP"
-    durability.record_exit_intent(handoff.source_instruction_id, f"target-{rank}", "FILLED")
+    _record_exit_intent_if_supported(
+        durability, handoff.source_instruction_id, f"target-{rank}", "FILLED"
+    )
     durability.persist_state(
         handoff.source_instruction_id,
         entry_state="FILLED",
@@ -1272,4 +1315,187 @@ def apply_multi_target_fill(
         None,
         record.accounting.unfilled_entry_qty,
         remaining,
+    )
+
+
+def _record_exit_intent_if_supported(
+    durability: DurabilityPort,
+    instruction_id: str,
+    intent_id: str,
+    state: str,
+) -> None:
+    """Keep synthetic intent tracking. PostgreSQL v6 stores the fill, not this intent."""
+
+    try:
+        durability.record_exit_intent(instruction_id, intent_id, state)
+    except Lane2ARejected as error:
+        if error.reason != "EXIT_INTENT_NOT_DURABLE":
+            raise
+
+
+def _persist_sibling_cancellation(
+    durability: DurabilityPort,
+    instruction_id: str,
+    parent: Mapping[str, object],
+    filled_leg: Mapping[str, object],
+) -> None:
+    persist_event = getattr(durability, "persist_protection_event", None)
+    if not callable(persist_event):
+        return
+    legs = parent.get("legs")
+    if not isinstance(legs, list):
+        return
+    siblings = [
+        item
+        for item in legs
+        if (
+            isinstance(item, dict)
+            and item is not filled_leg
+            and item.get("id") != filled_leg.get("id")
+        )
+    ]
+    canceled = [
+        item
+        for item in siblings
+        if str(item.get("status")) in {"canceled", "cancelled", "expired"}
+    ]
+    if not canceled:
+        return
+    persist_event(
+        instruction_id,
+        kind="SIBLING_CANCELLED",
+        payload={
+            "filled_broker_order_id": filled_leg.get("id"),
+            "canceled_broker_order_ids": [item.get("id") for item in canceled],
+        },
+    )
+
+
+def _release_canceled_sibling_reservation(
+    durability: DurabilityPort,
+    instruction_id: str,
+    parent: Mapping[str, object],
+    filled_leg: Mapping[str, object],
+) -> None:
+    persist_observation = getattr(durability, "persist_exit_observation", None)
+    release = getattr(durability, "release_exit", None)
+    if not callable(persist_observation) or not callable(release):
+        return
+    filled_leg_name = str(filled_leg.get("leg") or "")
+    sibling_kind = "STOP" if filled_leg_name == "take_profit" else "TARGET"
+    reservation_id = (
+        f"{instruction_id}:stop" if sibling_kind == "STOP" else f"{instruction_id}:target"
+    )
+    legs = parent.get("legs")
+    sibling: Mapping[str, object] | None = None
+    if isinstance(legs, list):
+        for item in legs:
+            if isinstance(item, dict) and item.get("id") != filled_leg.get("id"):
+                sibling = item
+                break
+    if sibling is None:
+        return
+    if str(sibling.get("status")) not in {"canceled", "cancelled", "expired"}:
+        return
+    broker_order_id = str(sibling.get("id") or "")
+    client_order_id = str(sibling.get("client_order_id") or broker_order_id)
+    observation_id = f"{broker_order_id}:sibling-cancel"
+    if broker_order_id == "" or client_order_id == "":
+        return
+    persist_observation(
+        instruction_id,
+        observation_id=observation_id,
+        reservation_id=reservation_id,
+        broker_order_id=broker_order_id,
+        client_order_id=client_order_id,
+        kind="CANCELLED",
+    )
+    release(
+        instruction_id,
+        reservation_id=reservation_id,
+        reason="CANCELLED",
+        observation_id=observation_id,
+    )
+
+
+def _confirm_durable_terminal_flat(
+    durability: DurabilityPort,
+    instruction_id: str,
+    *,
+    observed_qty: Decimal,
+) -> None:
+    persist_position = getattr(durability, "persist_broker_position_observation", None)
+    confirm = getattr(durability, "confirm_broker_ledger_terminal_agreement", None)
+    if not callable(persist_position) or not callable(confirm):
+        return
+    persist_position(
+        instruction_id,
+        observation_id=f"{instruction_id}:broker-flat",
+        evidence_kind="PRESENT",
+        broker_position_qty=str(observed_qty),
+    )
+    confirm(instruction_id)
+
+
+def persist_durable_broker_held_exit(
+    durability: DurabilityPort,
+    instruction_id: str,
+    chosen: Mapping[str, object],
+    *,
+    exit_kind: str,
+) -> None:
+    """Persist a broker-held protective fill when the durability port can store it."""
+
+    reserve = getattr(durability, "reserve_exit", None)
+    bind = getattr(durability, "bind_exit_order", None)
+    persist = getattr(durability, "persist_fill", None)
+    if reserve is None or bind is None or persist is None:
+        return
+    broker_order_id = str(chosen.get("id") or "")
+    client_order_id = str(chosen.get("client_order_id") or broker_order_id)
+    qty = Decimal(str(chosen.get("filled_qty") or "0"))
+    reserved_qty = Decimal(str(chosen.get("qty") or qty))
+    fill_id = str(chosen.get("fill_event_id") or "")
+    if broker_order_id == "" or client_order_id == "" or fill_id == "" or qty <= 0:
+        raise Lane2ARejected("FILL_EVENT_IDENTITY_REQUIRED")
+    reservation_id = (
+        f"{instruction_id}:stop" if exit_kind == "STOP" else f"{instruction_id}:target"
+    )
+    observed_price = (
+        chosen.get("filled_avg_price") or chosen.get("limit_price") or chosen.get("stop_price")
+    )
+    try:
+        reserve(
+            instruction_id,
+            reservation_id=reservation_id,
+            exit_kind=exit_kind,
+            quantity=reserved_qty,
+            client_order_id=client_order_id,
+        )
+    except Exception as error:
+        code = getattr(error, "reason", None) or getattr(error, "code", None)
+        if code not in {"EXIT_RESERVATION_CONFLICT", "OVERFILL_DENIED"}:
+            raise
+    try:
+        bind(
+            instruction_id,
+            reservation_id=reservation_id,
+            broker_order_id=broker_order_id,
+            client_order_id=client_order_id,
+        )
+    except Exception as error:
+        code = getattr(error, "reason", None) or getattr(error, "code", None)
+        if code not in {"BROKER_IDENTITY_CONFLICT", "EXIT_RESERVATION_CONFLICT"}:
+            raise
+    persist(
+        instruction_id,
+        fill_event_id=fill_id,
+        broker_order_id=broker_order_id,
+        client_order_id=client_order_id,
+        role="EXIT",
+        cumulative_qty=qty,
+        reservation_id=reservation_id,
+        bound_client_order_id=client_order_id,
+        bound_broker_order_id=broker_order_id,
+        fill_price=None if observed_price in {None, ""} else Decimal(str(observed_price)),
     )
