@@ -267,6 +267,84 @@ def test_market_close_cli_rejects_a_supplied_limit(
     assert "SUBMIT_CALLS=0" in text
 
 
+def test_market_fill_reconciliation_accepts_empty_release_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from swingtrade.alpaca_paper_historical_recovery import HistoricalRecovery
+    from swingtrade.alpaca_paper_lifecycle import identities
+    from swingtrade.alpaca_paper_production_runtime import (
+        reconcile_published_acknowledged_fill,
+    )
+
+    order = _market_close()
+    intent, _identity, broker_id = identities(order, observed_at=_NOW)
+    recovered = type(
+        "R",
+        (),
+        {"outcome": "ACKNOWLEDGED", "client_order_id": intent.client_order_id},
+    )()
+    historical = HistoricalRecovery(
+        instruction_id=_CLOSE,
+        campaign_id="camp",
+        account_id="acct",
+        track="DIRECT_AAPL",
+        provenance_id="direct_aapl",
+        intent=intent,
+        order=order,
+        digest="a" * 64,
+        release_id="b" * 64,
+        economic_digest="c" * 64,
+        recovered=recovered,
+        broker_client_order_id=broker_id,
+    )
+    grant = type("G", (), {"grant_id": "camp", "account_id": "acct"})()
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_operational_release.load_published_release",
+        lambda: (
+            {
+                "instruction_id": _CLOSE,
+                "order_type": "MARKET",
+                "limit_price": "",
+                "quantity": "1",
+                "side": "SELL",
+                "symbol": "AAPL",
+                "track": "DIRECT_AAPL",
+            },
+            "b" * 64,
+        ),
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_campaign.authorize_campaign", lambda: grant
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_acceptance_cli.production_open_connection",
+        lambda: type("C", (), {"close": lambda self: None})(),
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_acceptance_cli.production_close", lambda _conn: None
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_historical_recovery.recover_historical_instruction",
+        lambda **_kwargs: historical,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_lifecycle.reconcile_acknowledged_fill",
+        lambda *_args, **_kwargs: type(
+            "F", (), {"reason": "FILL", "intent_id": intent.intent_id, "submit_calls": 0}
+        )(),
+    )
+    result = reconcile_published_acknowledged_fill(
+        now=_NOW,
+        observe_order=lambda _client: type(
+            "O", (), {"filled_avg_price": Decimal("341.90")}
+        )(),
+    )
+    assert result is not None
+    assert result["reason"] == "FILL"
+    assert result["submit_calls"] == 0
+    assert result["instruction_id"] == _CLOSE
+
+
 def test_market_release_fields_bind_empty_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     from swingtrade.alpaca_paper_operational_release import prepare_release_fields
 
