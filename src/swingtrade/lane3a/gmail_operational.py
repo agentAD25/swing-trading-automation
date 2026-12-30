@@ -6,13 +6,21 @@ import hashlib
 import hmac
 import json
 import secrets
+import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from swingtrade.alpaca_paper_grant import (
+    PRODUCTION_PUBLIC_EXPONENT,
+    PRODUCTION_PUBLIC_MODULUS,
+    verify_pkcs1_sha256,
+)
 from swingtrade.lane3a.errors import TradeCompletionRejected
 from swingtrade.lane3a.gmail_grant import LANE3A_CUSTODY_TARGET, SourceIdentity
 
 OPERATIONAL_CAPABILITY = "LANE3A_OPERATIONAL_COMMISSIONING"
+OPERATIONAL_DECISION = "OPERATOR_LANE3A_OPERATIONAL_COMMISSIONING_AUTHORIZED"
 _OPERATIONAL_KEYS = frozenset(
     {
         "authorized_commit",
@@ -21,11 +29,33 @@ _OPERATIONAL_KEYS = frozenset(
         "capability",
         "custody_authorized",
         "custody_target",
+        "decision",
         "expires_at",
         "oauth_enrollment_authorized",
         "revoked",
+        "signature",
+        "windows_sid",
     }
 )
+_SIGNED_KEYS = (
+    "authorized_commit",
+    "authorized_tree",
+    "campaign_id",
+    "capability",
+    "custody_authorized",
+    "custody_target",
+    "decision",
+    "expires_at",
+    "oauth_enrollment_authorized",
+    "revoked",
+    "windows_sid",
+)
+_BROAD_WRITE_PRINCIPALS = (
+    "Everyone",
+    "BUILTIN\\Users",
+    "NT AUTHORITY\\Authenticated Users",
+)
+_WRITE_MARKERS = ("(F)", "(M)", "(W)", "(WD)", "(AD)", "(WDAC)", "(WO)")
 
 
 class _Trusted:
@@ -39,7 +69,7 @@ _ISSUED: set[int] = set()
 
 @dataclass(frozen=True)
 class TrustedOperationalAuthority:
-    """Operational proof held only after local file authentication."""
+    """Operational proof held only after Operator signature authentication."""
 
     capability: str
     authorized_commit: str
@@ -111,6 +141,115 @@ def require_operational_authority(
     return trusted
 
 
+def canonical_operational_payload(fields: dict[str, object]) -> bytes:
+    """Canonical Operator-signed bytes. A local writer cannot mint this proof."""
+
+    body = {key: fields.get(key) for key in _SIGNED_KEYS}
+    return json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def current_windows_sid() -> str:
+    """Return the current process Windows SID. This is not a credential."""
+
+    if sys.platform != "win32":
+        raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_CUSTODY_REJECTED")
+    import ctypes
+    from ctypes import wintypes
+
+    token_query = 0x0008
+    token_user = 1
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    token = wintypes.HANDLE()
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    advapi32.OpenProcessToken.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    )
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    process = kernel32.GetCurrentProcess()
+    if not advapi32.OpenProcessToken(process, token_query, ctypes.byref(token)):
+        raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_CUSTODY_REJECTED")
+    try:
+        needed = wintypes.DWORD(0)
+        advapi32.GetTokenInformation(token, token_user, None, 0, ctypes.byref(needed))
+        if needed.value < 1:
+            raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_CUSTODY_REJECTED")
+        buffer = ctypes.create_string_buffer(needed.value)
+        if not advapi32.GetTokenInformation(
+            token, token_user, buffer, needed, ctypes.byref(needed)
+        ):
+            raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_CUSTODY_REJECTED")
+        sid_ptr = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p)).contents
+        text = ctypes.c_wchar_p()
+        if not advapi32.ConvertSidToStringSidW(sid_ptr, ctypes.byref(text)):
+            raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_CUSTODY_REJECTED")
+        try:
+            value = text.value
+        finally:
+            kernel32.LocalFree(text)
+        if type(value) is not str or value == "":
+            raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_CUSTODY_REJECTED")
+        return value
+    finally:
+        kernel32.CloseHandle(token)
+
+
+def require_operational_file_custody(path: Path) -> None:
+    """Refuse an authority file that is not held by the current Windows user."""
+
+    if sys.platform != "win32" or not path.is_file():
+        raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_CUSTODY_REJECTED")
+    completed = subprocess.run(
+        ["icacls", str(path)],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    if completed.returncode != 0:
+        raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_CUSTODY_REJECTED")
+    listing = completed.stdout
+    for principal in _BROAD_WRITE_PRINCIPALS:
+        for line in listing.splitlines():
+            if principal in line and any(marker in line for marker in _WRITE_MARKERS):
+                raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_CUSTODY_REJECTED")
+    whoami = subprocess.run(
+        ["whoami"],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    account = whoami.stdout.strip()
+    short = account.split("\\")[-1] if account else ""
+    if whoami.returncode != 0 or short == "" or short.casefold() not in listing.casefold():
+        raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_CUSTODY_REJECTED")
+
+
+def _operator_public_identity() -> tuple[int, int]:
+    """Return the Operator-approved public identity. Callers cannot supply a key."""
+
+    if PRODUCTION_PUBLIC_MODULUS is None:
+        raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_UNVERIFIED")
+    return PRODUCTION_PUBLIC_MODULUS, PRODUCTION_PUBLIC_EXPONENT
+
+
+def _require_operator_signature(document: dict[str, object]) -> None:
+    signature_hex = document.get("signature")
+    if type(signature_hex) is not str or signature_hex == "":
+        raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_UNSIGNED")
+    try:
+        signature = bytes.fromhex(signature_hex)
+    except ValueError:
+        raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_SIGNATURE_INVALID") from None
+    modulus, exponent = _operator_public_identity()
+    payload = canonical_operational_payload(document)
+    if not verify_pkcs1_sha256(payload, signature, modulus, exponent):
+        raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_SIGNATURE_INVALID")
+
+
 def load_operational_authority(
     path: Path,
     *,
@@ -118,10 +257,11 @@ def load_operational_authority(
     now: int,
     campaign_id: str,
 ) -> TrustedOperationalAuthority:
-    """Load one ignored local authority file. Caller dictionaries cannot mint proof."""
+    """Load one ignored local authority file. Unsigned JSON cannot mint proof."""
 
     if not path.is_file():
         raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_ABSENT")
+    require_operational_file_custody(path)
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -200,6 +340,12 @@ def _validate_operational_document(
         raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_INVALID")
     if document["capability"] != OPERATIONAL_CAPABILITY:
         raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_INVALID")
+    if document["decision"] != OPERATIONAL_DECISION:
+        raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_INVALID")
+    observed_sid = current_windows_sid()
+    if document["windows_sid"] != observed_sid:
+        raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_IDENTITY_MISMATCH")
+    _require_operator_signature(document)
     if document["revoked"] is True:
         raise TradeCompletionRejected("OPERATIONAL_AUTHORITY_REVOKED")
     if document["revoked"] is not False:

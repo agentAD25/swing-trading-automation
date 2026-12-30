@@ -3,6 +3,19 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 3A operational-authority issuer authentication
+
+Parent canonical source `1505d594f5f69aeca5740378d5a149ab40cb089d` /
+`c9d179769a94fe021a553632ed3461e218a28db2`. Integrated loader treated a
+schema-valid ignored JSON file as Human Operator authority and then applied
+a process HMAC. Demonstration: an untrusted local writer created
+`.lane3a-operational.json` with both authority booleans True; load, require,
+copy, modify, and `WindowsAdvapi32Bindings` construction succeeded. Repair:
+require Operator signature against the approved public identity, current
+Windows SID, and local file custody. Unsigned JSON cannot mint OAuth or
+native custody. No Gmail, OAuth, credential mutation, broker submission, or
+`LIVE`.
+
 ## 2026-12-30 — Lane 1 P0 combined: absorb PR #188 successor 481f6c9 native OCO
 Lane 1 combined candidate absorbs GitHub PR #188 successor `481f6c9` onto `5f75b83`. Native OCO nested observation and over-reserve denial are included. In-tree Lane 4A combined-test path is preserved. Prior independent PASS of `5f75b83` does not transfer. No provider, operational database, or broker operations.
 

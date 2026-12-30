@@ -39,6 +39,29 @@ from swingtrade.lane3a.gmail_native import open_windows_native_port
 from tests.unit.lane3a_support import CAMPAIGN, EXPIRES, NOW, SENDER
 
 RECIPIENT = SENDER
+_TEST_OPERATOR_KEY = None
+_TEST_OPERATOR_PUBLIC: tuple[int, int] | None = None
+
+
+def _test_operator_key() -> object:
+    global _TEST_OPERATOR_KEY, _TEST_OPERATOR_PUBLIC
+    if _TEST_OPERATOR_KEY is None:
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        _TEST_OPERATOR_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        numbers = _TEST_OPERATOR_KEY.public_key().public_numbers()
+        _TEST_OPERATOR_PUBLIC = (numbers.n, numbers.e)
+    return _TEST_OPERATOR_KEY
+
+
+@pytest.fixture(autouse=True)
+def _offline_operator_trust(monkeypatch: pytest.MonkeyPatch) -> None:
+    _test_operator_key()
+    assert _TEST_OPERATOR_PUBLIC is not None
+    monkeypatch.setattr(
+        "swingtrade.lane3a.gmail_operational._operator_public_identity",
+        lambda: _TEST_OPERATOR_PUBLIC,
+    )
 
 
 def _source() -> SourceIdentity:
@@ -570,8 +593,18 @@ def test_production_entrypoint_stays_closed_with_injected_boundaries(
 
 
 def _operational_file(path: Path, source: SourceIdentity, **overrides: object) -> Path:
-    payload = {
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    from swingtrade.lane3a.gmail_operational import (
+        OPERATIONAL_DECISION,
+        canonical_operational_payload,
+        current_windows_sid,
+    )
+
+    payload: dict[str, object] = {
         "capability": "LANE3A_OPERATIONAL_COMMISSIONING",
+        "decision": OPERATIONAL_DECISION,
         "authorized_commit": source.commit,
         "authorized_tree": source.tree,
         "campaign_id": DRIVER_CAMPAIGN,
@@ -580,8 +613,18 @@ def _operational_file(path: Path, source: SourceIdentity, **overrides: object) -
         "custody_target": LANE3A_CUSTODY_TARGET,
         "oauth_enrollment_authorized": True,
         "custody_authorized": True,
+        "windows_sid": current_windows_sid(),
     }
     payload.update(overrides)
+    unsigned = dict(payload)
+    unsigned.pop("signature", None)
+    key = _test_operator_key()
+    signature = key.sign(  # type: ignore[attr-defined]
+        canonical_operational_payload(unsigned),
+        padding.PKCS1v15(),
+        hashes.SHA256(),
+    )
+    payload["signature"] = signature.hex()
     path.write_text(json.dumps(payload), encoding="utf-8")
     return path
 
@@ -1032,3 +1075,142 @@ def test_torn_send_ledger_fails_closed_and_preserves_unknown(tmp_path: Path) -> 
     restarted = FileSendLedger(restored).load()
     assert restarted["out-drive"]["outcome"] == "UNKNOWN"
     assert restarted["out-drive"]["reason"] == "SEND_PENDING"
+
+
+def test_unsigned_copied_and_modified_authority_cannot_mint_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from swingtrade.lane3a.gmail_operational import (
+        OPERATIONAL_DECISION,
+        TrustedOperationalAuthority,
+        current_windows_sid,
+        load_operational_authority,
+        operational_authority_allowed,
+    )
+
+    source = _source()
+
+    unsigned = tmp_path / "unsigned.json"
+    unsigned.write_text(
+        json.dumps(
+            {
+                "capability": "LANE3A_OPERATIONAL_COMMISSIONING",
+                "decision": OPERATIONAL_DECISION,
+                "authorized_commit": source.commit,
+                "authorized_tree": source.tree,
+                "campaign_id": DRIVER_CAMPAIGN,
+                "expires_at": FUTURE_EXPIRY,
+                "revoked": False,
+                "custody_target": LANE3A_CUSTODY_TARGET,
+                "oauth_enrollment_authorized": True,
+                "custody_authorized": True,
+                "windows_sid": current_windows_sid(),
+                "signature": "",
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(TradeCompletionRejected) as unsigned_load:
+        load_operational_authority(
+            unsigned,
+            source=source,
+            now=NOW,
+            campaign_id=DRIVER_CAMPAIGN,
+        )
+    assert unsigned_load.value.code == "OPERATIONAL_AUTHORITY_UNSIGNED"
+    copied = tmp_path / "copied.json"
+    copied.write_bytes(unsigned.read_bytes())
+    with pytest.raises(TradeCompletionRejected) as copied_load:
+        load_operational_authority(
+            copied,
+            source=source,
+            now=NOW,
+            campaign_id=DRIVER_CAMPAIGN,
+        )
+    assert copied_load.value.code == "OPERATIONAL_AUTHORITY_UNSIGNED"
+    signed = _operational_file(
+        tmp_path / "signed.json",
+        source,
+        expires_at=FUTURE_EXPIRY,
+    )
+    loaded = load_operational_authority(
+        signed,
+        source=source,
+        now=NOW,
+        campaign_id=DRIVER_CAMPAIGN,
+    )
+    assert operational_authority_allowed(loaded) is True
+    tampered = json.loads(signed.read_text(encoding="utf-8"))
+    tampered["expires_at"] = FUTURE_EXPIRY + 10
+    modified = tmp_path / "modified.json"
+    modified.write_text(json.dumps(tampered), encoding="utf-8")
+    with pytest.raises(TradeCompletionRejected) as modified_load:
+        load_operational_authority(
+            modified,
+            source=source,
+            now=NOW,
+            campaign_id=DRIVER_CAMPAIGN,
+        )
+    assert modified_load.value.code == "OPERATIONAL_AUTHORITY_SIGNATURE_INVALID"
+    forged = TrustedOperationalAuthority(
+        capability=loaded.capability,
+        authorized_commit=loaded.authorized_commit,
+        authorized_tree=loaded.authorized_tree,
+        campaign_id=loaded.campaign_id,
+        expires_at=loaded.expires_at,
+        revoked=False,
+        custody_target=loaded.custody_target,
+        oauth_enrollment_authorized=True,
+        custody_authorized=True,
+        seal=loaded.seal,
+        proof=loaded.proof,
+    )
+    assert operational_authority_allowed(forged) is False
+    from swingtrade.alpaca_paper_grant import (
+        PRODUCTION_PUBLIC_EXPONENT,
+        PRODUCTION_PUBLIC_MODULUS,
+    )
+
+    assert PRODUCTION_PUBLIC_MODULUS is not None
+    monkeypatch.setattr(
+        "swingtrade.lane3a.gmail_operational._operator_public_identity",
+        lambda: (PRODUCTION_PUBLIC_MODULUS, PRODUCTION_PUBLIC_EXPONENT),
+    )
+    with pytest.raises(TradeCompletionRejected) as production_root:
+        load_operational_authority(
+            signed,
+            source=source,
+            now=NOW,
+            campaign_id=DRIVER_CAMPAIGN,
+        )
+    assert production_root.value.code == "OPERATIONAL_AUTHORITY_SIGNATURE_INVALID"
+
+
+def test_world_writable_operational_file_fails_custody(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+
+    from swingtrade.lane3a.gmail_operational import load_operational_authority
+
+    source = _source()
+    path = _operational_file(
+        tmp_path / "world.json",
+        source,
+        expires_at=FUTURE_EXPIRY,
+    )
+    granted = subprocess.run(
+        ["icacls", str(path), "/grant", "Everyone:(F)"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert granted.returncode == 0
+    with pytest.raises(TradeCompletionRejected) as custody:
+        load_operational_authority(
+            path,
+            source=source,
+            now=NOW,
+            campaign_id=DRIVER_CAMPAIGN,
+        )
+    assert custody.value.code == "OPERATIONAL_AUTHORITY_CUSTODY_REJECTED"
