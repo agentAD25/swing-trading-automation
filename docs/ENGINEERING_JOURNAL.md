@@ -3,6 +3,245 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 1 P0 combined step 4: Lane 2A v5 consumer onto v5 durability tree
+Lane 1 combined candidate step 4: merged published Lane 2A PR #188 `d766ce8e` / `b18d8fcc` (v5 consumer) onto the Lane 3A + Lane 4A v5 descendant of canonical `e95fe0c` with `--no-ff`. ADR-0020 remains Proposed. ADR-0019 remains Accepted. PR #186 is excluded. Coordinator docs keep both unique records. No provider, operational database, or broker operations. Combined-tree tests and independent verification of this descendant are not claimed in this paragraph.
+
+## 2026-12-28 — Lane 2A isolated Lane 4A v5 persistence consumer
+
+### Scope
+
+Implement the typed Lane 2A consumer of certified Lane 4A v5 durability
+APIs in isolated development scope. This entry does not submit a PAPER
+order, does not mutate operational PostgreSQL, does not wire the installed
+runtime, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `9610cf3cff3700dfa5810157c6d4fa1c643c0948` /
+  `1f076aab0348e4e4d877f83c3a4893dd26a29810`.
+- Certified Lane 4A v5 `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528`.
+- Independent verifier `9e881e90-d400-4190-adf3-473030a61003` returned
+  `INDEPENDENT_EXACT_TREE_PASS` for that Lane 4A tree, with 173 passed and
+  one designed skip. The skip is not a pass.
+- Combined tests load certified Lane 4A source beside Lane 2A. The
+  installed runtime still does not import Lane 4A.
+
+### Change
+
+`Lane4ADurabilityAdapter` opens a caller-owned transaction, invokes the
+certified consumer, and commits. Freeze and discrepancy evidence is
+committed when a later accounting conflict is raised. Native OCO
+persistence requires supplied distinct broker identities.
+
+### Readiness
+
+Production adapter wiring remains false. Lane 1 integration, guarded
+operational migration, and later economic authority remain outstanding.
+Genuine broker-native OCO observation is unavailable in this isolated
+scope. This entry does not embed its own hash.
+
+## 2026-12-28 — Lane 2A remaining-dependency wording correction
+
+### Scope
+
+Correct leftover adapter text that still named a historical Lane 4A v4
+successor after the published consumer advanced to v5. This entry does not
+submit a PAPER order, does not mutate operational PostgreSQL, and does not
+authorize `LIVE`.
+
+### Evidence
+
+- Parent `6a07e94333b2d4430803eebfac7e9edcea888888` /
+  `8be8943462ff5486c216fad3bf42030211fcb417`.
+- Independent verifier of that parent returned
+  `INDEPENDENT_EXACT_TREE_PASS` for that tree only.
+- Remaining dependency now names a certified Lane 4A successor, not a v4
+  successor.
+
+### Readiness
+
+Independent certification of observed Lane 4A v5 remains pending. This
+entry does not embed its own hash.
+
+## 2026-12-28 — Lane 2A observed Lane 4A consumer advanced from v4 to v5
+
+### Scope
+
+Record that the published Lane 4A branch advanced during Lane 2A
+verification, and update the typed adapter to the newly observed consumer.
+This entry does not alter the Lane 4A branch, does not submit a PAPER
+order, does not mutate operational PostgreSQL, and does not authorize
+`LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `c54275bdf710530a1b8d13fa684a127c1e608a8b` /
+  `7829d82834cf37bbe74c2f4e55844a30fe825e0c`.
+- Independent verifier of that parent returned
+  `INDEPENDENT_EXACT_TREE_FAIL` because the live Lane 4A branch moved.
+- Assignment-time v4 identity `db46b61add7ce10d4ba93defef5538335cdcc925` /
+  `421181c826295240199438d02c8a6ba14540b0e3` remains historical.
+- Newly observed Lane 4A head `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528` publishes
+  `lane4a.trade_completion.5` and adds `persist_native_oco_evidence`.
+- Lane 4A current-state does not claim independent exact-tree verification
+  of the v5 descendant.
+
+### Change
+
+The adapter now records the observed v5 consumer. Compatibility tests
+attest the recorded commit and tree instead of requiring the remote branch
+name to remain frozen.
+
+### Readiness
+
+`LANE2A_IMPORT_ISOLATION_REPAIRED_LANE4A_V4_CERTIFICATION_PENDING` remains
+the assignment classification because neither v4 nor the successor v5
+source is independently certified. Production entrypoint remains unwired.
+`LIVE` remains unauthorized. This entry does not embed its own hash.
+
+## 2026-12-28 — Lane 2A combined-session import isolation and Lane 4A v4 mapping
+
+### Scope
+
+Repair the demonstrated Lane 2A combined-session import-isolation test and
+prepare the smallest typed Lane 2A adapter to the observed Lane 4A v4
+consumer contract. This entry does not repeat approved-trade lifecycle
+engineering, does not submit a PAPER order, does not mutate operational
+PostgreSQL, does not alter the Lane 4A branch, and does not authorize
+`LIVE`.
+
+### Evidence
+
+- Starting Lane 2A identity `765a347452a8cad6004fb8aff66ddf966f3c4922` /
+  `65f3b4f3a7312ff302dbc4f70baee29bfd4d597f`.
+- Failed combined candidate `167eddda39390455f016890b07a1976d523f8db5` /
+  `3844a178e35343ab634ddb2a4150835f7dac59bf`. Standalone isolation passed.
+  After Lane 3A tests imported `swingtrade.lane3a`, the process-global
+  assertion `"swingtrade.lane3a" not in sys.modules` failed.
+- Canonical main `e95fe0c45b6ca0c50e298322372c4c835e277d49` /
+  `77f005fce92215c6b4ec2c9e1a7680f3f70dff0f`.
+- Observed Lane 4A v4 head `db46b61add7ce10d4ba93defef5538335cdcc925` /
+  `421181c826295240199438d02c8a6ba14540b0e3`, contract
+  `lane4a.trade_completion.4`. Lane 4A current-state does not claim
+  independent exact-tree verification of that descendant.
+
+### Change
+
+The isolation test now starts a fresh interpreter, imports only the local
+Lane 2A contract path, validates `lane3a.completion.1`, and fails if that
+child process loaded Lane 3A or loaded the contract from another tree.
+The adapter records the v4 consumer mapping and keeps
+`production_adapter_wired=false`.
+
+### Readiness
+
+`LANE2A_IMPORT_ISOLATION_REPAIRED_LANE4A_V4_CERTIFICATION_PENDING` is the
+intended classification until Lane 4A v4 is independently certified.
+Production entrypoint remains unwired. `LIVE` remains unauthorized. This
+entry does not embed its own hash.
+
+## 2026-12-24 — Lane 2A approved-trade and protective-exit lifecycle
+
+### Scope
+
+Implemented a versioned Lane 2A consumer for an authenticated, durably
+admitted Operator-approved trade instruction. Unprotected AAPL BUY 1 LIMIT
+DAY entries reuse the certified Lane 2 lifecycle. Protective, multi-target,
+and timed exits are modeled offline and remain economically unauthorized.
+
+### Evidence
+
+- Canonical main attested `f081791705498fff14bf064e9ef2357307f83ad4` /
+  `017fc4cd055a7b53346f41f92aa599fe75b07010`.
+- Lane 3A PR #185 inspected read-only at
+  `c214937ca5225047dc1733cf5b2dd95bd4834023` /
+  `468281e60b023d669cdd7c9c18133c9392a32dfb`. Not merged or imported.
+- Alpaca order docs accessed 2026-12-24:
+  `https://docs.alpaca.markets/docs/orders-at-alpaca` and
+  `https://docs.alpaca.markets/reference/postorder`.
+
+### Readiness
+
+Not independently verified, not canonical, not installed. No broker POST.
+`LIVE` remains unauthorized. This entry does not embed its own hash.
+
+## 2026-12-24 — Lane 2A approval integrity and lifecycle hardening
+
+### Scope
+
+Corrected confirmed Lane 2A approval-digest, self-admission, fill-replay,
+expiration-recovery, protective-coverage, timed-exit, and grant-evaluation
+defects on PR #188. This entry does not submit a PAPER order, does not
+mutate operational PostgreSQL, does not install the runtime, and does not
+authorize `LIVE`.
+
+### Evidence
+
+- Starting Lane 2A identity `7083eb447a1bcbdcd590893abaa6e39857362716` /
+  `1591c1c4ab9cd540d326d761dac0a240f03d10f0`.
+- Canonical main remained `f081791705498fff14bf064e9ef2357307f83ad4` /
+  `017fc4cd055a7b53346f41f92aa599fe75b07010`.
+- Lane 4A branch-local source `df3e0ce6daa51229966f947c6c06534ae04089b2` /
+  `d8822d45c20be91f24d5623c34eb0dcbec90f80b` inspected read-only.
+- Behavioral reproductions on the predecessor tree confirmed digest
+  omission, lifecycle self-admission, expiration blocking recovery,
+  duplicate target-fill reduction, timed-exit position mutation, and held
+  legs classified `PROTECTED`.
+
+### Readiness
+
+Not independently verified, not canonical, not installed. Production
+entrypoint remains unwired. `LIVE` remains unauthorized. This entry does
+not embed its own hash.
+
+## 2026-12-24 — Lane 2A attestation after canonical main advanced
+
+### Scope
+
+Record that canonical main advanced during Lane 2A hardening. This branch
+was not rebased, merged, or rewritten.
+
+### Evidence
+
+- Prior start identity remained `f081791705498fff14bf064e9ef2357307f83ad4` /
+  `017fc4cd055a7b53346f41f92aa599fe75b07010`.
+- Current `origin/main` is `7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+  `35598d2f9c89116e441311f7db7a1082244a7616`, matching PR #187 head.
+- Successor files: mixed-history recovery, production runtime listing, and
+  shared current-state/journal records.
+- Lane 2A did not modify `alpaca_paper_historical_recovery.py` or
+  `alpaca_paper_production_runtime.py`.
+
+### Readiness
+
+Lane 1 reconciliation of shared governance files is required before
+integration. This entry does not embed its own hash.
+
+## 2026-12-24 — Lane 2A reinspection of Lane 4A successor
+
+### Scope
+
+Reinspect published Lane 4A after that branch advanced. Lane 2A did not
+modify Lane 4A source.
+
+### Evidence
+
+- Previous inspected identity `df3e0ce6daa51229966f947c6c06534ae04089b2` /
+  `d8822d45c20be91f24d5623c34eb0dcbec90f80b`.
+- Current published identity `b5e8edc6f8d4a9fcb8af9f4beead1a897975015b` /
+  `fb592f4980b5aec561af0d1b571eba49c2ca7e61`.
+- Contract advanced from `lane4a.trade_completion.1` to
+  `lane4a.trade_completion.2`.
+- Protected instructions now fail closed as `PROTECTION_UNSUPPORTED`.
+- Fill-event and position-accounting fields remain unpublished.
+
+### Readiness
+
+`LANE2A_EXTERNAL_CONTRACT_DEPENDENCY_PENDING` remains. This entry does not
+embed its own hash.
+
 ## 2026-12-30 — Lane 1 P0 combined step 3: certified Lane 4A v5 onto commissioning tree
 Lane 1 combined candidate step 3: merged certified Lane 4A v5 PR #189 `d047a300` / `06c5d358` (`lane4a.trade_completion.5`) onto the PR #190 + Accepted ADR-0019 descendant of canonical `e95fe0c` with `--no-ff`. Coordinator docs keep both unique records. Proposed 0005 remains guarded. No provider, operational database, or broker operations.
 
