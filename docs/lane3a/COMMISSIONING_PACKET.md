@@ -1,27 +1,39 @@
 # Lane 3A attended Windows commissioning packet
 
-Classification until Operator authorization:
-`LANE3A_COMMISSIONING_READY_OPERATOR_AUTHORIZATION_REQUIRED`
+Classification until Lane 1 integration of this certified source, sender
+confirmation, operational authority, OAuth consent, custody enrollment, and
+source-bound grants are effective:
+
+`LANE3A_ACCEPTED_ADR0019_COMMISSIONING_SOURCE_PENDING_OPERATIONAL_GATES`
 
 Real addresses and secrets stay in ignored local files only. This packet does
 not itself perform OAuth consent, credential writes, Gmail provider calls,
-broker submission, or `LIVE`. Launching the reviewed preflight below is the
-attended check. Real consent and one-shot send remain later Operator acts.
+broker submission, or `LIVE`.
 
 ## Bound source
 
-Independently certified implementation candidate:
+Launch only from the independently certified successor worktree. The driver
+prints the current HEAD commit and tree. A dirty worktree fails closed.
+The ignored local mailbox file must be present in that worktree and must
+not be committed.
 
-- Commit: `b5db44f2582ed74b8ec641fedf6c220dda7e397d`
-- Tree: `880592154951d1a59fb76bfca0ea0f9a427801b7`
-- Verifier: `c35485b4-4fc3-42d4-9ace-a920d1b06325`
-- Result: `INDEPENDENT_EXACT_TREE_PASS`
+Parent published head before this repair:
 
-A later packet-only descendant must be re-verified before launch. The
-preflight prints the current HEAD commit and tree. A dirty worktree fails
-closed.
+`abbcc40848f04e2757d8246ab5fe07909e7f475d` /
+`cf0d49039c8818e5a1cab4d98766009041e9e0cb`
 
-Worktree: `D:\SwingTrade\lane3a-trade-completion`
+Failed combined source that exposed the stale Proposed-ADR tests:
+
+`167eddda39390455f016890b07a1976d523f8db5` /
+`3844a178e35343ab634ddb2a4150835f7dac59bf`
+
+Those identities are not transferred to this descendant. Launch the tree
+printed by the driver. This descendant cannot embed its own hash.
+
+Worktree: `D:\SwingTrade\lane3a-commissioning-driver`
+
+Do not launch from `D:\SwingTrade\lane1-pr185-reconcile` or
+`D:\SwingTrade\lane3a-trade-completion`.
 
 Production StatsEdge custody target, never used by this packet:
 
@@ -31,135 +43,116 @@ Lane 3A custody target:
 
 `swing-trading/lane3a/gmail/dev/refresh-token`
 
-## Required identities
+## Driver
 
-- Approval recipient and reply mailbox: already configured locally; do not
-  re-enter them into Git or chat
-- Sending account: unconfirmed until authenticated Gmail profile check and
-  Operator confirmation
-- Preferred design: sender and recipient are the same mailbox after that check
+Exact driver paths:
 
-## Google Desktop OAuth facts
+- `scripts/lane3a_commissioning_driver.ps1`
+- `scripts/lane3a_commissioning_driver.py`
 
-Source: Google, "OAuth 2.0 for Desktop Apps",
-https://developers.google.com/identity/protocols/oauth2/native-app, accessed
-2026-12-24.
-
-- Incremental authorization is not supported for installed apps or devices.
-- The existing StatsEdge refresh token does not gain `gmail.send` automatically.
-- Lane 3A uses a separate Desktop authorization requesting both
-  `https://www.googleapis.com/auth/gmail.readonly` and
-  `https://www.googleapis.com/auth/gmail.send` with PKCE S256.
-- The resulting refresh token is stored only at the Lane 3A target.
-
-## Feature gate
-
-Keep `TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED=False`.
-
-Commissioning activation requires all of:
-
-- exact certified source SHA/tree
-- authenticated local private grant file
-- Lane 3A custody identity
-- verified OAuth scopes
-- verified Gmail mailbox identity
-- separate send and reply capabilities
-- valid grant expiration and revocation state
-- one-send budget
-- two-list / five-GET reply budget
-- real endpoint allowlist
-- PAPER-only workflow context
-- zero brokerage authorization
-
-A grant file, environment variable, caller flag, or fixture object alone does
-not activate Gmail network operations.
-
-## Reviewed preflight
-
-Run from `D:\SwingTrade\lane3a-trade-completion`. This preflight does not send
-mail, read either refresh token, enroll credentials, or submit a broker order.
+PowerShell 5.1 launch:
 
 ```powershell
 $ErrorActionPreference = "Stop"
-Set-Location "D:\SwingTrade\lane3a-trade-completion"
-$commit = git rev-parse HEAD
-$tree = git rev-parse "HEAD^{tree}"
-Write-Host "LANE3A_COMMIT=$commit"
-Write-Host "LANE3A_TREE=$tree"
-$status = git status --porcelain
-if ($status) { throw "WORKTREE_DIRTY" }
-$prod = git -C "D:\swing-trading-automation" rev-parse HEAD
-Write-Host "PRODUCTION_HEAD=$prod"
-if ($prod -ne "70e20d191d0f0abe9a5ad12562fafc2aaee2b63a") {
-  throw "PRODUCTION_CHECKOUT_CHANGED"
-}
-$env:PYTHONPATH = "D:\SwingTrade\lane3a-trade-completion\src"
-py -3 -c "from swingtrade.lane3a.gmail_commission import commissioning_preflight; from swingtrade.lane3a.gmail_grant import SourceIdentity; from swingtrade.lane3a.gate import TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED; import json,subprocess; commit=subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip(); tree=subprocess.check_output(['git','rev-parse','HEAD^{tree}'], text=True).strip(); report=commissioning_preflight(SourceIdentity(commit, tree)); report['feature_gate']=TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED; print(json.dumps(report, sort_keys=True))"
+Set-Location "D:\SwingTrade\lane3a-commissioning-driver"
+powershell -NoProfile -File .\scripts\lane3a_commissioning_driver.ps1
 ```
 
-Expected preflight while Operator authorization remains pending:
+The Operator already issued
+`OPERATOR_ADR0019_LANE3A_OFFLINE_WINDOWS_CREDENTIAL_CUSTODY_OPTION_A_ACCEPTED`
+as design/policy. Lane 1 recorded Accepted Option A on successor
+`828ab1053d4d3f42a7a3cd6a7d6a391ad98efeff`. This specialist branch keeps
+the ADR file Status Proposed so Lane 1 can preserve that Accepted record
+during canonical reconciliation. This branch does not silently import or
+rewrite that record.
 
-- `sender_confirmed=false` until the Operator confirms the sending account
-- `send_authorized=false`
-- `reply_authorized=false`
-- `commissioning_active=false`
-- `broker_submissions=0`
-- `feature_gate=false`
-- recipient and reply configured
-- same mailbox true
-- Lane 3A custody target named
-- production credential unread
+While this branch's ADR file remains Proposed, the driver reports
+`ADR0019_PROPOSED`, exits 2, and makes zero Gmail or credential calls.
+When ADR-0019 is Accepted, that design gate clears and the driver still
+fails closed on the next unmet operational gate: recipient, sender,
+operational authority, or source-bound grants.
 
-## Attended procedure after Operator authorization
+Accepted ADR-0019 is not operational permission. Native custody, Desktop
+OAuth consent, token exchange, refresh-token write, and grant issuance
+require ignored `.lane3a-operational.json` bound to the exact commit and
+tree. A caller boolean, an Accepted ADR, or a one-send grant cannot
+substitute. Missing, stale, revoked, or wrong-source authority fails
+closed. The driver does not auto-create grants.
 
-Do not start this section until the Operator has authorized OAuth consent,
-Lane 3A custody enrollment, and the one-shot campaign for the certified
-SHA/tree.
+When every required gate is effective, the same command continues through
+Desktop OAuth, Lane 3A-only enrollment, source-bound grants, one send,
+bounded reply intake, correlation, acceptance-only recording, and replay
+rejection. It does not flip `TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED`.
+An UNKNOWN send is persisted atomically and is not retried.
 
-1. Verify exact source SHA/tree against the independently certified candidate.
-2. Confirm the actual Gmail sender account.
+## Required identities
+
+- Approval recipient and reply mailbox: already configured locally
+- Sender identity: pending Operator confirmation that the configured mailbox
+  is the account to authenticate for sending
+- Feature gate: `TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED=False`
+
+## Required Operator actions after this source is certified
+
+1. Confirm the authenticated Gmail sender is the configured mailbox.
+2. Issue source-exact operational authority for OAuth enrollment and Lane 3A
+   custody.
+3. Complete Google Desktop OAuth consent for both required scopes.
+4. Allow Lane 3A-only refresh-token enrollment at the Lane 3A target.
+5. Issue source-bound send and reply grants.
+6. Send one genuine reply to the commissioning request.
+
+ADR-0019 Option A is already accepted as design/policy. It is not a
+second design decision. Actual operational authority, Google OAuth
+consent, credential enrollment, sender confirmation, and real Gmail
+sending remain separate operational gates.
+
+The Operator already authorized one bounded Gmail test send after those
+gates. Integration of this successor remains a separate Lane 1 decision.
+
+## Required grants and budgets
+
+- Separate operational authority for Desktop OAuth and Lane 3A custody
+- Separate Desktop OAuth consent for `gmail.readonly` and `gmail.send`
+- Lane 3A-only refresh-token enrollment
+- Source-bound send grant, budget 1
+- Source-bound reply grant, list budget 2 and GET budget 5
+- Direct `LiveGmailPort.get_message` calls consume the same durable GET budget
+- Discovery query: `in:inbox subject:"TRADE APPROVAL REQUIRED"`
+
+## Attended procedure after gates are effective
+
+1. Verify exact source SHA/tree.
+2. Confirm the authenticated Gmail sender.
 3. Verify the already configured recipient/reply mailbox.
-4. Confirm the sender/recipient identity relationship.
-5. Obtain required Operator OAuth and custody authorization.
-6. Run the separately approved Desktop OAuth consent for both required scopes.
-7. Store the refresh token at `swing-trading/lane3a/gmail/dev/refresh-token`.
+4. Confirm sender/recipient identity relationship.
+5. Verify source-exact operational authority.
+6. Complete Google Desktop OAuth consent. Do not bypass consent.
+7. Store the refresh token only at the Lane 3A target.
 8. Verify scope and mailbox identity without revealing secrets.
-9. Establish authentic send and reply grants bound to the certified SHA/tree.
-10. Verify the commissioning feature gate remains default-denied until
-    activation succeeds.
+9. Establish authentic send and reply grants.
+10. Activate commissioning without flipping the committed feature gate.
 11. Send exactly one approval-request message.
-12. Verify Gmail acknowledgment and receipt.
+12. Reconcile the actual provider response. If UNKNOWN, do not retry.
 13. Obtain one genuine Operator reply.
-14. Retrieve the reply within the accepted budget using
-    `in:inbox subject:"TRADE APPROVAL REQUIRED"`.
-15. Validate reply provenance, economics, and revision.
-16. Require attended economic confirmation.
-17. Record one accepted approval state.
-18. Replay the same reply without creating another approval.
+14. Retrieve the reply within the list/GET budget.
+15. Validate request, digest, and revision correlation.
+16. Require attended confirmation. Do not manufacture economic approval from
+    a test message.
+17. Record acceptance-only email evidence. Do not create an executable broker
+    instruction.
+18. Replay the same reply and require no second approval.
 19. Verify no Alpaca submission.
 20. Produce sanitized acceptance evidence.
-21. Revoke or disable commissioning capabilities as required.
+21. Roll back Lane 3A grants only if required.
 
-Do not install a reply-poll scheduler.
-Do not submit an Alpaca order.
-Do not mutate production PostgreSQL.
-Do not read, overwrite, replace, delete, migrate, or revoke the production
-StatsEdge credential.
+## Rollback and UNKNOWN
 
-## Unknown send
-
-If the provider outcome is unknown, do not retry. Reconcile by the stable
-outgoing identity first.
-
-## Rollback
-
-Revoke the Lane 3A send and reply-intake grants, leave the feature gate false,
-leave the production StatsEdge token and poller unchanged, and leave Lane 2
-and Lane 4 unchanged. Delete only the Lane 3A custody target if rollback of
-enrollment is required.
+If the send outcome is unknown, do not retry. Revoke Lane 3A grants, leave
+the production StatsEdge token and poller unchanged, and leave Lane 2A and
+Lane 4A unchanged.
 
 ## Acceptance evidence
 
-One sent request, verified receipt, one genuine reply, authorized ingest,
-correlation, completed economics, one approval, replay rejection, zero broker
-orders. Synthetic tests are not live acceptance.
+Sanitized evidence records send outcome, reply count, zero broker orders, and
+`executable_trade=false`. Synthetic tests are not live acceptance.

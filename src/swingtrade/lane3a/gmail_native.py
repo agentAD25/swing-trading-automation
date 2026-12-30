@@ -87,8 +87,16 @@ class FakeNativeBindings:
 class WindowsAdvapi32Bindings:
     """Real Windows Credential Manager calls. Construction is fail-closed."""
 
-    def __init__(self, *, operational_authorized: object = False) -> None:
-        if operational_authorized is not True:
+    def __init__(
+        self,
+        *,
+        operational_authorized: object = False,
+        operational_authority: object = None,
+    ) -> None:
+        from swingtrade.lane3a.gmail_operational import operational_authority_allowed
+
+        del operational_authorized
+        if not operational_authority_allowed(operational_authority):
             raise TradeCompletionRejected("NATIVE_CUSTODY_UNAUTHORIZED")
         if sys.platform != "win32":
             raise TradeCompletionRejected("UNSUPPORTED_OS")
@@ -202,10 +210,17 @@ class WindowsAdvapi32Bindings:
         return getpass.getuser()
 
 
-def open_windows_native_port(*, operational_authorized: object = False) -> object:
-    """Open the real Windows port only after operational authorization."""
+def open_windows_native_port(
+    *,
+    operational_authorized: object = False,
+    operational_authority: object = None,
+) -> object:
+    """Open the real Windows port only after authenticated operational authority."""
 
     from swingtrade.lane3a.gmail_custody import NativeLane3ACredentialPort
 
-    bindings = WindowsAdvapi32Bindings(operational_authorized=operational_authorized)
+    bindings = WindowsAdvapi32Bindings(
+        operational_authorized=operational_authorized,
+        operational_authority=operational_authority,
+    )
     return NativeLane3ACredentialPort(bindings)
