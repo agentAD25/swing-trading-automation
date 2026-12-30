@@ -6,13 +6,13 @@ from decimal import Decimal
 
 import pytest
 from sqlalchemy import text
+
+from swingtrade.lane2a.errors import Lane2ARejected
+from swingtrade.lane2a.lane4a_consumer import Lane4ADurabilityAdapter
 from swingtrade.lane4a.errors import (
     TradeCompletionDurabilityConflict,
     TradeCompletionDurabilityRejected,
 )
-
-from swingtrade.lane2a.errors import Lane2ARejected
-from swingtrade.lane2a.lane4a_consumer import Lane4ADurabilityAdapter
 from tests.integration.lane2a_v5_support import (
     NOW,
     binding,

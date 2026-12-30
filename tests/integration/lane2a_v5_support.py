@@ -1,12 +1,14 @@
-"""Combined-tree helpers for Lane 2A v5 consumer tests.
+"""Lane 2A v5 consumer helpers.
 
-Lane 4A source is loaded from the certified sibling checkout. These helpers
-never target operational PostgreSQL ports or databases.
+On a combined tree, Lane 4A is loaded in-tree. Isolated Lane 2A checkouts
+still load the certified sibling source. These helpers never target
+operational PostgreSQL ports or databases.
 """
 
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -35,8 +37,6 @@ PAPER_HOST = "paper-api.alpaca.markets"
 
 
 def _git(root: Path, *args: str) -> str:
-    import subprocess
-
     completed = subprocess.run(
         ["git", *args],
         cwd=str(root),
@@ -49,9 +49,19 @@ def _git(root: Path, *args: str) -> str:
     return completed.stdout.strip()
 
 
+def _in_tree_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
 def extend_lane4a_package_path() -> Path:
     """Load Lane 4A beside Lane 2A without replacing the Lane 2A package."""
 
+    in_tree = _in_tree_root()
+    if (in_tree / "src" / "swingtrade" / "lane4a").is_dir():
+        src = in_tree / "src"
+        if str(src) not in sys.path:
+            sys.path.insert(0, str(src))
+        return in_tree
     root = Path(os.environ.get(LANE4A_ROOT_ENV, str(DEFAULT_LANE4A_ROOT)))
     src = root / "src"
     package = src / "swingtrade" / "lane4a"
@@ -69,9 +79,21 @@ def extend_lane4a_package_path() -> Path:
 
 
 def ensure_certified_lane4a_source() -> Path:
-    """Attest the certified Lane 4A commit and tree after extending the package path."""
+    """Attest certified Lane 4A v5 identity. Combined trees use in-tree ancestry."""
 
     root = extend_lane4a_package_path()
+    in_tree = _in_tree_root()
+    if root == in_tree:
+        completed = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", LANE4A_OBSERVED_COMMIT, "HEAD"],
+            cwd=str(in_tree),
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if completed.returncode != 0:
+            raise AssertionError("LANE4A_CERTIFIED_SOURCE_MISMATCH")
+        return root
     head = _git(root, "rev-parse", "HEAD")
     tree = _git(root, "rev-parse", "HEAD^{tree}")
     if head != LANE4A_OBSERVED_COMMIT or tree != LANE4A_OBSERVED_TREE:

@@ -7,6 +7,9 @@ from pathlib import Path
 
 
 def pytest_configure() -> None:
+    here = Path(__file__).resolve().parents[1]
+    if (here / "src" / "swingtrade" / "lane4a").is_dir():
+        return
     root = Path(
         os.environ.get(
             "LANE4A_SOURCE_ROOT",
