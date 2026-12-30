@@ -42,7 +42,8 @@ record_nested_broker_observation(
 coverage group. Parent broker identity must match the stored parent fill
 observation. Provenance is `BROKER_OBSERVATION` or
 `DISPOSABLE_TEST_OBSERVATION`. A coverage-group string is not native OCO
-proof. Caller `coverage_verified=True` is not proof.
+proof. Caller `coverage_verified=True` is not proof. Nested and terminal
+observation writes remain `LedgerRejected` until Option A is accepted.
 
 ## Verified risk-reducing close
 

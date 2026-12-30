@@ -718,6 +718,7 @@ def record_nested_broker_observation(
 ) -> NestedBrokerObservation:
     """Persist Lane 2 nested parent/child identities. This does not parse broker payloads."""
 
+    _require_policy()
     document = _nested_document(observation)
     _require_transaction(connection)
     savepoint = _begin_savepoint(connection)
@@ -771,6 +772,7 @@ def record_broker_child_terminal_observation(
 ) -> BrokerChildTerminalObservation:
     """Persist one broker-authoritative terminal child observation."""
 
+    _require_policy()
     document = _terminal_document(observation)
     _require_transaction(connection)
     savepoint = _begin_savepoint(connection)

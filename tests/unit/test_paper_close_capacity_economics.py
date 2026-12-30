@@ -157,6 +157,28 @@ def test_proposed_close_capacity_is_default_denied() -> None:
             _request(parent, digest, _close_intent()),
             event_id="event_close_denied",
         )
+    with pytest.raises(LedgerRejected):
+        record_nested_broker_observation(connection, _oco_observation(parent, digest))
+    reservation = CloseReservation(
+        reservation_id="reserve_denied_01",
+        parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+        quantity=Decimal("2"),
+        coverage_group="",
+        coverage_verified=False,
+        broker_order_id="brkstop001",
+        account_binding=ACCOUNT,
+    )
+    with pytest.raises(LedgerRejected):
+        record_close_reservation(connection, reservation)
+    with pytest.raises(LedgerRejected):
+        record_broker_child_terminal_observation(
+            connection,
+            _terminal(
+                reservation,
+                observation_id="observe_denied_01",
+                broker_status="canceled",
+            ),
+        )
 
 
 def test_verified_close_does_not_consume_new_exposure_capacity(
