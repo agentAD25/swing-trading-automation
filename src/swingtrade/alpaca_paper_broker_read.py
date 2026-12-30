@@ -307,6 +307,15 @@ def observe_broker_read(
     )
 
 
+def observe_client_order(broker_client_order_id: str) -> object:
+    """Read one PAPER order by client identity. This does not submit."""
+
+    decision = read_paper_broker("order_client", client_order_id=broker_client_order_id)
+    if decision.observation is None:
+        raise BrokerReadError("ORDER_UNCONFIRMED")
+    return decision.observation
+
+
 def read_paper_broker(
     route: str, *, client_order_id: str | None = None, order_id: str | None = None
 ) -> BrokerReadDecision:

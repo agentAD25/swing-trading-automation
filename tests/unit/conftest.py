@@ -19,3 +19,18 @@ def isolate_sitting_evidence(
         "swingtrade.alpaca_paper_evidence.evidence_directory",
         lambda: isolated,
     )
+
+
+@pytest.fixture(autouse=True)
+def isolate_fill_observation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unit tests never open a live PAPER GET while persisting fills."""
+
+    from swingtrade.alpaca_paper_broker_read import BrokerReadError
+
+    def _offline(_client_order_id: str) -> object:
+        raise BrokerReadError("ORDER_UNCONFIRMED")
+
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_broker_read.observe_client_order",
+        _offline,
+    )

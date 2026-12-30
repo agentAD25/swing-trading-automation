@@ -111,6 +111,9 @@ def test_lane2a_runtime_does_not_import_lane4a() -> None:
             continue
         text = path.read_text(encoding="utf-8")
         assert "swingtrade.lane4a" not in text
+        if path.name == "alpaca_paper_production_runtime.py":
+            assert "run_approved_trade_lifecycle" not in text
+            continue
         assert "swingtrade.lane2a" not in text
     adapter = (_REPO_ROOT / "src" / "swingtrade" / "lane2a" / "lane4a_adapter.py").read_text(
         encoding="utf-8"

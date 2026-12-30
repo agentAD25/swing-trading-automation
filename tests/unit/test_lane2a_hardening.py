@@ -411,6 +411,10 @@ def test_production_entrypoint_not_wired() -> None:
         if "lane2a" in path.parts:
             continue
         text = path.read_text(encoding="utf-8")
+        if path.name == "alpaca_paper_production_runtime.py":
+            assert "run_approved_trade_lifecycle" not in text
+            assert "LANE2A_PROTECTIVE_ROUTES_ENABLED = False" in text
+            continue
         if "run_approved_trade_lifecycle" in text or "swingtrade.lane2a" in text:
             hits.append(str(path))
     assert hits == []

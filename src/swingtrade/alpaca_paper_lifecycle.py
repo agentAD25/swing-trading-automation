@@ -896,6 +896,7 @@ def run_lifecycle(
     release_id: str = "",
     release_store: object | None = None,
     close_context: object | None = None,
+    observe_order: Callable[[str], object] | None = None,
 ) -> LifecycleResult:
     """Persist, confirm, and dispatch only through an authorized or synthetic boundary."""
 
@@ -1231,7 +1232,7 @@ def run_lifecycle(
             broker_order_id=_optional_text(response.get("id")),
             broker_status=_optional_text(response.get("status")),
         )
-        return LifecycleResult(
+        recorded = LifecycleResult(
             outcome,
             intent.intent_id,
             writer_digest,
@@ -1240,6 +1241,22 @@ def run_lifecycle(
             calls,
             False,
         )
+        if outcome == "ACKNOWLEDGED" and observe_order is not None:
+            filled_result = _persist_acknowledged_terminal_fill(
+                order,
+                ledger,
+                now=observed.observed_at,
+                open_writer=open_writer,
+                open_reader=open_reader,
+                commit=commit,
+                close=close,
+                observe_order=observe_order,
+                digest=writer_digest,
+                submit_calls=calls,
+            )
+            if filled_result is not None:
+                return filled_result
+        return recorded
     finally:
         _close_all()
 
@@ -1326,6 +1343,7 @@ def invoke_operational_lifecycle(
     release_id: str = "",
     release_store: object | None = None,
     close_context: object | None = None,
+    observe_order: Callable[[str], object] | None = None,
 ) -> LifecycleResult:
     """Operational CLI entry. Production callers never pass a synthetic boundary."""
 
@@ -1345,6 +1363,7 @@ def invoke_operational_lifecycle(
         release_id=release_id,
         release_store=release_store,
         close_context=close_context,
+        observe_order=observe_order,
     )
 
 
@@ -1649,6 +1668,58 @@ def accepted_writer_digest(intent: PaperIntent) -> str:
         "time_in_force": intent.time_in_force,
     }
     return input_digest(economic)
+
+
+def _persist_acknowledged_terminal_fill(
+    order: ApprovedOrder,
+    ledger: PaperLedger,
+    *,
+    now: datetime,
+    open_writer: Callable[[], object],
+    open_reader: Callable[[], object],
+    commit: Callable[[object], None],
+    close: Callable[[object], None] | None,
+    observe_order: Callable[[str], object],
+    digest: str,
+    submit_calls: int,
+) -> LifecycleResult | None:
+    """Promote a broker-observed terminal fill. Never submits another order."""
+
+    from swingtrade.alpaca_paper_broker_read import BrokerReadError
+
+    try:
+        filled = reconcile_acknowledged_fill(
+            order,
+            ledger,
+            now=now,
+            open_writer=open_writer,
+            open_reader=open_reader,
+            commit=commit,
+            close=close,
+            observe_order=observe_order,
+            digest=digest,
+        )
+    except GrantError as error:
+        if error.reason in {
+            "ORDER_UNCONFIRMED",
+            "RECONCILE_REQUIRED",
+            "HISTORICAL_IDENTITY_MISSING",
+        }:
+            return None
+        raise
+    except BrokerReadError:
+        return None
+    if filled.reason != "FILL":
+        return None
+    return LifecycleResult(
+        "FILL",
+        filled.intent_id,
+        filled.digest,
+        filled.broker_client_order_id,
+        "FILL",
+        submit_calls,
+        False,
+    )
 
 
 def reconcile_acknowledged_fill(
