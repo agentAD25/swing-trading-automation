@@ -31,6 +31,10 @@ from swingtrade.alpaca_paper_campaign import (
     load_verified_campaign,
     require_same_account,
 )
+from swingtrade.alpaca_paper_fill_economics import (
+    persist_authenticated_fill_economics,
+    recover_authenticated_terminal_economics,
+)
 from swingtrade.alpaca_paper_grant import PRODUCTION_PUBLIC_MODULUS, GrantError
 from swingtrade.alpaca_paper_observations import FRESHNESS
 from swingtrade.alpaca_paper_order_sim import (
@@ -742,6 +746,7 @@ def require_prerequisites(
     observed: ObservationSet,
     *,
     now: datetime,
+    verified_close: bool = False,
 ) -> None:
     """Refuse stale, mismatched, or over-limit facts before any persist."""
 
@@ -766,7 +771,9 @@ def require_prerequisites(
         raise GrantError("MARKET_NOT_TRADABLE")
     if observed.open_orders >= MAX_OPEN:
         raise GrantError("OPEN_ORDER_LIMIT")
-    if observed.day_count >= MAX_NEW_PER_DAY or observed.campaign_count >= MAX_NEW_CAMPAIGN:
+    if not verified_close and (
+        observed.day_count >= MAX_NEW_PER_DAY or observed.campaign_count >= MAX_NEW_CAMPAIGN
+    ):
         raise GrantError("RISK_LIMIT_EXHAUSTED")
     if order.side == "SELL":
         if observed.position <= 0:
@@ -925,7 +932,8 @@ def run_lifecycle(
                 0,
                 False,
             )
-        require_prerequisites(order, session, observed, now=now)
+        verified_close = order.side == "SELL" and close_context is not None
+        require_prerequisites(order, session, observed, now=now, verified_close=verified_close)
         if order.side == "SELL":
             _require_close_only_sell(
                 order,
@@ -934,6 +942,12 @@ def run_lifecycle(
                 synthetic=synthetic,
                 close_context=close_context,
             )
+        if verified_close and (
+            observed.day_count >= MAX_NEW_PER_DAY or observed.campaign_count >= MAX_NEW_CAMPAIGN
+        ):
+            from swingtrade.alpaca_paper_verified_close import require_verified_close_runtime
+
+            require_verified_close_runtime()
         if synthetic is None:
             authorize_campaign()
         if prior_digest is not None:
@@ -1023,7 +1037,7 @@ def run_lifecycle(
         counts = ledger.counters(
             reader, intent.campaign_id, intent.session_id, intent.daily_risk_id
         )
-        if counts["admissions"] > MAX_NEW_PER_DAY:
+        if not verified_close and counts["admissions"] > MAX_NEW_PER_DAY:
             raise GrantError("RISK_LIMIT_EXHAUSTED")
         if not admission.inserted:
             return LifecycleResult(
@@ -1221,6 +1235,20 @@ def run_lifecycle(
                 calls,
                 False,
             )
+        if outcome in {"FILL", "ACKNOWLEDGED"}:
+            economics_source: object = response
+            if outcome == "FILL" and observe_order is not None:
+                economics_source = observe_order(broker_id)
+            _persist_observed_fill_economics(
+                order,
+                intent,
+                writer_digest,
+                economics_source,
+                broker_id,
+                open_writer=lambda: _open(open_writer),
+                commit=commit,
+                observed_at=observed.observed_at,
+            )
         _record(
             ledger,
             lambda: _open(open_writer),
@@ -1241,6 +1269,10 @@ def run_lifecycle(
             calls,
             False,
         )
+        if outcome == "FILL":
+            recover_authenticated_terminal_economics(
+                _open(open_reader), intent_id=intent.intent_id, digest=writer_digest
+            )
         if outcome == "ACKNOWLEDGED" and observe_order is not None:
             filled_result = _persist_acknowledged_terminal_fill(
                 order,
@@ -1758,6 +1790,9 @@ def reconcile_acknowledged_fill(
         fill_quantity = str(getattr(recovered, "fill_quantity", "") or "")
         stored_broker = str(getattr(recovered, "broker_order_id", "") or "")
         if outcome == "FILL" and fill_quantity in {"1", "1.0", canonical_decimal(order.quantity)}:
+            recover_authenticated_terminal_economics(
+                reader, intent_id=intent.intent_id, digest=writer_digest
+            )
             return LifecycleResult(
                 "FILL",
                 intent.intent_id,
@@ -1794,6 +1829,17 @@ def reconcile_acknowledged_fill(
             raise GrantError("BROKER_IDENTITY_CONFLICT")
         if qty is not None and Decimal(str(qty)) != order.quantity:
             raise GrantError("BROKER_IDENTITY_CONFLICT")
+        if filled_qty is not None and Decimal(str(filled_qty)) > 0:
+            _persist_observed_fill_economics(
+                order,
+                intent,
+                writer_digest,
+                observed,
+                broker_id,
+                open_writer=lambda: _open(open_writer),
+                commit=commit,
+                observed_at=now,
+            )
         if status != "filled" or filled_qty is None or Decimal(str(filled_qty)) != order.quantity:
             return LifecycleResult(
                 "RECONCILE_REQUIRED",
@@ -1823,6 +1869,9 @@ def reconcile_acknowledged_fill(
             raise GrantError("COMMIT_UNCONFIRMED")
         if getattr(confirmed, "authorizes_submission", False):
             raise GrantError("WRITER_AUTHORIZATION_REJECTED")
+        recover_authenticated_terminal_economics(
+            confirmed_reader, intent_id=intent.intent_id, digest=writer_digest
+        )
         return LifecycleResult(
             "FILL",
             intent.intent_id,
@@ -1834,6 +1883,32 @@ def reconcile_acknowledged_fill(
         )
     finally:
         _close_all()
+
+
+def _persist_observed_fill_economics(
+    order: ApprovedOrder,
+    intent: PaperIntent,
+    digest: str,
+    observation: object,
+    broker_client_order_id: str,
+    *,
+    open_writer: Callable[[], object],
+    commit: Callable[[object], None],
+    observed_at: datetime,
+) -> None:
+    """Persist authenticated fill prices after a broker observation. Never submits."""
+
+    writer = open_writer()
+    persist_authenticated_fill_economics(
+        writer,
+        order=order,
+        intent=intent,
+        digest=digest,
+        observation=observation,
+        broker_client_order_id=broker_client_order_id,
+        observed_at=observed_at,
+    )
+    _commit(commit, writer)
 
 
 _CONSUMED_RELEASES: set[str] = set()
