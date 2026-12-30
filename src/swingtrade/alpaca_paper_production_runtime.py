@@ -163,9 +163,13 @@ def run_runtime_cycle(
             quantity=instruction.get("quantity", ""),
             limit_price=instruction.get("limit_price", ""),
         )
-        from swingtrade.alpaca_paper_close_only import refuse_unattended_sell
+        from swingtrade.alpaca_paper_close_only import (
+            refuse_unattended_market,
+            refuse_unattended_sell,
+        )
 
         refuse_unattended_sell(instruction.get("side", ""))
+        refuse_unattended_market(instruction.get("order_type", "LIMIT"))
         restart = classify_restart_state(
             consume_classes=[] if consume_classes is None else consume_classes,
             submission_state=submission_state,
@@ -294,9 +298,13 @@ def dispatch_production(
             quantity=instruction.get("quantity", ""),
             limit_price=instruction.get("limit_price", ""),
         )
-        from swingtrade.alpaca_paper_close_only import refuse_unattended_sell
+        from swingtrade.alpaca_paper_close_only import (
+            refuse_unattended_market,
+            refuse_unattended_sell,
+        )
 
         refuse_unattended_sell(instruction.get("side", ""))
+        refuse_unattended_market(instruction.get("order_type", "LIMIT"))
         observed_classes = consume_classes
         if observed_classes is None and os.environ.get("LANE2_UNATTENDED_RUNTIME") == "1":
             observed_classes = inspect_durable_consume_classes()
@@ -374,9 +382,13 @@ def classify_unattended_sitting(
     instruction_id = instruction.get("instruction_id", "")
     if instruction_id in {"", "direct_aapl_test_a"}:
         raise GrantError("HISTORICAL_TEST_A_QUARANTINED")
-    from swingtrade.alpaca_paper_close_only import refuse_unattended_sell
+    from swingtrade.alpaca_paper_close_only import (
+        refuse_unattended_market,
+        refuse_unattended_sell,
+    )
 
     refuse_unattended_sell(instruction.get("side", ""))
+    refuse_unattended_market(instruction.get("order_type", "LIMIT"))
     try:
         limit_price = Decimal(instruction.get("limit_price", ""))
         quantity = Decimal(instruction.get("quantity", ""))
@@ -513,9 +525,13 @@ def classify_unattended_statsedge_sitting(
     instruction_id = instruction.get("instruction_id", "")
     if instruction_id in {"", "direct_aapl_test_a"}:
         raise GrantError("HISTORICAL_TEST_A_QUARANTINED")
-    from swingtrade.alpaca_paper_close_only import refuse_unattended_sell
+    from swingtrade.alpaca_paper_close_only import (
+        refuse_unattended_market,
+        refuse_unattended_sell,
+    )
 
     refuse_unattended_sell(instruction.get("side", ""))
+    refuse_unattended_market(instruction.get("order_type", "LIMIT"))
     from swingtrade.alpaca_paper_acceptance_cli import (
         production_admission_counts,
         production_close,
@@ -642,8 +658,12 @@ def inspect_durable_consume_classes() -> list[str]:
         rows = execute(text("SELECT canonical_result FROM idempotency_records")).scalars().all()
         classes: list[str] = []
         for row in rows:
-            if isinstance(row, dict) and row.get("kind") == "paper_release_consume":
+            if not isinstance(row, dict):
+                raise GrantError("DURABLE_INSPECT_FAILED")
+            if row.get("kind") == "paper_release_consume":
                 classes.append(classify_consume_record(row))
+            elif row.get("release_id") and row.get("instruction_id"):
+                raise GrantError("DURABLE_INSPECT_FAILED")
         rollback = getattr(connection, "rollback", None)
         if callable(rollback):
             rollback()
@@ -678,9 +698,13 @@ def issue_unattended_operational_release(
     instruction_id = instruction.get("instruction_id", "")
     if instruction_id in {"", "direct_aapl_test_a"}:
         raise GrantError("HISTORICAL_TEST_A_QUARANTINED")
-    from swingtrade.alpaca_paper_close_only import refuse_unattended_sell
+    from swingtrade.alpaca_paper_close_only import (
+        refuse_unattended_market,
+        refuse_unattended_sell,
+    )
 
     refuse_unattended_sell(instruction.get("side", ""))
+    refuse_unattended_market(instruction.get("order_type", "LIMIT"))
     from pathlib import Path
 
     from swingtrade.alpaca_paper_campaign import (
@@ -750,7 +774,7 @@ def issue_unattended_operational_release(
         instruction_id=instruction_id,
         economic_digest=economic_identity(order),
         quantity=canonical_decimal(quantity),
-        limit_price=canonical_decimal(price),
+        limit_price=canonical_decimal(price) if price is not None else "",
         order_type="LIMIT",
         time_in_force="DAY",
         symbol=symbol,
@@ -869,12 +893,24 @@ def reconcile_published_acknowledged_fill(
                 historical = None
             if historical is not None:
                 try:
-                    release_limit = Decimal(str(fields.get("limit_price", "")))
                     release_qty = Decimal(str(fields.get("quantity", "1")))
                 except (InvalidOperation, ValueError):
-                    raise GrantError("LIMIT_PRICE_REJECTED") from None
-                if historical.intent.limit_price != release_limit:
-                    raise GrantError("HISTORICAL_LIMIT_MISMATCH")
+                    raise GrantError("QUANTITY_REJECTED") from None
+                release_type = str(fields.get("order_type") or historical.intent.order_type).upper()
+                if historical.intent.order_type == "market" or release_type == "MARKET":
+                    if (
+                        historical.intent.order_type != "market"
+                        or historical.intent.limit_price is not None
+                        or str(fields.get("limit_price") or "") != ""
+                    ):
+                        raise GrantError("LIMIT_PRICE_REJECTED")
+                else:
+                    try:
+                        release_limit = Decimal(str(fields.get("limit_price", "")))
+                    except (InvalidOperation, ValueError):
+                        raise GrantError("LIMIT_PRICE_REJECTED") from None
+                    if historical.intent.limit_price != release_limit:
+                        raise GrantError("HISTORICAL_LIMIT_MISMATCH")
                 if historical.intent.quantity != release_qty:
                     raise GrantError("QUANTITY_REJECTED")
                 if str(fields.get("side", "")) not in {"", historical.intent.side}:

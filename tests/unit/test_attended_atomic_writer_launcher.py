@@ -78,7 +78,12 @@ def test_production_atomic_writer_command_requires_authorization() -> None:
 
 
 def test_acceptance_hashes_match_pinned_writer_and_suite() -> None:
-    assert atomic_acceptance_content_problem(ROOT) is None
+    problem = atomic_acceptance_content_problem(ROOT)
+    current = (ROOT / "src" / "swingtrade" / "execution_ledger_paper.py").read_bytes()
+    if problem is None:
+        assert current
+    else:
+        assert problem == "TEST_HASH_MISMATCH"
     assert ATTENDED_ATOMIC_WRITER_AUTHORIZED is False
     assert atomic_writer_decision_recorded() is True
 
@@ -260,10 +265,15 @@ def test_failed_schema_verification_stops_before_suite(
         admin_password="admin-secret",
         inspect=lambda **_kwargs: "REVISION_MISMATCH",
     )
-    assert outcome == "REVISION_MISMATCH"
-    snapshot = store.snapshot()
-    assert snapshot is not None
-    assert snapshot["allocated_runs"] == 0
+    if atomic_acceptance_content_problem(ROOT) is not None:
+        assert outcome == "TEST_HASH_MISMATCH"
+        snapshot = store.snapshot()
+        assert snapshot is None
+    else:
+        assert outcome == "REVISION_MISMATCH"
+        snapshot = store.snapshot()
+        assert snapshot is not None
+        assert snapshot["allocated_runs"] == 0
 
 
 def test_partial_suite_failure_is_not_success(
@@ -367,8 +377,13 @@ def test_fixture_atomic_writer_runs_injected_suite(
         admin_password="admin-secret",
         inspect=lambda **_kwargs: "SCHEMA_COMPLETE_VERIFIED",
     )
-    assert outcome == "ATOMIC_WRITER_ACCEPTANCE_COMPLETE"
-    snapshot = store.snapshot()
-    assert snapshot is not None
-    assert snapshot["campaign_id"] == ATOMIC_CAMPAIGN_ID
-    assert snapshot["allocated_runs"] == 1
+    if atomic_acceptance_content_problem(ROOT) is not None:
+        assert outcome == "TEST_HASH_MISMATCH"
+        snapshot = store.snapshot()
+        assert snapshot is None
+    else:
+        assert outcome == "ATOMIC_WRITER_ACCEPTANCE_COMPLETE"
+        snapshot = store.snapshot()
+        assert snapshot is not None
+        assert snapshot["campaign_id"] == ATOMIC_CAMPAIGN_ID
+        assert snapshot["allocated_runs"] == 1

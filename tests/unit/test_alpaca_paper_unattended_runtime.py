@@ -261,7 +261,7 @@ def test_premarket_readiness_never_submits(monkeypatch: pytest.MonkeyPatch) -> N
     )
     monkeypatch.setattr(
         "swingtrade.alpaca_paper_premarket_readiness.installed_writer_blob",
-        lambda: "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48",
+        lambda: "fd70733ce925f45e12df45fb2daea26f14adff9a",
     )
     report = evaluate_premarket_readiness(
         now=_PREMARKET,

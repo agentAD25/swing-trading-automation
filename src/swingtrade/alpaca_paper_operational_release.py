@@ -157,7 +157,12 @@ def prepare_release_fields(
         raise ReleaseError("OPERATIONAL_RELEASE_REPLAY_UNCERTIFIED")
     if classify_runtime_evidence() != "EVIDENCE_BOUND":
         raise ReleaseError("RUNTIME_ROLE_UNCERTIFIED")
-    if limit_price == "" or instruction_id == "" or account_id == "" or campaign_id == "":
+    if instruction_id == "" or account_id == "" or campaign_id == "":
+        raise ReleaseError("RELEASE_BINDING_INCOMPLETE")
+    if order_type == "MARKET":
+        if limit_price != "" or side != "SELL":
+            raise ReleaseError("LIMIT_PRICE_REJECTED")
+    elif limit_price == "":
         raise ReleaseError("RELEASE_BINDING_INCOMPLETE")
     if session_started_at == "" or expires_at == "":
         raise ReleaseError("SESSION_UNATTESTED")
@@ -415,19 +420,28 @@ def verify_signed_operational_release(
                 account_id=order.account_id,
                 campaign_id=order.campaign_id,
                 now=now,
+                order_type=order.order_type,
             )
         except GrantError as error:
             return error.reason
     if fields.get("quantity") != canonical_decimal(MAX_QTY):
         return "QUANTITY_REJECTED"
-    if fields.get("order_type") != "LIMIT" or fields.get("time_in_force") != "DAY":
+    if fields.get("time_in_force") != "DAY" or fields.get("order_type") != order.order_type:
         return "ECONOMIC_BOUNDARY_REJECTED"
-    try:
-        limit = Decimal(str(fields.get("limit_price")))
-    except (InvalidOperation, ValueError):
-        return "LIMIT_PRICE_REJECTED"
-    if limit != order.limit_price or limit * MAX_QTY > MAX_NOTIONAL:
-        return "LIMIT_PRICE_REJECTED"
+    if order.order_type == "MARKET":
+        if str(fields.get("limit_price") or "") != "" or order.limit_price is not None:
+            return "LIMIT_PRICE_REJECTED"
+        if order.side != "SELL":
+            return "MARKET_BUY_DENIED"
+    elif order.order_type == "LIMIT":
+        try:
+            limit = Decimal(str(fields.get("limit_price")))
+        except (InvalidOperation, ValueError):
+            return "LIMIT_PRICE_REJECTED"
+        if limit != order.limit_price or limit * MAX_QTY > MAX_NOTIONAL:
+            return "LIMIT_PRICE_REJECTED"
+    else:
+        return "ECONOMIC_BOUNDARY_REJECTED"
     if fields.get("revocation_generation") != grant.generation:
         return "GRANT_REVOKED"
     started = _moment(str(fields.get("session_started_at")))
@@ -448,6 +462,7 @@ def collect_attended_release_fields(
     limit_price: str,
     instruction_id: str,
     track: str,
+    order_type: str = "LIMIT",
 ) -> dict[str, object]:
     """Build unsigned release fields from the live campaign and attended session."""
 
@@ -460,11 +475,17 @@ def collect_attended_release_fields(
     grant = authorize_campaign()
     started = _session_start(publication_root())
     expires = started + timedelta(hours=MAX_RELEASE_HOURS)
-    try:
-        price = Decimal(limit_price)
-    except (InvalidOperation, ValueError):
-        raise ReleaseError("LIMIT_PRICE_REJECTED") from None
     session_id = started.strftime("%Y-%m-%dT%H:%M:%SZ")
+    price: Decimal | None
+    if order_type == "MARKET":
+        if track not in {"C", "CLOSE"} or limit_price != "":
+            raise ReleaseError("ORDER_TYPE_REJECTED")
+        price = None
+    else:
+        try:
+            price = Decimal(limit_price)
+        except (InvalidOperation, ValueError):
+            raise ReleaseError("LIMIT_PRICE_REJECTED") from None
     if track in {"STATSEDGE", "B"}:
         from swingtrade.alpaca_paper_statsedge_consumer import (
             load_statsedge_for_public_cli,
@@ -498,6 +519,7 @@ def collect_attended_release_fields(
             session_id=session_id,
             instruction_id=instruction_id,
             side=side,
+            order_type=order_type,
         )
     fields = prepare_release_fields(
         account_id=grant.account_id,
@@ -505,8 +527,8 @@ def collect_attended_release_fields(
         instruction_id=instruction_id,
         economic_digest=economic_identity(order),
         quantity=canonical_decimal(MAX_QTY),
-        limit_price=canonical_decimal(price),
-        order_type="LIMIT",
+        limit_price="" if price is None else canonical_decimal(price),
+        order_type=order_type,
         time_in_force="DAY",
         symbol=SYMBOL,
         side=order.side,
@@ -866,9 +888,10 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     prepare = commands.add_parser("prepare")
-    prepare.add_argument("--limit-price", required=True)
+    prepare.add_argument("--limit-price", default="")
     prepare.add_argument("--instruction-id", required=True)
     prepare.add_argument("--track", required=True)
+    prepare.add_argument("--order-type", default="LIMIT")
     prepare.add_argument("--output", type=Path, required=True)
     sign = commands.add_parser("sign")
     sign.add_argument("--private-key", type=Path, required=True)
@@ -881,6 +904,7 @@ def main() -> None:
             limit_price=args.limit_price,
             instruction_id=args.instruction_id,
             track=args.track,
+            order_type=args.order_type,
         )
         args.output.write_bytes(canonical_release(fields) + b"\n")
         print("OPERATIONAL_RELEASE_FIELDS_PREPARED")

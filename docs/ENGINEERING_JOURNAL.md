@@ -31,6 +31,518 @@ migrate operational PostgreSQL, and does not submit a broker order.
 - Inspected closing capacity without changing 3/8 counters or activating
   OPTION_A.
 - Contract bumped to `lane4a.trade_completion.6`.
+## 2026-12-30 — Lane 1 P0 issuer-auth merge tests and commissioning overlay
+Coordinator focused pytest on merge `f65bcc8` / `32ddabc`: 61 passed covering unsigned/copied/modified/wrong-key authority, world-writable custody, missing OAuth/enrollment/sender, send budget 1, UNKNOWN no-retry, LIST 2, GET 5, StatsEdge isolation, LIVE denial, and MARKET-close tests. Ruff and strict mypy on named files passed. Overlay packet and unpublished exact-integration grant added under `docs/lane1/`. Recipient `RECIPIENT_UNCONFIGURED` is missing cwd `.lane3a.local.json`, not a schema defect. Operator signature is not fabricated. Independent verification of this descendant is not claimed in this paragraph. No Gmail, OAuth, Credential Manager, broker submission, or LIVE.
+
+## 2026-12-30 — Lane 1 P0 combine Lane 3A issuer-auth 1cad25f onto canonical fd568a2
+Lane 1 history-preserving merge of independently certified Lane 3A operational-authority issuer-authentication successor `1cad25f0d50d85f8a930367e733a0705f324f496` / `78098b613625715aba7ac236e5ccb347f4c02b4d` (verifier `b456c654-904e-4ff3-ba73-23747de37ae1`) onto canonical `fd568a2bd1b05aaa00cd7bece67442c2326747c0` / `200e1e78ee2522234e21b93e41b6d3809d0b2c87`. Writer blob `fd70733` is unchanged. MARKET-close source, Lane 2A, Lane 4A, and Gmail freeze are preserved. Conflicts were coordinator ENGINEERING_JOURNAL. Specialist branch `feature/lane3a-operational-issuer-auth` is untouched. Parent PASS `b456c654` does not transfer. No Gmail, OAuth, operational PostgreSQL, broker submission, or LIVE. Independent verification of this descendant is not claimed in this paragraph.
+
+## 2026-12-30 — Lane 3A operational-authority issuer authentication
+
+Parent canonical source `1505d594f5f69aeca5740378d5a149ab40cb089d` /
+`c9d179769a94fe021a553632ed3461e218a28db2`. Integrated loader treated a
+schema-valid ignored JSON file as Human Operator authority and then applied
+a process HMAC. Demonstration: an untrusted local writer created
+`.lane3a-operational.json` with both authority booleans True; load, require,
+copy, modify, and `WindowsAdvapi32Bindings` construction succeeded. Repair:
+require Operator signature against the approved public identity, current
+Windows SID, and local file custody. Unsigned JSON cannot mint OAuth or
+native custody. No Gmail, OAuth, credential mutation, broker submission, or
+`LIVE`.
+
+## 2026-12-30 — Lane 1 P0 isolated combine PR #193 MARKET onto canonical 16760c01
+Lane 1 isolated history-preserving merge of independently certified Lane 2 PR #193 `e352dc94163778962fd0127838f4cb2d99d368f7` / `9c7228bdb35b43efa54e5f0d4a6924d3e080d7f5` onto canonical combined `16760c01c5fb010d070a0f6e282b27e775a53544` / `3356aaecf0361485495d0ec5f7cf3d6d163127e3`. GitHub `main` is already `16760c01` after `--ff-only`. Independent verifier `7517ca64-1185-4048-a37b-2874c0394b07` `INDEPENDENT_EXACT_TREE_PASS` does not transfer to this new tree. Writer blob becomes `fd70733`. ADR-0021 remains Proposed. Conflicts were coordinator CURRENT_STATE and ENGINEERING_JOURNAL. Specialist PR #193 branch is untouched. No Gmail, OAuth, operational PostgreSQL, broker submission, or LIVE. Independent verification of this descendant is not claimed in this paragraph.
+
+## 2026-12-30 — Lane 2 attended MARKET close-only SELL successor
+
+Canonical `1505d59` still required LIMIT DAY and `LANE2_LIMIT_PRICE`.
+The accepted writer rejected non-limit intents. This candidate adds a
+narrow attended Track C MARKET SELL DAY path with null limit identity,
+MARKET broker serialization, and close-only grant/envelope binding.
+MARKET BUY, unattended MARKET, unattended SELL, and LIVE stay denied.
+LIMIT behavior is preserved. Writer blob is now
+`fd70733ce925f45e12df45fb2daea26f14adff9a`. ADR-0021 remains Proposed.
+MARKET `extended_hours` is serialized as JSON boolean `false`, matching
+Alpaca POST `/v2/orders`. Scheduled fill reconciliation accepts a MARKET
+release with an empty limit and a stored null limit. No operational
+deployment, PAPER POST, or LIVE.
+
+## 2026-12-30 — Lane 1 P0 combined verification of PR #186 plus Lane 2A v5
+Coordinator one-process pytest of parent merge `f990403` / `8c14421`: 310 passed, 1 deselected (capacity HMAC; prior 1 passed in 579.71s on unchanged `research_delivery.py` blob `b154b110`). Lane 2A focused set is the 128 lifecycle/v5 nodes plus 9 `test_lane4a_v4_compatibility.py` nodes (137). Ruff I001 import-order repaired on `test_lane2a_v5_admission.py` and `test_lane2a_v5_binding.py`; those two files then 33 passed plus guarded-0005 schema test 1 passed. Strict mypy clean on `arrival_metadata.py` and `swingtrade.lane2a`. `research_delivery.py` retains four inherited object-typed errors at lines 279-281 and 330. Independent verification of this descendant is not claimed in this paragraph.
+
+## 2026-12-30 — Lane 1 P0 combine PR #186 and Lane 2A v5 onto 1505d59
+Lane 1 history-preserving merge of independently certified Lane 2A v5 `54315e42` onto independently certified PR #186 `8102016`. Canonical `1505d59` remains an ancestor. Telemetry ADR-0019 Option A and Lane 3A custody ADR-0019 remain distinct Accepted identities. ADR-0020 remains Proposed. Proposed 0005 remains guarded. Writer blob `b84e9990` remains. Conflicts were coordinator CURRENT_STATE and ENGINEERING_JOURNAL. Auto-merged Lane 2A v5 support kept in-tree Lane 4A loading from PR #192 and successor admission helpers. Independent verification of this descendant is not claimed in this paragraph.
+
+## 2026-12-30 — Lane 1 P2 PR #186 combined verification against PR #192
+Coordinator combined tests of parent merge `d62201ae` / `141700db` (parents `1505d59` + `91129314`). Focused Lane 3 files: 253 passed, 1 deselected (`test_expiration_and_capacity_rules`, separately 1 passed in 579.71s). Additional Lane 3A custody, poll-handoff, and LIVE denials: 29 passed. Disposable Lane 2A v5 consumer/call-chain on loopback 55434: 24 passed. Ruff passed on `arrival_metadata.py`, `research_delivery.py`, and `test_arrival_metadata.py`. Strict mypy `--follow-imports=silent` passed on `arrival_metadata.py`. The same command on `research_delivery.py` reports four inherited errors at lines 279-281 and 330 (`call-overload` / `arg-type` on object-typed fields); that is not a clean full-module pass and matches certified blob `b154b110`. Writer, Gmail pilot, economic admission, production runtime, and Lane 3A custody blobs match canonical `1505d59`. Scheduler and task XML are unchanged. Independent verification of this descendant is not claimed in this paragraph.
+
+## 2026-12-30 — Lane 1 P2 PR #186 arrival metadata onto canonical 1505d59
+Lane 1 history-preserving merge of independently verified PR #186 arrival-metadata successor `91129314` onto canonical PR #192 `1505d59`. Telemetry ADR-0019 Option A remains Accepted and is distinct from Lane 3A custody ADR-0019. `research_delivery.py` records optional HMAC-sealed arrival metadata best-effort after inspect, authenticated publish, and mandatory ADR-0014 research persist. Isolated metadata faults become `TELEMETRY_GAP`. Writer, historical recovery, Lane 4A v5, and Lane 2A remain. No provider, operational database, scheduler, or broker operations. Independent verification of this descendant is not claimed in this paragraph.
+
+## 2026-12-28 — Lane 1 ADR-0019 arrival-metadata Option A acceptance record
+
+### Scope
+
+Record already-issued Operator decision
+`OPERATOR_ADR0019_STATSEDGE_ARRIVAL_METADATA_OPTION_A_ACCEPTED` on a
+separate descendant of the PR #186/`e95fe0c` merge. Do not rewrite
+certified `b229d539`. Do not promote canonical main.
+
+### Policy distinction
+
+Telemetry ADR file `docs/adr/0019-statsedge-arrival-metadata.md` is now
+Accepted Option A. Lane 3A custody ADR-0019 remains a distinct filename
+and a distinct Operator token. Neither identity is renumbered. This is
+not Windows Gmail deployment and not a scheduler change.
+
+## 2026-12-28 — Lane 1 PR #186 onto e95fe0c history-preserving merge
+
+### Scope
+
+Merge independently verified PR #186 arrival-metadata source `b229d539`
+onto canonical `e95fe0c` without rewriting specialist source and without
+promoting canonical main.
+
+### Evidence
+
+The only content conflict was docs/CURRENT_STATE.md. ENGINEERING_JOURNAL.md auto-merged. PR #191 DRY_RUN preservation remains.
+Writer blob `b84e9990` remains. Optional HMAC-sealed arrival metadata remains
+isolated from authenticated publication and ADR-0014 research persistence.
+Parent PASS `ac914429-871d-406b-be34-f4cf7aae0062` is not transferred.
+Lane 2 `e95fe0c` acceptance packet and production Gmail checkout are
+untouched. No Gmail network, scheduler, broker, or `LIVE` activity.
+
+## 2026-12-24 — Lane 3 privacy-minimized StatsEdge arrival metadata
+
+Parent canonical `origin/main` is
+`f081791705498fff14bf064e9ef2357307f83ad4`, tree
+`017fc4cd055a7b53346f41f92aa599fe75b07010`. Isolated worktree
+`D:\swing-trading-automation-lane3-arrival-metadata`, branch
+`cursor/lane3-statsedge-arrival-metadata`. Protected Gmail checkout
+`D:\swing-trading-automation` at `70e20d19` was not modified.
+
+A 2026-12-24 read-only cadence review could not compute Evening Note
+arrival percentiles because ADR-0014 coarsens `received_at` to a date
+and stdout is not retained. This descendant records prospective
+non-body metadata from already-authorized acquisition responses:
+HMAC identity (digest is HMAC input only), Gmail internal unix when the
+Eastern `_eastern` stamp is present, weekday, subject class
+(`EVENING_NOTE` / `INTRADAY_ALERT` / `OTHER` / `UNKNOWN`), trade-idea
+class, entry/stop/target presence, amendment flag, processing time, and
+schema `lane3.arrival.1`. Header Date is `UNOBSERVED`, not invented.
+Missing versus observed-absent is explicit.
+
+The hook is `ResearchCandidateStore.deliver`, which already runs before
+`on_completed`. Certified Gmail pilot blob
+`4a193800011f69a96f943a51f75b4627fe8a443a` is unchanged, so Dual S+A
+Gmail public-authorization rebind is not required. Metadata-write
+failure raises into research delivery so the Gmail checkpoint does not
+advance. Atomic tmp+replace, current-user ACL helper, 90-day retention,
+capacity 4096, and fail-closed tamper match the ADR-0014 store. No extra
+Gmail GET. No publisher or broker import. Lane 3A is untouched. The
+six-slot Task Scheduler cadence is unchanged. Proposed ADR-0019 is not
+Accepted and is not a deploy grant.
+
+Focused offline tests `tests/group4_email/test_arrival_metadata.py` (14
+passed) and `tests/group4_email/test_research_delivery.py` (37 passed,
+including capacity). Ruff passed on the touched files. Mypy `--strict
+--follow-imports=silent` passed on `arrival_metadata.py`. No Gmail call,
+PostgreSQL write, Alpaca POST, or LIVE path. This entry does not embed
+its own hash.
+
+## 2026-12-24 — Lane 3 PR #186 arrival-metadata failure isolation
+
+Operator-directed revision of Proposed ADR-0019 Option A. Optional
+scheduling metadata must not independently prevent authentic StatsEdge
+inspection, authenticated publication, or required research persistence.
+Accepted ADR-0014 remains the checkpoint contract for research evidence.
+No accepted ADR conflict was found.
+
+`ResearchCandidateStore.deliver` now inspects, publishes, and persists
+research first, then `ArrivalMetadataStore.observe`. Isolated
+`ArrivalMetadataRejected` codes become `NO_ORDER_ARRIVAL_GAP` telemetry
+rows. Tampered `arrival-metadata.json` is left in place. Capacity
+exhaustion is a gap, not a poll abort. `observe_maintain` no longer
+raises into `poll-once`. Mandatory research HMAC tamper still fail-closes
+checkpoint. Certified Gmail pilot blob
+`4a193800011f69a96f943a51f75b4627fe8a443a` is unchanged. Predecessor
+verifier `05886004-8d19-4b5d-be48-9e274b03a3d8` is not reused. Six-slot
+Task Scheduler, Lane 3A, Lane 2 broker path, and protected checkout
+`70e20d19` are unchanged. ADR-0019 remains Proposed. This entry does
+not embed its own hash.
+
+## 2026-12-30 — Lane 1 P0 combined: absorb PR #188 successor 481f6c9 native OCO
+Lane 1 combined candidate absorbs GitHub PR #188 successor `481f6c9` onto `5f75b83`. Native OCO nested observation and over-reserve denial are included. In-tree Lane 4A combined-test path is preserved. Prior independent PASS of `5f75b83` does not transfer. No provider, operational database, or broker operations.
+
+## 2026-12-30 — Lane 2A v5 existing-admission enforcement
+
+### Scope
+
+Correct the remaining Lane 2A admission-boundary discrepancy. The execution
+consumer must consume an existing durable admission and must not create one.
+This entry does not submit a PAPER order, does not mutate operational
+PostgreSQL, does not wire the installed runtime, and does not authorize
+`LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `be4e335ab95661025e6309ba30663c3921bc2edd` /
+  `8f566083750fbfa1cb574863b08382b9d45a5b5c`.
+- Canonical main `1505d594f5f69aeca5740378d5a149ab40cb089d` /
+  `c9d179769a94fe021a553632ed3461e218a28db2`. Lane 2A was not rebased.
+- Certified Lane 4A v5 `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528`.
+- Predecessor reproduction on disposable PostgreSQL port 55434: an
+  authenticated approved request with no admission caused
+  `require_admitted_handoff()` to create handoff, intent, and outbox rows.
+- After correction, the same request is rejected with
+  `DURABLE_ADMISSION_REQUIRED` and admission counts remain zero.
+- Focused pytest: 137 passed. Ruff on changed Lane 2A files: pass. Strict
+  mypy on `swingtrade.lane2a`: pass.
+
+### Change
+
+`require_admitted_handoff()` now locks the approval request, retrieves an
+existing admission through a Lane 2A read-only lookup, and rejects missing
+admission before any admission-capable Lane 4A call. Existing identities
+must match the caller envelope. Failed identity checks do not change durable
+economic state.
+
+## 2026-12-30 — Lane 2A v5 consumer binding, transaction safety, and restart recovery
+
+### Scope
+
+Close remaining Lane 2A consumer defects against certified Lane 4A
+`lane4a.trade_completion.5`. This entry does not submit a PAPER order, does
+not mutate operational PostgreSQL, does not wire the installed runtime, and
+does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `481f6c9f4983fa6d5ac2338579dee805d7b339e8` /
+  `e2cbe3e592f94a0da4e37d7c12d12c47c4186a24`.
+- Assignment-time canonical main `e95fe0c45b6ca0c50e298322372c4c835e277d49` /
+  `77f005fce92215c6b4ec2c9e1a7680f3f70dff0f`. Current `origin/main` is
+  `1505d594f5f69aeca5740378d5a149ab40cb089d` /
+  `c9d179769a94fe021a553632ed3461e218a28db2`. Lane 2A was not rebased.
+- Certified Lane 4A v5 `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528`.
+- Predecessor reproduction on disposable PostgreSQL port 55434: mutated
+  entry price accepted; `persist_ack` left `SUBMISSION_NOTED` with no broker
+  identity; an unrelated failed fill committed because another handoff was
+  frozen; a new adapter without copied caches raised
+  `DURABLE_ADMISSION_REQUIRED`.
+- Focused pytest: 128 passed. Ruff on changed Lane 2A files: pass. Strict
+  mypy on `swingtrade.lane2a`: pass.
+
+### Change
+
+Approval receipts are built from the stored receipt digest and economics
+revision. Caller mutations of execution-relevant fields fail closed.
+`persist_ack` records broker identity through `record_broker_observation`
+and does not apply a fill. Unsupported expiration and undurable exit
+intents fail explicitly. `_transact` commits exception-path safety evidence
+only for the current handoff. Restart recovery loads committed PostgreSQL
+rows without copying private caches and does not resubmit.
+
+### Remaining contract gaps
+
+Lane 4A v5 stores receipt `economics_digest`, not a separate Lane 2A
+`approval_receipt_digest`. Raw caller `account_id` is not an approval
+column; durable account proof is `account_namespace` / `account_binding`
+after admission. `max_notional`, `economic_authorization_ref`, and
+`broker_idempotency_identity` are not stored economics fields. Paper
+outcomes have no `EXPIRED` value. `REJECTED` maps to broker `CANCELLED`.
+`require_admitted_handoff` creates an admission when none exists; Lane 2A
+does not mint admission identities.
+
+## 2026-12-30 — Lane 2A v5 consumer call chain and native OCO fail-closed accounting
+
+### Scope
+
+Finish the isolated Lane 2A consumer of certified Lane 4A
+`lane4a.trade_completion.5`. This entry does not submit a PAPER order, does
+not mutate operational PostgreSQL, does not wire the installed runtime, and
+does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `d766ce8e35242a1a88c858912ab3d2a7a9153cd1` /
+  `b18d8fccd531ef460c5b7171e8f91c3c3536b291`.
+- Canonical main `e95fe0c45b6ca0c50e298322372c4c835e277d49` /
+  `77f005fce92215c6b4ec2c9e1a7680f3f70dff0f`. Lane 2A was not rebased.
+- Certified Lane 4A v5 `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528`.
+- First-party Alpaca order-class documentation, accessed 2026-12-30:
+  `https://docs.alpaca.markets/us/docs/orders-at-alpaca` and
+  `https://docs.alpaca.markets/us/reference/postorder`. Equity
+  `order_class` includes `oco` and `bracket`. Isolated DRY_RUN still cannot
+  observe a live nested OCO payload.
+- Focused pytest: 150 passed, 1 skipped. The skip is not a pass.
+- Ruff on changed Lane 2A files: pass. Strict mypy on `swingtrade.lane2a`:
+  pass.
+
+### Change
+
+The approved-trade lifecycle now types durability as `DurabilityPort`.
+`Lane4ADurabilityAdapter` is on the isolated call chain for unprotected
+admitted handoffs. Native OCO evidence requires a nested broker
+observation. Caller coverage groups cannot over-reserve. Synthetic nested
+observations are labeled non-genuine. Lane 4A still refuses protected
+admission with `PROTECTION_UNSUPPORTED`.
+
+### Readiness
+
+Production adapter wiring remains false. Genuine broker-native OCO
+observation is unavailable in this isolated scope. Lane 1 integration,
+guarded operational migration, and later economic authority remain
+outstanding. Independent exact-tree verification of this descendant is not
+claimed in this entry. This entry does not embed its own hash.
+
+## 2026-12-30 — Lane 1 P0 combined-tree in-tree Lane 4A consumer path
+Coordinator repair: combined-tree Lane 2A v5 disposable tests use in-tree Lane 4A when certified v5 `d047a300` is an ancestor, instead of pinning a sibling worktree HEAD. Relevant unit 309 passed / 2 skipped; disposable integration 83 passed. No provider, operational database, or broker operations. Independent verification of this descendant is not claimed in this paragraph.
+
+## 2026-12-30 — Lane 1 P0 combined step 4: Lane 2A v5 consumer onto v5 durability tree
+Lane 1 combined candidate step 4: merged published Lane 2A PR #188 `d766ce8e` / `b18d8fcc` (v5 consumer) onto the Lane 3A + Lane 4A v5 descendant of canonical `e95fe0c` with `--no-ff`. ADR-0020 remains Proposed. ADR-0019 remains Accepted. PR #186 is excluded. Coordinator docs keep both unique records. No provider, operational database, or broker operations. Combined-tree tests and independent verification of this descendant are not claimed in this paragraph.
+
+## 2026-12-28 — Lane 2A isolated Lane 4A v5 persistence consumer
+
+### Scope
+
+Implement the typed Lane 2A consumer of certified Lane 4A v5 durability
+APIs in isolated development scope. This entry does not submit a PAPER
+order, does not mutate operational PostgreSQL, does not wire the installed
+runtime, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `9610cf3cff3700dfa5810157c6d4fa1c643c0948` /
+  `1f076aab0348e4e4d877f83c3a4893dd26a29810`.
+- Certified Lane 4A v5 `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528`.
+- Independent verifier `9e881e90-d400-4190-adf3-473030a61003` returned
+  `INDEPENDENT_EXACT_TREE_PASS` for that Lane 4A tree, with 173 passed and
+  one designed skip. The skip is not a pass.
+- Combined tests load certified Lane 4A source beside Lane 2A. The
+  installed runtime still does not import Lane 4A.
+
+### Change
+
+`Lane4ADurabilityAdapter` opens a caller-owned transaction, invokes the
+certified consumer, and commits. Freeze and discrepancy evidence is
+committed when a later accounting conflict is raised. Native OCO
+persistence requires supplied distinct broker identities.
+
+### Readiness
+
+Production adapter wiring remains false. Lane 1 integration, guarded
+operational migration, and later economic authority remain outstanding.
+Genuine broker-native OCO observation is unavailable in this isolated
+scope. This entry does not embed its own hash.
+
+## 2026-12-28 — Lane 2A remaining-dependency wording correction
+
+### Scope
+
+Correct leftover adapter text that still named a historical Lane 4A v4
+successor after the published consumer advanced to v5. This entry does not
+submit a PAPER order, does not mutate operational PostgreSQL, and does not
+authorize `LIVE`.
+
+### Evidence
+
+- Parent `6a07e94333b2d4430803eebfac7e9edcea888888` /
+  `8be8943462ff5486c216fad3bf42030211fcb417`.
+- Independent verifier of that parent returned
+  `INDEPENDENT_EXACT_TREE_PASS` for that tree only.
+- Remaining dependency now names a certified Lane 4A successor, not a v4
+  successor.
+
+### Readiness
+
+Independent certification of observed Lane 4A v5 remains pending. This
+entry does not embed its own hash.
+
+## 2026-12-28 — Lane 2A observed Lane 4A consumer advanced from v4 to v5
+
+### Scope
+
+Record that the published Lane 4A branch advanced during Lane 2A
+verification, and update the typed adapter to the newly observed consumer.
+This entry does not alter the Lane 4A branch, does not submit a PAPER
+order, does not mutate operational PostgreSQL, and does not authorize
+`LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `c54275bdf710530a1b8d13fa684a127c1e608a8b` /
+  `7829d82834cf37bbe74c2f4e55844a30fe825e0c`.
+- Independent verifier of that parent returned
+  `INDEPENDENT_EXACT_TREE_FAIL` because the live Lane 4A branch moved.
+- Assignment-time v4 identity `db46b61add7ce10d4ba93defef5538335cdcc925` /
+  `421181c826295240199438d02c8a6ba14540b0e3` remains historical.
+- Newly observed Lane 4A head `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528` publishes
+  `lane4a.trade_completion.5` and adds `persist_native_oco_evidence`.
+- Lane 4A current-state does not claim independent exact-tree verification
+  of the v5 descendant.
+
+### Change
+
+The adapter now records the observed v5 consumer. Compatibility tests
+attest the recorded commit and tree instead of requiring the remote branch
+name to remain frozen.
+
+### Readiness
+
+`LANE2A_IMPORT_ISOLATION_REPAIRED_LANE4A_V4_CERTIFICATION_PENDING` remains
+the assignment classification because neither v4 nor the successor v5
+source is independently certified. Production entrypoint remains unwired.
+`LIVE` remains unauthorized. This entry does not embed its own hash.
+
+## 2026-12-28 — Lane 2A combined-session import isolation and Lane 4A v4 mapping
+
+### Scope
+
+Repair the demonstrated Lane 2A combined-session import-isolation test and
+prepare the smallest typed Lane 2A adapter to the observed Lane 4A v4
+consumer contract. This entry does not repeat approved-trade lifecycle
+engineering, does not submit a PAPER order, does not mutate operational
+PostgreSQL, does not alter the Lane 4A branch, and does not authorize
+`LIVE`.
+
+### Evidence
+
+- Starting Lane 2A identity `765a347452a8cad6004fb8aff66ddf966f3c4922` /
+  `65f3b4f3a7312ff302dbc4f70baee29bfd4d597f`.
+- Failed combined candidate `167eddda39390455f016890b07a1976d523f8db5` /
+  `3844a178e35343ab634ddb2a4150835f7dac59bf`. Standalone isolation passed.
+  After Lane 3A tests imported `swingtrade.lane3a`, the process-global
+  assertion `"swingtrade.lane3a" not in sys.modules` failed.
+- Canonical main `e95fe0c45b6ca0c50e298322372c4c835e277d49` /
+  `77f005fce92215c6b4ec2c9e1a7680f3f70dff0f`.
+- Observed Lane 4A v4 head `db46b61add7ce10d4ba93defef5538335cdcc925` /
+  `421181c826295240199438d02c8a6ba14540b0e3`, contract
+  `lane4a.trade_completion.4`. Lane 4A current-state does not claim
+  independent exact-tree verification of that descendant.
+
+### Change
+
+The isolation test now starts a fresh interpreter, imports only the local
+Lane 2A contract path, validates `lane3a.completion.1`, and fails if that
+child process loaded Lane 3A or loaded the contract from another tree.
+The adapter records the v4 consumer mapping and keeps
+`production_adapter_wired=false`.
+
+### Readiness
+
+`LANE2A_IMPORT_ISOLATION_REPAIRED_LANE4A_V4_CERTIFICATION_PENDING` is the
+intended classification until Lane 4A v4 is independently certified.
+Production entrypoint remains unwired. `LIVE` remains unauthorized. This
+entry does not embed its own hash.
+
+## 2026-12-24 — Lane 2A approved-trade and protective-exit lifecycle
+
+### Scope
+
+Implemented a versioned Lane 2A consumer for an authenticated, durably
+admitted Operator-approved trade instruction. Unprotected AAPL BUY 1 LIMIT
+DAY entries reuse the certified Lane 2 lifecycle. Protective, multi-target,
+and timed exits are modeled offline and remain economically unauthorized.
+
+### Evidence
+
+- Canonical main attested `f081791705498fff14bf064e9ef2357307f83ad4` /
+  `017fc4cd055a7b53346f41f92aa599fe75b07010`.
+- Lane 3A PR #185 inspected read-only at
+  `c214937ca5225047dc1733cf5b2dd95bd4834023` /
+  `468281e60b023d669cdd7c9c18133c9392a32dfb`. Not merged or imported.
+- Alpaca order docs accessed 2026-12-24:
+  `https://docs.alpaca.markets/docs/orders-at-alpaca` and
+  `https://docs.alpaca.markets/reference/postorder`.
+
+### Readiness
+
+Not independently verified, not canonical, not installed. No broker POST.
+`LIVE` remains unauthorized. This entry does not embed its own hash.
+
+## 2026-12-24 — Lane 2A approval integrity and lifecycle hardening
+
+### Scope
+
+Corrected confirmed Lane 2A approval-digest, self-admission, fill-replay,
+expiration-recovery, protective-coverage, timed-exit, and grant-evaluation
+defects on PR #188. This entry does not submit a PAPER order, does not
+mutate operational PostgreSQL, does not install the runtime, and does not
+authorize `LIVE`.
+
+### Evidence
+
+- Starting Lane 2A identity `7083eb447a1bcbdcd590893abaa6e39857362716` /
+  `1591c1c4ab9cd540d326d761dac0a240f03d10f0`.
+- Canonical main remained `f081791705498fff14bf064e9ef2357307f83ad4` /
+  `017fc4cd055a7b53346f41f92aa599fe75b07010`.
+- Lane 4A branch-local source `df3e0ce6daa51229966f947c6c06534ae04089b2` /
+  `d8822d45c20be91f24d5623c34eb0dcbec90f80b` inspected read-only.
+- Behavioral reproductions on the predecessor tree confirmed digest
+  omission, lifecycle self-admission, expiration blocking recovery,
+  duplicate target-fill reduction, timed-exit position mutation, and held
+  legs classified `PROTECTED`.
+
+### Readiness
+
+Not independently verified, not canonical, not installed. Production
+entrypoint remains unwired. `LIVE` remains unauthorized. This entry does
+not embed its own hash.
+
+## 2026-12-24 — Lane 2A attestation after canonical main advanced
+
+### Scope
+
+Record that canonical main advanced during Lane 2A hardening. This branch
+was not rebased, merged, or rewritten.
+
+### Evidence
+
+- Prior start identity remained `f081791705498fff14bf064e9ef2357307f83ad4` /
+  `017fc4cd055a7b53346f41f92aa599fe75b07010`.
+- Current `origin/main` is `7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+  `35598d2f9c89116e441311f7db7a1082244a7616`, matching PR #187 head.
+- Successor files: mixed-history recovery, production runtime listing, and
+  shared current-state/journal records.
+- Lane 2A did not modify `alpaca_paper_historical_recovery.py` or
+  `alpaca_paper_production_runtime.py`.
+
+### Readiness
+
+Lane 1 reconciliation of shared governance files is required before
+integration. This entry does not embed its own hash.
+
+## 2026-12-24 — Lane 2A reinspection of Lane 4A successor
+
+### Scope
+
+Reinspect published Lane 4A after that branch advanced. Lane 2A did not
+modify Lane 4A source.
+
+### Evidence
+
+- Previous inspected identity `df3e0ce6daa51229966f947c6c06534ae04089b2` /
+  `d8822d45c20be91f24d5623c34eb0dcbec90f80b`.
+- Current published identity `b5e8edc6f8d4a9fcb8af9f4beead1a897975015b` /
+  `fb592f4980b5aec561af0d1b571eba49c2ca7e61`.
+- Contract advanced from `lane4a.trade_completion.1` to
+  `lane4a.trade_completion.2`.
+- Protected instructions now fail closed as `PROTECTION_UNSUPPORTED`.
+- Fill-event and position-accounting fields remain unpublished.
+
+### Readiness
+
+`LANE2A_EXTERNAL_CONTRACT_DEPENDENCY_PENDING` remains. This entry does not
+embed its own hash.
+
+## 2026-12-30 — Lane 1 P0 combined step 3: certified Lane 4A v5 onto commissioning tree
+Lane 1 combined candidate step 3: merged certified Lane 4A v5 PR #189 `d047a300` / `06c5d358` (`lane4a.trade_completion.5`) onto the PR #190 + Accepted ADR-0019 descendant of canonical `e95fe0c` with `--no-ff`. Coordinator docs keep both unique records. Proposed 0005 remains guarded. No provider, operational database, or broker operations.
 
 ## 2026-12-28 — Lane 4A v5 adversarial accounting certification
 
@@ -186,6 +698,348 @@ does not migrate operational PostgreSQL, and does not submit a broker order.
   the isolated worktree. Disposable PostgreSQL used `127.0.0.1:55434` /
   `lane4a_disposable` only.
 - Operational ports `5432` and `5433` were not used.
+
+## 2026-12-30 — Lane 1 P0 combined step 2: PR #190 commissioning onto Accepted ADR-0019
+Lane 1 combined candidate step 2: merged published PR #190 `6ed6ea00` onto the Accepted ADR-0019 descendant of canonical `e95fe0c` with `--no-ff`. Accepted custody ADR blob is preserved against the specialist Proposed copy. Coordinator docs keep both unique records. No provider, database, or broker operations.
+
+## 2026-12-28 — Lane 3A accepted ADR-0019 commissioning repair
+
+### Scope
+
+Repair the three combined-suite failures in
+`tests/unit/test_lane3a_commissioning_driver.py` without weakening policy.
+Those tests unconditionally expected `ADR0019_PROPOSED` after Lane 1 recorded
+ADR-0019 Option A Accepted. This successor tests Proposed denial, Accepted
+design-gate clearance, and the actual next operational gate.
+
+Accepted ADR-0019 no longer opens native custody, Desktop OAuth, token
+exchange, refresh-token write, or grant issuance. Those operations require a
+separately authenticated, source-exact operational-authority file. The
+existing one-send grant remains a bounded send decision and does not authorize
+OAuth enrollment. The driver no longer auto-writes grants. `FileSendLedger`
+persists send attempts atomically before Gmail POST.
+
+This descendant does not rewrite
+`docs/adr/0019-lane3a-offline-windows-credential-custody.md`, does not perform
+OAuth, enrollment, Gmail, broker submission, or `LIVE`.
+
+### Non-effects
+
+- No real Gmail, OAuth consent, credential mutation, broker operation,
+  database migration, or `LIVE` activity.
+- Production StatsEdge custody remains isolated.
+- `TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED` remains False.
+
+## 2026-12-25 — Lane 3A ADR-0019 policy continuity correction
+
+### Scope
+
+Correct PR #190 packet language so the already-issued Operator ADR-0019
+Option A design/policy decision is not described as a missing acceptance.
+This descendant does not rewrite `docs/adr/0019-lane3a-offline-windows-credential-custody.md`,
+does not import Lane 1 successor `828ab105`, and does not perform OAuth,
+enrollment, Gmail, broker submission, or `LIVE`.
+
+### Non-effects
+
+This branch's ADR file remains Proposed. Lane 1 preserves the Accepted
+record during canonical reconciliation. This entry does not embed its own
+hash.
+
+## 2026-12-25 — Lane 3A commissioning packet bind
+
+### Scope
+
+Bind the canonical commissioning packet and Lane 1 handoff to the published
+independently verified source. Add an explicit approval-replay assertion.
+This entry does not accept ADR-0019, does not integrate canonical main, and
+does not perform OAuth, credential enrollment, Gmail, broker submission, or
+`LIVE`.
+
+### Starting evidence
+
+Published source `7419ad227148a3313a69b2a153490240445e6f6d` /
+`38a942c54a015048a12cf9c5dbae62b4ada5de8c`, verifier
+`0661837f-7a01-4fbd-90a8-9cf5b1ddc440`. Canonical main
+`7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+`35598d2f9c89116e441311f7db7a1082244a7616`.
+
+## 2026-12-24 — Lane 3A commissioning successor merge onto origin/main 7f27241
+
+### Scope
+
+History-preserving merge of independently verified Lane 3A commissioning
+source onto current canonical main. Conflicts were limited to coordinator
+docs. This entry does not accept ADR-0019, does not integrate canonical
+main, and does not perform OAuth, credential enrollment, Gmail, broker
+submission, or `LIVE`.
+
+### Starting evidence
+
+Lane 3A source `7ec407becc1ed92e05ab6b8ea35d4f4fa4352e00` /
+`9fad58d84a68128dcebbe6f6b1552f20c19c0156`, verifier
+`d3288cf7-c99f-4019-9a13-7d87ac78c3de`. Canonical main
+`7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+`35598d2f9c89116e441311f7db7a1082244a7616`. Parent verification is not
+transferred to the merge descendant.
+
+## 2026-12-24 — Lane 3A attended driver completion and durable GET enforcement
+
+### Scope
+
+Complete the attended commissioning driver through OAuth, enrollment, one
+send, bounded intake, correlation, acceptance-only recording, and rollback.
+Enforce the durable reply budget at the live Gmail HTTP GET/list boundary so
+direct port calls cannot bypass `GmailReplyIntake`. This entry does not
+accept ADR-0019, does not integrate canonical main, and does not perform
+OAuth, credential enrollment, Gmail send/read, broker submission, or `LIVE`.
+
+### Starting evidence
+
+Prior successor `cc019674a7093c2a06f07fefb53562ca37972297` /
+`a74beb3cd89fb651e468576d5b9f64e0a63e14e9`. Independent verifier
+`f9cae31e-dc38-4326-bb69-0f16b0b20392` returned FAIL because the PowerShell
+wrapper exited 0 on a fail-closed driver and because reattested
+`origin/main` had moved to `7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+`35598d2f9c89116e441311f7db7a1082244a7616`. Parent remains Lane 1
+reconciled `92613935bbe6a91db4432a05ee146a552116c0ae`.
+
+## 2026-12-24 — Lane 3A commissioning driver and live GET-budget successor
+
+### Scope
+
+Add an attended Lane 3A commissioning driver and enforce the reply GET/list
+budget on `LiveGmailPort`. This successor does not accept ADR-0019, does not
+integrate canonical main, and does not perform OAuth, credential enrollment,
+Gmail send/read, broker submission, or `LIVE`.
+
+### Starting evidence
+
+Lane 1 reconciled candidate `92613935bbe6a91db4432a05ee146a552116c0ae` /
+`6291188530ce75543a3fcf8c3c5c963ffe8ce26d`, verifier
+`cef8a65b-9dcb-43da-8611-fc4432235377`. Canonical main
+`f081791705498fff14bf064e9ef2357307f83ad4` /
+`017fc4cd055a7b53346f41f92aa599fe75b07010`.
+
+## 2026-12-30 — Lane 1 P0 combined step 1: Accepted ADR-0019 onto e95fe0c
+Lane 1 combined candidate step 1: merged reconciled Accepted ADR-0019 / PR #185 source `828ab105` onto canonical `e95fe0c` with `--no-ff`. Coordinator docs keep both unique records. No provider, database, or broker operations.
+
+## 2026-12-25 — Lane 1 ADR-0019 Option A acceptance record
+
+### Scope
+
+Record Operator decision
+`OPERATOR_ADR0019_LANE3A_OFFLINE_WINDOWS_CREDENTIAL_CUSTODY_OPTION_A_ACCEPTED`
+on a separate attestation descendant of the PR #185 reconcile onto
+`7f27241`. This entry does not rewrite certified `9261393`, does not
+fast-forward canonical main, and does not enroll credentials.
+
+### Decision
+
+Option A Accepted. Dedicated Lane 3A target, production StatsEdge
+isolation, Desktop PKCE S256, `gmail.readonly` plus `gmail.send`,
+PAPER-only, zero brokerage, `LIVE` denied.
+
+### Non-effects
+
+No OAuth, Credential Manager, Gmail, Alpaca, or PostgreSQL operation.
+This entry does not embed its own hash.
+
+## 2026-12-25 — Lane 1 PR #185 history-preserving reconcile onto 7f27241
+
+### Scope
+
+Combine independently certified PR #185 descendant `9261393` with canonical
+main `7f27241` (PR #187). Conflicts were limited to coordinator docs. This
+entry does not fast-forward canonical main, does not silently accept
+ADR-0019 on the certified `9261393` tree, does not enroll credentials, and
+does not send Gmail.
+
+### Starting evidence
+
+`92613935bbe6a91db4432a05ee146a552116c0ae` /
+`6291188530ce75543a3fcf8c3c5c963ffe8ce26d`, verifier
+`cef8a65b-9dcb-43da-8611-fc4432235377`. Canonical main
+`7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+`35598d2f9c89116e441311f7db7a1082244a7616`. Exact FF of `9261393` was
+stopped because main advanced. Parent PASS artifacts are not transferred.
+
+### Change
+
+Normal merge commit. Keep Lane 3A custody/OAuth source and Lane 2
+mixed-history recovery. ADR-0019 remains Proposed on this merge.
+
+### Non-effects
+
+Production Gmail checkout remains `70e20d19`. Lane 2A and Lane 4A branches
+were not modified. `LIVE` remains denied. This entry does not embed its
+own hash.
+
+## 2026-12-24 — Lane 1 PR #185 history-preserving reconcile onto f081791
+
+### Scope
+
+Combine independently certified Lane 3A PR #185 with canonical main
+`f081791` (PR #184). Conflicts were limited to coordinator docs. This
+entry does not fast-forward canonical main, does not accept ADR-0019,
+does not enroll credentials, and does not send Gmail.
+
+### Starting evidence
+
+PR #185 `c214937ca5225047dc1733cf5b2dd95bd4834023` /
+`468281e60b023d669cdd7c9c18133c9392a32dfb`, verifier
+`205a7e04-7572-406c-b9c8-92f50936e2d1`. Canonical main
+`f081791705498fff14bf064e9ef2357307f83ad4` /
+`017fc4cd055a7b53346f41f92aa599fe75b07010`. GitHub `mergeable=false`
+/`dirty` was the two-file coordinator conflict, not a specialist-source
+conflict. Parent PASS artifacts are not transferred.
+
+### Change
+
+Normal merge commit. Keep Lane 3A custody/OAuth source and Lane 2
+cross-day recovery. ADR-0019 remains Proposed.
+
+### Non-effects
+
+Production Gmail checkout remains `70e20d19`. Installed Lane 2 runtime
+was not modified. Lane 2A and Lane 4A branches were not modified.
+`LIVE` remains denied. This entry does not embed its own hash.
+
+## 2026-12-24 — Lane 3A native custody and OAuth source candidate
+
+### Scope
+
+Implement offline Lane 3A Windows Credential Manager custody for
+`swing-trading/lane3a/gmail/dev/refresh-token`, a separate Desktop OAuth path
+requesting `gmail.readonly` and `gmail.send`, and a commissioning activation
+contract that leaves `TRADE_COMPLETION_EMAIL_WORKFLOW_ENABLED=False`. This
+entry does not enroll a real credential, perform OAuth consent, call Gmail,
+submit a broker order, or integrate canonical main.
+
+### Starting evidence
+
+Lane 3A parent `c1e43b71239b88b984480fee2590198366e18c40` / tree
+`b6996703225108535ed2b18874d0bc90bb6f4070`. Canonical `origin/main`
+`7e55bd5975d7d0d4f4883ac9a12b0693ba6dc99d` / tree
+`dfe07f1f247f1d3113ac8c95b436852a2522be71`. Production checkout
+`70e20d191d0f0abe9a5ad12562fafc2aaee2b63a`. Google Desktop OAuth
+documentation accessed 2026-12-24 states incremental authorization is not
+supported for installed apps.
+
+### Work
+
+Added Lane 3A-owned custody, native bindings, OAuth, token, and activation
+modules. Production StatsEdge custody allowlist and native reader were not
+expanded. Real Windows Credential Manager access remains fail-closed without
+later operational authorization. ADR-0019 is Proposed.
+
+### Safety
+
+No real credential was read or written. No Gmail network call was made. `LIVE`
+remains unauthorized. Production checkout was not modified.
+
+## 2026-12-24 — Lane 2 P0 operational historical DRY_RUN contract remediation
+
+### Scope
+
+Correct durable DRY_RUN classification so the preserved Lane 4 preservation
+stub cannot block PAPER listing, Track C close-context reconstruction, or
+unattended recovery. This entry does not submit a PAPER order, does not
+mutate operational PostgreSQL, does not install the runtime, and does not
+authorize `LIVE`.
+
+### Starting evidence
+
+Canonical main and installed runtime are
+`7f27241e181f0ccbbd8941330faa7c3a24d6dbd2` /
+`35598d2f9c89116e441311f7db7a1082244a7616`. Writer blob remains
+`b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`. The `7f27241` packet passed
+10/4/7 sittings, then mixed-history recovery failed
+`HISTORICAL_IDENTITY_MALFORMED` at `classify_durable_intent_row()`.
+Activation was restored to predecessor `f081791` while the checkout
+remained `7f27241`. `production_activation_effective()` is False. The
+14:45 ET cycle returned `UNATTENDED_RUNTIME_NOT_ACTIVATED`, submit 0.
+
+### Cause
+
+The operational DRY_RUN row is not the full persistence writer contract.
+Read-only inspection found one DRY_RUN row whose payload and observation
+are exactly `{"mode":"DRY_RUN"}`. That shape is the accepted
+`test_unrelated_row_survives_campaign_admission` preservation stub from
+campaign `LANE4ATWR01`. It has no PAPER keys, no admission, and no
+consume binding. PR #187 required the eight-key persistence payload, so
+the stub failed closed.
+
+### Change
+
+Classification now accepts two proven non-economic DRY_RUN shapes: the
+full persistence contract, and the mode-only preservation stub with
+matching observation and a 64-character hex digest. Listing refuses a
+DRY_RUN row that has economic idempotency linkage. Unknown DRY_RUN
+schemas still fail closed. Direct PAPER recovery of a non-PAPER record
+remains denied.
+
+### Operational read-only probe
+
+Installed `7f27241` listing still failed `HISTORICAL_IDENTITY_MALFORMED`.
+The isolated candidate classified all 98 operational rows, listed 97
+PAPER admissions, excluded the preservation stub, recovered parent
+`direct_aapl_replacement_01` as durable `FILL` quantity 1 limit 342
+restart `TERMINAL`, recovered Track C close-context remaining long 1,
+and kept Test A quarantined. `production_open_connection()` from the
+uncertified candidate checkout itself remains `RUNTIME_ROLE_UNCERTIFIED`.
+The probe opened the installed receipt-bound application-role connection
+and executed candidate recovery against that read-only population. No
+operational row was changed.
+
+## 2026-12-24 — Lane 2 P0 mixed-history recovery and StatsEdge dispatch
+
+
+### Scope
+
+Repair durable admission listing so preserved DRY_RUN history cannot block
+PAPER recovery, Track C close-context reconstruction, or unattended StatsEdge
+dispatch. This entry does not submit a PAPER order, does not mutate
+operational PostgreSQL, does not install the runtime, and does not authorize
+`LIVE`.
+
+### Starting evidence
+
+Canonical main and installed runtime are
+`f081791705498fff14bf064e9ef2357307f83ad4` /
+`017fc4cd055a7b53346f41f92aa599fe75b07010`. Writer blob remains
+`b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48`. Production
+`list_durable_admissions()` failed `HISTORICAL_IDENTITY_MALFORMED` because
+`_list_postgres_admissions()` invoked the PAPER-only loader on preserved
+DRY_RUN row `intent_r31da98367c_keep`. Targeted Track A recovery still
+worked. Close-context listing did not.
+
+### Cause
+
+`_load_postgres_admission()` requires `canonical_intent.mode == PAPER` and an
+`admission_key`. Listing treated every `OrderIntentRow` as a PAPER campaign
+admission. After a DRY_RUN skip, quarantined Test A would also abort campaign
+listing unless excluded by its accepted consume binding.
+
+### Change
+
+Listing now classifies each durable row. Validated DRY_RUN records are
+preserved and excluded from PAPER economics. Direct PAPER recovery of a
+non-PAPER record remains denied. Missing, unknown, contradictory, or
+malformed PAPER evidence still fails closed. Test A remains quarantined for
+direct recovery and is omitted from campaign inventory listing. Consume
+listing fails closed on non-dict or unbound release-shaped records.
+
+### Verification
+
+Lane 2 suite: 722 passed, 37 skipped, 0 failed, 0 collection errors.
+Mixed-history unit classification: 8 passed. Mixed-history disposable
+PostgreSQL: 5 passed. Unattended StatsEdge production-path: 10 passed.
+Ruff on changed files passed. Strict mypy on the changed modules passed with
+`--follow-imports=silent`. Full-package mypy still reports pre-existing Lane 3
+Gmail errors and is not a Lane 2 regression. Application-role 7, final writer
+10, and release-consume 4 remain `NOT_RUN` in this source sitting because
+those operational grants were not exercised. `LIVE` remains unauthorized.
 
 ## 2026-12-24 — Lane 2 P0 cross-day production lifecycle recovery
 
@@ -431,6 +1285,7 @@ of `origin/main`, the named S remains an ancestor, HEAD eligibility blob
 equals `f6200ba6`, and the window is current. Instruction-specific Lane 3
 grant and authentic executable handoff remain unfilled. `LIVE` remains
 unauthorized. This entry does not embed its own hash.
+
 ## 2026-12-23 — Lane 2 Track A fill reconciliation and successive-instruction closure
 
 ### Scope
@@ -520,6 +1375,7 @@ Two-track runner tests require a clean tree and were re-run after commit.
 
 Installed runtime `D:\SwingTrade\lane2-paper-runtime` was not modified.
 `LIVE` remains denied. Historical Test A remains quarantined.
+
 ## 2026-12-22 — Lane 3 Dual S+A Tuesday/Wednesday economic-admission restoration
 
 ### Scope
@@ -6962,6 +7818,7 @@ Windows working-tree digest failures are not classified as passes.
 Linux Python 3.12 and the full suite were `NOT_RUN`. Independent
 verification of the exact later SHA/tree is still required before
 Lane 1 integration review. This entry does not embed its own hash.
+
 ## 2026-12-12 — Lane 3 ADR-0014 Option A research-candidate delivery
 
 Operator decision `OPERATOR_ADR0014_GMAIL_RESEARCH_DELIVERY_OPTION_A_ACCEPTED`
@@ -7000,6 +7857,7 @@ The certified Gmail source blob changes. Public JSON remains bound to Commit S
 amendment. Live `_require_live_anchor()` fail-closes until both are integrated
 together. This entry does not contact a provider, reset checkpoints, change the
 Windows task, or enable `LIVE`. It does not embed its own hash.
+
 ## 2026-12-12 — Lane 3 ADR-0014 public-authorization amendment
 
 Parent is independently verified source Commit S
@@ -7018,6 +7876,7 @@ source file is not edited. Live `_require_live_anchor()` still
 fail-closes until both commits are an ancestor of canonical main
 together. This entry does not deploy Windows, contact a provider,
 or enable `LIVE`. It does not embed its own hash.
+
 ## 2026-12-12 — Lane 3 ADR-0014 research-delivery hardening
 
 Descendant of `9ee0b61`. Prior source `a98f89b` and authorization
@@ -7043,6 +7902,7 @@ Focused offline tests were 333 passed, 0 failed, 0 skipped. Ruff
 returned 0 findings. Linux Python 3.12 and the full suite were
 `NOT_RUN`. This entry does not contact a provider, reset checkpoints,
 or enable `LIVE`. It does not embed its own hash.
+
 ## 2026-12-12 — Lane 3 ADR-0014 public-authorization amendment A2
 
 Parent is independently verified S2
@@ -7059,6 +7919,7 @@ and revocation flag are unchanged. The Gmail source file is not
 edited. Prior S `a98f89b` and A `9ee0b61` remain ancestors. This
 entry does not deploy Windows, contact a provider, or enable `LIVE`.
 It does not embed its own hash.
+
 ## 2026-12-12 — Lane 3 Monday existing-mail parser and bounded recovery
 
 Parent canonical main is `95709ebc7c6a8a3c7583856f11216a341e7dbed2`, tree
@@ -7095,6 +7956,7 @@ Focused offline tests `test_signal_candidate.py`,
 returned 0 findings. Linux Python 3.12 and the full suite were `NOT_RUN`.
 This entry does not contact a provider, reset checkpoints, or enable
 `LIVE`. It does not embed its own hash.
+
 ## 2026-12-12 — Lane 3 MRNA PDF false-ticker correction
 
 Parent canonical main is `b9b2a8f7b493d30cc0723a8f0a8d56574ad87bd9`, tree
@@ -7127,6 +7989,7 @@ Focused offline tests `test_signal_candidate.py`, `test_gmail_local_connect.py`,
 passed. Ruff returned 0 findings. Linux Python 3.12 and the full suite were
 `NOT_RUN`. This entry does not contact a provider, reset checkpoints, or enable
 `LIVE`. It does not embed its own hash.
+
 ## 2026-12-12 — PR #152 M13.1 canonical integration
 
 Operator decision `LANE1_PR150_M13_1_RECONCILED_EXACT_INTEGRATION_AUTHORIZED`
@@ -7373,6 +8236,7 @@ Focused offline tests `test_fixture_postgres_receipt_consumer.py`,
 `test_postgres_receipt_store.py` passed. Ruff returned 0 findings. This
 entry does not contact a provider, migrate a database, or enable `LIVE`.
 It does not embed its own hash.
+
 ## 2026-12-15 — Lane 3 fixture PostgreSQL receipt-consumer transaction safety
 
 Canonical baseline is `e7c1ad2f39e7d5da2d7001fe1d1a103a530cf3d5`, tree
@@ -8192,4 +9056,3 @@ and observation requirements are unchanged.
 This successor is not independently verified, not canonical, and not
 installed on `D:\SwingTrade\lane2-paper-runtime`. `LIVE` remains
 unauthorized. This entry does not embed its own hash.
-

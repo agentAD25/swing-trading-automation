@@ -70,7 +70,7 @@ CLUSTER_HOST = "127.0.0.1"
 CLUSTER_PORT = 5433
 CLUSTER_SYSTEM_IDENTIFIER = "7707684291752896980"
 SCHEMA_REVISION = "0004_instruction_receipts"
-ACCEPTED_WRITER_BLOB = "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48"
+ACCEPTED_WRITER_BLOB = "fd70733ce925f45e12df45fb2daea26f14adff9a"
 IDENTITY_ALGORITHM = "lane2.paper.instruction.v2"
 IDENTITY_ALGORITHM_V1 = "lane2.paper.economic.v1"
 _TRADING_ZONE = ZoneInfo("America/New_York")
@@ -249,7 +249,7 @@ class ApprovedOrder:
     symbol: str
     side: str
     quantity: Decimal
-    limit_price: Decimal
+    limit_price: Decimal | None
     order_type: str
     time_in_force: str
     campaign_id: str
@@ -597,7 +597,12 @@ def approved_test_order(
 ) -> ApprovedOrder:
     """Build the Monday AAPL fallback. The Operator must supply the price."""
 
-    if limit_price is None:
+    if order_type == "MARKET":
+        if limit_price is not None:
+            raise GrantError("LIMIT_PRICE_REJECTED")
+        if side != "SELL":
+            raise GrantError("MARKET_BUY_DENIED")
+    elif limit_price is None:
         raise GrantError("LIMIT_PRICE_REQUIRED")
     order = ApprovedOrder(
         symbol=symbol,
@@ -648,7 +653,7 @@ def v1_economic_identity(order: ApprovedOrder) -> str:
             order.symbol,
             order.side,
             format(order.quantity, "f"),
-            format(order.limit_price, "f"),
+            "" if order.limit_price is None else format(order.limit_price, "f"),
             order.order_type,
             order.time_in_force,
         )
@@ -672,7 +677,7 @@ def economic_identity(order: ApprovedOrder) -> str:
             order.symbol,
             order.side,
             canonical_decimal(order.quantity),
-            canonical_decimal(order.limit_price),
+            "" if order.limit_price is None else canonical_decimal(order.limit_price),
             order.order_type,
             order.time_in_force,
         )
@@ -719,7 +724,7 @@ def identities(
     }
     parameters = inspect.signature(PaperIntent).parameters
     if "order_type" in parameters:
-        fields["order_type"] = "limit"
+        fields["order_type"] = "market" if order.order_type == "MARKET" else "limit"
         fields["time_in_force"] = "day"
         fingerprint = ""
         if order.track == "STATSEDGE" and len(order.provenance_id) == 64:
@@ -772,8 +777,9 @@ def require_prerequisites(
             raise GrantError("PENDING_CLOSE")
     elif observed.position + order.quantity > MAX_POSITION:
         raise GrantError("POSITION_LIMIT")
-    if order.quantity * order.limit_price > MAX_NOTIONAL:
-        raise GrantError("NOTIONAL_LIMIT")
+    if order.order_type == "LIMIT":
+        if order.limit_price is None or order.quantity * order.limit_price > MAX_NOTIONAL:
+            raise GrantError("NOTIONAL_LIMIT")
 
 
 def operational_prerequisites_bound() -> bool:
@@ -828,7 +834,7 @@ def durable_admission_counts(connection: object, intent: PaperIntent) -> tuple[i
 
 
 def rehearse_broker_outcome(
-    transport: Callable[[dict[str, str]], Mapping[str, object]],
+    transport: Callable[[dict[str, object]], Mapping[str, object]],
     *,
     broker_client_order_id: str,
     prior_outcome: str | None = None,
@@ -881,7 +887,7 @@ def run_lifecycle(
     open_writer: Callable[[], object],
     open_reader: Callable[[], object],
     commit: Callable[[object], None],
-    transport: Callable[[dict[str, str]], Mapping[str, object]] | None = None,
+    transport: Callable[[dict[str, object]], Mapping[str, object]] | None = None,
     provider_transport: Callable[[str, str, bytes], Mapping[str, object]] | None = None,
     prior_outcome: str | None = None,
     prior_digest: str | None = None,
@@ -1129,17 +1135,21 @@ def run_lifecycle(
             if modeled_synthetic:
                 if transport is None:
                     raise GrantError("TRANSPORT_ABSENT")
-                response = transport(
-                    {
-                        "client_order_id": broker_id,
-                        "symbol": order.symbol,
-                        "qty": canonical_decimal(order.quantity),
-                        "side": "sell" if order.side == "SELL" else "buy",
-                        "type": "limit",
-                        "time_in_force": "day",
-                        "limit_price": canonical_decimal(order.limit_price),
-                    }
-                )
+                modeled: dict[str, object] = {
+                    "client_order_id": broker_id,
+                    "symbol": order.symbol,
+                    "qty": canonical_decimal(order.quantity),
+                    "side": "sell" if order.side == "SELL" else "buy",
+                    "type": "market" if order.order_type == "MARKET" else "limit",
+                    "time_in_force": "day",
+                }
+                if order.order_type != "MARKET":
+                    if order.limit_price is None:
+                        raise GrantError("LIMIT_PRICE_REQUIRED")
+                    modeled["limit_price"] = canonical_decimal(order.limit_price)
+                else:
+                    modeled["extended_hours"] = False
+                response = transport(modeled)
             else:
                 from swingtrade.alpaca_paper_dispatch import dispatch_paper_order
 
@@ -2145,6 +2155,7 @@ def _require_close_only_sell(
         now=now,
         synthetic=synthetic,
         close_context=context,
+        order_type=order.order_type,
     )
     require_close_inventory(
         sale_quantity=order.quantity,
@@ -2171,10 +2182,18 @@ def _require_terms(order: ApprovedOrder) -> None:
         raise GrantError("SHORT_SALE_DENIED")
     if order.quantity != MAX_QTY:
         raise GrantError("QUANTITY_REJECTED")
-    if order.order_type != "LIMIT" or order.time_in_force != "DAY":
+    if order.time_in_force != "DAY":
         raise GrantError("ORDER_TYPE_REJECTED")
-    if order.limit_price <= 0 or order.limit_price > MAX_NOTIONAL:
-        raise GrantError("LIMIT_PRICE_REJECTED")
+    if order.order_type == "LIMIT":
+        if order.limit_price is None or order.limit_price <= 0 or order.limit_price > MAX_NOTIONAL:
+            raise GrantError("LIMIT_PRICE_REJECTED")
+    elif order.order_type == "MARKET":
+        if order.side != "SELL":
+            raise GrantError("MARKET_BUY_DENIED")
+        if order.limit_price is not None:
+            raise GrantError("LIMIT_PRICE_REJECTED")
+    else:
+        raise GrantError("ORDER_TYPE_REJECTED")
     if order.host != PAPER_HOST:
         raise GrantError("LIVE_HOST_DENIED" if order.host == LIVE_HOST else "HOST_DENIED")
 

@@ -380,7 +380,15 @@ def _document(intent: PaperIntent, event_id: str) -> dict[str, Any]:
         raise LedgerRejected()
     if intent.side not in {"BUY", "SELL"} or not _SYMBOL.fullmatch(intent.symbol):
         raise LedgerRejected()
-    if intent.order_type != "limit" or intent.time_in_force != "day":
+    if intent.time_in_force != "day":
+        raise LedgerRejected()
+    if intent.order_type == "limit":
+        if intent.limit_price is None:
+            raise LedgerRejected()
+    elif intent.order_type == "market":
+        if intent.limit_price is not None or intent.side != "SELL":
+            raise LedgerRejected()
+    else:
         raise LedgerRejected()
     if intent.source_fingerprint != "" and not _DIGEST.fullmatch(intent.source_fingerprint):
         raise LedgerRejected()

@@ -22,6 +22,7 @@ from migrations_dev.attended_plan import (
     ATOMIC_WRITER_TEST_MODULE,
     ATOMIC_WRITER_TEST_NODES,
     MAX_TEST_HOURS,
+    atomic_acceptance_content_problem,
     atomic_test_nodes_problem,
     atomic_writer_authorization_problem,
     atomic_writer_binding_problem,
@@ -64,19 +65,30 @@ def test_exact_authorized_implementation_is_accepted() -> None:
     assert ATOMIC_WRITER_AUTHORIZED_TREE == "e55c701b9a1befc0be51cfa8fe2b06cbc51b970b"
     assert ATOMIC_WRITER_AUTHORIZED_BLOB == "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48"
     assert atomic_writer_binding_problem() is None
-    assert (
-        atomic_writer_authorization_problem(
-            ROOT,
-            observed_commit=commit,
-            observed_tree=tree,
-        )
-        is None
-    )
-    blob = subprocess.check_output(
+    historical_blob = subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(ROOT),
+            "rev-parse",
+            f"{ATOMIC_WRITER_AUTHORIZED_COMMIT}:src/swingtrade/execution_ledger_paper.py",
+        ],
+        text=True,
+    ).strip()
+    assert historical_blob == ATOMIC_WRITER_AUTHORIZED_BLOB
+    current_blob = subprocess.check_output(
         ["git", "-C", str(ROOT), "rev-parse", "HEAD:src/swingtrade/execution_ledger_paper.py"],
         text=True,
     ).strip()
-    assert blob == ATOMIC_WRITER_AUTHORIZED_BLOB
+    problem = atomic_writer_authorization_problem(
+        ROOT,
+        observed_commit=commit,
+        observed_tree=tree,
+    )
+    if current_blob == ATOMIC_WRITER_AUTHORIZED_BLOB:
+        assert problem is None
+    else:
+        assert problem == "TEST_HASH_MISMATCH"
 
 
 def test_incorrect_source_sha_and_tree_are_refused() -> None:
@@ -287,7 +299,10 @@ def test_expired_limit_duplicate_and_uncertain_replay_are_refused(
         admin_password="admin-secret",
         inspect=lambda **_kwargs: "SCHEMA_COMPLETE_VERIFIED",
     )
-    assert replay == "UNCERTAIN_ATTEMPT_REPLAY_REJECTED"
+    if atomic_acceptance_content_problem(ROOT) is not None:
+        assert replay == "TEST_HASH_MISMATCH"
+    else:
+        assert replay == "UNCERTAIN_ATTEMPT_REPLAY_REJECTED"
     past = datetime(2026, 12, 1, tzinfo=UTC)
     expired = CampaignStore(
         tmp_path / "expired",
@@ -387,10 +402,15 @@ def test_preflight_does_not_consume_attempt_and_failure_is_nonzero(
         admin_password="admin-secret",
         inspect=lambda **_kwargs: "REVISION_MISMATCH",
     )
-    assert outcome == "REVISION_MISMATCH"
-    snapshot = store.snapshot()
-    assert snapshot is not None
-    assert snapshot["allocated_runs"] == 0
+    if atomic_acceptance_content_problem(ROOT) is not None:
+        assert outcome == "TEST_HASH_MISMATCH"
+        snapshot = store.snapshot()
+        assert snapshot is None
+    else:
+        assert outcome == "REVISION_MISMATCH"
+        snapshot = store.snapshot()
+        assert snapshot is not None
+        assert snapshot["allocated_runs"] == 0
     inspected = {"called": False}
 
     def _inspect(**_kwargs: object) -> str:

@@ -57,9 +57,13 @@ def process_instruction(
             quantity=instruction.get("quantity", ""),
             limit_price=instruction.get("limit_price", ""),
         )
-        from swingtrade.alpaca_paper_close_only import refuse_unattended_sell
+        from swingtrade.alpaca_paper_close_only import (
+            refuse_unattended_market,
+            refuse_unattended_sell,
+        )
 
         refuse_unattended_sell(instruction.get("side", ""))
+        refuse_unattended_market(instruction.get("order_type", "LIMIT"))
         if instruction.get("live_endpoint") == "True":
             raise GrantError("LIVE_DENIED")
         restart = classify_restart_state(
@@ -150,9 +154,13 @@ def issue_operational_release(
             quantity=instruction.get("quantity", ""),
             limit_price=instruction.get("limit_price", ""),
         )
-        from swingtrade.alpaca_paper_close_only import refuse_unattended_sell
+        from swingtrade.alpaca_paper_close_only import (
+            refuse_unattended_market,
+            refuse_unattended_sell,
+        )
 
         refuse_unattended_sell(instruction.get("side", ""))
+        refuse_unattended_market(instruction.get("order_type", "LIMIT"))
     except GrantError as error:
         return {"status": "BLOCKED", "reason": error.reason, "submit_calls": 0}
     if not delegated_ready:

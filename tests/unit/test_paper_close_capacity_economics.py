@@ -1,0 +1,840 @@
+"""Offline close-capacity and fill-price checks. No broker and no LIVE."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+
+from swingtrade.execution_ledger import LedgerConflict, LedgerRejected
+from swingtrade.execution_ledger_paper import (
+    record_paper_intent,
+    record_paper_outcome,
+)
+from swingtrade.execution_ledger_paper_close import (
+    CLOSE_CAPACITY_POLICY_ACCEPTED,
+    CloseReservation,
+    VerifiedCloseRequest,
+    close_capacity_policy_accepted,
+    record_close_reservation,
+    record_verified_close_intent,
+    recover_close_capacity,
+    release_close_reservation,
+)
+from swingtrade.execution_ledger_paper_economics import (
+    FillPriceObservation,
+    record_fill_price_observation,
+    recover_terminal_economics,
+)
+from tests.unit.test_execution_ledger_paper import ACCOUNT, Connection, paper
+
+
+def _accept(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_POLICY_ACCEPTED",
+        True,
+    )
+
+
+def _admit_parent(connection: Connection, serial: int = 1) -> tuple[object, str]:
+    intent = paper(
+        intent_id=f"intent_parent_{serial:03d}",
+        decision_id=f"decision_parent_{serial:03d}",
+        client_order_id=f"client_parent_{serial:03d}",
+        correlation_id=f"corr_parent_{serial:03d}",
+        quantity=Decimal("2"),
+    )
+    stored = record_paper_intent(
+        connection,
+        intent,
+        event_id=f"event_parent_{serial:03d}",
+        admission_ceiling=3,
+        campaign_ceiling=8,
+    )
+    record_paper_outcome(
+        connection,
+        intent.intent_id,
+        "FILL",
+        event_id=f"event_fill_{serial:03d}",
+        fill_quantity=Decimal("2"),
+        broker_order_id=f"brkparent{serial:03d}",
+        broker_status="filled",
+        observed_at="2026-12-30T15:00:00Z",
+    )
+    return intent, stored.digest
+
+
+def _close_intent(serial: int = 1, quantity: str = "2") -> object:
+    return paper(
+        intent_id=f"intent_close_{serial:03d}",
+        decision_id=f"decision_close_{serial:03d}",
+        client_order_id=f"client_close_{serial:03d}",
+        correlation_id=f"corr_close_{serial:03d}",
+        side="SELL",
+        quantity=Decimal(quantity),
+        limit_price=None,
+        order_type="market",
+    )
+
+
+def _request(
+    parent: object, digest: str, close: object, **overrides: object
+) -> VerifiedCloseRequest:
+    values: dict[str, object] = {
+        "intent": close,
+        "parent_intent_id": parent.intent_id,  # type: ignore[attr-defined]
+        "parent_digest": digest,
+        "parent_broker_order_id": "brkparent001",
+        "filled_quantity": Decimal("2"),
+        "open_position_quantity": Decimal("2"),
+        "reserved_close_quantity": Decimal("0"),
+        "unresolved_exit_quantity": Decimal("0"),
+        "broker_identity": "brkparent001",
+        "source_authorization": "DISPOSABLE_TEST_CLOSE_AUTHORIZATION",
+        "outstanding_broker_child_ids": (),
+    }
+    values.update(overrides)
+    if "open_position_quantity" not in overrides:
+        values["open_position_quantity"] = values["filled_quantity"]
+    return VerifiedCloseRequest(**values)  # type: ignore[arg-type]
+
+
+def test_proposed_close_capacity_is_default_denied() -> None:
+    assert CLOSE_CAPACITY_POLICY_ACCEPTED is False
+    assert close_capacity_policy_accepted() is False
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    with pytest.raises(LedgerRejected):
+        record_verified_close_intent(
+            connection,
+            _request(parent, digest, _close_intent()),
+            event_id="event_close_denied",
+        )
+
+
+def test_verified_close_does_not_consume_new_exposure_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    for serial in range(1, 4):
+        intent = paper(
+            intent_id=f"intent_day_{serial:03d}",
+            decision_id=f"decision_day_{serial:03d}",
+            client_order_id=f"client_day_{serial:03d}",
+            correlation_id=f"corr_day_{serial:03d}",
+        )
+        record_paper_intent(
+            connection,
+            intent,
+            event_id=f"event_day_{serial:03d}",
+            admission_ceiling=3,
+            campaign_ceiling=8,
+        )
+    parent = paper(
+        intent_id="intent_day_001",
+        decision_id="decision_day_001",
+        client_order_id="client_day_001",
+        correlation_id="corr_day_001",
+    )
+    record_paper_outcome(
+        connection,
+        parent.intent_id,
+        "FILL",
+        event_id="event_day_fill",
+        fill_quantity=Decimal("1"),
+        broker_order_id="brkparent001",
+        broker_status="filled",
+        observed_at="2026-12-30T15:00:00Z",
+    )
+    digest = record_paper_intent(
+        connection,
+        parent,
+        event_id="event_day_001",
+        admission_ceiling=3,
+        campaign_ceiling=8,
+    ).digest
+    close = record_verified_close_intent(
+        connection,
+        _request(parent, digest, _close_intent(quantity="1"), filled_quantity=Decimal("1")),
+        event_id="event_close_ok",
+    )
+    assert close.inserted is True
+    replay = record_verified_close_intent(
+        connection,
+        _request(parent, digest, _close_intent(quantity="1"), filled_quantity=Decimal("1")),
+        event_id="event_close_ok",
+    )
+    assert replay.inserted is False
+    view = recover_close_capacity(connection, parent.intent_id, digest)
+    assert view.new_exposure_daily == 3
+    fourth = paper(
+        intent_id="intent_day_004",
+        decision_id="decision_day_004",
+        client_order_id="client_day_004",
+        correlation_id="corr_day_004",
+    )
+    with pytest.raises(LedgerConflict):
+        record_paper_intent(
+            connection,
+            fourth,
+            event_id="event_day_004",
+            admission_ceiling=3,
+            campaign_ceiling=8,
+        )
+
+
+def test_unverified_sell_still_counts_against_ceilings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    for serial in range(1, 4):
+        record_paper_intent(
+            connection,
+            paper(
+                intent_id=f"intent_cap_{serial:03d}",
+                decision_id=f"decision_cap_{serial:03d}",
+                client_order_id=f"client_cap_{serial:03d}",
+                correlation_id=f"corr_cap_{serial:03d}",
+            ),
+            event_id=f"event_cap_{serial:03d}",
+            admission_ceiling=3,
+            campaign_ceiling=8,
+        )
+    with pytest.raises(LedgerConflict):
+        record_paper_intent(
+            connection,
+            paper(
+                intent_id="intent_sell_raw",
+                decision_id="decision_sell_raw",
+                client_order_id="client_sell_raw",
+                correlation_id="corr_sell_raw",
+                side="SELL",
+            ),
+            event_id="event_sell_raw",
+            admission_ceiling=3,
+            campaign_ceiling=8,
+        )
+
+
+def test_oversell_short_and_flat_close_are_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    with pytest.raises(LedgerConflict):
+        record_verified_close_intent(
+            connection,
+            _request(parent, digest, _close_intent(quantity="3")),
+            event_id="event_oversell",
+        )
+    record_verified_close_intent(
+        connection,
+        _request(parent, digest, _close_intent()),
+        event_id="event_close_full",
+    )
+    record_paper_outcome(
+        connection,
+        "intent_close_001",
+        "FILL",
+        event_id="event_close_fill",
+        fill_quantity=Decimal("2"),
+        broker_order_id="brkclose001",
+        broker_status="filled",
+        observed_at="2026-12-30T15:05:00Z",
+    )
+    with pytest.raises(LedgerConflict):
+        record_verified_close_intent(
+            connection,
+            _request(
+                parent,
+                digest,
+                _close_intent(serial=2),
+                unresolved_exit_quantity=Decimal("0"),
+            ),
+            event_id="event_flat",
+        )
+
+
+def test_oco_reservation_counts_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    record_close_reservation(
+        connection,
+        CloseReservation(
+            reservation_id="reserve_stop_001",
+            parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+            quantity=Decimal("2"),
+            coverage_group="oco_group_001",
+            coverage_verified=True,
+            broker_order_id="brkstop001",
+            account_binding=ACCOUNT,
+        ),
+    )
+    record_close_reservation(
+        connection,
+        CloseReservation(
+            reservation_id="reserve_tgt_0001",
+            parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+            quantity=Decimal("2"),
+            coverage_group="oco_group_001",
+            coverage_verified=True,
+            broker_order_id="brktarget01",
+            account_binding=ACCOUNT,
+        ),
+    )
+    view = recover_close_capacity(connection, parent.intent_id, digest)  # type: ignore[attr-defined]
+    assert view.reserved_quantity == "2"
+    close = record_verified_close_intent(
+        connection,
+        _request(
+            parent,
+            digest,
+            _close_intent(),
+            reserved_close_quantity=Decimal("2"),
+            outstanding_broker_child_ids=("brkstop001", "brktarget01"),
+        ),
+        event_id="event_oco_close",
+    )
+    assert close.inserted is True
+
+
+def test_fill_price_replay_conflict_and_pnl(monkeypatch: pytest.MonkeyPatch) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    entry = FillPriceObservation(
+        intent_id=parent.intent_id,  # type: ignore[attr-defined]
+        digest=digest,
+        broker_order_id="brkparent001",
+        client_order_id=parent.client_order_id,  # type: ignore[attr-defined]
+        role="ENTRY",
+        side="BUY",
+        quantity=Decimal("2"),
+        order_type="limit",
+        cumulative_fill_quantity=Decimal("2"),
+        filled_avg_price=Decimal("10.5"),
+        observed_at="2026-12-30T15:00:00Z",
+        broker_status="filled",
+        account_binding=ACCOUNT,
+    )
+    first = record_fill_price_observation(connection, entry)
+    replay = record_fill_price_observation(connection, entry)
+    assert first.inserted is True
+    assert replay.replay is True
+    close = _close_intent()
+    admitted = record_verified_close_intent(
+        connection,
+        _request(parent, digest, close),
+        event_id="event_close_pnl",
+    )
+    exit_obs = FillPriceObservation(
+        intent_id=close.intent_id,  # type: ignore[attr-defined]
+        digest=admitted.digest,
+        broker_order_id="brkclose001",
+        client_order_id=close.client_order_id,  # type: ignore[attr-defined]
+        role="EXIT",
+        side="SELL",
+        quantity=Decimal("2"),
+        order_type="market",
+        cumulative_fill_quantity=Decimal("1"),
+        filled_avg_price=Decimal("11"),
+        observed_at="2026-12-30T15:06:00Z",
+        broker_status="partially_filled",
+        account_binding=ACCOUNT,
+    )
+    partial = record_fill_price_observation(connection, exit_obs)
+    assert partial.realized_pnl == "0.5"
+    conflict = FillPriceObservation(
+        intent_id=close.intent_id,  # type: ignore[attr-defined]
+        digest=admitted.digest,
+        broker_order_id="brkclose001",
+        client_order_id=close.client_order_id,  # type: ignore[attr-defined]
+        role="EXIT",
+        side="SELL",
+        quantity=Decimal("2"),
+        order_type="market",
+        cumulative_fill_quantity=Decimal("1"),
+        filled_avg_price=Decimal("12"),
+        observed_at="2026-12-30T15:06:00Z",
+        broker_status="partially_filled",
+        account_binding=ACCOUNT,
+    )
+    with pytest.raises(LedgerConflict):
+        record_fill_price_observation(connection, conflict)
+    recovered = recover_terminal_economics(
+        connection,
+        close.intent_id,  # type: ignore[attr-defined]
+        admitted.digest,
+    )
+    assert recovered.conflict is True
+
+
+def test_missing_average_is_not_invented() -> None:
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    observed = record_fill_price_observation(
+        connection,
+        FillPriceObservation(
+            intent_id=parent.intent_id,  # type: ignore[attr-defined]
+            digest=digest,
+            broker_order_id="brkparent001",
+            client_order_id=parent.client_order_id,  # type: ignore[attr-defined]
+            role="ENTRY",
+            side="BUY",
+            quantity=Decimal("2"),
+            order_type="limit",
+            cumulative_fill_quantity=Decimal("1"),
+            filled_avg_price=None,
+            observed_at="2026-12-30T15:07:00Z",
+            broker_status="partially_filled",
+            account_binding=ACCOUNT,
+        ),
+    )
+    assert observed.filled_avg_price == ""
+    assert observed.realized_pnl == ""
+
+
+def test_campaign_capacity_close_does_not_reset_counters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent = None
+    digest = ""
+    for serial in range(1, 9):
+        intent = paper(
+            intent_id=f"intent_camp_{serial:03d}",
+            decision_id=f"decision_camp_{serial:03d}",
+            client_order_id=f"client_camp_{serial:03d}",
+            correlation_id=f"corr_camp_{serial:03d}",
+            daily_risk_id=f"risk_camp_{serial:06d}",
+        )
+        stored = record_paper_intent(
+            connection,
+            intent,
+            event_id=f"event_camp_{serial:03d}",
+            admission_ceiling=3,
+            campaign_ceiling=8,
+        )
+        if serial == 1:
+            parent = intent
+            digest = stored.digest
+            record_paper_outcome(
+                connection,
+                intent.intent_id,
+                "FILL",
+                event_id="event_camp_fill",
+                fill_quantity=Decimal("1"),
+                broker_order_id="brkparent001",
+                broker_status="filled",
+                observed_at="2026-12-30T15:00:00Z",
+            )
+    assert parent is not None
+    close = record_verified_close_intent(
+        connection,
+        _request(parent, digest, _close_intent(quantity="1"), filled_quantity=Decimal("1")),
+        event_id="event_camp_close",
+    )
+    assert close.inserted is True
+    view = recover_close_capacity(connection, parent.intent_id, digest)  # type: ignore[attr-defined]
+    assert view.new_exposure_campaign == 8
+    with pytest.raises(LedgerConflict):
+        record_paper_intent(
+            connection,
+            paper(
+                intent_id="intent_camp_009",
+                decision_id="decision_camp_009",
+                client_order_id="client_camp_009",
+                correlation_id="corr_camp_009",
+                daily_risk_id="risk_camp_000009",
+            ),
+            event_id="event_camp_009",
+            admission_ceiling=3,
+            campaign_ceiling=8,
+        )
+
+
+def test_unverified_close_exemption_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    with pytest.raises(LedgerRejected):
+        record_verified_close_intent(
+            connection,
+            _request(
+                parent,
+                digest,
+                _close_intent(),
+                source_authorization="SELL",
+            ),
+            event_id="event_unverified",
+        )
+
+
+def test_partial_stop_and_target_fills_and_late_cancel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    close = _close_intent()
+    admitted = record_verified_close_intent(
+        connection,
+        _request(parent, digest, close),
+        event_id="event_partial_close",
+    )
+    target_parent, target_digest = _admit_parent(connection, serial=2)
+    target_close = _close_intent(serial=2)
+    target_admitted = record_verified_close_intent(
+        connection,
+        _request(
+            target_parent,
+            target_digest,
+            target_close,
+            parent_broker_order_id="brkparent002",
+            broker_identity="brkparent002",
+        ),
+        event_id="event_target_close",
+    )
+    target_partial = record_fill_price_observation(
+        connection,
+        FillPriceObservation(
+            intent_id=target_close.intent_id,  # type: ignore[attr-defined]
+            digest=target_admitted.digest,
+            broker_order_id="brktarget02",
+            client_order_id=target_close.client_order_id,  # type: ignore[attr-defined]
+            role="EXIT",
+            side="SELL",
+            quantity=Decimal("2"),
+            order_type="market",
+            cumulative_fill_quantity=Decimal("1"),
+            filled_avg_price=Decimal("10.75"),
+            observed_at="2026-12-30T15:08:30Z",
+            broker_status="partially_filled",
+            account_binding=ACCOUNT,
+        ),
+    )
+    assert target_partial.cumulative_fill_quantity == "1"
+    stop = record_fill_price_observation(
+        connection,
+        FillPriceObservation(
+            intent_id=close.intent_id,  # type: ignore[attr-defined]
+            digest=admitted.digest,
+            broker_order_id="brkstop001",
+            client_order_id=close.client_order_id,  # type: ignore[attr-defined]
+            role="EXIT",
+            side="SELL",
+            quantity=Decimal("2"),
+            order_type="market",
+            cumulative_fill_quantity=Decimal("1"),
+            filled_avg_price=Decimal("10.25"),
+            observed_at="2026-12-30T15:08:00Z",
+            broker_status="partially_filled",
+            account_binding=ACCOUNT,
+        ),
+    )
+    assert stop.cumulative_fill_quantity == "1"
+    target = record_fill_price_observation(
+        connection,
+        FillPriceObservation(
+            intent_id=close.intent_id,  # type: ignore[attr-defined]
+            digest=admitted.digest,
+            broker_order_id="brkstop001",
+            client_order_id=close.client_order_id,  # type: ignore[attr-defined]
+            role="EXIT",
+            side="SELL",
+            quantity=Decimal("2"),
+            order_type="market",
+            cumulative_fill_quantity=Decimal("1"),
+            filled_avg_price=Decimal("10.25"),
+            observed_at="2026-12-30T15:09:00Z",
+            broker_status="canceled",
+            account_binding=ACCOUNT,
+        ),
+    )
+    assert target.broker_status == "canceled"
+    recovered = recover_terminal_economics(
+        connection,
+        close.intent_id,  # type: ignore[attr-defined]
+        admitted.digest,
+    )
+    assert recovered.cumulative_fill_quantity == "1"
+    assert recovered.broker_status == "canceled"
+    replay = recover_terminal_economics(
+        connection,
+        close.intent_id,  # type: ignore[attr-defined]
+        admitted.digest,
+    )
+    assert replay.observation_count == recovered.observation_count
+
+
+def test_unknown_parent_and_missing_parent_are_frozen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    intent = paper(
+        intent_id="intent_parent_unk",
+        decision_id="decision_parent_unk",
+        client_order_id="client_parent_unk",
+        correlation_id="corr_parent_unk",
+        quantity=Decimal("2"),
+    )
+    stored = record_paper_intent(
+        connection,
+        intent,
+        event_id="event_parent_unk",
+        admission_ceiling=3,
+        campaign_ceiling=8,
+    )
+    record_paper_outcome(
+        connection,
+        intent.intent_id,
+        "UNKNOWN",
+        event_id="event_parent_unknown",
+        broker_order_id="brkparent001",
+        broker_status="unknown",
+        observed_at="2026-12-30T15:00:00Z",
+    )
+    with pytest.raises(LedgerConflict):
+        record_verified_close_intent(
+            connection,
+            _request(intent, stored.digest, _close_intent()),
+            event_id="event_close_unknown",
+        )
+    with pytest.raises((LedgerConflict, LedgerRejected)):
+        record_verified_close_intent(
+            connection,
+            _request(
+                intent,
+                stored.digest,
+                _close_intent(serial=9),
+                parent_intent_id="intent_missing_001",
+            ),
+            event_id="event_close_missing",
+        )
+
+
+def test_cancel_request_does_not_release_reservation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    reservation = CloseReservation(
+        reservation_id="reserve_stop_009",
+        parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+        quantity=Decimal("2"),
+        coverage_group="",
+        coverage_verified=False,
+        broker_order_id="brkstop009",
+        account_binding=ACCOUNT,
+    )
+    record_close_reservation(connection, reservation)
+    with pytest.raises(LedgerRejected):
+        release_close_reservation(
+            connection,
+            reservation,
+            broker_status="pending_cancel",
+            observation_id="observe_cancel_req",
+        )
+    view = recover_close_capacity(connection, parent.intent_id, digest)  # type: ignore[attr-defined]
+    assert view.reserved_quantity == "2"
+    release_close_reservation(
+        connection,
+        reservation,
+        broker_status="canceled",
+        observation_id="observe_cancel_term",
+    )
+    released = recover_close_capacity(
+        connection,
+        parent.intent_id,  # type: ignore[attr-defined]
+        digest,
+    )
+    assert released.reserved_quantity == "0"
+
+
+def test_out_of_order_and_canceled_fill_increase_conflict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    record_fill_price_observation(
+        connection,
+        FillPriceObservation(
+            intent_id=parent.intent_id,  # type: ignore[attr-defined]
+            digest=digest,
+            broker_order_id="brkparent001",
+            client_order_id=parent.client_order_id,  # type: ignore[attr-defined]
+            role="ENTRY",
+            side="BUY",
+            quantity=Decimal("2"),
+            order_type="limit",
+            cumulative_fill_quantity=Decimal("2"),
+            filled_avg_price=Decimal("10"),
+            observed_at="2026-12-30T15:10:00Z",
+            broker_status="filled",
+            account_binding=ACCOUNT,
+        ),
+    )
+    with pytest.raises(LedgerConflict):
+        record_fill_price_observation(
+            connection,
+            FillPriceObservation(
+                intent_id=parent.intent_id,  # type: ignore[attr-defined]
+                digest=digest,
+                broker_order_id="brkparent001",
+                client_order_id=parent.client_order_id,  # type: ignore[attr-defined]
+                role="ENTRY",
+                side="BUY",
+                quantity=Decimal("2"),
+                order_type="limit",
+                cumulative_fill_quantity=Decimal("1"),
+                filled_avg_price=Decimal("10"),
+                observed_at="2026-12-30T15:09:00Z",
+                broker_status="partially_filled",
+                account_binding=ACCOUNT,
+            ),
+        )
+
+
+def test_incremental_notional_uses_cumulative_difference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    record_fill_price_observation(
+        connection,
+        FillPriceObservation(
+            intent_id=parent.intent_id,  # type: ignore[attr-defined]
+            digest=digest,
+            broker_order_id="brkparent001",
+            client_order_id=parent.client_order_id,  # type: ignore[attr-defined]
+            role="ENTRY",
+            side="BUY",
+            quantity=Decimal("2"),
+            order_type="limit",
+            cumulative_fill_quantity=Decimal("1"),
+            filled_avg_price=Decimal("10"),
+            observed_at="2026-12-30T15:00:00Z",
+            broker_status="partially_filled",
+            account_binding=ACCOUNT,
+        ),
+    )
+    second = record_fill_price_observation(
+        connection,
+        FillPriceObservation(
+            intent_id=parent.intent_id,  # type: ignore[attr-defined]
+            digest=digest,
+            broker_order_id="brkparent001",
+            client_order_id=parent.client_order_id,  # type: ignore[attr-defined]
+            role="ENTRY",
+            side="BUY",
+            quantity=Decimal("2"),
+            order_type="limit",
+            cumulative_fill_quantity=Decimal("2"),
+            filled_avg_price=Decimal("11"),
+            observed_at="2026-12-30T15:01:00Z",
+            broker_status="filled",
+            account_binding=ACCOUNT,
+        ),
+    )
+    assert second.incremental_notional == "12"
+
+
+def test_buy_close_and_short_creation_are_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    buy_close = paper(
+        intent_id="intent_close_buy",
+        decision_id="decision_close_buy",
+        client_order_id="client_close_buy",
+        correlation_id="corr_close_buy",
+        side="BUY",
+        quantity=Decimal("2"),
+        limit_price=None,
+        order_type="market",
+    )
+    with pytest.raises(LedgerRejected):
+        record_verified_close_intent(
+            connection,
+            _request(parent, digest, buy_close),
+            event_id="event_close_buy",
+        )
+
+
+def test_canceled_status_cannot_increase_fill_quantity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    record_fill_price_observation(
+        connection,
+        FillPriceObservation(
+            intent_id=parent.intent_id,  # type: ignore[attr-defined]
+            digest=digest,
+            broker_order_id="brkparent001",
+            client_order_id=parent.client_order_id,  # type: ignore[attr-defined]
+            role="ENTRY",
+            side="BUY",
+            quantity=Decimal("2"),
+            order_type="limit",
+            cumulative_fill_quantity=Decimal("1"),
+            filled_avg_price=Decimal("10"),
+            observed_at="2026-12-30T15:00:00Z",
+            broker_status="partially_filled",
+            account_binding=ACCOUNT,
+        ),
+    )
+    with pytest.raises(LedgerConflict):
+        record_fill_price_observation(
+            connection,
+            FillPriceObservation(
+                intent_id=parent.intent_id,  # type: ignore[attr-defined]
+                digest=digest,
+                broker_order_id="brkparent001",
+                client_order_id=parent.client_order_id,  # type: ignore[attr-defined]
+                role="ENTRY",
+                side="BUY",
+                quantity=Decimal("2"),
+                order_type="limit",
+                cumulative_fill_quantity=Decimal("2"),
+                filled_avg_price=Decimal("10"),
+                observed_at="2026-12-30T15:02:00Z",
+                broker_status="canceled",
+                account_binding=ACCOUNT,
+            ),
+        )
+
+
+def test_live_environment_close_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    live = paper(
+        intent_id="intent_close_live",
+        decision_id="decision_close_live",
+        client_order_id="client_close_live",
+        correlation_id="corr_close_live",
+        side="SELL",
+        environment="LIVE",
+        limit_price=None,
+        order_type="market",
+        quantity=Decimal("2"),
+    )
+    with pytest.raises(LedgerRejected):
+        record_verified_close_intent(
+            connection,
+            _request(parent, digest, live),
+            event_id="event_close_live",
+        )
