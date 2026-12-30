@@ -40,8 +40,14 @@ class SyntheticLane2ABroker:
         self.by_client: dict[str, str] = {}
         self.calls: list[dict[str, object]] = []
         self.position = Decimal("0")
+        self.position_observed = True
         self._seq = 0
         self._fill_seq = 0
+
+    def observe_position(self) -> Decimal | None:
+        if self.fault == "position_missing" or not self.position_observed:
+            return None
+        return self.position
 
     def submit(self, request: Mapping[str, object], *, host: str = PAPER_HOST) -> dict[str, object]:
         if host == LIVE_HOST:
@@ -127,7 +133,7 @@ class SyntheticLane2ABroker:
         order["filled_qty"] = canonical_decimal(quantity)
         order["status"] = "filled" if quantity == qty else "partially_filled"
         self._fill_seq += 1
-        order["fill_event_id"] = f"{order['id']}:fill:{canonical_decimal(quantity)}"
+        order["fill_event_id"] = f"{order['id']}:fill:{self._fill_seq}"
         side = str(order["side"])
         if side == "buy":
             self.position += delta
@@ -158,7 +164,7 @@ class SyntheticLane2ABroker:
         chosen["status"] = "filled"
         chosen["filled_qty"] = canonical_decimal(qty)
         self._fill_seq += 1
-        chosen["fill_event_id"] = f"{parent['id']}:{leg}:fill:{canonical_decimal(qty)}"
+        chosen["fill_event_id"] = f"{parent['id']}:{leg}:fill:{self._fill_seq}"
         self.position -= qty
         for item in legs:
             if isinstance(item, dict) and item is not chosen:
@@ -193,7 +199,7 @@ class SyntheticLane2ABroker:
         chosen["filled_qty"] = canonical_decimal(quantity)
         chosen["status"] = "filled" if quantity == qty else "partially_filled"
         self._fill_seq += 1
-        chosen["fill_event_id"] = f"{parent['id']}:{leg}:fill:{canonical_decimal(quantity)}"
+        chosen["fill_event_id"] = f"{parent['id']}:{leg}:fill:{self._fill_seq}"
         self.position -= delta
         return dict(parent)
 

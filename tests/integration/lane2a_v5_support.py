@@ -77,6 +77,9 @@ def ensure_certified_lane4a_source() -> Path:
     tree = _git(root, "rev-parse", "HEAD^{tree}")
     if head != LANE4A_OBSERVED_COMMIT or tree != LANE4A_OBSERVED_TREE:
         raise AssertionError("LANE4A_CERTIFIED_SOURCE_MISMATCH")
+    dirty = _git(root, "status", "--porcelain")
+    if dirty:
+        raise AssertionError("LANE4A_CERTIFIED_SOURCE_DIRTY")
     return root
 
 

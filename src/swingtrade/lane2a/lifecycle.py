@@ -53,7 +53,11 @@ from swingtrade.lane2a.exits import (
     target_plan,
 )
 from swingtrade.lane2a.native_oco import observation_from_broker_payload
-from swingtrade.lane2a.serializer import serialize_close_exit, serialize_entry
+from swingtrade.lane2a.serializer import (
+    serialize_close_exit,
+    serialize_entry,
+    serialize_target_exit,
+)
 from swingtrade.persistence import canonical_decimal
 
 ENTRY_STATES = (
@@ -592,23 +596,51 @@ def trigger_protective_leg(
     if filled_leg is None:
         raise Lane2ARejected("PROTECTION_GAP")
     qty = Decimal(str(filled_leg.get("filled_qty", "0")))
-    event = str(filled_leg.get("fill_event_id") or f"{record.client_order_id}:{leg}:{qty}")
-    record.accounting.apply_exit_fill(event, record.accounting.cumulative_exit_fills + qty)
+    broker_order_id = str(filled_leg.get("id") or "")
+    event = str(filled_leg.get("fill_event_id") or "")
+    if event == "":
+        event = f"snapshot:{broker_order_id or record.client_order_id}:{leg}"
+    record.accounting.apply_exit_order_observation(
+        broker_order_id=broker_order_id or f"{record.client_order_id}:{leg}",
+        observation_id=event,
+        cumulative_qty=qty,
+        execution_event=bool(filled_leg.get("fill_event_id")),
+    )
     open_qty = record.accounting.open_position
     durability.persist_state(
         handoff.source_instruction_id,
         entry_state="FILLED",
         filled_qty=record.filled_qty,
         remaining_qty=open_qty,
-        protection_state="CLOSED" if open_qty == 0 else "PROTECTED",
-        closed=open_qty == 0,
+        protection_state="PROTECTED" if open_qty > 0 else record.protection_state,
         last_outcome="FILL",
     )
     durability.record_exit_intent(handoff.source_instruction_id, f"{leg}", "FILLED")
+    observed = broker.observe_position()
+    if observed is None or observed != open_qty:
+        durability.persist_state(
+            handoff.source_instruction_id,
+            entry_state="FILLED",
+            protection_state="UNRESOLVED",
+            blocked_reason="POSITION_RECONCILIATION_REQUIRED",
+            remaining_qty=open_qty,
+        )
+        raise Lane2ARejected("POSITION_RECONCILIATION_REQUIRED")
+    closed = open_qty == 0 and observed == 0
+    if closed:
+        durability.persist_state(
+            handoff.source_instruction_id,
+            entry_state="FILLED",
+            remaining_qty=open_qty,
+            protection_state="CLOSED",
+            closed=True,
+            terminal_closure_confirmed=True,
+            last_outcome="FILL",
+        )
     return ApprovedTradeResult(
-        "CLOSED" if open_qty == 0 else "PARTIAL_EXIT",
+        "CLOSED" if closed else "PARTIAL_EXIT",
         "FILLED",
-        "CLOSED" if open_qty == 0 else "PROTECTED",
+        "CLOSED" if closed else "PROTECTED",
         0,
         False,
         record.client_order_id,
@@ -648,16 +680,39 @@ def observe_exit_fill(
         response, expected_client_order_id=exit_id, expected_qty=filled_qty
     )
     qty = filled or Decimal("0")
-    event = fill_event_id(response, fallback=f"{exit_id}:exit:{canonical_decimal(qty)}")
-    record.accounting.apply_exit_fill(event, record.accounting.cumulative_exit_fills + qty)
+    broker_order_id = str(response.get("id") or exit_id)
+    event = fill_event_id(response, fallback=f"snapshot:{broker_order_id}")
+    record.accounting.apply_exit_order_observation(
+        broker_order_id=broker_order_id,
+        observation_id=event,
+        cumulative_qty=qty,
+        execution_event=bool(response.get("fill_event_id")),
+    )
     open_qty = record.accounting.open_position
-    closed = open_qty == 0 and state == "FILLED"
+    durability.persist_state(
+        handoff.source_instruction_id,
+        entry_state=record.entry_state,
+        remaining_qty=open_qty,
+        last_outcome=state,
+    )
+    observed = broker.observe_position()
+    if observed is None or observed != open_qty:
+        durability.persist_state(
+            handoff.source_instruction_id,
+            entry_state=record.entry_state,
+            protection_state="UNRESOLVED",
+            blocked_reason="POSITION_RECONCILIATION_REQUIRED",
+            remaining_qty=open_qty,
+        )
+        raise Lane2ARejected("POSITION_RECONCILIATION_REQUIRED")
+    closed = open_qty == 0 and state == "FILLED" and observed == 0
     durability.persist_state(
         handoff.source_instruction_id,
         entry_state=record.entry_state,
         remaining_qty=open_qty,
         protection_state="CLOSED" if closed else record.protection_state,
         closed=closed,
+        terminal_closure_confirmed=closed,
         last_outcome=state,
     )
     if closed:
@@ -732,53 +787,20 @@ def _manage_exits(
         )
     if broker is None:
         raise Lane2ARejected("SYNTHETIC_BOUNDARY_REQUIRED")
+    if record.blocked_reason:
+        return _result_from_record(record, reason="AMBIGUOUS_RESULT_NO_RESUBMIT")
     _resolve_resting_protection(broker, record)
     if decision.close_quantity > record.accounting.remaining_available_exit_qty:
         raise Lane2ARejected("OVERFILL_DENIED")
     if record.accounting.open_position <= 0:
         return _result_from_record(record, reason="POSITION_ALREADY_CLOSED")
-    record.accounting.reserve_exit(decision.close_quantity)
-    durability.record_exit_intent(handoff.source_instruction_id, decision.once_only_id, "SUBMITTED")
-    exit_client = _client_id(handoff, f"exit:{decision.once_only_id}")
-    request = _exit_request(handoff, exit_client, decision.close_quantity)
-    try:
-        response = broker.submit(request, host=handoff.host)
-    except TimeoutError:
-        durability.record_exit_intent(
-            handoff.source_instruction_id, decision.once_only_id, "UNKNOWN"
-        )
-        return _result_from_record(record, reason="BROKER_OUTCOME_UNKNOWN")
-    durability.persist_ack(f"{handoff.source_instruction_id}:exit", dict(response))
-    record.exit_intents[f"client:{decision.once_only_id}"] = exit_client
-    state, _filled = classify_entry_response(
-        response,
-        expected_client_order_id=exit_client,
-        expected_qty=decision.close_quantity,
+    durability.persist_state(
+        handoff.source_instruction_id,
+        entry_state=record.entry_state,
+        blocked_reason="TIMED_CLOSE_PRICE_UNAUTHORIZED",
+        remaining_qty=record.accounting.open_position,
     )
-    if state == "UNKNOWN":
-        durability.record_exit_intent(
-            handoff.source_instruction_id, decision.once_only_id, "UNKNOWN"
-        )
-        return _result_from_record(record, reason="BROKER_OUTCOME_UNKNOWN")
-    if state == "REJECTED":
-        record.accounting.release_exit_reservation(decision.close_quantity)
-        durability.record_exit_intent(
-            handoff.source_instruction_id, decision.once_only_id, "CANCELED"
-        )
-        return _result_from_record(record, reason="REJECTED")
-    return ApprovedTradeResult(
-        decision.reason,
-        record.entry_state,
-        record.protection_state,
-        1,
-        False,
-        record.client_order_id,
-        record.filled_qty,
-        record.accounting.open_position,
-        None,
-        record.accounting.unfilled_entry_qty,
-        record.accounting.open_position,
-    )
+    raise Lane2ARejected("TIMED_CLOSE_PRICE_UNAUTHORIZED")
 
 
 def _reconcile(
@@ -871,7 +893,17 @@ def _entry_request(handoff: ApprovedTradeHandoff, client_id: str, model: str) ->
 def _exit_request(
     handoff: ApprovedTradeHandoff, client_id: str, quantity: Decimal
 ) -> dict[str, object]:
-    return serialize_close_exit(handoff, client_id, quantity)
+    return serialize_close_exit(
+        handoff,
+        client_id,
+        quantity,
+        close_limit_price=None,
+        order_type=None,
+        time_in_force=None,
+        confirmed_filled=handoff.quantity,
+        open_position=quantity,
+        available_capacity=quantity,
+    )
 
 
 def _require_submission_window(
@@ -1143,7 +1175,9 @@ def apply_multi_target_fill(
             allocation = qty
     if allocation is None:
         raise Lane2ARejected("TARGET_RANK_REJECTED")
-    event = fill_event_id or f"{handoff.source_instruction_id}:target:{rank}:{filled_qty}"
+    if fill_event_id is None and broker is None:
+        raise Lane2ARejected("FILL_EVENT_IDENTITY_REQUIRED")
+    event = fill_event_id or f"{handoff.source_instruction_id}:target:{rank}"
     prior = record.accounting.fill_events.get(event)
     if prior is not None or record.exit_intents.get(f"target-{rank}") == "FILLED":
         return _result_from_record(record, reason="TARGET_FILL")
@@ -1154,19 +1188,38 @@ def apply_multi_target_fill(
             raise Lane2ARejected("CLIENT_ORDER_ID_REJECTED")
         # Multi-target exits are modeled as broker-shaped SELL observations.
         exit_client = _client_id(handoff, f"target:{rank}:{event}")
-        request = _exit_request(handoff, exit_client, filled_qty)
+        target_price = next(item.price for item in ordered if item.rank == rank)
+        request = serialize_target_exit(
+            handoff,
+            exit_client,
+            filled_qty,
+            limit_price=target_price,
+            confirmed_filled=record.filled_qty,
+            open_position=record.accounting.open_position,
+            available_capacity=record.accounting.remaining_available_exit_qty,
+        )
         response = broker.submit(request, host=handoff.host)
         classify_entry_response(
             response, expected_client_order_id=exit_client, expected_qty=filled_qty
         )
         filled = broker.fill(exit_client, filled_qty)
-        event = str(filled.get("fill_event_id") or event)
-    record.accounting.apply_exit_fill(event, record.accounting.cumulative_exit_fills + filled_qty)
-    record.accounting.fill_events[f"{handoff.source_instruction_id}:target:{rank}:{filled_qty}"] = (
-        filled_qty
+        broker_fill_id = str(filled.get("fill_event_id") or "")
+        if broker_fill_id == "":
+            raise Lane2ARejected("FILL_EVENT_IDENTITY_REQUIRED")
+        event = broker_fill_id
+        modeled_order = str(filled.get("id") or exit_client)
+        observed_cumulative = Decimal(str(filled.get("filled_qty", filled_qty)))
+    else:
+        modeled_order = f"{handoff.source_instruction_id}:target:{rank}"
+        observed_cumulative = filled_qty
+    record.accounting.apply_exit_order_observation(
+        broker_order_id=modeled_order,
+        observation_id=event,
+        cumulative_qty=observed_cumulative,
+        execution_event=True,
     )
     remaining = record.accounting.open_position
-    protection = "CLOSED" if remaining == 0 else "PROTECTION_GAP"
+    protection = "PROTECTION_GAP"
     if remaining > 0 and record.protection_state == "PROTECTED":
         protection = "PROTECTED"
     if remaining > 0:
@@ -1176,9 +1229,37 @@ def apply_multi_target_fill(
         handoff.source_instruction_id,
         entry_state="FILLED",
         remaining_qty=remaining,
-        protection_state=protection if remaining > 0 else "CLOSED",
-        closed=remaining == 0,
+        protection_state=protection,
+        closed=False,
     )
+    if remaining == 0:
+        if broker is None:
+            durability.persist_state(
+                handoff.source_instruction_id,
+                entry_state="FILLED",
+                remaining_qty=remaining,
+                protection_state="UNRESOLVED",
+                blocked_reason="POSITION_OBSERVATION_MISSING",
+            )
+            raise Lane2ARejected("POSITION_OBSERVATION_MISSING")
+        observed = broker.observe_position()
+        if observed is None or observed != remaining:
+            durability.persist_state(
+                handoff.source_instruction_id,
+                entry_state="FILLED",
+                remaining_qty=remaining,
+                protection_state="UNRESOLVED",
+                blocked_reason="POSITION_RECONCILIATION_REQUIRED",
+            )
+            raise Lane2ARejected("POSITION_RECONCILIATION_REQUIRED")
+        durability.persist_state(
+            handoff.source_instruction_id,
+            entry_state="FILLED",
+            remaining_qty=remaining,
+            protection_state="CLOSED",
+            closed=True,
+            terminal_closure_confirmed=True,
+        )
     return ApprovedTradeResult(
         "TARGET_FILL",
         "FILLED",

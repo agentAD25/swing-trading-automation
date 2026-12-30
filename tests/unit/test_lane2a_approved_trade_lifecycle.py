@@ -20,7 +20,6 @@ from swingtrade.lane2a.lifecycle import (
     confirm_entry_fill,
     consume_approved_trade,
     manage_time_exit,
-    observe_exit_fill,
     run_approved_trade_lifecycle,
     trigger_protective_leg,
 )
@@ -313,16 +312,31 @@ def test_t_multiple_targets() -> None:
     filled = confirm_entry_fill(item, durability, broker, filled_qty=Decimal("2"))
     assert filled.filled_qty == Decimal("2")
     first = apply_multi_target_fill(
-        item, durability, rank=1, filled_qty=Decimal("1"), broker=broker
+        item,
+        durability,
+        rank=1,
+        filled_qty=Decimal("1"),
+        fill_event_id="tgt-fill-1",
+        broker=broker,
     )
     assert first.remaining_qty == Decimal("1")
     with pytest.raises(Lane2ARejected) as caught:
         apply_multi_target_fill(
-            item, durability, rank=2, filled_qty=Decimal("2"), broker=broker
+            item,
+            durability,
+            rank=2,
+            filled_qty=Decimal("2"),
+            fill_event_id="tgt-fill-2-over",
+            broker=broker,
         )
     assert caught.value.reason == "OVERFILL_DENIED"
     second = apply_multi_target_fill(
-        item, durability, rank=2, filled_qty=Decimal("1"), broker=broker
+        item,
+        durability,
+        rank=2,
+        filled_qty=Decimal("1"),
+        fill_event_id="tgt-fill-2",
+        broker=broker,
     )
     assert second.remaining_qty == Decimal("0")
     with pytest.raises(Lane2ARejected) as denied:
@@ -355,19 +369,18 @@ def test_u_time_based_closure() -> None:
     )
     _result, durability, broker = _run_protected(item=item)
     confirm_entry_fill(item, durability, broker, filled_qty=Decimal("1"))
-    submitted = manage_time_exit(
-        item,
-        durability,
-        broker,
-        now=NOW + timedelta(minutes=6),
-        observation=None,
-        grant=engineering_grant(),
-    )
-    assert submitted.reason == "CLOSE_BY_INSTANT"
-    assert submitted.protection_state != "CLOSED"
-    assert submitted.submit_calls == 1
-    closed = observe_exit_fill(item, durability, broker, filled_qty=Decimal("1"))
-    assert closed.protection_state == "CLOSED"
+    calls_before = len(broker.calls)
+    with pytest.raises(Lane2ARejected) as caught:
+        manage_time_exit(
+            item,
+            durability,
+            broker,
+            now=NOW + timedelta(minutes=6),
+            observation=None,
+            grant=engineering_grant(),
+        )
+    assert caught.value.reason == "TIMED_CLOSE_PRICE_UNAUTHORIZED"
+    assert len(broker.calls) == calls_before
     replay = manage_time_exit(
         item,
         durability,
@@ -376,7 +389,8 @@ def test_u_time_based_closure() -> None:
         observation=None,
         grant=engineering_grant(),
     )
-    assert replay.remaining_qty == 0
+    assert replay.reason == "AMBIGUOUS_RESULT_NO_RESUBMIT"
+    assert replay.remaining_qty == Decimal("1")
 
 
 def test_v_dst_transition() -> None:
@@ -411,17 +425,16 @@ def test_w_market_holiday_closed_session() -> None:
         item, now=now, durability=durability, broker=broker, grant=engineering_grant()
     )
     confirm_entry_fill(item, durability, broker, filled_qty=Decimal("1"))
-    closed = manage_time_exit(
-        item,
-        durability,
-        broker,
-        now=datetime(2026, 12, 24, 18, 5, tzinfo=UTC),
-        observation=None,
-        grant=engineering_grant(),
-    )
-    assert closed.reason == "SESSION_END_EXIT"
-    filled = observe_exit_fill(item, durability, broker, filled_qty=Decimal("1"))
-    assert filled.protection_state == "CLOSED"
+    with pytest.raises(Lane2ARejected) as caught:
+        manage_time_exit(
+            item,
+            durability,
+            broker,
+            now=datetime(2026, 12, 24, 18, 5, tzinfo=UTC),
+            observation=None,
+            grant=engineering_grant(),
+        )
+    assert caught.value.reason == "TIMED_CLOSE_PRICE_UNAUTHORIZED"
 
 
 def test_x_restart_during_active_exit_management() -> None:
@@ -437,17 +450,16 @@ def test_x_restart_during_active_exit_management() -> None:
     confirm_entry_fill(item, durability, broker, filled_qty=Decimal("1"))
     restarted = durability.restart_view("lane2a_restart_01")
     assert restarted.entry_state == "FILLED"
-    submitted = manage_time_exit(
-        item,
-        durability,
-        broker,
-        now=NOW,
-        observation=None,
-        grant=engineering_grant(),
-    )
-    assert submitted.reason == "CLOSE_BY_INSTANT"
-    closed = observe_exit_fill(item, durability, broker, filled_qty=Decimal("1"))
-    assert closed.protection_state == "CLOSED"
+    with pytest.raises(Lane2ARejected) as caught:
+        manage_time_exit(
+            item,
+            durability,
+            broker,
+            now=NOW,
+            observation=None,
+            grant=engineering_grant(),
+        )
+    assert caught.value.reason == "TIMED_CLOSE_PRICE_UNAUTHORIZED"
 
 
 def test_y_concurrent_exit_triggers() -> None:
@@ -549,17 +561,16 @@ def test_missing_condition_data_fail_closed() -> None:
             grant=engineering_grant(),
         )
     assert caught.value.reason == "CONDITION_DATA_UNAVAILABLE"
-    held = manage_time_exit(
-        item,
-        durability,
-        broker,
-        now=NOW,
-        observation=MarketObservation(last_price=Decimal("10"), observed_at=NOW),
-        grant=engineering_grant(),
-    )
-    assert held.reason == "CONDITIONAL_EXIT"
-    closed = observe_exit_fill(item, durability, broker, filled_qty=Decimal("1"))
-    assert closed.protection_state == "CLOSED"
+    with pytest.raises(Lane2ARejected) as timed:
+        manage_time_exit(
+            item,
+            durability,
+            broker,
+            now=NOW,
+            observation=MarketObservation(last_price=Decimal("10"), observed_at=NOW),
+            grant=engineering_grant(),
+        )
+    assert timed.value.reason == "TIMED_CLOSE_PRICE_UNAUTHORIZED"
 
 
 def test_current_grant_refuses_protected_instruction() -> None:

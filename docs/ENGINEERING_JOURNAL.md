@@ -3,6 +3,38 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 2A autonomous exit accounting and provider-semantics correction
+
+### Scope
+
+Correct remaining Lane 2A-owned autonomous exit accounting, terminal
+closure, sibling verification, serializer quantity, timed-close price, and
+premarket documentation defects. Preserve the closed production route.
+This entry does not submit a PAPER order, does not mutate operational
+PostgreSQL, does not activate a scheduler, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `d580dd71d0081977b1c9f0082d843ac1ba60ec45` /
+  `49d4dcc06ab5b8e97db2d01a29f0e70e3f34ef08`.
+- Assignment-time canonical main `fd568a2bd1b05aaa00cd7bece67442c2326747c0` /
+  `200e1e78ee2522234e21b93e41b6d3809d0b2c87` remains an ancestor of current
+  `origin/main` `6120472969dde17c161b148927d5038d29c9a6f2` /
+  `1c87390c89827d9e58fe6f889901942a8649c9ce`. This branch was not rebased.
+- Published Lane 4A remains `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528`. Combined tests load a clean
+  detached checkout of that certified tree. A local dirty Lane 4A v6
+  working tree is uncertified and is not consumed.
+- First-party Alpaca order documentation accessed 2026-12-30:
+  https://docs.alpaca.markets/docs/orders-at-alpaca and
+  https://docs.alpaca.markets/reference/postorder.
+- `py -3 -m pytest` retained focused suite: 96 passed.
+- `py -3 -m pytest tests/unit/test_lane2a_exit_accounting.py`: 18 passed.
+- Combined v5 suite against clean certified Lane 4A and disposable
+  PostgreSQL on `127.0.0.1:55434`: 67 passed.
+- `py -3 -m ruff check` on Lane 2A source and corrected tests: passed.
+- `py -3 -m mypy --strict src/swingtrade/lane2a`: passed.
+
 ## 2026-12-30 — Lane 2A autonomous protected PAPER lifecycle source
 
 ### Scope

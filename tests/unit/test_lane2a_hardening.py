@@ -26,7 +26,6 @@ from swingtrade.lane2a.lifecycle import (
     confirm_entry_fill,
     consume_approved_trade,
     manage_time_exit,
-    observe_exit_fill,
     run_approved_trade_lifecycle,
 )
 from swingtrade.persistence import canonical_decimal
@@ -209,10 +208,20 @@ def test_duplicate_target_fill_is_idempotent() -> None:
     )
     confirm_entry_fill(item, durability, broker, filled_qty=Decimal("2"))
     first = apply_multi_target_fill(
-        item, durability, rank=1, filled_qty=Decimal("1"), broker=broker
+        item,
+        durability,
+        rank=1,
+        filled_qty=Decimal("1"),
+        fill_event_id="tgt-hard-1",
+        broker=broker,
     )
     replay = apply_multi_target_fill(
-        item, durability, rank=1, filled_qty=Decimal("1"), broker=broker
+        item,
+        durability,
+        rank=1,
+        filled_qty=Decimal("1"),
+        fill_event_id="tgt-hard-1",
+        broker=broker,
     )
     assert first.remaining_qty == Decimal("1")
     assert replay.remaining_qty == Decimal("1")
@@ -349,21 +358,18 @@ def test_timed_exit_requires_broker_fill_evidence() -> None:
     _result, durability, broker = _seeded(item)
     confirm_entry_fill(item, durability, broker, filled_qty=Decimal("1"))
     calls_before = len(broker.calls)
-    submitted = manage_time_exit(
-        item,
-        durability,
-        broker,
-        now=NOW + timedelta(minutes=6),
-        observation=None,
-        grant=engineering_grant(),
-    )
-    assert len(broker.calls) == calls_before + 1
-    assert broker.calls[-1]["side"] == "sell"
-    assert submitted.protection_state != "CLOSED"
+    with pytest.raises(Lane2ARejected) as caught:
+        manage_time_exit(
+            item,
+            durability,
+            broker,
+            now=NOW + timedelta(minutes=6),
+            observation=None,
+            grant=engineering_grant(),
+        )
+    assert caught.value.reason == "TIMED_CLOSE_PRICE_UNAUTHORIZED"
+    assert len(broker.calls) == calls_before
     assert broker.position == Decimal("1")
-    closed = observe_exit_fill(item, durability, broker, filled_qty=Decimal("1"))
-    assert closed.protection_state == "CLOSED"
-    assert broker.position == Decimal("0")
 
 
 def test_mismatched_authorization_ref_rejected() -> None:

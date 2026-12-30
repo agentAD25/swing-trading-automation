@@ -140,9 +140,9 @@ def test_05_missing_protective_child_fails_closed() -> None:
     assert filled.protection_state == "PROTECTION_GAP"
     escalated = reconcile_protective_exits(item, durability, broker)
     assert escalated.protection_state == "UNRESOLVED"
-    assert escalated.reason == "PROTECTION_GAP"
+    assert escalated.reason == "MISSING_PROTECTIVE_CHILD"
     record = durability.restart_view(item.source_instruction_id)
-    assert record.blocked_reason == "PROTECTION_GAP"
+    assert record.blocked_reason == "MISSING_PROTECTIVE_CHILD"
     assert result.client_order_id is not None
 
 
@@ -213,15 +213,18 @@ def test_09_timed_close_resolves_resting_orders_first() -> None:
     )
     result, durability, broker, _admitted = _seeded(item=item)
     confirm_and_reconcile_entry(item, durability, broker, filled_qty=Decimal("1"), now=NOW)
-    submitted = manage_time_exit(
-        item,
-        durability,
-        broker,
-        now=NOW + timedelta(minutes=6),
-        observation=None,
-        grant=engineering_grant(),
-    )
-    assert submitted.reason == "CLOSE_BY_INSTANT"
+    calls_before = len(broker.calls)
+    with pytest.raises(Lane2ARejected) as unauthorized:
+        manage_time_exit(
+            item,
+            durability,
+            broker,
+            now=NOW + timedelta(minutes=6),
+            observation=None,
+            grant=engineering_grant(),
+        )
+    assert unauthorized.value.reason == "TIMED_CLOSE_PRICE_UNAUTHORIZED"
+    assert len(broker.calls) == calls_before
     parent = broker.lookup(result.client_order_id or "")
     assert parent is not None
     legs = parent["legs"]

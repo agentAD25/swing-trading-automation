@@ -7,6 +7,7 @@ never resubmits. A queued entry is not treated as active protection.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from decimal import Decimal
 
@@ -30,7 +31,10 @@ from swingtrade.lane2a.lifecycle import (
     confirm_entry_fill,
     run_approved_trade_lifecycle,
 )
-from swingtrade.lane2a.native_oco import observation_from_broker_payload
+from swingtrade.lane2a.native_oco import (
+    normalize_protection_legs,
+    observation_from_broker_payload,
+)
 from swingtrade.lane2a.serializer import (
     PROTECTED_ORDER_CLASSES,
     serialize_entry,
@@ -41,6 +45,8 @@ AUTONOMOUS_PROTECTED_ROUTE_ENABLED = False
 ACTIVE_LEG_STATUSES = frozenset({"accepted", "new", "partially_filled"})
 CANCELED_STATUSES = frozenset({"canceled", "cancelled", "expired"})
 FILLED_STATUSES = frozenset({"filled"})
+STOP_LEGS = frozenset({"stop_loss", "stop"})
+TARGET_LEGS = frozenset({"take_profit", "limit", "target"})
 
 
 def production_autonomous_route_enabled() -> bool:
@@ -92,7 +98,8 @@ def run_autonomous_protected_lifecycle(
     plan = classify_protection(handoff) if handoff.protection_requested() else None
     model = "NONE" if plan is None else plan.model
     request = serialize_entry(handoff, "preview", model)
-    require_submission_window(handoff, now=now, order_class=str(request["order_class"]))
+    order_class = str(request.get("order_class") or "simple")
+    require_submission_window(handoff, now=now, order_class=order_class)
     result = run_approved_trade_lifecycle(
         handoff,
         now=now,
@@ -126,7 +133,14 @@ def submit_native_oco_after_fill(
     if broker.synthetic_boundary is not True:
         raise Lane2ARejected("SYNTHETIC_BOUNDARY_REQUIRED")
     client_id = _client_id(handoff, "oco")
-    request = serialize_oco_exit(handoff, client_id, record.accounting.open_position)
+    request = serialize_oco_exit(
+        handoff,
+        client_id,
+        record.accounting.open_position,
+        confirmed_filled=record.filled_qty,
+        open_position=record.accounting.open_position,
+        available_capacity=record.accounting.remaining_available_exit_qty,
+    )
     durability.persist_state(
         handoff.source_instruction_id,
         entry_state=record.entry_state,
@@ -161,10 +175,11 @@ def submit_native_oco_after_fill(
             blocked_reason="BROKER_NATIVE_OCO_UNSUPPORTED",
         )
         raise
-    protection = _protection_from_broker(response, handoff)
+    protection = _protection_from_broker(_normalized_parent(response), handoff)
     if protection != "PROTECTED":
         protection = "PROTECTION_GAP"
     durability.record_exit_intent(handoff.source_instruction_id, "oco_client", client_id)
+    _remember_children(record, response)
     durability.persist_state(
         handoff.source_instruction_id,
         entry_state=record.entry_state,
@@ -196,61 +211,84 @@ def reconcile_protective_exits(
     """Account broker-held exits. Do not submit a new SELL and do not infer cancels."""
 
     record = durability.require_admitted(handoff)
+    if record.blocked_reason and record.protection_state == "UNRESOLVED":
+        return _result_from_record(record, reason=record.blocked_reason)
     parent = _protection_parent(record, broker)
     if parent is None:
         return _escalate(durability, handoff, record, "MISSING_PROTECTIVE_CHILD")
-    legs = parent.get("legs")
-    if not isinstance(legs, list) or not legs:
-        if record.accounting.open_position > 0:
-            return _escalate(durability, handoff, record, "MISSING_PROTECTIVE_CHILD")
-        return _result_from_record(record, reason="HOLD")
-    filled = [
-        item
-        for item in legs
-        if isinstance(item, dict) and str(item.get("status")) in FILLED_STATUSES
-    ]
-    partial = [
-        item
-        for item in legs
-        if isinstance(item, dict) and str(item.get("status")) == "partially_filled"
-    ]
+    legs = [item for item in normalize_protection_legs(parent) if isinstance(item, dict)]
+    relationship = _require_relationship(handoff, parent, legs, record)
+    if relationship is not None:
+        return _escalate(durability, handoff, record, relationship)
+    _remember_children(record, parent)
+    filled = [item for item in legs if str(item.get("status")) in FILLED_STATUSES]
+    partial = [item for item in legs if str(item.get("status")) == "partially_filled"]
     if len(filled) > 1:
         return _escalate(durability, handoff, record, "SIMULTANEOUS_EXIT_CONFLICT")
-    if filled:
-        chosen = filled[0]
-        siblings = [item for item in legs if isinstance(item, dict) and item is not chosen]
-        if siblings and not _siblings_canceled(siblings):
-            return _escalate(durability, handoff, record, "SIBLING_CANCEL_UNCONFIRMED")
-        qty = Decimal(str(chosen.get("filled_qty", "0")))
-        event = str(
-            chosen.get("fill_event_id") or f"{record.client_order_id}:{chosen.get('leg')}:{qty}"
-        )
+    observed_position = broker.observe_position()
+    if filled or partial:
+        chosen = filled[0] if filled else partial[0]
+        if filled:
+            siblings = [item for item in legs if item is not chosen]
+            sibling_error = _require_sibling_cancellation(handoff, parent, siblings)
+            if sibling_error is not None:
+                return _escalate(durability, handoff, record, sibling_error)
         try:
-            record.accounting.apply_exit_fill(event, record.accounting.cumulative_exit_fills + qty)
+            _apply_leg_observation(record, chosen)
         except Lane2ARejected as error:
             return _escalate(durability, handoff, record, error.reason)
         open_qty = record.accounting.open_position
-        closed = open_qty == 0
         durability.persist_state(
             handoff.source_instruction_id,
             entry_state="FILLED",
             remaining_qty=open_qty,
-            protection_state="CLOSED" if closed else "PROTECTED",
-            closed=closed,
-            last_outcome="FILL",
+            protection_state="EXIT_PARTIALLY_FILLED" if open_qty > 0 else record.protection_state,
+            last_outcome="PARTIAL_EXIT" if partial and not filled else "FILL",
         )
-        if broker.position != open_qty:
+        if observed_position is None:
+            return _escalate(
+                durability,
+                handoff,
+                durability.restart_view(handoff.source_instruction_id),
+                "POSITION_OBSERVATION_MISSING",
+            )
+        if observed_position != open_qty:
             return _escalate(
                 durability,
                 handoff,
                 durability.restart_view(handoff.source_instruction_id),
                 "POSITION_RECONCILIATION_REQUIRED",
             )
+        if open_qty == 0 and observed_position == 0:
+            durability.persist_state(
+                handoff.source_instruction_id,
+                entry_state="FILLED",
+                remaining_qty=open_qty,
+                protection_state="CLOSED",
+                closed=True,
+                terminal_closure_confirmed=True,
+                last_outcome="FILL",
+            )
+            updated = durability.restart_view(handoff.source_instruction_id)
+            return ApprovedTradeResult(
+                "CLOSED",
+                "FILLED",
+                "CLOSED",
+                0,
+                False,
+                updated.client_order_id,
+                updated.filled_qty,
+                open_qty,
+                None,
+                updated.accounting.unfilled_entry_qty,
+                open_qty,
+            )
         updated = durability.restart_view(handoff.source_instruction_id)
+        reason = "EXIT_PARTIALLY_FILLED" if partial and not filled else "PARTIAL_EXIT"
         return ApprovedTradeResult(
-            "CLOSED" if closed else "PARTIAL_EXIT",
+            reason,
             "FILLED",
-            "CLOSED" if closed else updated.protection_state,
+            "EXIT_PARTIALLY_FILLED" if partial and not filled else updated.protection_state,
             0,
             False,
             updated.client_order_id,
@@ -260,37 +298,11 @@ def reconcile_protective_exits(
             updated.accounting.unfilled_entry_qty,
             open_qty,
         )
-    if partial:
-        chosen = partial[0]
-        qty = Decimal(str(chosen.get("filled_qty", "0")))
-        event = str(
-            chosen.get("fill_event_id")
-            or f"{record.client_order_id}:{chosen.get('leg')}:partial:{qty}"
-        )
-        record.accounting.apply_exit_fill(event, record.accounting.cumulative_exit_fills + qty)
-        open_qty = record.accounting.open_position
-        durability.persist_state(
-            handoff.source_instruction_id,
-            entry_state="FILLED",
-            remaining_qty=open_qty,
-            protection_state="EXIT_PARTIALLY_FILLED",
-            last_outcome="PARTIAL_EXIT",
-        )
-        updated = durability.restart_view(handoff.source_instruction_id)
-        return ApprovedTradeResult(
-            "EXIT_PARTIALLY_FILLED",
-            "FILLED",
-            "EXIT_PARTIALLY_FILLED",
-            0,
-            False,
-            updated.client_order_id,
-            updated.filled_qty,
-            open_qty,
-            None,
-            updated.accounting.unfilled_entry_qty,
-            open_qty,
-        )
-    protection = _protection_from_broker(parent, handoff)
+    if observed_position == 0 and record.accounting.open_position > 0:
+        return _escalate(durability, handoff, record, "FLAT_WITHOUT_EXIT_EVIDENCE")
+    if observed_position is None and record.accounting.open_position > 0:
+        return _escalate(durability, handoff, record, "POSITION_OBSERVATION_MISSING")
+    protection = _protection_from_broker(_normalized_parent(parent), handoff)
     if record.entry_state == "FILLED" and protection != "PROTECTED":
         return _escalate(durability, handoff, record, "PROTECTION_GAP")
     return _result_from_record(record, reason="HOLD")
@@ -309,7 +321,9 @@ def recover_autonomous_lifecycle(
     record = durability.require_admitted_handoff(handoff)
     if record.entry_state == "UNKNOWN":
         return _result_from_record(record, reason="AMBIGUOUS_RESULT_NO_RESUBMIT")
-    if record.closed or record.protection_state == "CLOSED":
+    if record.protection_state == "UNRESOLVED":
+        return _result_from_record(record, reason=record.blocked_reason or "UNRESOLVED")
+    if record.closed and record.terminal_closure_confirmed:
         return _result_from_record(record, reason="CLOSED")
     if record.entry_state == "FILLED" and broker is not None:
         return reconcile_protective_exits(handoff, durability, broker)
@@ -333,7 +347,12 @@ def confirm_and_reconcile_entry(
     reject_unconfirmed_premarket_fill(
         now=now, entry_state="FILLED" if filled_qty > 0 else "ACKNOWLEDGED"
     )
-    return confirm_entry_fill(handoff, durability, broker, filled_qty=filled_qty)
+    result = confirm_entry_fill(handoff, durability, broker, filled_qty=filled_qty)
+    record = durability.restart_view(handoff.source_instruction_id)
+    parent = None if record.client_order_id is None else broker.lookup(record.client_order_id)
+    if parent is not None:
+        _remember_children(record, parent)
+    return result
 
 
 def _protection_parent(
@@ -349,13 +368,118 @@ def _protection_parent(
     return broker.lookup(record.client_order_id)
 
 
+def _normalized_parent(parent: Mapping[str, object]) -> dict[str, object]:
+    payload = dict(parent)
+    payload["legs"] = [dict(item) for item in normalize_protection_legs(parent)]
+    if str(payload.get("order_class") or "") == "oco":
+        payload["status"] = "filled"
+    return payload
+
+
+def _remember_children(record: DurableTradeRecord, parent: Mapping[str, object]) -> None:
+    parent_id = str(parent.get("id") or "")
+    if parent_id:
+        record.known_parent_id = parent_id
+    for item in normalize_protection_legs(parent):
+        role = str(item.get("leg") or item.get("order_group_role") or "")
+        child_id = str(item.get("id") or "")
+        if role and child_id:
+            record.known_child_ids[role] = child_id
+
+
+def _require_relationship(
+    handoff: ApprovedTradeHandoff,
+    parent: Mapping[str, object],
+    legs: list[dict[str, object]],
+    record: DurableTradeRecord,
+) -> str | None:
+    order_class = str(parent.get("order_class") or "").lower()
+    expected = _expected_roles(handoff, order_class)
+    observed = {
+        str(item.get("leg") or item.get("order_group_role") or "")
+        for item in legs
+        if str(item.get("leg") or item.get("order_group_role") or "")
+    }
+    if expected - observed:
+        return "MISSING_PROTECTIVE_CHILD"
+    if observed - expected:
+        return "UNEXPECTED_SIBLING"
+    parent_id = str(parent.get("id") or "")
+    if parent_id == "":
+        return "BROKER_IDENTITY_CONFLICT"
+    if record.known_parent_id not in {None, parent_id}:
+        return "BROKER_IDENTITY_CONFLICT"
+    if parent.get("stale") is True:
+        return "OBSERVATION_STALE"
+    for role, child_id in record.known_child_ids.items():
+        current = next(
+            (
+                str(item.get("id") or "")
+                for item in legs
+                if str(item.get("leg") or item.get("order_group_role") or "") == role
+            ),
+            "",
+        )
+        if current == "":
+            return "MISSING_PROTECTIVE_CHILD"
+        if current != child_id:
+            return "BROKER_IDENTITY_CONFLICT"
+    return None
+
+
+def _expected_roles(handoff: ApprovedTradeHandoff, order_class: str) -> set[str]:
+    if order_class == "oto":
+        roles: set[str] = set()
+        if handoff.stop_loss_price is not None:
+            roles.add("stop_loss")
+        if handoff.take_profit_targets:
+            roles.add("take_profit")
+        return roles
+    if order_class in {"bracket", "oco"}:
+        return {"stop_loss", "take_profit"}
+    roles = set()
+    if handoff.stop_loss_price is not None:
+        roles.add("stop_loss")
+    if handoff.take_profit_targets:
+        roles.add("take_profit")
+    return roles
+
+
+def _require_sibling_cancellation(
+    handoff: ApprovedTradeHandoff,
+    parent: Mapping[str, object],
+    siblings: list[dict[str, object]],
+) -> str | None:
+    order_class = str(parent.get("order_class") or "").lower()
+    sibling_required = order_class in {"bracket", "oco"} or (
+        handoff.stop_loss_price is not None and bool(handoff.take_profit_targets)
+    )
+    if sibling_required and not siblings:
+        return "MISSING_SIBLING"
+    if siblings and not _siblings_canceled(siblings):
+        return "SIBLING_CANCEL_UNCONFIRMED"
+    return None
+
+
 def _siblings_canceled(siblings: list[dict[str, object]]) -> bool:
     for item in siblings:
-        if not isinstance(item, dict):
-            return False
         if str(item.get("status")) not in CANCELED_STATUSES:
             return False
     return True
+
+
+def _apply_leg_observation(record: DurableTradeRecord, chosen: Mapping[str, object]) -> None:
+    broker_order_id = str(chosen.get("id") or "")
+    qty = Decimal(str(chosen.get("filled_qty", "0")))
+    fill_id = chosen.get("fill_event_id")
+    execution = isinstance(fill_id, str) and fill_id != ""
+    observation_id = str(fill_id) if execution else f"snapshot:{broker_order_id}"
+    record.accounting.apply_exit_order_observation(
+        broker_order_id=broker_order_id,
+        observation_id=observation_id,
+        cumulative_qty=qty,
+        execution_event=execution,
+    )
 
 
 def _escalate(
