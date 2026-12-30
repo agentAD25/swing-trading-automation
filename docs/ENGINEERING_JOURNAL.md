@@ -3,6 +3,9 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 1 P0 issuer-auth merge tests and commissioning overlay
+Coordinator focused pytest on merge `f65bcc8` / `32ddabc`: 61 passed covering unsigned/copied/modified/wrong-key authority, world-writable custody, missing OAuth/enrollment/sender, send budget 1, UNKNOWN no-retry, LIST 2, GET 5, StatsEdge isolation, LIVE denial, and MARKET-close tests. Ruff and strict mypy on named files passed. Overlay packet and unpublished exact-integration grant added under `docs/lane1/`. Recipient `RECIPIENT_UNCONFIGURED` is missing cwd `.lane3a.local.json`, not a schema defect. Operator signature is not fabricated. Independent verification of this descendant is not claimed in this paragraph. No Gmail, OAuth, Credential Manager, broker submission, or LIVE.
+
 ## 2026-12-30 — Lane 1 P0 combine Lane 3A issuer-auth 1cad25f onto canonical fd568a2
 Lane 1 history-preserving merge of independently certified Lane 3A operational-authority issuer-authentication successor `1cad25f0d50d85f8a930367e733a0705f324f496` / `78098b613625715aba7ac236e5ccb347f4c02b4d` (verifier `b456c654-904e-4ff3-ba73-23747de37ae1`) onto canonical `fd568a2bd1b05aaa00cd7bece67442c2326747c0` / `200e1e78ee2522234e21b93e41b6d3809d0b2c87`. Writer blob `fd70733` is unchanged. MARKET-close source, Lane 2A, Lane 4A, and Gmail freeze are preserved. Conflicts were coordinator ENGINEERING_JOURNAL. Specialist branch `feature/lane3a-operational-issuer-auth` is untouched. Parent PASS `b456c654` does not transfer. No Gmail, OAuth, operational PostgreSQL, broker submission, or LIVE. Independent verification of this descendant is not claimed in this paragraph.
 

@@ -5,6 +5,23 @@ Conversation claims are never authoritative by themselves. Resolve conflicts
 using `docs/INTEGRATION_PROTOCOL.md` and the operating hierarchy in
 `docs/WORKSTREAM_OWNERSHIP.md`.
 
+Lane 1 P0 Lane 3A issuer-auth repair, 2026-12-30. Isolated coordinator
+merge of independently certified specialist
+`1cad25f0d50d85f8a930367e733a0705f324f496` /
+`78098b613625715aba7ac236e5ccb347f4c02b4d` onto canonical
+`fd568a2bd1b05aaa00cd7bece67442c2326747c0` /
+`200e1e78ee2522234e21b93e41b6d3809d0b2c87`. Parent merge
+`f65bcc80447ad35e2be98b1b1d499ffe675b78e8` /
+`32ddabc60128628a8466569e39525e3ed0cd3851`. Specialist branch
+`feature/lane3a-operational-issuer-auth` is unpublished as a GitHub PR
+until Lane 1 opens the draft. This descendant is not canonical.
+Independent verifier `b456c654-904e-4ff3-ba73-23747de37ae1` does not
+transfer. Prepared token
+`LANE1_LANE3A_ISSUER_AUTH_1CAD25F_FD568A2_EXACT_INTEGRATION_AUTHORIZED`
+is not issued. Lane 2A, Lane 4A, PAPER MARKET-close, and Gmail freeze
+`70e20d19` are not modified. `LIVE` remains unauthorized. This
+descendant cannot embed its own hash.
+
 PR #165 exact atomic-writer integration and PR #166 reconciliation
 record, 2026-12-20. Operator decision
 `LANE1_PR165_ATOMIC_WRITER_EXACT_INTEGRATION_AUTHORIZED` authorized the
