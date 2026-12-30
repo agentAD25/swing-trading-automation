@@ -28,6 +28,9 @@ _OBSERVABLE = frozenset(
         BrokerExecutionState.FILLED,
         BrokerExecutionState.PROTECTION_INTENDED,
         BrokerExecutionState.PROTECTION_ACCEPTED,
+        BrokerExecutionState.REJECTED,
+        BrokerExecutionState.CANCELLED,
+        BrokerExecutionState.EXPIRED,
     }
 )
 
@@ -54,18 +57,21 @@ def record_broker_observation(
         now=now,
         allowed=_OBSERVABLE,
     )
-    record_paper_outcome(
-        connection,
-        str(row["intent_id"]),
-        outcome,
-        event_id=event_id,
-        fill_quantity=None
-        if outcome != "FILL" or fill_quantity in {"", "0"}
-        else Decimal(fill_quantity),
-        broker_order_id=broker_order_id,
-        broker_status=broker_status,
-        observed_at=observed_at,
-    )
+    if outcome in {"ACKNOWLEDGED", "UNKNOWN", "FILL", "REJECTED"}:
+        record_paper_outcome(
+            connection,
+            str(row["intent_id"]),
+            outcome,
+            event_id=event_id,
+            fill_quantity=None
+            if outcome != "FILL" or fill_quantity in {"", "0"}
+            else Decimal(fill_quantity),
+            broker_order_id=broker_order_id,
+            broker_status=broker_status,
+            observed_at=observed_at,
+        )
+    elif outcome not in {"EXPIRED", "CANCELLED"}:
+        raise TradeCompletionDurabilityRejected("BROKER_OUTCOME_REJECTED")
     target = {
         "ACKNOWLEDGED": BrokerExecutionState.ACKNOWLEDGED,
         "UNKNOWN": BrokerExecutionState.UNKNOWN,
@@ -73,7 +79,9 @@ def record_broker_observation(
         if fill_quantity not in {"", "0", "0.0"}
         and broker_status == "filled"
         else BrokerExecutionState.PARTIAL_FILL,
-        "REJECTED": BrokerExecutionState.CANCELLED,
+        "REJECTED": BrokerExecutionState.REJECTED,
+        "EXPIRED": BrokerExecutionState.EXPIRED,
+        "CANCELLED": BrokerExecutionState.CANCELLED,
     }.get(outcome)
     if target is None:
         raise TradeCompletionDurabilityRejected("BROKER_OUTCOME_REJECTED")
@@ -84,9 +92,10 @@ def record_broker_observation(
         transition_broker(current, target, reason="broker observation")
     connection.execute(
         text(
-            "UPDATE lane4a_execution_handoffs SET broker_state = :broker WHERE handoff_id = :id"
+            "UPDATE lane4a_execution_handoffs SET broker_state = :broker, "
+            "last_broker_outcome = :outcome WHERE handoff_id = :id"
         ),
-        {"broker": target.value, "id": handoff_id},
+        {"broker": target.value, "outcome": outcome, "id": handoff_id},
     )
     connection.execute(
         text(
@@ -128,6 +137,7 @@ def record_protection_acceptance(
         allowed={
             BrokerExecutionState.FILLED,
             BrokerExecutionState.PROTECTION_INTENDED,
+            BrokerExecutionState.PROTECTION_ACCEPTED,
             BrokerExecutionState.PARTIAL_FILL,
         },
     )
@@ -163,6 +173,14 @@ def record_protection_acceptance(
         transition_broker(
             current, BrokerExecutionState.PROTECTION_ACCEPTED, reason="broker accepted protection"
         )
+        connection.execute(
+            text(
+                "UPDATE lane4a_execution_handoffs SET broker_state = :broker "
+                "WHERE handoff_id = :id"
+            ),
+            {"broker": BrokerExecutionState.PROTECTION_ACCEPTED.value, "id": handoff_id},
+        )
+    elif current is BrokerExecutionState.PROTECTION_ACCEPTED:
         connection.execute(
             text(
                 "UPDATE lane4a_execution_handoffs SET broker_state = :broker "
@@ -267,6 +285,7 @@ def reconcile_handoff(
             BrokerExecutionState.PROTECTION_INTENDED,
             BrokerExecutionState.PROTECTION_ACCEPTED,
             BrokerExecutionState.CANCELLED,
+            BrokerExecutionState.REJECTED,
             BrokerExecutionState.EXPIRED,
             BrokerExecutionState.TIME_EXIT,
             BrokerExecutionState.CONDITIONAL_EXIT,

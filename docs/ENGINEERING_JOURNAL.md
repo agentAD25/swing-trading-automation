@@ -3,6 +3,35 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 4A v6 protected lifecycle durability
+
+### Scope
+
+Implement isolated protected developmental admission and durable lifecycle
+persistence on `cursor/db-lane4a-trade-completion-durability` without
+rewriting `d047a300a5b57b27b9e8938143351689a4d3ddb8`. This entry does not
+merge PR #185 or PR #188, does not change `migrations/env.py`, does not
+migrate operational PostgreSQL, and does not submit a broker order.
+
+### Confirmed v5 dependency
+
+- Operational admission of a protected instruction remained
+  `PROTECTION_UNSUPPORTED`.
+- Lane 2A could not persist a durable protected autonomous lifecycle on v5.
+
+### Repair
+
+- Added `admit_protected_handoff` for isolated developmental admission.
+- Added `require_existing_admission` that never creates an admission.
+- Persisted reconstructable protected lifecycle, closing economics, and
+  optional observed fill prices.
+- Stored receipt digest, max notional, authorization reference, and
+  idempotency identity.
+- Distinguished EXPIRED, REJECTED, and CANCELLED observations.
+- Inspected closing capacity without changing 3/8 counters or activating
+  OPTION_A.
+- Contract bumped to `lane4a.trade_completion.6`.
+
 ## 2026-12-28 — Lane 4A v5 adversarial accounting certification
 
 ### Scope

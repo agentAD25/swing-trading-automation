@@ -1,6 +1,6 @@
-# Lane 4A v5 consumer interface
+# Lane 4A v6 consumer interface
 
-Contract: `lane4a.trade_completion.5`
+Contract: `lane4a.trade_completion.6`
 
 Module: `swingtrade.lane4a.consumer`
 
@@ -13,13 +13,14 @@ Lane 2A certified consumer inspected read-only:
 `765a347452a8cad6004fb8aff66ddf966f3c4922` /
 `65f3b4f3a7312ff302dbc4f70baee29bfd4d597f`.
 
-v4 remains a historical fixture. Lane 2A must consume v5 after Lane 1
-integrates this successor. Do not integrate a stale v2, v3, or v4 consumer
-as the final accounting contract.
+v5 remains a historical fixture. Lane 2A must consume v6 after Lane 1
+integrates this successor. Do not integrate a stale v2, v3, v4, or v5
+consumer as the final accounting contract.
 
-v5 adds `NativeOcoEvidence` and `persist_native_oco_evidence`. Existing v4
-method signatures are otherwise preserved. A caller-supplied coverage group
-no longer authorizes over-reservation or coverage de-duplication.
+v6 adds isolated protected developmental admission, existing-admission
+retrieval, protected-lifecycle reconstruction, optional observed fill
+prices, and distinct `EXPIRED` / `REJECTED` / `CANCELLED` observations.
+v5 native OCO signatures remain.
 
 ## Transaction boundary
 
@@ -40,7 +41,7 @@ then reservation rows.
 | `ApprovalSnapshot` | durable approval identity, receipt, revision, campaign, states |
 | `AdmittedHandoffView` | `approval`, `admission`, `economics_digest`, stored `account_binding`, `campaign_id`, `authorizes_submission=false` |
 | `HandoffClaim` | `handoff_id`, `intent_id`, `client_order_id`, `lease_owner`, `claim_generation`, `broker_state`, `consumed`, `admission_digest`, `approval_request_id`, `authorizes_submission=false` |
-| `FillEvent` | `broker_fill_id`, `broker_order_id`, `client_order_id`, `role` (`ENTRY`/`EXIT`), `cumulative_qty`, `observed_at`, `account_binding`, `reservation_id` required for `EXIT` |
+| `FillEvent` | `broker_fill_id`, `broker_order_id`, `client_order_id`, `role` (`ENTRY`/`EXIT`), `cumulative_qty`, `observed_at`, `account_binding`, `reservation_id` required for `EXIT`, optional `fill_price` |
 | `FillApplyResult` | `fill_event_id`, `inserted`, `applied_delta`, `replay`, `frozen` |
 | `PositionSnapshot` | requested, filled, unfilled, reserved, open, remaining available, revision, stored account and campaign, `execution_frozen` |
 | `ExitReservation` | `reservation_id`, `handoff_id`, `exit_kind`, remaining `quantity`, `state`, `coverage_group`, `client_order_id`, `broker_order_id`, `original_quantity`, `filled_quantity` |
@@ -63,6 +64,15 @@ require_authenticated_approval(connection, approval_request_id) -> ApprovalSnaps
 
 require_admitted_handoff(
     connection, approval_request_id, *, grant, recorded_at, event_id
+) -> AdmittedHandoffView
+
+require_existing_admission(
+    connection, approval_request_id, *, grant
+) -> AdmittedHandoffView
+
+admit_protected_developmental_handoff(
+    connection, approval_request_id, *, grant, recorded_at, event_id,
+    max_notional=None, authorization_ref=None
 ) -> AdmittedHandoffView
 
 claim_exclusive_attempt(
@@ -142,11 +152,27 @@ consume_admitted_handoff(
 store_protected_plan(
     connection, approval_request_id, *, grant, recorded_at
 ) -> ProtectedPlanResult
+
+reconstruct_protected_lifecycle_view(connection, handoff_id) -> ProtectedLifecycleView
+
+persist_parent_broker_identity(
+    connection, handoff_id, *, broker_order_id, recorded_at
+) -> None
+
+persist_protection_event(
+    connection, handoff_id, *, kind, payload, recorded_at
+) -> str
+
+read_observed_fill_economics(connection, handoff_id) -> dict
+
+inspect_admission_capacity(
+    connection, *, campaign_id, account_namespace, daily_risk_id
+) -> ClosingCapacityView
 ```
 
 ## Lane 2A field mapping
 
-| Lane 2A consumer need | Lane 4A v5 |
+| Lane 2A consumer need | Lane 4A v6 |
 | --- | --- |
 | `DurabilityPort.require_authenticated_approval` | `require_authenticated_approval(connection, approval_request_id)` |
 | `DurabilityPort.require_admitted_handoff` | `require_admitted_handoff(...)` then `read_position_accounting` |
@@ -308,13 +334,18 @@ until confirmed broker evidence is persisted.
 8. Exit reservation, bind, or arbitration
 9. UNKNOWN exit holds the reservation
 10. Confirmed cancel/replace/fill evidence releases or consumes the reservation
-11. Protected plans may be stored; admission remains `PROTECTION_UNSUPPORTED`
+11. Protected plans may be stored. Operational `admit_handoff` remains
+    `PROTECTION_UNSUPPORTED`. Isolated developmental admission uses
+    `admit_protected_developmental_handoff` and still sets
+    `authorizes_submission=false`.
 
 ## Protected instructions
 
 `store_protected_plan` persists intended stop, targets, and time rules.
-`operationally_executable` is false. `admit_handoff` still returns or raises
-`PROTECTION_UNSUPPORTED` / `ADMISSION_NOT_ELIGIBLE`.
+`operationally_executable` is false. Operational `admit_handoff` still
+returns or raises `PROTECTION_UNSUPPORTED` / `ADMISSION_NOT_ELIGIBLE`.
+`admit_protected_developmental_handoff` persists a reconstructable
+lifecycle without granting submission authority.
 
 Distinguish stored intended protection from approved entry intent, economic
 authorization, broker submission, broker-accepted protection, actual

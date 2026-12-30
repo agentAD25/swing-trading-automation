@@ -166,9 +166,11 @@ def admit_handoff(
                 "INSERT INTO lane4a_execution_handoffs ("
                 "handoff_id, approval_receipt_id, intent_id, client_order_id, campaign_id, "
                 "economics_digest, admission_digest, broker_state, account_namespace, "
-                "account_binding, campaign_binding, requested_entry_qty) VALUES ("
+                "account_binding, campaign_binding, requested_entry_qty, receipt_digest, "
+                "max_notional, authorization_ref, broker_idempotency_identity) VALUES ("
                 ":handoff, :receipt, :intent, :client, :campaign, :econ, :digest, :broker, "
-                ":account_namespace, :account_binding, :campaign_binding, :qty)"
+                ":account_namespace, :account_binding, :campaign_binding, :qty, :receipt_digest, "
+                ":notional, :auth_ref, :idem)"
             ),
             {
                 "handoff": handoff_id,
@@ -183,6 +185,13 @@ def admit_handoff(
                 "account_binding": grant.account_binding,
                 "campaign_binding": grant.campaign_binding,
                 "qty": str(payload["quantity"]),
+                "receipt_digest": current.current_economics_digest,
+                "notional": str(
+                    parse_decimal(payload.get("quantity"), field="quantity")
+                    * parse_decimal(payload.get("entry_limit_price"), field="entry_limit_price")
+                ),
+                "auth_ref": str(current.approval_receipt_id),
+                "idem": admission.client_order_id,
             },
         )
         connection.execute(
@@ -211,6 +220,234 @@ def admit_handoff(
         authorizes_submission=AUTHORIZES_SUBMISSION,
         protection_status=ProtectionStatus.UNSUPPORTED.value,
         eligibility="ELIGIBLE",
+        trust_boundary=TRUST_BOUNDARY,
+    )
+
+
+def admit_protected_handoff(
+    connection: Connection,
+    approval_request_id: str,
+    *,
+    grant: OperationalGrant | None,
+    recorded_at: datetime,
+    event_id: str,
+    max_notional: str | None = None,
+    authorization_ref: str | None = None,
+) -> AdmissionResult:
+    """Admit a protected instruction for isolated developmental accounting.
+
+    This is not operational submission authority. ``authorizes_submission``
+    remains false and the operational ``admit_handoff`` path still returns
+    ``PROTECTION_UNSUPPORTED``.
+    """
+
+    _require_caller_bindings(grant)
+    assert grant is not None
+    current = _require_open(connection, approval_request_id, recorded_at)
+    if current.campaign_id != grant.campaign_id:
+        raise TradeCompletionDurabilityRejected("CAMPAIGN_BINDING_MISMATCH")
+    if current.approval_state is ApprovalState.HANDOFF_ADMITTED:
+        existing = _existing_handoff(connection, current, grant)
+        return AdmissionResult(
+            handoff_id=existing.handoff_id,
+            intent_id=existing.intent_id,
+            client_order_id=existing.client_order_id,
+            inserted=False,
+            authorizes_submission=False,
+            protection_status=ProtectionStatus.INTENDED.value,
+            eligibility="DEVELOPMENTAL_PROTECTED_ADMITTED",
+            trust_boundary=TRUST_BOUNDARY,
+        )
+    if current.approval_receipt_id is None or current.current_economics_digest is None:
+        raise TradeCompletionDurabilityRejected("APPROVAL_RECEIPT_ABSENT")
+    economics = load_economics(connection, approval_request_id, current.completion_revision)
+    if economics is None or economics["superseded"]:
+        raise TradeCompletionDurabilityRejected("ECONOMICS_ABSENT")
+    payload = economics["canonical_economics"]
+    if not _payload_requires_protection(payload):
+        raise TradeCompletionDurabilityRejected("PROTECTION_PLAN_NOT_REQUIRED")
+    if not _payload_supported(payload):
+        raise TradeCompletionDurabilityRejected("CAMPAIGN_ENVELOPE_UNSUPPORTED")
+    if str(payload.get("economics_digest")) != current.current_economics_digest:
+        raise TradeCompletionDurabilityRejected("ECONOMICS_DIGEST_MISMATCH")
+    if current.approval_state is ApprovalState.APPROVAL_ACCEPTED:
+        approval = transition_approval(
+            current.approval_state,
+            ApprovalState.ELIGIBILITY_EVALUATED,
+            reason="DEVELOPMENTAL_PROTECTED_ADMITTED",
+        )
+        _update_states(
+            connection, approval_request_id, approval, current.email_state, current.broker_state
+        )
+        current = _require_loaded(connection, approval_request_id)
+    elif current.approval_state is not ApprovalState.ELIGIBILITY_EVALUATED:
+        raise TradeCompletionDurabilityRejected("ADMISSION_NOT_ELIGIBLE")
+    intent = _paper_intent(current, payload, grant)
+    try:
+        admission = record_paper_intent(
+            connection,
+            intent,
+            event_id=event_id,
+            admission_ceiling=ADMISSION_CEILING,
+            campaign_ceiling=CAMPAIGN_CEILING,
+        )
+    except LedgerRejected:
+        raise TradeCompletionDurabilityRejected("ADMISSION_REJECTED") from None
+    except LedgerConflict:
+        raise TradeCompletionDurabilityConflict("ADMISSION_CONFLICT") from None
+    except LedgerUnavailable:
+        raise TradeCompletionDurabilityUnavailable() from None
+    receipt_id = current.approval_receipt_id
+    if receipt_id is None:
+        raise TradeCompletionDurabilityRejected("APPROVAL_RECEIPT_ABSENT")
+    handoff_id = canonical_token("hnd", receipt_id)
+    existing_row = connection.execute(
+        text("SELECT handoff_id FROM lane4a_execution_handoffs WHERE handoff_id = :id"),
+        {"id": handoff_id},
+    ).mappings().first()
+    notional = max_notional or str(
+        parse_decimal(payload.get("quantity"), field="quantity")
+        * parse_decimal(payload.get("entry_limit_price"), field="entry_limit_price")
+    )
+    auth_ref = authorization_ref or receipt_id
+    if existing_row is None:
+        connection.execute(
+            text(
+                "INSERT INTO lane4a_execution_handoffs ("
+                "handoff_id, approval_receipt_id, intent_id, client_order_id, campaign_id, "
+                "economics_digest, admission_digest, broker_state, account_namespace, "
+                "account_binding, campaign_binding, requested_entry_qty, receipt_digest, "
+                "max_notional, authorization_ref, broker_idempotency_identity) VALUES ("
+                ":handoff, :receipt, :intent, :client, :campaign, :econ, :digest, :broker, "
+                ":account_namespace, :account_binding, :campaign_binding, :qty, :receipt_digest, "
+                ":notional, :auth_ref, :idem)"
+            ),
+            {
+                "handoff": handoff_id,
+                "receipt": current.approval_receipt_id,
+                "intent": admission.intent_id,
+                "client": admission.client_order_id,
+                "campaign": grant.campaign_id,
+                "econ": current.current_economics_digest,
+                "digest": admission.digest,
+                "broker": BrokerExecutionState.ADMITTED.value,
+                "account_namespace": grant.account_namespace,
+                "account_binding": grant.account_binding,
+                "campaign_binding": grant.campaign_binding,
+                "qty": str(payload["quantity"]),
+                "receipt_digest": current.current_economics_digest,
+                "notional": notional,
+                "auth_ref": auth_ref,
+                "idem": admission.client_order_id,
+            },
+        )
+        connection.execute(
+            text(
+                "INSERT INTO lane4a_position_accounting ("
+                "handoff_id, requested_entry_qty, cumulative_entry_fills, "
+                "cumulative_exit_fills, outstanding_exit_reservations, accounting_revision) "
+                "VALUES (:handoff, :qty, '0', '0', '0', 1)"
+            ),
+            {"handoff": handoff_id, "qty": str(payload["quantity"])},
+        )
+        _record_intended_protection(connection, handoff_id, payload)
+        connection.execute(
+            text(
+                "INSERT INTO lane4a_protected_lifecycles ("
+                "handoff_id, approval_receipt_id, economics_digest, protection_model, "
+                "order_class, parent_client_order_id, protection_state, "
+                "operationally_executable, authorizes_submission) VALUES ("
+                ":handoff, :receipt, :econ, :model, :order_class, :client, 'INTENDED', "
+                "FALSE, FALSE)"
+            ),
+            {
+                "handoff": handoff_id,
+                "receipt": current.approval_receipt_id,
+                "econ": current.current_economics_digest,
+                "model": "BRACKET_OCO",
+                "order_class": "bracket",
+                "client": admission.client_order_id,
+            },
+        )
+        connection.execute(
+            text(
+                "INSERT INTO lane4a_closing_economics ("
+                "handoff_id, stop_loss_price, take_profit_targets, protection_model, "
+                "order_class, authorization_ref, economics_digest) VALUES ("
+                ":handoff, :stop, CAST(:targets AS JSONB), :model, :order_class, "
+                ":auth_ref, :econ)"
+            ),
+            {
+                "handoff": handoff_id,
+                "stop": None
+                if payload.get("stop_loss_price") in {None, ""}
+                else str(payload.get("stop_loss_price")),
+                "targets": json.dumps(payload.get("take_profit_targets") or []),
+                "model": "BRACKET_OCO",
+                "order_class": "bracket",
+                "auth_ref": auth_ref,
+                "econ": current.current_economics_digest,
+            },
+        )
+        approval = transition_approval(
+            current.approval_state, ApprovalState.HANDOFF_ADMITTED, reason="protected_admitted"
+        )
+        broker = transition_broker(
+            BrokerExecutionState.NONE, BrokerExecutionState.ADMITTED, reason="admitted"
+        )
+        _update_states(connection, approval_request_id, approval, current.email_state, broker)
+        _audit(connection, "execution_handoff", handoff_id, "PROTECTED_HANDOFF_ADMITTED", {})
+    return AdmissionResult(
+        handoff_id=handoff_id,
+        intent_id=admission.intent_id,
+        client_order_id=admission.client_order_id,
+        inserted=admission.inserted,
+        authorizes_submission=False,
+        protection_status=ProtectionStatus.INTENDED.value,
+        eligibility="DEVELOPMENTAL_PROTECTED_ADMITTED",
+        trust_boundary=TRUST_BOUNDARY,
+    )
+
+
+def load_existing_admission(
+    connection: Connection, approval_request_id: str
+) -> AdmissionResult:
+    """Return an existing admission. Never creates one."""
+
+    current = _require_loaded(connection, approval_request_id)
+    if current.approval_state is not ApprovalState.HANDOFF_ADMITTED:
+        raise TradeCompletionDurabilityRejected("DURABLE_ADMISSION_REQUIRED")
+    if current.approval_receipt_id is None:
+        raise TradeCompletionDurabilityRejected("APPROVAL_RECEIPT_ABSENT")
+    handoff_id = canonical_token("hnd", current.approval_receipt_id)
+    row = connection.execute(
+        text(
+            "SELECT intent_id, client_order_id FROM lane4a_execution_handoffs "
+            "WHERE handoff_id = :id"
+        ),
+        {"id": handoff_id},
+    ).mappings().first()
+    if row is None:
+        raise TradeCompletionDurabilityRejected("DURABLE_ADMISSION_REQUIRED")
+    lifecycle = connection.execute(
+        text("SELECT protection_state FROM lane4a_protected_lifecycles WHERE handoff_id = :id"),
+        {"id": handoff_id},
+    ).mappings().first()
+    protected = lifecycle is not None
+    return AdmissionResult(
+        handoff_id=handoff_id,
+        intent_id=str(row["intent_id"]),
+        client_order_id=str(row["client_order_id"]),
+        inserted=False,
+        authorizes_submission=False,
+        protection_status=(
+            ProtectionStatus.INTENDED.value
+            if protected
+            else ProtectionStatus.UNSUPPORTED.value
+        ),
+        eligibility=(
+            "DEVELOPMENTAL_PROTECTED_ADMITTED" if protected else "ELIGIBLE"
+        ),
         trust_boundary=TRUST_BOUNDARY,
     )
 
@@ -392,13 +629,24 @@ def _existing_handoff(
         raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_MISMATCH")
     if str(row["campaign_binding"] or "") != grant.campaign_binding:
         raise TradeCompletionDurabilityRejected("CAMPAIGN_BINDING_MISMATCH")
+    lifecycle = connection.execute(
+        text("SELECT protection_state FROM lane4a_protected_lifecycles WHERE handoff_id = :id"),
+        {"id": handoff_id},
+    ).mappings().first()
+    protected = lifecycle is not None
     return AdmissionResult(
         handoff_id=handoff_id,
         intent_id=str(row["intent_id"]),
         client_order_id=str(row["client_order_id"]),
         inserted=False,
         authorizes_submission=False,
-        protection_status=ProtectionStatus.UNSUPPORTED.value,
-        eligibility="ELIGIBLE",
+        protection_status=(
+            ProtectionStatus.INTENDED.value
+            if protected
+            else ProtectionStatus.UNSUPPORTED.value
+        ),
+        eligibility=(
+            "DEVELOPMENTAL_PROTECTED_ADMITTED" if protected else "ELIGIBLE"
+        ),
         trust_boundary=TRUST_BOUNDARY,
     )

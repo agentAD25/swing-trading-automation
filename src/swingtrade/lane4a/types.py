@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-CONTRACT_VERSION = "lane4a.trade_completion.5"
+CONTRACT_VERSION = "lane4a.trade_completion.6"
 TRUST_BOUNDARY = "LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT"
 SCHEMA_VERSION = "lane3a.completion.1"
 PAPER_HOST = "paper-api.alpaca.markets"
@@ -64,6 +64,7 @@ class BrokerExecutionState(StrEnum):
     PROTECTION_INTENDED = "PROTECTION_INTENDED"
     PROTECTION_ACCEPTED = "PROTECTION_ACCEPTED"
     CANCELLED = "CANCELLED"
+    REJECTED = "REJECTED"
     REPLACED = "REPLACED"
     EXPIRED = "EXPIRED"
     TIME_EXIT = "TIME_EXIT"

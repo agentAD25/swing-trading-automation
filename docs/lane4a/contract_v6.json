@@ -1,0 +1,13 @@
+{
+  "contract_version": "lane4a.trade_completion.6",
+  "schema_version": "lane3a.completion.1",
+  "authorizes_submission": false,
+  "trust_boundary": "LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT",
+  "protected_operationally_executable": false,
+  "protected_developmental_admission": true,
+  "operational_protected_admission": "PROTECTION_UNSUPPORTED",
+  "paper_host": "paper-api.alpaca.markets",
+  "admission_ceiling": 3,
+  "campaign_ceiling": 8,
+  "option_a_issued": false
+}

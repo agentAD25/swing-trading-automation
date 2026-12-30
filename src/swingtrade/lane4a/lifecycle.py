@@ -113,6 +113,8 @@ _BROKER: dict[BrokerExecutionState, frozenset[BrokerExecutionState]] = {
             BrokerExecutionState.UNKNOWN,
             BrokerExecutionState.ACKNOWLEDGED,
             BrokerExecutionState.CANCELLED,
+            BrokerExecutionState.REJECTED,
+            BrokerExecutionState.EXPIRED,
         }
     ),
     BrokerExecutionState.UNKNOWN: frozenset(
@@ -122,6 +124,7 @@ _BROKER: dict[BrokerExecutionState, frozenset[BrokerExecutionState]] = {
             BrokerExecutionState.PARTIAL_FILL,
             BrokerExecutionState.FILLED,
             BrokerExecutionState.CANCELLED,
+            BrokerExecutionState.REJECTED,
             BrokerExecutionState.EXPIRED,
             BrokerExecutionState.RECONCILED,
         }
@@ -131,6 +134,7 @@ _BROKER: dict[BrokerExecutionState, frozenset[BrokerExecutionState]] = {
             BrokerExecutionState.PARTIAL_FILL,
             BrokerExecutionState.FILLED,
             BrokerExecutionState.CANCELLED,
+            BrokerExecutionState.REJECTED,
             BrokerExecutionState.EXPIRED,
             BrokerExecutionState.PROTECTION_INTENDED,
         }
@@ -173,6 +177,7 @@ _BROKER: dict[BrokerExecutionState, frozenset[BrokerExecutionState]] = {
     BrokerExecutionState.CONDITIONAL_EXIT: frozenset({BrokerExecutionState.RECONCILED}),
     BrokerExecutionState.FLATTENED: frozenset({BrokerExecutionState.RECONCILED}),
     BrokerExecutionState.CANCELLED: frozenset({BrokerExecutionState.RECONCILED}),
+    BrokerExecutionState.REJECTED: frozenset({BrokerExecutionState.RECONCILED}),
     BrokerExecutionState.EXPIRED: frozenset({BrokerExecutionState.RECONCILED}),
     BrokerExecutionState.REPLACED: frozenset(
         {BrokerExecutionState.ACKNOWLEDGED, BrokerExecutionState.UNKNOWN}

@@ -1,12 +1,12 @@
 # Lane 4A trade-completion durability contract
 
-- Contract version: `lane4a.trade_completion.5`
-- Previous versions: `lane4a.trade_completion.1` through `.4` remain as
+- Contract version: `lane4a.trade_completion.6`
+- Previous versions: `lane4a.trade_completion.1` through `.5` remain as
   historical fixtures
 - Upstream schema consulted: `lane3a.completion.1` from unmerged PR #185
-- Lane 2A consumer inspected: PR #188
-  `765a347452a8cad6004fb8aff66ddf966f3c4922` /
-  `65f3b4f3a7312ff302dbc4f70baee29bfd4d597f`
+- Lane 2A consumer inspected: PR #188 assignment identity
+  `d580dd71d0081977b1c9f0082d843ac1ba60ec45` /
+  `49d4dcc06ab5b8e97db2d01a29f0e70e3f34ef08`
 - Status: branch-local. Not integrated. Not operational migration authority.
 - `authorizes_submission` remains false.
 - Trust boundary: `LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT`
@@ -19,32 +19,62 @@ Lane 4A does not import `swingtrade.lane3a` or `swingtrade.lane2a`.
 - Guarded Alembic revisions remain `0001`–`0004`.
 - v2 claim, lease, submission-marker, UNKNOWN, and receipt-binding rules
   remain in force.
+- v5 native OCO, reservation overfill, and delayed-fill freeze rules remain.
 
-## Execution accounting
+## Protected developmental admission
 
-v5 keeps the v4 per-order fill, reservation binding, observation-bound
-release, and discrepancy-freeze rules and adds:
+Operational `admit_handoff` still returns `PROTECTION_UNSUPPORTED` for
+protected instructions. Isolated developmental admission uses
+`admit_protected_handoff` / `admit_protected_developmental_handoff`.
 
-- native OCO evidence required before coverage de-duplication
-- denial of unverified coverage-group over-reservation
-- reservation-quantity overfill freeze with observed versus accepted
-  accounting
-- preservation of delayed fills after terminal reservation release
+That path persists intended protection and a durable lifecycle row. It does
+not authorize submission. `operationally_executable` remains false.
 
-Unfilled entry quantity is not an open position. An OCO sibling fill does
-not infer broker cancellation of the other leg.
+`require_existing_admission` retrieves an existing admission and never
+creates one.
 
-## Protected instructions
+## Durable protected lifecycle
 
-Approved protected instructions may be stored with `store_protected_plan`.
-They remain `PROTECTION_UNSUPPORTED` for operational admission. Intended
-protection is not broker-accepted protection. Timed, multi-target, and
-conditional exits remain operationally denied.
+Committed records reconstruct:
+
+- approved stop and target economics
+- protection model and order class
+- receipt identity separate from economics digest
+- account binding, max notional, authorization reference
+- stable broker idempotency identity
+- parent and child broker identities
+- native OCO evidence and stop/target reservations
+- broker-accepted versus active protection
+- missing, rejected, gap, sibling-cancel, and cancel-uncertain events
+- terminal flat confirmation
+- UNKNOWN and frozen recovery
+
+Intended protection is not broker-accepted protection. Broker-accepted
+protection is not active until activation is confirmed.
+
+## Observation distinctions
+
+`EXPIRED`, `REJECTED`, and `CANCELLED` are distinct Lane 4A broker states
+and `last_broker_outcome` values. The canonical writer still has no
+`EXPIRED` or `CANCELLED` paper outcome.
+
+## Fill prices and P&L
+
+`FillEvent.fill_price` is optional. Missing prices stay empty. Averages and
+realized PAPER P&L are computed only from stored observed prices.
+
+## Closing capacity
+
+`OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A` is not issued.
+Every admission, including a later close-only action, still counts against
+3/day and 8/campaign. `inspect_admission_capacity` reports that a verified
+close can be blocked after entry capacity is exhausted. Counting rules are
+unchanged.
 
 ## Consumer interface
 
 Lane 2A consumes `swingtrade.lane4a.consumer` as specified in
-`docs/lane4a/CONSUMER.md` and `tests/fixtures/lane4a/contract_v5.json`.
+`docs/lane4a/CONSUMER.md` and `tests/fixtures/lane4a/contract_v6.json`.
 
 ## Fixtures
 
@@ -53,3 +83,4 @@ Lane 2A consumes `swingtrade.lane4a.consumer` as specified in
 - `tests/fixtures/lane4a/contract_v3.json`
 - `tests/fixtures/lane4a/contract_v4.json`
 - `tests/fixtures/lane4a/contract_v5.json`
+- `tests/fixtures/lane4a/contract_v6.json`

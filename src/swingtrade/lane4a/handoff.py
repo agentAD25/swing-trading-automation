@@ -34,6 +34,7 @@ _RECONCILE_ONLY_STATES = frozenset(
         BrokerExecutionState.PROTECTION_INTENDED,
         BrokerExecutionState.PROTECTION_ACCEPTED,
         BrokerExecutionState.CANCELLED,
+        BrokerExecutionState.REJECTED,
         BrokerExecutionState.REPLACED,
         BrokerExecutionState.EXPIRED,
         BrokerExecutionState.TIME_EXIT,
@@ -337,6 +338,12 @@ def recover_handoff(connection: Connection, handoff_id: str) -> dict[str, object
         "account_namespace": row.get("account_namespace"),
         "account_binding": row.get("account_binding"),
         "campaign_binding": row.get("campaign_binding"),
+        "receipt_digest": row.get("receipt_digest"),
+        "economics_digest": row.get("economics_digest"),
+        "max_notional": row.get("max_notional"),
+        "authorization_ref": row.get("authorization_ref"),
+        "broker_idempotency_identity": row.get("broker_idempotency_identity"),
+        "last_broker_outcome": row.get("last_broker_outcome"),
         "reconciliation_only": str(row["broker_state"])
         in {state.value for state in _RECONCILE_ONLY_STATES},
     }

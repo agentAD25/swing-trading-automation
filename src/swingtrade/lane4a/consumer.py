@@ -32,7 +32,14 @@ from swingtrade.lane4a.accounting import (
     release_exit_reservation,
     reserve_exit,
 )
-from swingtrade.lane4a.admission import AdmissionResult, OperationalGrant, admit_handoff
+from swingtrade.lane4a.admission import (
+    AdmissionResult,
+    OperationalGrant,
+    admit_handoff,
+    admit_protected_handoff,
+    load_existing_admission,
+)
+from swingtrade.lane4a.capacity import ClosingCapacityView, inspect_closing_capacity
 from swingtrade.lane4a.errors import TradeCompletionDurabilityRejected
 from swingtrade.lane4a.handoff import (
     HandoffClaim,
@@ -42,6 +49,13 @@ from swingtrade.lane4a.handoff import (
     note_submission,
     record_unknown_broker_outcome,
     recover_handoff,
+)
+from swingtrade.lane4a.protected_lifecycle import (
+    ProtectedLifecycleView,
+    bind_parent_broker_order,
+    read_fill_economics,
+    reconstruct_protected_lifecycle,
+    record_protection_event,
 )
 from swingtrade.lane4a.protection import ProtectedPlanResult, persist_protected_plan
 from swingtrade.lane4a.store import (
@@ -91,6 +105,74 @@ def require_authenticated_approval(
     if current.revoked:
         raise TradeCompletionDurabilityRejected("APPROVAL_REVOKED")
     return current
+
+
+def require_existing_admission(
+    connection: Connection,
+    approval_request_id: str,
+    *,
+    grant: OperationalGrant,
+) -> AdmittedHandoffView:
+    """Return an existing admission. Never creates one."""
+
+    approval = require_authenticated_approval(connection, approval_request_id)
+    admission = load_existing_admission(connection, approval_request_id)
+    economics = load_economics(connection, approval_request_id, approval.completion_revision)
+    if economics is None:
+        raise TradeCompletionDurabilityRejected("ECONOMICS_ABSENT")
+    stored = load_handoff_account(connection, admission.handoff_id)
+    if stored["account_binding"] != grant.account_binding:
+        raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_MISMATCH")
+    if stored["campaign_id"] != grant.campaign_id:
+        raise TradeCompletionDurabilityRejected("CAMPAIGN_BINDING_MISMATCH")
+    return AdmittedHandoffView(
+        approval=approval,
+        admission=admission,
+        economics_digest=str(economics["economics_digest"]),
+        account_binding=stored["account_binding"],
+        campaign_id=stored["campaign_id"],
+        authorizes_submission=False,
+    )
+
+
+def admit_protected_developmental_handoff(
+    connection: Connection,
+    approval_request_id: str,
+    *,
+    grant: OperationalGrant,
+    recorded_at: datetime,
+    event_id: str,
+    max_notional: str | None = None,
+    authorization_ref: str | None = None,
+) -> AdmittedHandoffView:
+    """Isolated protected admission. This is not operational submission authority."""
+
+    approval = require_authenticated_approval(connection, approval_request_id)
+    admission = admit_protected_handoff(
+        connection,
+        approval_request_id,
+        grant=grant,
+        recorded_at=recorded_at,
+        event_id=event_id,
+        max_notional=max_notional,
+        authorization_ref=authorization_ref,
+    )
+    economics = load_economics(connection, approval_request_id, approval.completion_revision)
+    if economics is None:
+        raise TradeCompletionDurabilityRejected("ECONOMICS_ABSENT")
+    stored = load_handoff_account(connection, admission.handoff_id)
+    if stored["account_binding"] != grant.account_binding:
+        raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_MISMATCH")
+    if stored["campaign_id"] != grant.campaign_id:
+        raise TradeCompletionDurabilityRejected("CAMPAIGN_BINDING_MISMATCH")
+    return AdmittedHandoffView(
+        approval=approval,
+        admission=admission,
+        economics_digest=str(economics["economics_digest"]),
+        account_binding=stored["account_binding"],
+        campaign_id=stored["campaign_id"],
+        authorizes_submission=False,
+    )
 
 
 def require_admitted_handoff(
@@ -470,4 +552,63 @@ def store_protected_plan(
         approval_request_id,
         grant=grant,
         recorded_at=recorded_at,
+    )
+
+
+def reconstruct_protected_lifecycle_view(
+    connection: Connection, handoff_id: str
+) -> ProtectedLifecycleView:
+    return reconstruct_protected_lifecycle(connection, handoff_id)
+
+
+def persist_parent_broker_identity(
+    connection: Connection,
+    handoff_id: str,
+    *,
+    broker_order_id: str,
+    recorded_at: datetime,
+) -> None:
+    bind_parent_broker_order(
+        connection,
+        handoff_id,
+        broker_order_id=broker_order_id,
+        recorded_at=recorded_at,
+    )
+
+
+def persist_protection_event(
+    connection: Connection,
+    handoff_id: str,
+    *,
+    kind: str,
+    payload: dict[str, object],
+    recorded_at: datetime,
+) -> str:
+    return record_protection_event(
+        connection,
+        handoff_id,
+        kind=kind,
+        payload=payload,
+        recorded_at=recorded_at,
+    )
+
+
+def read_observed_fill_economics(
+    connection: Connection, handoff_id: str
+) -> dict[str, object]:
+    return read_fill_economics(connection, handoff_id)
+
+
+def inspect_admission_capacity(
+    connection: Connection,
+    *,
+    campaign_id: str,
+    account_namespace: str,
+    daily_risk_id: str,
+) -> ClosingCapacityView:
+    return inspect_closing_capacity(
+        connection,
+        campaign_id=campaign_id,
+        account_namespace=account_namespace,
+        daily_risk_id=daily_risk_id,
     )

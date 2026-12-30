@@ -1,12 +1,8 @@
-# Lane 2A handoff — native OCO evidence and reservation overfill
+# Lane 2A handoff — protected lifecycle durability
 
-Consume contract `lane4a.trade_completion.5`. Do not import this runtime
+Consume contract `lane4a.trade_completion.6`. Do not import this runtime
 until Lane 1 integrates the certified successor. Do not consume the
-historical v4 fixture as the final accounting contract.
-
-Interface change relative to v4: persist `NativeOcoEvidence` through
-`persist_native_oco_evidence` before reserving a second full-size OCO leg
-and before `persist_coverage_evidence`. Other v4 signatures remain.
+historical v5 fixture as the final accounting contract.
 
 ## Source identity
 
@@ -14,47 +10,43 @@ and before `persist_coverage_evidence`. Other v4 signatures remain.
 - Contract: `docs/lane4a/CONTRACT.md`
 - Consumer API: `src/swingtrade/lane4a/consumer.py`
 - Mapping: `docs/lane4a/CONSUMER.md`
-- Fixture: `tests/fixtures/lane4a/contract_v5.json`
-- Predecessor: `db46b61add7ce10d4ba93defef5538335cdcc925` /
-  `421181c826295240199438d02c8a6ba14540b0e3`
+- Fixture: `tests/fixtures/lane4a/contract_v6.json`
+- Predecessor: `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528`
 - Successor SHA/tree: attested after this commit
 
-## Native OCO evidence requirements
+## Required consumption changes
 
-Lane 2A normalizes broker OCO identity. Lane 4A stores:
+1. Retrieve an existing admission with `require_existing_admission`. Do not
+   call admission-capable APIs from the lifecycle consumer.
+2. Isolated protected tests may call
+   `admit_protected_developmental_handoff`. That call is not operational
+   submission authority.
+3. Reconstruct with `reconstruct_protected_lifecycle_view` after commit.
+   Do not restore a private in-memory cache.
+4. Persist optional broker-observed `FillEvent.fill_price`. Do not invent
+   missing prices.
+5. Treat `EXPIRED`, `REJECTED`, and `CANCELLED` as distinct observations.
+6. Keep `authorizes_submission=false` and `may_resubmit=false`.
 
-- exact `account_binding`
-- `coverage_group`
-- two distinct reservation identities
-- two distinct client-order identities
-- two distinct broker-order identities when known
+## Recovery fields now stored
 
-Two bound broker orders with the same caller-supplied coverage group do not
-establish native OCO semantics.
+- `receipt_digest` separate from `approval_receipt_id`
+- `economics_digest`
+- `account_binding` and `account_namespace`
+- `max_notional`
+- `authorization_ref`
+- `broker_idempotency_identity`
 
-## Individual reservation overfill
+Do not invent `RECOVERED_DURABLE_ADMISSION` or `quantity * price` when the
+stored values are present.
 
-If Target A is reserved for 2 and the broker reports cumulative fill 3,
-Lane 4A preserves the observed fill, does not accept the reservation
-violation, records `RESERVATION_OVERFILL`, and freezes execution.
+## Closing capacity
 
-## Terminal observation and delayed fills
-
-Persist delayed fills after cancellation or during cancel/replace.
-Conflicting terminal observations freeze execution. Reconciliation remains
-available. `may_resubmit` remains false.
-
-## Required adapter regression cases
-
-- Unverified coverage groups cannot over-reserve
-- Native OCO de-duplication requires persisted evidence
-- Reservation overfill freezes and preserves the observation
-- Delayed fill after cancellation is preserved
-- `authorizes_submission=false`
-- `may_resubmit=false`
+3/day and 8/campaign remain. OPTION_A is not issued. A verified close can
+still be blocked after entry capacity is exhausted.
 
 ## Operational denial
 
-This interface is not an operational grant. Protected, multi-target, timed,
-and conditional SELL exits remain economically unauthorized until a later
-Operator decision. `authorizes_submission` remains false.
+This interface is not an operational grant. Protected developmental
+admission is not permission to submit. LIVE remains denied.
