@@ -3,6 +3,164 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 1 P0 combined step 3: certified Lane 4A v5 onto commissioning tree
+Lane 1 combined candidate step 3: merged certified Lane 4A v5 PR #189 `d047a300` / `06c5d358` (`lane4a.trade_completion.5`) onto the PR #190 + Accepted ADR-0019 descendant of canonical `e95fe0c` with `--no-ff`. Coordinator docs keep both unique records. Proposed 0005 remains guarded. No provider, operational database, or broker operations.
+
+## 2026-12-28 — Lane 4A v5 adversarial accounting certification
+
+### Scope
+
+Repair demonstrated v4 accounting defects on
+`cursor/db-lane4a-trade-completion-durability` without rewriting
+`db46b61add7ce10d4ba93defef5538335cdcc925`. This entry does not merge PR
+#185 or PR #188, does not change `migrations/env.py`, does not migrate
+operational PostgreSQL, and does not submit a broker order.
+
+### Confirmed defects
+
+- A caller-supplied coverage group bypassed the aggregate reservation limit.
+- Two bound broker orders with the same caller group de-duplicated coverage.
+- A fill exceeding an individual reservation was accepted when the open
+  position remained sufficient.
+- A delayed fill after confirmed cancellation was rejected and not stored.
+
+### Repair
+
+- Unverified coverage groups no longer authorize over-reservation.
+- Native OCO de-duplication requires persisted `NativeOcoEvidence`.
+- Reservation overfill stores the observation, leaves accepted accounting
+  unchanged, and freezes execution.
+- Delayed fills after terminal release are preserved and freeze execution.
+- Contract bumped to `lane4a.trade_completion.5`.
+
+## 2026-12-26 — Lane 4A multi-order accounting and exit reservation safety
+
+### Scope
+
+Correct confirmed v3 execution-accounting defects on
+`cursor/db-lane4a-trade-completion-durability` without rewriting
+`c38601e14101dc4c23cdbec6c80c214c2a3c591d`. This entry does not merge PR
+#185 or PR #188, does not change `migrations/env.py`, does not migrate
+operational PostgreSQL, and does not submit a broker order.
+
+### Confirmed defects
+
+- EXIT cumulative fills were compared with the handoff-wide exit quantity.
+- `_consume_reservations()` consumed active reservations by creation order.
+- An OCO fill marked the sibling reservation cancelled without broker
+  cancellation evidence.
+- `release_exit_reservation()` accepted a caller-provided reason as proof
+  that exposure had disappeared.
+
+### Repair
+
+- Per-order cumulative accounting is scoped to the exact broker order and
+  stored account binding.
+- EXIT fills require an immutable reservation binding and do not mutate
+  unrelated reservations.
+- OCO sibling exposure remains until confirmed broker evidence.
+- Reservation release requires a durable bound observation.
+- Contract bumped to `lane4a.trade_completion.4`.
+- Proposed 0005 review schema now includes the v4 accounting tables.
+
+## 2026-12-25 — Lane 4A accounting lease, reconciliation, and stored account binding
+
+### Scope
+
+Correct confirmed v3 accounting defects on
+`cursor/db-lane4a-trade-completion-durability` without rewriting
+`b5e8edc6f8d4a9fcb8af9f4beead1a897975015b`. This entry does not merge PR
+#185 or PR #188, does not change `migrations/env.py`, does not migrate
+operational PostgreSQL, and does not submit a broker order.
+
+### Confirmed defects
+
+- Fill, reservation, and arbitration mutations did not reject an expired
+  lease.
+- After `SUBMISSION_NOTED`, execution claim is reconciliation-only, so a
+  restarted worker could not take accounting ownership.
+- Consumer admission returned the caller grant account binding rather than
+  the stored handoff binding.
+- Native OCO sibling reservations were marked filled instead of cancelled.
+
+### Repair
+
+- Accounting mutations now require owner, generation, unexpired lease, and
+  stored account/intent binding.
+- `claim_reconciliation_attempt` takes accounting ownership after
+  pre-dispatch and does not authorize resubmission.
+- `require_admitted_handoff` returns the stored account binding.
+- OCO sibling reservations cancel when the covering leg fills.
+
+## 2026-12-25 — Lane 4A durable execution accounting and Lane 2A contract
+
+### Scope
+
+Extend the certified Lane 4A v2 persistence contract so Lane 2A can replace
+`SyntheticDurabilityPort` after integration. This entry does not merge PR
+#185 or PR #188, does not change `migrations/env.py`, does not migrate
+operational PostgreSQL, and does not submit a broker order.
+
+### Evidence
+
+- Inspected Lane 2A `765a347452a8cad6004fb8aff66ddf966f3c4922` /
+  `65f3b4f3a7312ff302dbc4f70baee29bfd4d597f` read-only.
+- Contract bumped to `lane4a.trade_completion.3`.
+- Consumer interface: `src/swingtrade/lane4a/consumer.py` and
+  `docs/lane4a/CONSUMER.md`.
+- Disposable PostgreSQL used `127.0.0.1:55434` only.
+- Protected-instruction operational denial is retained.
+
+## 2026-12-24 — Lane 4A handoff safety closure and migration readiness
+
+### Scope
+
+Repair confirmed Lane 4A source defects on
+`cursor/db-lane4a-trade-completion-durability` without rewriting certified
+history `df3e0ce6daa51229966f947c6c06534ae04089b2`. This entry does not merge
+PR #185, does not change `migrations/env.py`, does not migrate operational
+PostgreSQL, and does not submit a broker order.
+
+### Confirmed defects
+
+- `claim_handoff()` could rewrite UNKNOWN or later broker states to CLAIMED.
+- `_require_lease()` checked owner only.
+- `consume_handoff()` trusted a caller-supplied approval request identity.
+- Submission and consume were not fenced by generation or legal state.
+- A caller-constructed `OperationalGrant` was treated as admission proof.
+- Protected instructions could be classified ELIGIBLE.
+
+### Evidence
+
+- Contract bumped to `lane4a.trade_completion.2`.
+- Disposable PostgreSQL used `127.0.0.1:55434` / `lane4a_disposable` with C
+  collation so canonical tick-key bounds remain visible.
+- Guarded Alembic chain remains `0001`–`0004`. Proposed 0005 is review-only.
+- Operational ports `5432` and `5433` were not used.
+
+## 2026-12-24 — Lane 4A durable trade-completion approval and execution handoff
+
+### Scope
+
+Implement Lane 4A durable approval, economics binding, atomic PAPER admission,
+and Lane 2A handoff persistence on an isolated branch from canonical main
+`f081791705498fff14bf064e9ef2357307f83ad4` /
+`017fc4cd055a7b53346f41f92aa599fe75b07010`. This entry does not merge PR #185,
+does not migrate operational PostgreSQL, and does not submit a broker order.
+
+### Evidence
+
+- Consulted unmerged PR #185 head `c214937ca5225047dc1733cf5b2dd95bd4834023` /
+  `468281e60b023d669cdd7c9c18133c9392a32dfb` read-only.
+- Reused `instruction_receipts`, `order_intents`, `domain_events`,
+  `idempotency_records`, `outbox_items`, and `record_paper_intent`.
+- Additive schema is `src/swingtrade/lane4a/schema.sql`. Guarded Alembic chain
+  is unchanged.
+- Focused Lane 4A tests, Lane 4 unit regressions, Ruff, and mypy were run on
+  the isolated worktree. Disposable PostgreSQL used `127.0.0.1:55434` /
+  `lane4a_disposable` only.
+- Operational ports `5432` and `5433` were not used.
+
 ## 2026-12-30 — Lane 1 P0 combined step 2: PR #190 commissioning onto Accepted ADR-0019
 Lane 1 combined candidate step 2: merged published PR #190 `6ed6ea00` onto the Accepted ADR-0019 descendant of canonical `e95fe0c` with `--no-ff`. Accepted custody ADR blob is preserved against the specialist Proposed copy. Coordinator docs keep both unique records. No provider, database, or broker operations.
 

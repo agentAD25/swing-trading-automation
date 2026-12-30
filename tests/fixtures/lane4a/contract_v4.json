@@ -1,0 +1,59 @@
+{
+  "contract_version": "lane4a.trade_completion.4",
+  "schema_version": "lane3a.completion.1",
+  "authorizes_submission": false,
+  "trust_boundary": "LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT",
+  "protected_operationally_executable": false,
+  "paper_host": "paper-api.alpaca.markets",
+  "admission_ceiling": 3,
+  "campaign_ceiling": 8,
+  "consumer_apis": [
+    "require_authenticated_approval",
+    "require_admitted_handoff",
+    "claim_exclusive_attempt",
+    "claim_reconciliation_attempt",
+    "persist_pre_dispatch",
+    "persist_unknown",
+    "persist_fill_event",
+    "reserve_exit_quantity",
+    "bind_exit_order",
+    "persist_exit_observation",
+    "persist_coverage_evidence",
+    "start_cancel_replace",
+    "hold_unknown_exit",
+    "release_exit",
+    "arbitrate_competing_exit",
+    "read_position_accounting",
+    "reconcile_handoff_view",
+    "consume_admitted_handoff",
+    "store_protected_plan"
+  ],
+  "position_fields": [
+    "requested_entry_qty",
+    "cumulative_entry_fills",
+    "unfilled_entry_qty",
+    "cumulative_exit_fills",
+    "open_position",
+    "outstanding_exit_reservations",
+    "remaining_available_exit_qty",
+    "execution_frozen"
+  ],
+  "fill_event_fields": [
+    "broker_fill_id",
+    "broker_order_id",
+    "client_order_id",
+    "role",
+    "cumulative_qty",
+    "observed_at",
+    "account_binding",
+    "reservation_id"
+  ],
+  "required_exit_bindings": [
+    "account_binding",
+    "handoff_id",
+    "reservation_id",
+    "client_order_id",
+    "broker_order_id",
+    "broker_fill_id"
+  ]
+}
