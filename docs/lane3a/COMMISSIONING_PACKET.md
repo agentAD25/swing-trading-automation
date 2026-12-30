@@ -75,9 +75,11 @@ operational authority, or source-bound grants.
 Accepted ADR-0019 is not operational permission. Native custody, Desktop
 OAuth consent, token exchange, refresh-token write, and grant issuance
 require ignored `.lane3a-operational.json` bound to the exact commit and
-tree. A caller boolean, an Accepted ADR, or a one-send grant cannot
-substitute. Missing, stale, revoked, or wrong-source authority fails
-closed. The driver does not auto-create grants.
+tree and signed by the Human Operator. Unsigned schema-valid JSON, a
+process HMAC, a caller boolean, an Accepted ADR, or a one-send grant
+cannot substitute. Missing, unsigned, wrongly signed, stale, revoked,
+wrong-source, wrong-SID, or world-writable authority fails closed. The
+driver does not auto-create grants.
 
 When every required gate is effective, the same command continues through
 Desktop OAuth, Lane 3A-only enrollment, source-bound grants, one send,

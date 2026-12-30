@@ -3,6 +3,25 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 1 P0 issuer-auth merge tests and commissioning overlay
+Coordinator focused pytest on merge `f65bcc8` / `32ddabc`: 61 passed covering unsigned/copied/modified/wrong-key authority, world-writable custody, missing OAuth/enrollment/sender, send budget 1, UNKNOWN no-retry, LIST 2, GET 5, StatsEdge isolation, LIVE denial, and MARKET-close tests. Ruff and strict mypy on named files passed. Overlay packet and unpublished exact-integration grant added under `docs/lane1/`. Recipient `RECIPIENT_UNCONFIGURED` is missing cwd `.lane3a.local.json`, not a schema defect. Operator signature is not fabricated. Independent verification of this descendant is not claimed in this paragraph. No Gmail, OAuth, Credential Manager, broker submission, or LIVE.
+
+## 2026-12-30 — Lane 1 P0 combine Lane 3A issuer-auth 1cad25f onto canonical fd568a2
+Lane 1 history-preserving merge of independently certified Lane 3A operational-authority issuer-authentication successor `1cad25f0d50d85f8a930367e733a0705f324f496` / `78098b613625715aba7ac236e5ccb347f4c02b4d` (verifier `b456c654-904e-4ff3-ba73-23747de37ae1`) onto canonical `fd568a2bd1b05aaa00cd7bece67442c2326747c0` / `200e1e78ee2522234e21b93e41b6d3809d0b2c87`. Writer blob `fd70733` is unchanged. MARKET-close source, Lane 2A, Lane 4A, and Gmail freeze are preserved. Conflicts were coordinator ENGINEERING_JOURNAL. Specialist branch `feature/lane3a-operational-issuer-auth` is untouched. Parent PASS `b456c654` does not transfer. No Gmail, OAuth, operational PostgreSQL, broker submission, or LIVE. Independent verification of this descendant is not claimed in this paragraph.
+
+## 2026-12-30 — Lane 3A operational-authority issuer authentication
+
+Parent canonical source `1505d594f5f69aeca5740378d5a149ab40cb089d` /
+`c9d179769a94fe021a553632ed3461e218a28db2`. Integrated loader treated a
+schema-valid ignored JSON file as Human Operator authority and then applied
+a process HMAC. Demonstration: an untrusted local writer created
+`.lane3a-operational.json` with both authority booleans True; load, require,
+copy, modify, and `WindowsAdvapi32Bindings` construction succeeded. Repair:
+require Operator signature against the approved public identity, current
+Windows SID, and local file custody. Unsigned JSON cannot mint OAuth or
+native custody. No Gmail, OAuth, credential mutation, broker submission, or
+`LIVE`.
+
 ## 2026-12-30 — Lane 1 P0 isolated combine PR #193 MARKET onto canonical 16760c01
 Lane 1 isolated history-preserving merge of independently certified Lane 2 PR #193 `e352dc94163778962fd0127838f4cb2d99d368f7` / `9c7228bdb35b43efa54e5f0d4a6924d3e080d7f5` onto canonical combined `16760c01c5fb010d070a0f6e282b27e775a53544` / `3356aaecf0361485495d0ec5f7cf3d6d163127e3`. GitHub `main` is already `16760c01` after `--ff-only`. Independent verifier `7517ca64-1185-4048-a37b-2874c0394b07` `INDEPENDENT_EXACT_TREE_PASS` does not transfer to this new tree. Writer blob becomes `fd70733`. ADR-0021 remains Proposed. Conflicts were coordinator CURRENT_STATE and ENGINEERING_JOURNAL. Specialist PR #193 branch is untouched. No Gmail, OAuth, operational PostgreSQL, broker submission, or LIVE. Independent verification of this descendant is not claimed in this paragraph.
 
