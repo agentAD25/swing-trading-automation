@@ -60,12 +60,13 @@ LANE4A_V5_TABLES = LANE4A_V3_TABLES + (
     "lane4a_native_oco_evidence",
     "lane4a_accounting_discrepancies",
 )
-LANE4A_TABLES = LANE4A_V5_TABLES + (
+LANE4A_V6_TABLES = LANE4A_V5_TABLES + (
     "lane4a_protected_lifecycles",
     "lane4a_protection_events",
     "lane4a_closing_economics",
     "lane4a_fill_economics",
 )
+LANE4A_TABLES = LANE4A_V6_TABLES + ("lane4a_broker_position_observations",)
 DISPOSABLE_TABLES = CANONICAL_TABLES + LANE4A_TABLES
 FORBIDDEN_CLIENT_PORTS = frozenset({5432, 5433, 55433})
 FORBIDDEN_DATABASES = frozenset(
@@ -111,13 +112,17 @@ def apply_lane4a_schema(
     present = _present_tables(connection, LANE4A_TABLES)
     present_v2 = _present_tables(connection, LANE4A_V2_TABLES)
     present_v5 = _present_tables(connection, LANE4A_V5_TABLES)
+    present_v6 = _present_tables(connection, LANE4A_V6_TABLES)
     if present_v2 and present_v2 != set(LANE4A_V2_TABLES):
         raise TradeCompletionDurabilityRejected("PARTIAL_SCHEMA_REJECTED")
     if present_v5 and present_v5 != set(LANE4A_V5_TABLES) and present_v2 != set(LANE4A_V2_TABLES):
         raise TradeCompletionDurabilityRejected("PARTIAL_SCHEMA_REJECTED")
+    if present_v6 and present_v6 != set(LANE4A_V6_TABLES) and present_v5 != set(LANE4A_V5_TABLES):
+        raise TradeCompletionDurabilityRejected("PARTIAL_SCHEMA_REJECTED")
     if (
         present
         and present != set(LANE4A_TABLES)
+        and present_v6 != set(LANE4A_V6_TABLES)
         and present_v5 != set(LANE4A_V5_TABLES)
         and present_v2 != set(LANE4A_V2_TABLES)
     ):

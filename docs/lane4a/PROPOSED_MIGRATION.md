@@ -38,6 +38,7 @@ Additive Lane 4A tables include the v5 set plus:
 - `lane4a_protection_events`
 - `lane4a_closing_economics`
 - `lane4a_fill_economics`
+- `lane4a_broker_position_observations`
 
 Additive columns include receipt digest, max notional, authorization
 reference, broker idempotency identity, last broker outcome, and optional

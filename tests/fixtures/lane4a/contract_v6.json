@@ -37,6 +37,10 @@
     "persist_parent_broker_identity",
     "persist_protection_event",
     "read_observed_fill_economics",
-    "inspect_admission_capacity"
+    "inspect_admission_capacity",
+    "reconstruct_fresh_process_lifecycle_view",
+    "read_per_order_accounting",
+    "persist_broker_position_observation",
+    "confirm_broker_ledger_terminal_agreement"
   ]
 }

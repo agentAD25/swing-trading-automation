@@ -119,6 +119,7 @@ def test_schema_sql_is_additive_and_not_an_alembic_revision() -> None:
     assert "lane4a_native_oco_evidence" in sql
     assert "lane4a_protected_lifecycles" in sql
     assert "lane4a_fill_economics" in sql
+    assert "lane4a_broker_position_observations" in sql
     assert "DROP TABLE" not in sql
     assert "instruction_receipts" not in sql
 

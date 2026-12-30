@@ -51,10 +51,16 @@ from swingtrade.lane4a.handoff import (
     recover_handoff,
 )
 from swingtrade.lane4a.protected_lifecycle import (
+    BrokerOrderAccountingView,
+    FreshProcessLifecycleView,
     ProtectedLifecycleView,
     bind_parent_broker_order,
+    confirm_terminal_agreement,
+    read_broker_order_accounting,
     read_fill_economics,
+    reconstruct_fresh_process_lifecycle,
     reconstruct_protected_lifecycle,
+    record_broker_position_observation,
     record_protection_event,
 )
 from swingtrade.lane4a.protection import ProtectedPlanResult, persist_protected_plan
@@ -605,10 +611,56 @@ def inspect_admission_capacity(
     campaign_id: str,
     account_namespace: str,
     daily_risk_id: str,
+    parent_intent_id: str | None = None,
+    parent_digest: str | None = None,
 ) -> ClosingCapacityView:
     return inspect_closing_capacity(
         connection,
         campaign_id=campaign_id,
         account_namespace=account_namespace,
         daily_risk_id=daily_risk_id,
+        parent_intent_id=parent_intent_id,
+        parent_digest=parent_digest,
     )
+
+
+def reconstruct_fresh_process_lifecycle_view(
+    connection: Connection,
+    handoff_id: str,
+    *,
+    now: datetime | None = None,
+) -> FreshProcessLifecycleView:
+    return reconstruct_fresh_process_lifecycle(connection, handoff_id, now=now)
+
+
+def read_per_order_accounting(
+    connection: Connection, handoff_id: str
+) -> tuple[BrokerOrderAccountingView, ...]:
+    return read_broker_order_accounting(connection, handoff_id)
+
+
+def persist_broker_position_observation(
+    connection: Connection,
+    handoff_id: str,
+    *,
+    observation_id: str,
+    account_binding: str,
+    evidence_kind: str,
+    broker_position_qty: str | None,
+    observed_at: datetime,
+) -> FreshProcessLifecycleView:
+    return record_broker_position_observation(
+        connection,
+        handoff_id,
+        observation_id=observation_id,
+        account_binding=account_binding,
+        evidence_kind=evidence_kind,
+        broker_position_qty=broker_position_qty,
+        observed_at=observed_at,
+    )
+
+
+def confirm_broker_ledger_terminal_agreement(
+    connection: Connection, handoff_id: str, *, recorded_at: datetime
+) -> FreshProcessLifecycleView:
+    return confirm_terminal_agreement(connection, handoff_id, recorded_at=recorded_at)

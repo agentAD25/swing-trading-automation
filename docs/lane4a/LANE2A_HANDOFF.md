@@ -11,8 +11,13 @@ historical v5 fixture as the final accounting contract.
 - Consumer API: `src/swingtrade/lane4a/consumer.py`
 - Mapping: `docs/lane4a/CONSUMER.md`
 - Fixture: `tests/fixtures/lane4a/contract_v6.json`
-- Predecessor: `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
-  `06c5d3589273dd74dc02645e480759ad34552528`
+- Predecessor: `e40a09eb7fc4d133173ca43126865e6e8060cc4e` /
+  `09399ddd0a2b8af0ad4f56de147392cea8ba9469`
+- Canonical main: `ad6dbe21e2b662d0dd8abad447e434eeb7d752d4` /
+  `ef794d28922c0e1687999025f82d31b99466e616`
+- Certified Lane 2A inspected read-only:
+  `1291924b1f35b48b803bd5bc40527ba1f3a64fd6` /
+  `7dfcb44798bcec218d7ac4d87a432064ac8f9813`
 - Successor SHA/tree: attested after this commit
 
 ## Required consumption changes
@@ -22,12 +27,17 @@ historical v5 fixture as the final accounting contract.
 2. Isolated protected tests may call
    `admit_protected_developmental_handoff`. That call is not operational
    submission authority.
-3. Reconstruct with `reconstruct_protected_lifecycle_view` after commit.
-   Do not restore a private in-memory cache.
+3. Reconstruct with `reconstruct_fresh_process_lifecycle_view` after commit.
+   Do not restore a private in-memory cache. Do not read
+   `lane4a_broker_order_accounting` through private SQL. Do not restore an
+   expired lease. Take a fresh reconciliation claim where required.
 4. Persist optional broker-observed `FillEvent.fill_price`. Do not invent
    missing prices.
 5. Treat `EXPIRED`, `REJECTED`, and `CANCELLED` as distinct observations.
 6. Keep `authorizes_submission=false` and `may_resubmit=false`.
+7. Pin the adapter to `lane4a.trade_completion.6`. The certified
+   `1291924b` adapter still pins v5 and cannot invoke this successor until
+   that Lane 2A-owned wiring changes.
 
 ## Recovery fields now stored
 

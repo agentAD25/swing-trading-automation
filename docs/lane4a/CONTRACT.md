@@ -66,10 +66,20 @@ realized PAPER P&L are computed only from stored observed prices.
 ## Closing capacity
 
 `OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A` is not issued.
-Every admission, including a later close-only action, still counts against
-3/day and 8/campaign. `inspect_admission_capacity` reports that a verified
-close can be blocked after entry capacity is exhausted. Counting rules are
-unchanged.
+`close_capacity_policy_accepted()` remains false. Every admission, including
+a later close-only action, still counts against 3/day and 8/campaign.
+`inspect_admission_capacity` reuses `lane4.close_capacity.2` counting and,
+when a parent intent is supplied, `recover_close_capacity`. Verified close
+mutations remain fail-closed.
+
+## Fill-price interpretation
+
+Lane 4A fill events keep incremental quantity and optional individual
+execution price. Averages and realized PAPER P&L follow
+`lane4.execution_economics.2`: missing prices stay empty, and P&L is
+computed only when both entry and exit averages exist. Writer terminal
+economics are recovered from the parent intent when Lane 4 observations
+exist.
 
 ## Consumer interface
 

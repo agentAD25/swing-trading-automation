@@ -166,9 +166,33 @@ persist_protection_event(
 read_observed_fill_economics(connection, handoff_id) -> dict
 
 inspect_admission_capacity(
-    connection, *, campaign_id, account_namespace, daily_risk_id
+    connection, *, campaign_id, account_namespace, daily_risk_id,
+    parent_intent_id=None, parent_digest=None
 ) -> ClosingCapacityView
+
+reconstruct_fresh_process_lifecycle_view(
+    connection, handoff_id, *, now=None
+) -> FreshProcessLifecycleView
+
+read_per_order_accounting(
+    connection, handoff_id
+) -> tuple[BrokerOrderAccountingView, ...]
+
+persist_broker_position_observation(
+    connection, handoff_id, *, observation_id, account_binding,
+    evidence_kind, broker_position_qty, observed_at
+) -> FreshProcessLifecycleView
+
+confirm_broker_ledger_terminal_agreement(
+    connection, handoff_id, *, recorded_at
+) -> FreshProcessLifecycleView
 ```
+
+`FreshProcessLifecycleView` is the accepted typed reconstruction interface.
+Lane 2A must not read `lane4a_broker_order_accounting` through private SQL.
+Reconstruction never restores an expired lease. After restart the consumer
+must take a fresh `claim_reconciliation_attempt` where the broker state is
+reconciliation-only.
 
 ## Lane 2A field mapping
 
@@ -181,7 +205,7 @@ inspect_admission_capacity(
 | `DurabilityPort.persist_ack` | `reconcile_handoff_view`; broker ack is not a second identity |
 | `DurabilityPort.persist_state` / fill quantities | `persist_fill_event` then `read_position_accounting` |
 | `DurabilityPort.record_exit_intent` | `reserve_exit_quantity` then `bind_exit_order`; UNKNOWN uses `hold_unknown_exit`; release uses `persist_exit_observation` then `release_exit` |
-| `DurabilityPort.restart_view` | `reconcile_handoff_view` |
+| `DurabilityPort.restart_view` | `reconstruct_fresh_process_lifecycle_view` |
 | Lane 2A `fill_event_id` | `FillEvent.broker_fill_id` |
 | Lane 2A cumulative fill quantity | per-order `FillEvent.cumulative_qty` for that exact `broker_order_id` |
 | Lane 2A exit reservation identity | `FillEvent.reservation_id` bound to the same `client_order_id` and `broker_order_id` |

@@ -3,6 +3,25 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 4A v6 addendum: canonical reconcile and consumer reconstruction
+
+### Scope
+
+History-preserving merge of canonical main `ad6dbe21` / `ef794d28` onto
+Lane 4A v6 `e40a09e` / `09399ddd`. Reuse integrated Lane 4 close-capacity
+and execution-economics contracts. Add typed fresh-process reconstruction
+and broker-position evidence. Do not modify Lane 2A, canonical main,
+operational PostgreSQL, or Option A.
+
+### Repair
+
+- Count admissions with canonical writer ticks.
+- Keep `record_verified_close_intent` fail-closed while policy is denied.
+- Reconstruct instruction, receipt, economics, admission, per-order
+  cumulatives, reservations, OCO, freeze, and broker-position evidence
+  without restoring expired leases.
+- Shared coordinator docs kept both unique records.
+
 ## 2026-12-30 — Lane 4A v6 protected lifecycle durability
 
 ### Scope

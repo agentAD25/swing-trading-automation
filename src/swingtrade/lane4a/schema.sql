@@ -333,3 +333,12 @@ CREATE TABLE IF NOT EXISTS lane4a_fill_economics (
     realized_paper_pnl TEXT,
     prices_complete BOOLEAN NOT NULL DEFAULT FALSE
 );
+
+CREATE TABLE IF NOT EXISTS lane4a_broker_position_observations (
+    observation_id TEXT PRIMARY KEY,
+    handoff_id TEXT NOT NULL REFERENCES lane4a_execution_handoffs (handoff_id),
+    account_binding CHAR(64) NOT NULL,
+    evidence_kind TEXT NOT NULL,
+    broker_position_qty TEXT,
+    observed_at TIMESTAMPTZ NOT NULL
+);
