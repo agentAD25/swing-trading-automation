@@ -1126,6 +1126,7 @@ def test_track_c_public_cli_market_close_recovers_mixed_history_and_submits_once
             assert method == "POST"
             assert url == "https://paper-api.alpaca.markets/v2/orders"
             body = json.loads(payload.decode("utf-8"))
+            assert body["extended_hours"] is False
             request = {str(key): str(value) for key, value in body.items()}
             calls.append(request)
             return {

@@ -135,8 +135,8 @@ def paper_https_order_transport(method: str, url: str, payload: bytes) -> Mappin
 
 def build_paper_order_request(
     order: ApprovedOrder, *, broker_client_order_id: str
-) -> dict[str, str]:
-    """Build the exact PAPER limit-order body. This does not send it."""
+) -> dict[str, object]:
+    """Build the exact PAPER order body. This does not send it."""
 
     if order.host != PAPER_HOST or order.symbol != SYMBOL:
         raise GrantError("HOST_DENIED" if order.host != PAPER_HOST else "UNSUPPORTED_SYMBOL")
@@ -153,7 +153,7 @@ def build_paper_order_request(
             "side": "sell",
             "type": "market",
             "time_in_force": "day",
-            "extended_hours": "false",
+            "extended_hours": False,
             "client_order_id": broker_client_order_id,
         }
     if order.order_type != "LIMIT" or order.limit_price is None:
@@ -246,7 +246,7 @@ def reconcile_paper_order(
 
 
 def rehearse_fixture_exchange(
-    transport: Callable[[dict[str, str]], Mapping[str, object]],
+    transport: Callable[[dict[str, object]], Mapping[str, object]],
     order: ApprovedOrder,
     *,
     broker_client_order_id: str,

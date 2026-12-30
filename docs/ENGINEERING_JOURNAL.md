@@ -12,7 +12,8 @@ MARKET broker serialization, and close-only grant/envelope binding.
 MARKET BUY, unattended MARKET, unattended SELL, and LIVE stay denied.
 LIMIT behavior is preserved. Writer blob is now
 `fd70733ce925f45e12df45fb2daea26f14adff9a`. ADR-0021 remains Proposed.
-No operational deployment, PAPER POST, or LIVE.
+MARKET `extended_hours` is serialized as JSON boolean `false`, matching
+Alpaca POST `/v2/orders`. No operational deployment, PAPER POST, or LIVE.
 
 ## 2026-12-30 — Lane 1 P0 combined: absorb PR #188 successor 481f6c9 native OCO
 Lane 1 combined candidate absorbs GitHub PR #188 successor `481f6c9` onto `5f75b83`. Native OCO nested observation and over-reserve denial are included. In-tree Lane 4A combined-test path is preserved. Prior independent PASS of `5f75b83` does not transfer. No provider, operational database, or broker operations.

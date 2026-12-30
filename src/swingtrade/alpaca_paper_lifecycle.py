@@ -834,7 +834,7 @@ def durable_admission_counts(connection: object, intent: PaperIntent) -> tuple[i
 
 
 def rehearse_broker_outcome(
-    transport: Callable[[dict[str, str]], Mapping[str, object]],
+    transport: Callable[[dict[str, object]], Mapping[str, object]],
     *,
     broker_client_order_id: str,
     prior_outcome: str | None = None,
@@ -887,7 +887,7 @@ def run_lifecycle(
     open_writer: Callable[[], object],
     open_reader: Callable[[], object],
     commit: Callable[[object], None],
-    transport: Callable[[dict[str, str]], Mapping[str, object]] | None = None,
+    transport: Callable[[dict[str, object]], Mapping[str, object]] | None = None,
     provider_transport: Callable[[str, str, bytes], Mapping[str, object]] | None = None,
     prior_outcome: str | None = None,
     prior_digest: str | None = None,
@@ -1135,7 +1135,7 @@ def run_lifecycle(
             if modeled_synthetic:
                 if transport is None:
                     raise GrantError("TRANSPORT_ABSENT")
-                modeled = {
+                modeled: dict[str, object] = {
                     "client_order_id": broker_id,
                     "symbol": order.symbol,
                     "qty": canonical_decimal(order.quantity),
@@ -1148,7 +1148,7 @@ def run_lifecycle(
                         raise GrantError("LIMIT_PRICE_REQUIRED")
                     modeled["limit_price"] = canonical_decimal(order.limit_price)
                 else:
-                    modeled["extended_hours"] = "false"
+                    modeled["extended_hours"] = False
                 response = transport(modeled)
             else:
                 from swingtrade.alpaca_paper_dispatch import dispatch_paper_order

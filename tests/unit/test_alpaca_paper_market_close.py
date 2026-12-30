@@ -55,7 +55,7 @@ def test_market_sell_payload_has_no_limit_price() -> None:
     assert body["side"] == "sell"
     assert body["qty"] == "1"
     assert body["time_in_force"] == "day"
-    assert body["extended_hours"] == "false"
+    assert body["extended_hours"] is False
     assert "limit_price" not in body
 
 
