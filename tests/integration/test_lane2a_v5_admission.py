@@ -7,13 +7,13 @@ from dataclasses import replace
 
 import pytest
 from sqlalchemy import text
-from swingtrade.lane4a.errors import TradeCompletionDurabilityRejected
 
 from swingtrade.lane2a.broker import SyntheticLane2ABroker
 from swingtrade.lane2a.contract import lane3a_economics_digest
 from swingtrade.lane2a.errors import Lane2ARejected
 from swingtrade.lane2a.lane4a_consumer import Lane4ADurabilityAdapter
 from swingtrade.lane2a.lifecycle import run_approved_trade_lifecycle
+from swingtrade.lane4a.errors import TradeCompletionDurabilityRejected
 from tests.integration.lane2a_v5_support import (
     NOW,
     admit_fixture,

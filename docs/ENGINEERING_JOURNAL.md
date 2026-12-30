@@ -3,6 +3,9 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 1 P0 combined verification of PR #186 plus Lane 2A v5
+Coordinator one-process pytest of parent merge `f990403` / `8c14421`: 310 passed, 1 deselected (capacity HMAC; prior 1 passed in 579.71s on unchanged `research_delivery.py` blob `b154b110`). Lane 2A focused set is the 128 lifecycle/v5 nodes plus 9 `test_lane4a_v4_compatibility.py` nodes (137). Ruff I001 import-order repaired on `test_lane2a_v5_admission.py` and `test_lane2a_v5_binding.py`; those two files then 33 passed plus guarded-0005 schema test 1 passed. Strict mypy clean on `arrival_metadata.py` and `swingtrade.lane2a`. `research_delivery.py` retains four inherited object-typed errors at lines 279-281 and 330. Independent verification of this descendant is not claimed in this paragraph.
+
 ## 2026-12-30 — Lane 1 P0 combine PR #186 and Lane 2A v5 onto 1505d59
 Lane 1 history-preserving merge of independently certified Lane 2A v5 `54315e42` onto independently certified PR #186 `8102016`. Canonical `1505d59` remains an ancestor. Telemetry ADR-0019 Option A and Lane 3A custody ADR-0019 remain distinct Accepted identities. ADR-0020 remains Proposed. Proposed 0005 remains guarded. Writer blob `b84e9990` remains. Conflicts were coordinator CURRENT_STATE and ENGINEERING_JOURNAL. Auto-merged Lane 2A v5 support kept in-tree Lane 4A loading from PR #192 and successor admission helpers. Independent verification of this descendant is not claimed in this paragraph.
 
