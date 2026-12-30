@@ -159,6 +159,7 @@ def require_attended_close_authority(
     now: datetime,
     synthetic: object | None = None,
     close_context: CloseContext | None = None,
+    order_type: str = "LIMIT",
 ) -> None:
     """Refuse SELL unless attended close-only authority is actually bound."""
 
@@ -190,7 +191,6 @@ def require_attended_close_authority(
         return
     envelope = load_close_only_envelope(now=now)
     grant = load_attended_close_grant(now=now)
-    del envelope
     if grant.get("instruction_id") != instruction_id:
         raise GrantError("RELEASE_INSTRUCTION_MISMATCH")
     if grant.get("parent_instruction_id") != parent_instruction_id:
@@ -199,6 +199,13 @@ def require_attended_close_authority(
         raise GrantError("ACCOUNT_MISMATCH")
     if grant.get("campaign_id") != campaign_id:
         raise GrantError("RELEASE_CAMPAIGN_MISMATCH")
+    grant_type = str(grant.get("order_type") or "LIMIT")
+    if grant_type not in {"LIMIT", "MARKET"}:
+        raise GrantError("ORDER_TYPE_REJECTED")
+    if grant_type != order_type:
+        raise GrantError("ORDER_TYPE_REJECTED")
+    if order_type == "MARKET" and envelope.get("attended_market_close") is not True:
+        raise GrantError("MARKET_CLOSE_AMENDMENT_DENIED")
 
 
 def require_close_inventory(
@@ -349,6 +356,13 @@ def refuse_unattended_sell(side: str) -> None:
 
     if side.upper() == "SELL":
         raise GrantError("UNATTENDED_SELL_DENIED")
+
+
+def refuse_unattended_market(order_type: str) -> None:
+    """Unattended MARKET execution stays denied."""
+
+    if order_type.upper() == "MARKET":
+        raise GrantError("UNATTENDED_MARKET_DENIED")
 
 
 def _load_json(path: Path, *, absent: str, malformed: str) -> dict[str, object]:

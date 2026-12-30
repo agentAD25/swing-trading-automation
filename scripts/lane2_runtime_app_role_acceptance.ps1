@@ -81,7 +81,7 @@ function Invoke-Acceptance {
     if (
         $probeLines.Count -lt 4 -or
         $probeLines[0] -ne "IMPORT_INTEGRITY_OK" -or
-        $probeLines[1] -ne "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48" -or
+        $probeLines[1] -ne "fd70733ce925f45e12df45fb2daea26f14adff9a" -or
         $probeLines[2] -ne "swingtrade_receipt_dev" -or
         $probeLines[3] -ne "swingtrade_app"
     ) {

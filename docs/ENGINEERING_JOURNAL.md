@@ -3,6 +3,23 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 1 P0 isolated combine PR #193 MARKET onto canonical 16760c01
+Lane 1 isolated history-preserving merge of independently certified Lane 2 PR #193 `e352dc94163778962fd0127838f4cb2d99d368f7` / `9c7228bdb35b43efa54e5f0d4a6924d3e080d7f5` onto canonical combined `16760c01c5fb010d070a0f6e282b27e775a53544` / `3356aaecf0361485495d0ec5f7cf3d6d163127e3`. GitHub `main` is already `16760c01` after `--ff-only`. Independent verifier `7517ca64-1185-4048-a37b-2874c0394b07` `INDEPENDENT_EXACT_TREE_PASS` does not transfer to this new tree. Writer blob becomes `fd70733`. ADR-0021 remains Proposed. Conflicts were coordinator CURRENT_STATE and ENGINEERING_JOURNAL. Specialist PR #193 branch is untouched. No Gmail, OAuth, operational PostgreSQL, broker submission, or LIVE. Independent verification of this descendant is not claimed in this paragraph.
+
+## 2026-12-30 — Lane 2 attended MARKET close-only SELL successor
+
+Canonical `1505d59` still required LIMIT DAY and `LANE2_LIMIT_PRICE`.
+The accepted writer rejected non-limit intents. This candidate adds a
+narrow attended Track C MARKET SELL DAY path with null limit identity,
+MARKET broker serialization, and close-only grant/envelope binding.
+MARKET BUY, unattended MARKET, unattended SELL, and LIVE stay denied.
+LIMIT behavior is preserved. Writer blob is now
+`fd70733ce925f45e12df45fb2daea26f14adff9a`. ADR-0021 remains Proposed.
+MARKET `extended_hours` is serialized as JSON boolean `false`, matching
+Alpaca POST `/v2/orders`. Scheduled fill reconciliation accepts a MARKET
+release with an empty limit and a stored null limit. No operational
+deployment, PAPER POST, or LIVE.
+
 ## 2026-12-30 — Lane 1 P0 combined verification of PR #186 plus Lane 2A v5
 Coordinator one-process pytest of parent merge `f990403` / `8c14421`: 310 passed, 1 deselected (capacity HMAC; prior 1 passed in 579.71s on unchanged `research_delivery.py` blob `b154b110`). Lane 2A focused set is the 128 lifecycle/v5 nodes plus 9 `test_lane4a_v4_compatibility.py` nodes (137). Ruff I001 import-order repaired on `test_lane2a_v5_admission.py` and `test_lane2a_v5_binding.py`; those two files then 33 passed plus guarded-0005 schema test 1 passed. Strict mypy clean on `arrival_metadata.py` and `swingtrade.lane2a`. `research_delivery.py` retains four inherited object-typed errors at lines 279-281 and 330. Independent verification of this descendant is not claimed in this paragraph.
 
@@ -109,6 +126,7 @@ not embed its own hash.
 
 ## 2026-12-30 — Lane 1 P0 combined: absorb PR #188 successor 481f6c9 native OCO
 Lane 1 combined candidate absorbs GitHub PR #188 successor `481f6c9` onto `5f75b83`. Native OCO nested observation and over-reserve denial are included. In-tree Lane 4A combined-test path is preserved. Prior independent PASS of `5f75b83` does not transfer. No provider, operational database, or broker operations.
+
 ## 2026-12-30 — Lane 2A v5 existing-admission enforcement
 
 ### Scope

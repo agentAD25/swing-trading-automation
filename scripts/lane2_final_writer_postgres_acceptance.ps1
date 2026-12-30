@@ -171,12 +171,12 @@ print(ACCEPTED_WRITER_BLOB)
     $writerLines = @($writerOut | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne "" })
     if (
         $writerLines.Count -lt 6 -or
-        $writerLines[0] -ne "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48" -or
+        $writerLines[0] -ne "fd70733ce925f45e12df45fb2daea26f14adff9a" -or
         $writerLines[1] -ne "CAMPAIGN_CEILING_PRESENT" -or
         $writerLines[2] -ne "IMPORT_INTEGRITY_OK" -or
         $writerLines[3] -ne "swingtrade_receipt_test" -or
         $writerLines[4] -ne "swingtrade_migrator" -or
-        $writerLines[5] -ne "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48"
+        $writerLines[5] -ne "fd70733ce925f45e12df45fb2daea26f14adff9a"
     ) {
         Write-Output "LANE2_FINAL_WRITER_POSTGRES_NOT_RUN ATOMIC_WRITER_REQUIRED"
         $script:FinalExit = 2

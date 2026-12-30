@@ -86,7 +86,7 @@ function Invoke-Acceptance {
     if (
         $probeLines.Count -lt 2 -or
         $probeLines[0] -ne "IMPORT_INTEGRITY_OK" -or
-        $probeLines[1] -ne "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48"
+        $probeLines[1] -ne "fd70733ce925f45e12df45fb2daea26f14adff9a"
     ) {
         Write-Output "LANE2_RELEASE_CONSUME_POSTGRES_FAIL import integrity"
         $script:FinalExit = 1

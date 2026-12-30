@@ -261,8 +261,25 @@ def classify_operational_sitting(
             lines.extend(_certification_lines())
             return 2, lines
         lines.append("TEST_B_HANDOFF_LOADED")
-    if track != "B" and (instruction_id == "" or _env("LANE2_LIMIT_PRICE") == ""):
+    order_type = _env("LANE2_ORDER_TYPE") or "LIMIT"
+    market_close = track == "C" and order_type == "MARKET"
+    if order_type not in {"LIMIT", "MARKET"}:
+        lines.append("TWO_TRACK_DENIED ORDER_TYPE_REJECTED")
+        lines.append("SUBMIT_CALLS=0")
+        return 1, lines
+    if order_type == "MARKET" and track != "C":
+        lines.append("TWO_TRACK_DENIED MARKET_BUY_DENIED")
+        lines.append("SUBMIT_CALLS=0")
+        return 1, lines
+    if track != "B" and instruction_id == "":
         lines.append("TEST_A_DENIED INSTRUCTION_AND_PRICE_REQUIRED")
+        return 1, lines
+    if track != "B" and not market_close and _env("LANE2_LIMIT_PRICE") == "":
+        lines.append("TEST_A_DENIED INSTRUCTION_AND_PRICE_REQUIRED")
+        return 1, lines
+    if market_close and _env("LANE2_LIMIT_PRICE") != "":
+        lines.append("CLOSE_DENIED LIMIT_PRICE_REJECTED")
+        lines.append("SUBMIT_CALLS=0")
         return 1, lines
     if track == "C" and _env("LANE2_PARENT_INSTRUCTION_ID") in {"", "direct_aapl_test_a"}:
         lines.append("CLOSE_DENIED PARENT_INSTRUCTION_REQUIRED")
@@ -275,13 +292,15 @@ def classify_operational_sitting(
     release_id = ""
     campaign_id = _env("LANE2_CAMPAIGN_ID")
     account_id = _env("LANE2_ACCOUNT_ID")
-    limit_price = Decimal("0")
-    if track != "B":
+    limit_price: Decimal | None = Decimal("0")
+    if track != "B" and not market_close:
         try:
             limit_price = Decimal(_env("LANE2_LIMIT_PRICE"))
         except (InvalidOperation, ValueError):
             lines.append("TEST_A_DENIED LIMIT_PRICE_REJECTED")
             return 1, lines
+    if market_close:
+        limit_price = None
     if production:
         try:
             operational_order_gate()
@@ -377,6 +396,7 @@ def classify_operational_sitting(
             session_id=session_id,
             instruction_id=instruction_id,
             side="SELL" if track == "C" else "BUY",
+            order_type="MARKET" if market_close else "LIMIT",
         )
         if track == "C":
             from swingtrade.alpaca_paper_close_only import (
@@ -398,6 +418,12 @@ def classify_operational_sitting(
                         return 2, lines
                     if grant_close.get("instruction_id") != instruction_id:
                         lines.append("CLOSE_DENIED RELEASE_INSTRUCTION_MISMATCH")
+                        lines.append("SUBMIT_CALLS=0")
+                        return 1, lines
+                    grant_type = str(grant_close.get("order_type") or "LIMIT")
+                    expected_type = "MARKET" if market_close else "LIMIT"
+                    if grant_type != expected_type:
+                        lines.append("CLOSE_DENIED ORDER_TYPE_REJECTED")
                         lines.append("SUBMIT_CALLS=0")
                         return 1, lines
                     parent_order = approved_test_order(

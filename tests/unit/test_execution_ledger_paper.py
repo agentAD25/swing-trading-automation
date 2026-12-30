@@ -747,6 +747,17 @@ def test_source_fingerprint_and_order_type_are_economic() -> None:
     with pytest.raises(LedgerRejected):
         record_paper_intent(Boom(), paper(order_type="market"), event_id="event_paper_001")
     with pytest.raises(LedgerRejected):
+        record_paper_intent(
+            Boom(),
+            paper(side="SELL", order_type="market", limit_price=Decimal("10")),
+            event_id="event_paper_001",
+        )
+    accepted = admit(
+        Connection(),
+        paper(side="SELL", order_type="market", limit_price=None),
+    )
+    assert accepted.inserted is True
+    with pytest.raises(LedgerRejected):
         record_paper_intent(Boom(), paper(time_in_force="gtc"), event_id="event_paper_001")
 
 
