@@ -87,8 +87,8 @@ DURABILITY_PORT_MAPPING: dict[str, tuple[str, ...]] = {
     "require_admitted_handoff": ("require_admitted_handoff", "read_position_accounting"),
     "claim_outbox": ("claim_exclusive_attempt", "claim_reconciliation_attempt"),
     "persist_pre_dispatch": ("persist_pre_dispatch",),
-    "persist_ack": ("reconcile_handoff_view",),
-    "persist_state": ("persist_fill_event", "read_position_accounting"),
+    "persist_ack": ("record_broker_observation", "persist_unknown"),
+    "persist_state": ("persist_fill_event", "record_broker_observation", "persist_unknown"),
     "record_exit_intent": (
         "reserve_exit_quantity",
         "bind_exit_order",

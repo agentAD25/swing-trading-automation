@@ -67,13 +67,23 @@ Protected plans may be stored with `PROTECTION_UNSUPPORTED` and
 `operationally_executable=false`.
 
 If the certified API reports an accounting conflict after writing freeze or
-discrepancy evidence, the adapter commits that safety evidence and then
-re-raises. Genuine broker-native OCO evidence cannot be originated in this
+discrepancy evidence, the adapter commits that safety evidence only when
+this operation wrote new evidence for the same handoff, then re-raises.
+Unrelated frozen handoffs do not authorize a failed transaction to commit.
+Genuine broker-native OCO evidence cannot be originated in this
 isolated scope. The adapter persists native OCO evidence only from a nested
 broker observation with distinct client and broker identities. A
 caller-supplied coverage group is not proof. Synthetic nested observations
 may exercise accounting and are not real broker protection. Missing
-observation fails closed with `BROKER_NATIVE_OCO_UNSUPPORTED`.
+observation fails closed with `BROKER_NATIVE_OCO_UNSUPPORTED`. Isolated
+persistence refuses `genuine_broker_native_oco=true`.
+
+Approval binding compares the caller envelope with the stored receipt
+digest, approved economics revision, and admitted account/campaign
+identities. `persist_ack` records broker acknowledgment through
+`record_broker_observation` and does not treat acknowledgment as a fill.
+Restart recovery loads committed rows by `source_instruction_id` and does
+not copy private process caches.
 
 ## Remaining dependency
 
@@ -94,6 +104,10 @@ Exact remaining dependency:
 2. Guarded operational migration of the accepted 0005 schema
 3. Later specific economic authority before any protected SELL path
 4. Production runtime wiring, which remains unauthorized
+5. v5 contract gaps recorded in `V5_CONTRACT_DEPENDENCY.md`: no separate
+   Lane 2A receipt-digest column, no raw `account_id` on approval, no
+   stored `max_notional` / authorization ref / idempotency identity, no
+   `EXPIRED` paper outcome, and `REJECTED` mapped to `CANCELLED`
 
 Assignment-time v4 `db46b61` / `421181c8` is historical. Source
 compatibility is not operational authorization.

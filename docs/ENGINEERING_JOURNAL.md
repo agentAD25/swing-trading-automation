@@ -3,6 +3,54 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 2A v5 consumer binding, transaction safety, and restart recovery
+
+### Scope
+
+Close remaining Lane 2A consumer defects against certified Lane 4A
+`lane4a.trade_completion.5`. This entry does not submit a PAPER order, does
+not mutate operational PostgreSQL, does not wire the installed runtime, and
+does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `481f6c9f4983fa6d5ac2338579dee805d7b339e8` /
+  `e2cbe3e592f94a0da4e37d7c12d12c47c4186a24`.
+- Assignment-time canonical main `e95fe0c45b6ca0c50e298322372c4c835e277d49` /
+  `77f005fce92215c6b4ec2c9e1a7680f3f70dff0f`. Current `origin/main` is
+  `1505d594f5f69aeca5740378d5a149ab40cb089d` /
+  `c9d179769a94fe021a553632ed3461e218a28db2`. Lane 2A was not rebased.
+- Certified Lane 4A v5 `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528`.
+- Predecessor reproduction on disposable PostgreSQL port 55434: mutated
+  entry price accepted; `persist_ack` left `SUBMISSION_NOTED` with no broker
+  identity; an unrelated failed fill committed because another handoff was
+  frozen; a new adapter without copied caches raised
+  `DURABLE_ADMISSION_REQUIRED`.
+- Focused pytest: 128 passed. Ruff on changed Lane 2A files: pass. Strict
+  mypy on `swingtrade.lane2a`: pass.
+
+### Change
+
+Approval receipts are built from the stored receipt digest and economics
+revision. Caller mutations of execution-relevant fields fail closed.
+`persist_ack` records broker identity through `record_broker_observation`
+and does not apply a fill. Unsupported expiration and undurable exit
+intents fail explicitly. `_transact` commits exception-path safety evidence
+only for the current handoff. Restart recovery loads committed PostgreSQL
+rows without copying private caches and does not resubmit.
+
+### Remaining contract gaps
+
+Lane 4A v5 stores receipt `economics_digest`, not a separate Lane 2A
+`approval_receipt_digest`. Raw caller `account_id` is not an approval
+column; durable account proof is `account_namespace` / `account_binding`
+after admission. `max_notional`, `economic_authorization_ref`, and
+`broker_idempotency_identity` are not stored economics fields. Paper
+outcomes have no `EXPIRED` value. `REJECTED` maps to broker `CANCELLED`.
+`require_admitted_handoff` creates an admission when none exists; Lane 2A
+does not mint admission identities.
+
 ## 2026-12-30 — Lane 2A v5 consumer call chain and native OCO fail-closed accounting
 
 ### Scope

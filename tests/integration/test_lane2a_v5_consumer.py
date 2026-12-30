@@ -19,10 +19,9 @@ from tests.integration.lane2a_v5_support import (
     ACCOUNT,
     NOW,
     binding,
+    bound_handoff,
     engine,
-    lane2a_handoff,
     prepare,
-    seed_approved,
     truncate_lane4a,
 )
 
@@ -51,10 +50,8 @@ def _adapter(pg_engine) -> Lane4ADurabilityAdapter:
 
 
 def _ready(pg_engine, suffix: str):
-    with pg_engine.begin() as connection:
-        request = seed_approved(connection, suffix)
     adapter = _adapter(pg_engine)
-    handoff = lane2a_handoff(suffix, request)
+    handoff = bound_handoff(pg_engine, suffix)
     adapter.require_authenticated_approval(handoff)
     adapter.require_admitted_handoff(handoff)
     adapter.claim_outbox(handoff, lease_owner="lane2a-consumer")
@@ -104,13 +101,15 @@ def test_entry_fill_replay_and_restart_reconstruction(pg_engine) -> None:
         lease_owner="lane2a-consumer",
         now=lambda: NOW,
     )
-    restarted._handoffs[handoff.source_instruction_id] = handoff
-    restarted._handoff_ids[handoff.source_instruction_id] = adapter._handoff_ids[
+    recovered = restarted.recover_durable(handoff.source_instruction_id)
+    assert recovered.client_order_id == adapter.restart_view(
         handoff.source_instruction_id
-    ]
+    ).client_order_id
     position = restarted.read_position(handoff.source_instruction_id)
     assert position.open_position == Decimal("1")
     assert position.unfilled_entry_qty == Decimal("0")
+    reconstructed = restarted.reconstruct_after_restart(handoff.source_instruction_id)
+    assert reconstructed["may_resubmit"] is False
 
 
 def test_exit_reservation_bind_fill_and_release(pg_engine) -> None:
@@ -358,12 +357,7 @@ def test_account_mismatch_fails_closed(pg_engine) -> None:
         lease_owner="lane2a-consumer",
         now=lambda: NOW,
     )
-    bad._handoffs[handoff.source_instruction_id] = handoff
-    bad._handoff_ids[handoff.source_instruction_id] = adapter._handoff_ids[
-        handoff.source_instruction_id
-    ]
-    bad._claims[handoff.source_instruction_id] = adapter._claims[handoff.source_instruction_id]
-    with pytest.raises(TradeCompletionDurabilityRejected) as caught:
+    with pytest.raises((TradeCompletionDurabilityRejected, Lane2ARejected)) as caught:
         bad.persist_fill(
             handoff.source_instruction_id,
             fill_event_id="fill-bad-acct",
@@ -373,7 +367,8 @@ def test_account_mismatch_fails_closed(pg_engine) -> None:
             role="ENTRY",
             cumulative_qty=Decimal("1"),
         )
-    assert caught.value.code == "ACCOUNT_BINDING_MISMATCH"
+    reason = getattr(caught.value, "code", None) or getattr(caught.value, "reason", "")
+    assert reason == "ACCOUNT_BINDING_MISMATCH"
 
 
 def _oco_observation(
