@@ -3,17 +3,49 @@
 Lane 2 and Lane 2A consume these interfaces after Lane 1 integration.
 This handoff is not submission authority.
 
-- Close contract: `lane4.close_capacity.3`
+- Close contract: `lane4.close_capacity.4`
 - Economics contract: `lane4.execution_economics.2`
-- Schema: revision `0004_instruction_receipts`; Lane 4A v5 unchanged
+- Schema: revision `0004_instruction_receipts`; Lane 4A v6 remains a separate
+  guarded 0005 proposal and is not required for these 0004 receipts
 - Proposed policy, not accepted:
   `OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A`
 - `CLOSE_CAPACITY_POLICY_ACCEPTED` remains false
+- `CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT` remains false
 - `authorizes_submission` remains false
 
+## Trust boundary
+
 Lane 2 owns authenticated broker-payload parsing, including
-`inspect_child_orders`. Lane 4 stores the typed nested identities Lane 2
-supplies. Lane 4 does not parse Alpaca payloads.
+`observe_client_order` and `inspect_child_orders`. Lane 4 stores typed
+receipts that Lane 2 supplies after that parse. Lane 4 does not parse
+Alpaca payloads and does not treat caller labels, booleans, hashes of
+untrusted data, or newly constructed dataclasses as independent
+authentication.
+
+Operational provenance is `BROKER_OBSERVATION`. Disposable provenance
+`DISPOSABLE_TEST_OBSERVATION` is accepted only when
+`CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT` is true in an isolated test
+process. Production and canonical configuration keep that flag false.
+
+Residual assumption: Lane 2 must persist these receipts only from
+authenticated broker reads. Lane 4 binds every close-capacity mutation to
+durable parent-fill, child-receipt, nested, and close-intent observations
+already stored on revision 0004. A persisted assertion without that chain
+is refused.
+
+## Persistence ordering
+
+1. Parent BUY admitted and filled through `record_paper_outcome`.
+2. Lane 2 parses nested children and calls
+   `record_child_broker_observation` for each child.
+3. `record_nested_broker_observation` binds those durable child receipts.
+4. `record_close_reservation` may group OCO quantity only after that nested
+   proof.
+5. Verified close admission, child execution, fill-price observation.
+6. Child receipt updated to broker-authoritative terminal status.
+7. `record_broker_child_terminal_observation`.
+8. `release_close_reservation`.
+9. Fresh-process `recover_close_capacity` / `recover_terminal_economics`.
 
 ## New exposure admission
 
@@ -25,6 +57,25 @@ record_paper_intent(
 
 Counts every admission, including unverified SELL.
 
+## Durable child receipt
+
+```text
+record_child_broker_observation(
+    connection, observation: ChildBrokerObservation
+) -> ChildBrokerObservation
+```
+
+`ChildBrokerObservation` fields: `observation_id`, `parent_intent_id`,
+`parent_digest`, `account_binding`, `environment`, `symbol`,
+`instrument_id`, `parent_broker_order_id`, `broker_order_id`,
+`client_order_id`, `side`, `quantity`, `fill_quantity`, `broker_status`,
+`observed_at`, `provenance`.
+
+The parent must already have a durable FILL whose broker identity matches
+`parent_broker_order_id`. Child side is `SELL`. Quantity must equal the
+parent filled quantity. A late fill after `canceled`/`expired`/`rejected`
+is retained and freezes close-capacity mutations.
+
 ## Nested broker observation
 
 ```text
@@ -34,15 +85,16 @@ record_nested_broker_observation(
 ```
 
 `NestedBrokerObservation` fields: `observation_id`, `parent_intent_id`,
-`parent_digest`, `account_binding`, `parent_broker_order_id`,
+`parent_digest`, `account_binding`, `environment`, `symbol`,
+`instrument_id`, `parent_side`, `child_side`, `quantity`,
+`parent_broker_order_id`, `parent_broker_status`, `parent_observed_at`,
 `order_class`, `coverage_group`, `child_broker_order_ids`,
 `child_client_order_ids`, `observed_at`, `provenance`.
 
-`order_class=oco` requires exactly two distinct child broker ids and a
-coverage group. Parent broker identity must match the stored parent fill
-observation. Provenance is `BROKER_OBSERVATION` or
-`DISPOSABLE_TEST_OBSERVATION`. A coverage-group string is not native OCO
-proof. Caller `coverage_verified=True` is not proof. Nested and terminal
+`order_class=oco` requires exactly two distinct child broker ids, matching
+durable child receipts, and `coverage_group` equal to the parent broker
+order identity. A coverage-group string alone is not native OCO proof.
+Caller `coverage_verified=True` is not proof. Nested, child, and terminal
 observation writes remain `LedgerRejected` until Option A is accepted.
 
 ## Verified risk-reducing close
@@ -80,18 +132,24 @@ recover_close_capacity(connection, parent_intent_id, parent_digest) -> CloseCapa
 `CloseReservation` fields: `reservation_id`, `parent_intent_id`,
 `quantity`, `coverage_group`, `coverage_verified`, `broker_order_id`,
 `account_binding`. Grouped de-dupe occurs only after durable nested OCO
-proof whose child broker ids include the reservation `broker_order_id`.
+proof whose child broker ids include the reservation `broker_order_id`
+and whose child receipts exist.
 
 `BrokerChildTerminalObservation` fields: `observation_id`,
-`parent_intent_id`, `reservation_id`, `broker_order_id`, `broker_status`,
-`observed_at`, `account_binding`, `provenance`, `frozen_fill_quantity`.
+`parent_intent_id`, `parent_digest`, `reservation_id`, `broker_order_id`,
+`parent_broker_order_id`, `broker_status`, `observed_at`,
+`account_binding`, `environment`, `symbol`, `instrument_id`, `side`,
+`quantity`, `provenance`, `frozen_fill_quantity`.
 
 Release requires a stored terminal observation whose identity, broker
-order, account, and status match the reservation. Terminal status is
-`filled`, `canceled`, `expired`, or `rejected`. A cancellation request
-does not release quantity. Unrelated, stale, or contradictory observations
-are rejected. A late fill after cancellation cannot increase closed
-quantity.
+order, account, and status match the reservation and the durable child
+receipt. If a close intent already carries that child broker identity,
+its durable `record_paper_outcome` status and fill must agree. Terminal
+status is `filled`, `canceled`, `expired`, or `rejected`. A cancellation
+request, `pending_cancel`, caller-declared cancellation, unrelated
+observation, wrong account or instrument, mismatched parent or child,
+stale observation, or contradictory fill is rejected. A late fill after
+cancellation cannot increase closed quantity and freezes the parent.
 
 ## Fill-average observations
 
@@ -113,6 +171,10 @@ Missing averages stay empty. Incremental notional, when computed, is
 increase cumulative fill quantity. Out-of-order or conflicting
 observations freeze later writes.
 
+Lane 2 fill-economics wiring remains Lane 2-owned:
+`persist_authenticated_fill_economics` must invoke
+`record_fill_price_observation` after an authenticated broker observation.
+
 ## Terminal close accounting
 
 `recover_close_capacity` reports parent filled, closed, reserved,
@@ -123,5 +185,8 @@ entry and exit cumulative averages exist. Unknown historical cost leaves
 realized P&L empty.
 
 Lane 2 must pass broker-observed parent and child identities from
-`observe_client_order` / `inspect_child_orders`. Lane 2A nested-OCO rules
-remain: a caller coverage group is not native OCO proof.
+`observe_client_order` / `inspect_child_orders`. Lane 2 PR #197
+`alpaca_paper_verified_close` still consumes `lane4.close_capacity.2`
+and does not yet persist `.4` child receipts. That wiring remains Lane 2
+work. Lane 2A nested-OCO rules remain: a caller coverage group is not
+native OCO proof.

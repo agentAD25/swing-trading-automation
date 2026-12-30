@@ -51,9 +51,10 @@ from swingtrade.execution_ledger_paper import (
 from swingtrade.idempotency import canonical_json, idempotency_key
 from swingtrade.persistence import IdempotencyRow, canonical_decimal
 
-CONTRACT_VERSION = "lane4.close_capacity.3"
+CONTRACT_VERSION = "lane4.close_capacity.4"
 PROPOSED_DECISION = "OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A"
 CLOSE_CAPACITY_POLICY_ACCEPTED = False
+CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT = False
 NEW_EXPOSURE_DAILY_CEILING = 3
 NEW_EXPOSURE_CAMPAIGN_CEILING = 8
 _CLOSE_AUTHORIZATIONS = frozenset(
@@ -66,9 +67,24 @@ _CLOSE_AUTHORIZATIONS = frozenset(
 _TOKEN_PARENT = re.compile(r"^[a-z][a-z0-9_]{7,63}$")
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
 _BROKER = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+_SYMBOL = re.compile(r"^[A-Z][A-Z0-9.]{0,8}$")
 _ORDER_CLASSES = frozenset({"simple", "bracket", "oto", "oco"})
-_PROVENANCE = frozenset({"BROKER_OBSERVATION", "DISPOSABLE_TEST_OBSERVATION"})
+_OPERATIONAL_PROVENANCE = "BROKER_OBSERVATION"
+_DISPOSABLE_PROVENANCE = "DISPOSABLE_TEST_OBSERVATION"
 _TERMINAL = frozenset({"filled", "canceled", "expired", "rejected"})
+_CHILD_STATUSES = frozenset(
+    {
+        "new",
+        "accepted",
+        "pending_new",
+        "partially_filled",
+        "filled",
+        "rejected",
+        "canceled",
+        "expired",
+        "unknown",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -102,6 +118,28 @@ class CloseReservation:
 
 
 @dataclass(frozen=True)
+class ChildBrokerObservation:
+    """Durable child receipt bound to a parent fill. A caller label is not authentication."""
+
+    observation_id: str
+    parent_intent_id: str
+    parent_digest: str
+    account_binding: str
+    environment: str
+    symbol: str
+    instrument_id: str
+    parent_broker_order_id: str
+    broker_order_id: str
+    client_order_id: str
+    side: str
+    quantity: Decimal
+    fill_quantity: Decimal
+    broker_status: str
+    observed_at: str
+    provenance: str
+
+
+@dataclass(frozen=True)
 class NestedBrokerObservation:
     """Lane 2 nested parent/child identities. Caller coverage flags are not proof."""
 
@@ -109,7 +147,15 @@ class NestedBrokerObservation:
     parent_intent_id: str
     parent_digest: str
     account_binding: str
+    environment: str
+    symbol: str
+    instrument_id: str
+    parent_side: str
+    child_side: str
+    quantity: Decimal
     parent_broker_order_id: str
+    parent_broker_status: str
+    parent_observed_at: str
     order_class: str
     coverage_group: str
     child_broker_order_ids: tuple[str, ...]
@@ -124,11 +170,18 @@ class BrokerChildTerminalObservation:
 
     observation_id: str
     parent_intent_id: str
+    parent_digest: str
     reservation_id: str
     broker_order_id: str
+    parent_broker_order_id: str
     broker_status: str
     observed_at: str
     account_binding: str
+    environment: str
+    symbol: str
+    instrument_id: str
+    side: str
+    quantity: Decimal
     provenance: str
     frozen_fill_quantity: Decimal = Decimal("0")
 
@@ -149,6 +202,10 @@ class CloseCapacityView:
 
 def close_capacity_policy_accepted() -> bool:
     return CLOSE_CAPACITY_POLICY_ACCEPTED is True
+
+
+def close_capacity_disposable_test_context() -> bool:
+    return CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT is True
 
 
 def record_close_reservation(
@@ -365,7 +422,10 @@ def _require_reservation(reservation: CloseReservation) -> None:
         raise LedgerRejected()
     if reservation.coverage_verified and reservation.coverage_group == "":
         raise LedgerRejected()
-    if reservation.coverage_group != "" and not _TOKEN_PARENT.fullmatch(reservation.coverage_group):
+    if reservation.coverage_group != "" and not (
+        _TOKEN_PARENT.fullmatch(reservation.coverage_group)
+        or _BROKER.fullmatch(reservation.coverage_group)
+    ):
         raise LedgerRejected()
 
 
@@ -420,6 +480,8 @@ def _require_parent_broker(
 
 def _require_unfrozen(connection: object, parent_intent_id: str) -> None:
     if _current_outcome(connection, parent_intent_id) == "UNKNOWN":
+        raise LedgerConflict()
+    if _load(connection, _freeze_key(parent_intent_id)) is not None:
         raise LedgerConflict()
     for document in _close_documents(connection, parent_intent_id):
         if _current_outcome(connection, str(document["intent_id"])) == "UNKNOWN":
@@ -712,6 +774,96 @@ def _release_key(parent_intent_id: str, reservation_id: str) -> str:
     )
 
 
+def record_child_broker_observation(
+    connection: object,
+    observation: ChildBrokerObservation,
+) -> ChildBrokerObservation:
+    """Persist one durable child receipt bound to the parent fill observation."""
+
+    _require_policy()
+    document = _child_document(observation)
+    _require_transaction(connection)
+    savepoint = _begin_savepoint(connection)
+    freeze_committed = False
+    try:
+        parent = _require_parent(
+            connection, observation.parent_intent_id, observation.parent_digest
+        )
+        _campaign_lock_from_parent(connection, parent)
+        _require_unfrozen(connection, observation.parent_intent_id)
+        _require_parent_observation_binding(connection, parent, observation)
+        latest = _latest_child(
+            connection, observation.parent_intent_id, observation.broker_order_id
+        )
+        history_key = _child_history_key(
+            observation.parent_intent_id,
+            observation.broker_order_id,
+            observation.observation_id,
+        )
+        existing_history = _load(connection, history_key)
+        if existing_history is not None:
+            if canonical_json(existing_history) != canonical_json(document):
+                raise LedgerConflict()
+        else:
+            if latest is not None:
+                current_fill = Decimal(str(latest.get("fill_quantity", "0")))
+                incoming_fill = Decimal(str(document["fill_quantity"]))
+                if incoming_fill < current_fill:
+                    raise LedgerConflict()
+                if str(latest.get("observed_at", "")) > observation.observed_at:
+                    raise LedgerConflict()
+                if str(latest.get("client_order_id", "")) != observation.client_order_id:
+                    raise LedgerConflict()
+                if (
+                    str(latest.get("broker_status", "")) in {"canceled", "expired", "rejected"}
+                    and incoming_fill > current_fill
+                ):
+                    if not _insert_idempotency(connection, history_key, document):
+                        raise LedgerConflict()
+                    freeze = {
+                        "broker_order_id": observation.broker_order_id,
+                        "kind": "CLOSE_CAPACITY_FREEZE",
+                        "mode": PAPER_MODE,
+                        "parent_intent_id": observation.parent_intent_id,
+                        "reason": "LATE_FILL_AFTER_TERMINAL",
+                    }
+                    if _load(connection, _freeze_key(observation.parent_intent_id)) is None:
+                        if not _insert_idempotency(
+                            connection, _freeze_key(observation.parent_intent_id), freeze
+                        ):
+                            raise LedgerConflict()
+                    commit = getattr(savepoint, "commit", None)
+                    if not callable(commit):
+                        raise LedgerUnavailable()
+                    commit()
+                    freeze_committed = True
+                    raise LedgerConflict()
+                if (
+                    str(latest.get("broker_status", "")) == "filled"
+                    and observation.broker_status != "filled"
+                ):
+                    raise LedgerConflict()
+            if not _insert_idempotency(connection, history_key, document):
+                raise LedgerConflict()
+            first_key = _child_key(observation.parent_intent_id, observation.broker_order_id)
+            if _load(connection, first_key) is None and not _insert_idempotency(
+                connection, first_key, document
+            ):
+                raise LedgerConflict()
+        commit = getattr(savepoint, "commit", None)
+        if not callable(commit):
+            raise LedgerUnavailable()
+        commit()
+    except (LedgerConflict, LedgerRejected, LedgerUnavailable, DomainValidationError):
+        if not freeze_committed:
+            _rollback(savepoint)
+        raise
+    except (psycopg.Error, SQLAlchemyError):
+        _rollback(savepoint)
+        raise LedgerUnavailable() from None
+    return observation
+
+
 def record_nested_broker_observation(
     connection: object,
     observation: NestedBrokerObservation,
@@ -727,14 +879,9 @@ def record_nested_broker_observation(
             connection, observation.parent_intent_id, observation.parent_digest
         )
         _campaign_lock_from_parent(connection, parent)
-        if parent.get("account_binding") != observation.account_binding:
-            raise LedgerConflict()
-        latest = _latest_observation(connection, observation.parent_intent_id)
-        stored_broker = str(latest.get("broker_order_id", "") or parent.get("broker_order_id", ""))
-        if stored_broker == "" or stored_broker != observation.parent_broker_order_id:
-            raise LedgerConflict()
-        if Decimal(_current_fill_quantity(connection, observation.parent_intent_id) or "0") <= 0:
-            raise LedgerConflict()
+        _require_unfrozen(connection, observation.parent_intent_id)
+        _require_parent_observation_binding(connection, parent, observation)
+        _require_nested_child_receipts(connection, observation)
         key = _nested_key(observation.parent_intent_id, observation.observation_id)
         existing = _load(connection, key)
         if existing is not None:
@@ -777,10 +924,12 @@ def record_broker_child_terminal_observation(
     _require_transaction(connection)
     savepoint = _begin_savepoint(connection)
     try:
-        parent = _require_parent(connection, observation.parent_intent_id, None)
+        parent = _require_parent(
+            connection, observation.parent_intent_id, observation.parent_digest
+        )
         _campaign_lock_from_parent(connection, parent)
-        if parent.get("account_binding") != observation.account_binding:
-            raise LedgerConflict()
+        _require_unfrozen(connection, observation.parent_intent_id)
+        _require_parent_identity(parent, observation)
         stored = _load(
             connection,
             _reservation_key(observation.parent_intent_id, observation.reservation_id),
@@ -789,6 +938,7 @@ def record_broker_child_terminal_observation(
             raise LedgerConflict()
         if str(stored.get("broker_order_id", "")) != observation.broker_order_id:
             raise LedgerConflict()
+        _require_terminal_durable_binding(connection, parent, observation)
         key = _terminal_key(
             observation.parent_intent_id,
             observation.reservation_id,
@@ -822,12 +972,34 @@ def record_broker_child_terminal_observation(
     return observation
 
 
-def _nested_document(observation: NestedBrokerObservation) -> dict[str, Any]:
-    if type(observation) is not NestedBrokerObservation:
+def _require_provenance(value: str) -> None:
+    if value == _OPERATIONAL_PROVENANCE:
+        return
+    if value == _DISPOSABLE_PROVENANCE and close_capacity_disposable_test_context():
+        return
+    raise LedgerRejected()
+
+
+def _require_quantity(value: Decimal) -> str:
+    try:
+        encoded = canonical_decimal(value)
+    except DomainValidationError:
+        raise LedgerRejected() from None
+    if value <= 0 or encoded == "":
+        raise LedgerRejected()
+    return encoded
+
+
+def _child_document(observation: ChildBrokerObservation) -> dict[str, Any]:
+    if type(observation) is not ChildBrokerObservation:
         raise LedgerRejected()
     if not _TOKEN_PARENT.fullmatch(observation.observation_id):
         raise LedgerRejected()
     if not _TOKEN_PARENT.fullmatch(observation.parent_intent_id):
+        raise LedgerRejected()
+    if not _TOKEN_PARENT.fullmatch(observation.client_order_id):
+        raise LedgerRejected()
+    if not _TOKEN_PARENT.fullmatch(observation.instrument_id):
         raise LedgerRejected()
     if not _DIGEST.fullmatch(observation.parent_digest) or not _DIGEST.fullmatch(
         observation.account_binding
@@ -835,16 +1007,94 @@ def _nested_document(observation: NestedBrokerObservation) -> dict[str, Any]:
         raise LedgerRejected()
     if not _BROKER.fullmatch(observation.parent_broker_order_id):
         raise LedgerRejected()
-    if observation.order_class not in _ORDER_CLASSES:
+    if not _BROKER.fullmatch(observation.broker_order_id):
         raise LedgerRejected()
-    if observation.provenance not in _PROVENANCE:
+    if observation.broker_order_id == observation.parent_broker_order_id:
+        raise LedgerRejected()
+    if observation.environment != AUTHORIZED_ENVIRONMENT:
+        raise LedgerRejected()
+    if not _SYMBOL.fullmatch(observation.symbol):
+        raise LedgerRejected()
+    if observation.side != "SELL":
+        raise LedgerRejected()
+    _require_provenance(observation.provenance)
+    status = _optional_broker_status(observation.broker_status)
+    if status not in _CHILD_STATUSES:
         raise LedgerRejected()
     observed = _optional_observed_at(observation.observed_at)
     if observed == "":
         raise LedgerRejected()
+    quantity = _require_quantity(observation.quantity)
+    try:
+        filled = canonical_decimal(observation.fill_quantity)
+    except DomainValidationError:
+        raise LedgerRejected() from None
+    if observation.fill_quantity < 0 or filled == "":
+        raise LedgerRejected()
+    if observation.fill_quantity > observation.quantity:
+        raise LedgerRejected()
+    if status == "filled" and observation.fill_quantity != observation.quantity:
+        raise LedgerRejected()
+    return {
+        "account_binding": observation.account_binding,
+        "broker_order_id": observation.broker_order_id,
+        "broker_status": status,
+        "client_order_id": observation.client_order_id,
+        "environment": observation.environment,
+        "fill_quantity": filled,
+        "instrument_id": observation.instrument_id,
+        "kind": "CHILD_BROKER_OBSERVATION",
+        "mode": PAPER_MODE,
+        "observation_id": observation.observation_id,
+        "observed_at": observed,
+        "parent_broker_order_id": observation.parent_broker_order_id,
+        "parent_digest": observation.parent_digest,
+        "parent_intent_id": observation.parent_intent_id,
+        "provenance": observation.provenance,
+        "quantity": quantity,
+        "side": observation.side,
+        "symbol": observation.symbol,
+    }
+
+
+def _nested_document(observation: NestedBrokerObservation) -> dict[str, Any]:
+    if type(observation) is not NestedBrokerObservation:
+        raise LedgerRejected()
+    if not _TOKEN_PARENT.fullmatch(observation.observation_id):
+        raise LedgerRejected()
+    if not _TOKEN_PARENT.fullmatch(observation.parent_intent_id):
+        raise LedgerRejected()
+    if not _TOKEN_PARENT.fullmatch(observation.instrument_id):
+        raise LedgerRejected()
+    if not _DIGEST.fullmatch(observation.parent_digest) or not _DIGEST.fullmatch(
+        observation.account_binding
+    ):
+        raise LedgerRejected()
+    if not _BROKER.fullmatch(observation.parent_broker_order_id):
+        raise LedgerRejected()
+    if observation.environment != AUTHORIZED_ENVIRONMENT:
+        raise LedgerRejected()
+    if not _SYMBOL.fullmatch(observation.symbol):
+        raise LedgerRejected()
+    if observation.parent_side != "BUY" or observation.child_side != "SELL":
+        raise LedgerRejected()
+    if observation.parent_broker_status != "filled":
+        raise LedgerRejected()
+    if observation.order_class not in _ORDER_CLASSES:
+        raise LedgerRejected()
+    _require_provenance(observation.provenance)
+    observed = _optional_observed_at(observation.observed_at)
+    parent_observed = _optional_observed_at(observation.parent_observed_at)
+    if observed == "" or parent_observed == "":
+        raise LedgerRejected()
+    if observed < parent_observed:
+        raise LedgerRejected()
+    quantity = _require_quantity(observation.quantity)
     children = tuple(observation.child_broker_order_ids)
     clients = tuple(observation.child_client_order_ids)
     if len(children) != len(clients) or len(set(children)) != len(children):
+        raise LedgerRejected()
+    if observation.parent_broker_order_id in children:
         raise LedgerRejected()
     for child in children:
         if not _BROKER.fullmatch(child):
@@ -853,9 +1103,7 @@ def _nested_document(observation: NestedBrokerObservation) -> dict[str, Any]:
         if not _TOKEN_PARENT.fullmatch(client):
             raise LedgerRejected()
     if observation.order_class == "oco":
-        if observation.coverage_group == "" or not _TOKEN_PARENT.fullmatch(
-            observation.coverage_group
-        ):
+        if observation.coverage_group != observation.parent_broker_order_id:
             raise LedgerRejected()
         if len(children) != 2:
             raise LedgerRejected()
@@ -865,16 +1113,24 @@ def _nested_document(observation: NestedBrokerObservation) -> dict[str, Any]:
         "account_binding": observation.account_binding,
         "child_broker_order_ids": list(children),
         "child_client_order_ids": list(clients),
+        "child_side": observation.child_side,
         "coverage_group": observation.coverage_group,
+        "environment": observation.environment,
+        "instrument_id": observation.instrument_id,
         "kind": "NESTED_BROKER_OBSERVATION",
         "mode": PAPER_MODE,
         "observation_id": observation.observation_id,
         "observed_at": observed,
         "order_class": observation.order_class,
         "parent_broker_order_id": observation.parent_broker_order_id,
+        "parent_broker_status": observation.parent_broker_status,
         "parent_digest": observation.parent_digest,
         "parent_intent_id": observation.parent_intent_id,
+        "parent_observed_at": parent_observed,
+        "parent_side": observation.parent_side,
         "provenance": observation.provenance,
+        "quantity": quantity,
+        "symbol": observation.symbol,
     }
 
 
@@ -887,36 +1143,59 @@ def _terminal_document(observation: BrokerChildTerminalObservation) -> dict[str,
         raise LedgerRejected()
     if not _TOKEN_PARENT.fullmatch(observation.reservation_id):
         raise LedgerRejected()
+    if not _TOKEN_PARENT.fullmatch(observation.instrument_id):
+        raise LedgerRejected()
+    if not _DIGEST.fullmatch(observation.parent_digest) or not _DIGEST.fullmatch(
+        observation.account_binding
+    ):
+        raise LedgerRejected()
     if not _BROKER.fullmatch(observation.broker_order_id):
         raise LedgerRejected()
-    if not _DIGEST.fullmatch(observation.account_binding):
+    if not _BROKER.fullmatch(observation.parent_broker_order_id):
         raise LedgerRejected()
-    if observation.provenance not in _PROVENANCE:
+    if observation.environment != AUTHORIZED_ENVIRONMENT:
         raise LedgerRejected()
+    if not _SYMBOL.fullmatch(observation.symbol):
+        raise LedgerRejected()
+    if observation.side != "SELL":
+        raise LedgerRejected()
+    _require_provenance(observation.provenance)
     status = _optional_broker_status(observation.broker_status)
     if status not in _TERMINAL:
         raise LedgerRejected()
     observed = _optional_observed_at(observation.observed_at)
     if observed == "":
         raise LedgerRejected()
+    quantity = _require_quantity(observation.quantity)
     try:
         frozen = canonical_decimal(observation.frozen_fill_quantity)
     except DomainValidationError:
         raise LedgerRejected() from None
     if observation.frozen_fill_quantity < 0 or frozen == "":
         raise LedgerRejected()
+    if observation.frozen_fill_quantity > observation.quantity:
+        raise LedgerRejected()
+    if status == "filled" and observation.frozen_fill_quantity != observation.quantity:
+        raise LedgerRejected()
     return {
         "account_binding": observation.account_binding,
         "broker_order_id": observation.broker_order_id,
         "broker_status": status,
+        "environment": observation.environment,
         "frozen_fill_quantity": frozen,
+        "instrument_id": observation.instrument_id,
         "kind": "BROKER_CHILD_TERMINAL",
         "mode": PAPER_MODE,
         "observation_id": observation.observation_id,
         "observed_at": observed,
+        "parent_broker_order_id": observation.parent_broker_order_id,
+        "parent_digest": observation.parent_digest,
         "parent_intent_id": observation.parent_intent_id,
         "provenance": observation.provenance,
+        "quantity": quantity,
         "reservation_id": observation.reservation_id,
+        "side": observation.side,
+        "symbol": observation.symbol,
     }
 
 
@@ -939,6 +1218,8 @@ def _require_reservation_coverage(
         raise LedgerConflict()
     if reservation.coverage_verified is not True:
         raise LedgerConflict()
+    if not _child_receipts_complete(connection, reservation.parent_intent_id, children):
+        raise LedgerConflict()
     return True
 
 
@@ -953,8 +1234,10 @@ def _group_coverage_proven(
     evidence = _latest_nested(connection, parent_intent_id, group)
     if evidence is None or evidence.get("order_class") != "oco":
         return False
-    children = {str(item) for item in evidence.get("child_broker_order_ids", ())}
-    return str(document.get("broker_order_id", "")) in children
+    children = tuple(str(item) for item in evidence.get("child_broker_order_ids", ()))
+    if str(document.get("broker_order_id", "")) not in children:
+        return False
+    return _child_receipts_complete(connection, parent_intent_id, children)
 
 
 def _require_terminal_release_proof(
@@ -977,6 +1260,15 @@ def _require_terminal_release_proof(
         raise LedgerConflict()
     if str(latest.get("account_binding", "")) != reservation.account_binding:
         raise LedgerConflict()
+    child = _latest_child(connection, reservation.parent_intent_id, reservation.broker_order_id)
+    if child is None:
+        raise LedgerConflict()
+    if str(child.get("broker_status", "")) != broker_status:
+        raise LedgerConflict()
+    if Decimal(str(child.get("fill_quantity", "0"))) != Decimal(
+        str(latest.get("frozen_fill_quantity", "0"))
+    ):
+        raise LedgerConflict()
 
 
 def _require_close_fill_consistency(connection: object, parent_intent_id: str) -> None:
@@ -992,10 +1284,179 @@ def _require_close_fill_consistency(connection: object, parent_intent_id: str) -
             if str(latest.get("broker_status", "")) not in {"canceled", "expired", "rejected"}:
                 continue
             frozen = Decimal(str(latest.get("frozen_fill_quantity", "0")))
-            if current > frozen and str(reservation.get("broker_order_id", "")) == str(
-                _latest_observation(connection, intent_id).get("broker_order_id", "")
-            ):
+            child = _latest_child(
+                connection, parent_intent_id, str(reservation.get("broker_order_id", ""))
+            )
+            child_fill = Decimal(str(child.get("fill_quantity", "0"))) if child else Decimal("0")
+            if (current > frozen or child_fill > frozen) and str(
+                reservation.get("broker_order_id", "")
+            ) == str(_latest_observation(connection, intent_id).get("broker_order_id", "")):
                 raise LedgerConflict()
+            if child is not None and child_fill > frozen:
+                raise LedgerConflict()
+
+
+def _require_parent_identity(
+    parent: dict[str, Any],
+    observation: ChildBrokerObservation | NestedBrokerObservation | BrokerChildTerminalObservation,
+) -> None:
+    if parent.get("account_binding") != observation.account_binding:
+        raise LedgerConflict()
+    if parent.get("environment") != observation.environment:
+        raise LedgerConflict()
+    if parent.get("symbol") != observation.symbol:
+        raise LedgerConflict()
+    if parent.get("instrument_id") != observation.instrument_id:
+        raise LedgerConflict()
+
+
+def _require_parent_observation_binding(
+    connection: object,
+    parent: dict[str, Any],
+    observation: ChildBrokerObservation | NestedBrokerObservation,
+) -> None:
+    _require_parent_identity(parent, observation)
+    parent_id = str(parent["intent_id"])
+    if _current_outcome(connection, parent_id) != "FILL":
+        raise LedgerConflict()
+    latest = _latest_observation(connection, parent_id)
+    stored_broker = str(latest.get("broker_order_id", "") or parent.get("broker_order_id", ""))
+    if stored_broker == "" or stored_broker != observation.parent_broker_order_id:
+        raise LedgerConflict()
+    filled = Decimal(_current_fill_quantity(connection, parent_id) or "0")
+    if filled <= 0:
+        raise LedgerConflict()
+    if observation.quantity != filled:
+        raise LedgerConflict()
+    parent_observed = str(latest.get("observed_at", ""))
+    claimed_parent_observed = (
+        observation.parent_observed_at
+        if isinstance(observation, NestedBrokerObservation)
+        else parent_observed
+    )
+    if parent_observed != "" and claimed_parent_observed != parent_observed:
+        raise LedgerConflict()
+    if parent_observed != "" and observation.observed_at < parent_observed:
+        raise LedgerConflict()
+    parent_status = (
+        observation.parent_broker_status
+        if isinstance(observation, NestedBrokerObservation)
+        else "filled"
+    )
+    stored_status = str(latest.get("broker_status", "") or "filled")
+    if parent_status != "filled" or stored_status not in {"", "filled"}:
+        raise LedgerConflict()
+
+
+def _require_nested_child_receipts(
+    connection: object, observation: NestedBrokerObservation
+) -> None:
+    for broker_id, client_id in zip(
+        observation.child_broker_order_ids,
+        observation.child_client_order_ids,
+        strict=True,
+    ):
+        child = _latest_child(connection, observation.parent_intent_id, broker_id)
+        if child is None:
+            raise LedgerConflict()
+        if str(child.get("client_order_id", "")) != client_id:
+            raise LedgerConflict()
+        if str(child.get("parent_broker_order_id", "")) != observation.parent_broker_order_id:
+            raise LedgerConflict()
+        if str(child.get("account_binding", "")) != observation.account_binding:
+            raise LedgerConflict()
+        if str(child.get("symbol", "")) != observation.symbol:
+            raise LedgerConflict()
+        if str(child.get("environment", "")) != observation.environment:
+            raise LedgerConflict()
+        if Decimal(str(child.get("quantity", "0"))) != observation.quantity:
+            raise LedgerConflict()
+        if str(child.get("observed_at", "")) > observation.observed_at:
+            raise LedgerConflict()
+
+
+def _child_receipts_complete(
+    connection: object, parent_intent_id: str, children: tuple[str, ...]
+) -> bool:
+    if len(children) != 2:
+        return False
+    for broker_id in children:
+        if _latest_child(connection, parent_intent_id, broker_id) is None:
+            return False
+    return True
+
+
+def _require_terminal_durable_binding(
+    connection: object,
+    parent: dict[str, Any],
+    observation: BrokerChildTerminalObservation,
+) -> None:
+    latest_parent = _latest_observation(connection, str(parent["intent_id"]))
+    stored_parent_broker = str(
+        latest_parent.get("broker_order_id", "") or parent.get("broker_order_id", "")
+    )
+    if stored_parent_broker != observation.parent_broker_order_id:
+        raise LedgerConflict()
+    child = _latest_child(connection, observation.parent_intent_id, observation.broker_order_id)
+    if child is None:
+        raise LedgerConflict()
+    if str(child.get("broker_status", "")) != observation.broker_status:
+        raise LedgerConflict()
+    if Decimal(str(child.get("fill_quantity", "0"))) != observation.frozen_fill_quantity:
+        raise LedgerConflict()
+    if str(child.get("observed_at", "")) > observation.observed_at:
+        raise LedgerConflict()
+    if str(child.get("account_binding", "")) != observation.account_binding:
+        raise LedgerConflict()
+    close_intent = _close_intent_for_broker(
+        connection, observation.parent_intent_id, observation.broker_order_id
+    )
+    if close_intent is None:
+        return
+    close_id = str(close_intent["intent_id"])
+    if _current_outcome(connection, close_id) == "UNKNOWN":
+        raise LedgerConflict()
+    latest_close = _latest_observation(connection, close_id)
+    close_broker = str(latest_close.get("broker_order_id", ""))
+    if close_broker not in {"", observation.broker_order_id}:
+        raise LedgerConflict()
+    close_status = str(latest_close.get("broker_status", ""))
+    close_fill = Decimal(_current_fill_quantity(connection, close_id) or "0")
+    if close_fill > observation.frozen_fill_quantity:
+        raise LedgerConflict()
+    if close_status in _TERMINAL and close_status != observation.broker_status:
+        raise LedgerConflict()
+    if observation.broker_status == "filled" and close_fill != observation.quantity:
+        raise LedgerConflict()
+    if close_status == "" and close_fill == 0 and observation.broker_status == "filled":
+        raise LedgerConflict()
+
+
+def _close_intent_for_broker(
+    connection: object, parent_intent_id: str, broker_order_id: str
+) -> dict[str, Any] | None:
+    for document in _close_documents(connection, parent_intent_id):
+        latest = _latest_observation(connection, str(document["intent_id"]))
+        if str(latest.get("broker_order_id", "")) == broker_order_id:
+            return document
+    return None
+
+
+def _latest_child(
+    connection: object, parent_intent_id: str, broker_order_id: str
+) -> dict[str, Any] | None:
+    found = [
+        document
+        for document in _range_documents(
+            connection, f"v1:paper_cchh:{parent_intent_id}:"
+        )
+        if document.get("kind") == "CHILD_BROKER_OBSERVATION"
+        and str(document.get("broker_order_id", "")) == broker_order_id
+    ]
+    if not found:
+        stored = _load(connection, _child_key(parent_intent_id, broker_order_id))
+        return stored
+    return max(found, key=lambda item: str(item.get("observed_at", "")))
 
 
 def _latest_nested(
@@ -1026,6 +1487,28 @@ def _latest_terminal(
     if not found:
         return None
     return max(found, key=lambda item: str(item.get("observed_at", "")))
+
+
+def _freeze_key(parent_intent_id: str) -> str:
+    return idempotency_key("paper_cfrz", parent_intent_id, {"kind": "CLOSE_CAPACITY_FREEZE"})
+
+
+def _child_key(parent_intent_id: str, broker_order_id: str) -> str:
+    return idempotency_key(
+        "paper_cchd",
+        parent_intent_id,
+        {"broker_order_id": broker_order_id},
+    )
+
+
+def _child_history_key(
+    parent_intent_id: str, broker_order_id: str, observation_id: str
+) -> str:
+    return idempotency_key(
+        "paper_cchh",
+        parent_intent_id,
+        {"broker_order_id": broker_order_id, "observation_id": observation_id},
+    )
 
 
 def _nested_key(parent_intent_id: str, observation_id: str) -> str:

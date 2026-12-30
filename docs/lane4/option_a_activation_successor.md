@@ -8,7 +8,7 @@ set `CLOSE_CAPACITY_POLICY_ACCEPTED=True`.
 ## Current source
 
 - Canonical policy flag: `CLOSE_CAPACITY_POLICY_ACCEPTED = False`
-- Close contract: `lane4.close_capacity.3`
+- Close contract: `lane4.close_capacity.4`
 - Economics contract: `lane4.execution_economics.2`
 - Writer blob: `fd70733ce925f45e12df45fb2daea26f14adff9a`
 - Schema: revision `0004_instruction_receipts`
@@ -20,8 +20,9 @@ activation.
 ## Required before any Boolean change
 
 1. Independent `INDEPENDENT_EXACT_TREE_PASS` of the provenance successor
-   that requires nested broker observation, reservation-to-child binding,
-   and durable terminal release proof.
+   that requires durable child receipts, nested broker observation,
+   reservation-to-child binding, and durable terminal release proof.
+   Caller-created observation objects without those receipts must fail.
 2. Operator acceptance of ADR-0022 Option A.
 3. A separately named activation descendant whose only policy change is
    `CLOSE_CAPACITY_POLICY_ACCEPTED=True` for that named SHA/tree.

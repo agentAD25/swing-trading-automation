@@ -21,9 +21,11 @@ from swingtrade.execution_ledger_paper import record_paper_intent, record_paper_
 from swingtrade.execution_ledger_paper_close import (
     CLOSE_CAPACITY_POLICY_ACCEPTED,
     BrokerChildTerminalObservation,
+    ChildBrokerObservation,
     CloseReservation,
     NestedBrokerObservation,
     record_broker_child_terminal_observation,
+    record_child_broker_observation,
     record_close_reservation,
     record_nested_broker_observation,
     record_verified_close_intent,
@@ -62,6 +64,10 @@ def _token(prefix: str, serial: int | str) -> str:
 def engine(monkeypatch: pytest.MonkeyPatch) -> Engine:
     monkeypatch.setattr(
         "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_POLICY_ACCEPTED",
+        True,
+    )
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT",
         True,
     )
     parsed = make_url(os.environ[URL_ENV])
@@ -125,6 +131,38 @@ def _admit_filled_parent(
         )
         connection.commit()
     return intent, stored.digest
+
+
+def _child_receipt(
+    parent: object,
+    digest: str,
+    *,
+    serial: int,
+    broker_order_id: str,
+    client_order_id: str,
+    status: str = "new",
+    fill: str = "0",
+    observed_at: str = "2026-12-30T16:01:00Z",
+    observation_id: str,
+) -> ChildBrokerObservation:
+    return ChildBrokerObservation(
+        observation_id=observation_id,
+        parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+        parent_digest=digest,
+        account_binding=ACCOUNT,
+        environment="alpaca_paper",
+        symbol="AAPL",
+        instrument_id="instrument_equity",
+        parent_broker_order_id=f"brk{serial:03d}xxxx",
+        broker_order_id=broker_order_id,
+        client_order_id=client_order_id,
+        side="SELL",
+        quantity=Decimal("1"),
+        fill_quantity=Decimal(fill),
+        broker_status=status,
+        observed_at=observed_at,
+        provenance="DISPOSABLE_TEST_OBSERVATION",
+    )
 
 
 def test_close_at_daily_and_campaign_capacity(engine: Engine) -> None:
@@ -300,6 +338,28 @@ def test_oco_partial_cancel_economics_restart_and_live(engine: Engine) -> None:
     parent, digest = _admit_filled_parent(engine, 30, daily, campaign)
     with engine.connect() as connection:
         connection.begin()
+        record_child_broker_observation(
+            connection,
+            _child_receipt(
+                parent,
+                digest,
+                serial=30,
+                broker_order_id="brkstop030",
+                client_order_id=_token("client", "stop30"),
+                observation_id=_token("observe", "stp030"),
+            ),
+        )
+        record_child_broker_observation(
+            connection,
+            _child_receipt(
+                parent,
+                digest,
+                serial=30,
+                broker_order_id="brktgt0030",
+                client_order_id=_token("client", "tgt030"),
+                observation_id=_token("observe", "tgt030"),
+            ),
+        )
         record_nested_broker_observation(
             connection,
             NestedBrokerObservation(
@@ -307,12 +367,20 @@ def test_oco_partial_cancel_economics_restart_and_live(engine: Engine) -> None:
                 parent_intent_id=parent.intent_id,
                 parent_digest=digest,
                 account_binding=ACCOUNT,
+                environment="alpaca_paper",
+                symbol="AAPL",
+                instrument_id="instrument_equity",
+                parent_side="BUY",
+                child_side="SELL",
+                quantity=Decimal("1"),
                 parent_broker_order_id="brk030xxxx",
+                parent_broker_status="filled",
+                parent_observed_at="2026-12-30T16:00:00Z",
                 order_class="oco",
-                coverage_group=_token("ocogrp", "001"),
+                coverage_group="brk030xxxx",
                 child_broker_order_ids=("brkstop030", "brktgt0030"),
                 child_client_order_ids=(_token("client", "stop30"), _token("client", "tgt030")),
-                observed_at="2026-12-30T16:01:00Z",
+                observed_at="2026-12-30T16:02:00Z",
                 provenance="DISPOSABLE_TEST_OBSERVATION",
             ),
         )
@@ -322,7 +390,7 @@ def test_oco_partial_cancel_economics_restart_and_live(engine: Engine) -> None:
                 reservation_id=_token("reserve", "stop01"),
                 parent_intent_id=parent.intent_id,
                 quantity=Decimal("1"),
-                coverage_group=_token("ocogrp", "001"),
+                coverage_group="brk030xxxx",
                 coverage_verified=True,
                 broker_order_id="brkstop030",
                 account_binding=ACCOUNT,
@@ -334,7 +402,7 @@ def test_oco_partial_cancel_economics_restart_and_live(engine: Engine) -> None:
                 reservation_id=_token("reserve", "tgt001"),
                 parent_intent_id=parent.intent_id,
                 quantity=Decimal("1"),
-                coverage_group=_token("ocogrp", "001"),
+                coverage_group="brk030xxxx",
                 coverage_verified=True,
                 broker_order_id="brktgt0030",
                 account_binding=ACCOUNT,
@@ -812,16 +880,36 @@ def test_concurrent_reservations_release_and_missing_cost(engine: Engine) -> Non
             )
         connection.rollback()
         connection.begin()
+        record_child_broker_observation(
+            connection,
+            _child_receipt(
+                parent,
+                digest,
+                serial=60,
+                broker_order_id=reservation.broker_order_id,
+                client_order_id=_token("client", f"rsv{winner:03d}"),
+                status="canceled",
+                observed_at="2026-12-30T16:39:00Z",
+                observation_id=_token("observe", "chd060"),
+            ),
+        )
         record_broker_child_terminal_observation(
             connection,
             BrokerChildTerminalObservation(
                 observation_id=_token("observe", "term01"),
                 parent_intent_id=parent.intent_id,
+                parent_digest=digest,
                 reservation_id=reservation.reservation_id,
                 broker_order_id=reservation.broker_order_id,
+                parent_broker_order_id="brk060xxxx",
                 broker_status="canceled",
                 observed_at="2026-12-30T16:40:00Z",
                 account_binding=ACCOUNT,
+                environment="alpaca_paper",
+                symbol="AAPL",
+                instrument_id="instrument_equity",
+                side="SELL",
+                quantity=Decimal("1"),
                 provenance="DISPOSABLE_TEST_OBSERVATION",
             ),
         )
@@ -917,6 +1005,111 @@ def test_forged_coverage_and_exhausted_capacity_close(engine: Engine) -> None:
                 campaign_ceiling=8,
             )
         connection.rollback()
+
+
+def test_forged_provenance_cannot_group_or_release(engine: Engine) -> None:
+    daily = _token("risk", "day0800")
+    campaign = _token("campaign", "forg02")
+    parent, digest = _admit_filled_parent(engine, 80, daily, campaign)
+    with engine.connect() as connection:
+        connection.begin()
+        with pytest.raises(LedgerConflict):
+            record_nested_broker_observation(
+                connection,
+                NestedBrokerObservation(
+                    observation_id=_token("observe", "forg80"),
+                    parent_intent_id=parent.intent_id,
+                    parent_digest=digest,
+                    account_binding=ACCOUNT,
+                    environment="alpaca_paper",
+                    symbol="AAPL",
+                    instrument_id="instrument_equity",
+                    parent_side="BUY",
+                    child_side="SELL",
+                    quantity=Decimal("1"),
+                    parent_broker_order_id="brk080xxxx",
+                    parent_broker_status="filled",
+                    parent_observed_at="2026-12-30T16:00:00Z",
+                    order_class="oco",
+                    coverage_group="brk080xxxx",
+                    child_broker_order_ids=("brkfake080a", "brkfake080b"),
+                    child_client_order_ids=(
+                        _token("client", "fk80a"),
+                        _token("client", "fk80b"),
+                    ),
+                    observed_at="2026-12-30T16:02:00Z",
+                    provenance="BROKER_OBSERVATION",
+                ),
+            )
+        connection.rollback()
+        connection.begin()
+        reservation = CloseReservation(
+            reservation_id=_token("reserve", "forg80"),
+            parent_intent_id=parent.intent_id,
+            quantity=Decimal("1"),
+            coverage_group="",
+            coverage_verified=False,
+            broker_order_id="brkfake080a",
+            account_binding=ACCOUNT,
+        )
+        record_close_reservation(connection, reservation)
+        with pytest.raises(LedgerConflict):
+            record_broker_child_terminal_observation(
+                connection,
+                BrokerChildTerminalObservation(
+                    observation_id=_token("observe", "ft80"),
+                    parent_intent_id=parent.intent_id,
+                    parent_digest=digest,
+                    reservation_id=reservation.reservation_id,
+                    broker_order_id=reservation.broker_order_id,
+                    parent_broker_order_id="brk080xxxx",
+                    broker_status="canceled",
+                    observed_at="2026-12-30T16:40:00Z",
+                    account_binding=ACCOUNT,
+                    environment="alpaca_paper",
+                    symbol="AAPL",
+                    instrument_id="instrument_equity",
+                    side="SELL",
+                    quantity=Decimal("1"),
+                    provenance="BROKER_OBSERVATION",
+                ),
+            )
+        with pytest.raises(LedgerConflict):
+            release_close_reservation(
+                connection,
+                reservation,
+                broker_status="canceled",
+                observation_id=_token("observe", "ft80"),
+            )
+        view = recover_close_capacity(connection, parent.intent_id, digest)
+        connection.commit()
+    assert view.reserved_quantity == "1"
+
+
+def test_restart_reconstructs_reservations_and_counters(engine: Engine) -> None:
+    daily = _token("risk", "day0900")
+    campaign = _token("campaign", "rst001")
+    parent, digest = _admit_filled_parent(engine, 90, daily, campaign)
+    reservation = CloseReservation(
+        reservation_id=_token("reserve", "rst090"),
+        parent_intent_id=parent.intent_id,
+        quantity=Decimal("1"),
+        coverage_group="",
+        coverage_verified=False,
+        broker_order_id="brkrst090",
+        account_binding=ACCOUNT,
+    )
+    with engine.connect() as connection:
+        connection.begin()
+        record_close_reservation(connection, reservation)
+        connection.commit()
+    with engine.connect() as connection:
+        connection.begin()
+        view = recover_close_capacity(connection, parent.intent_id, digest)
+        connection.commit()
+    assert view.reserved_quantity == "1"
+    assert view.new_exposure_daily == 1
+    assert view.authorizes_submission is False
 
 
 def test_populated_revision_0004_upgrade_preserves_canonical_rows() -> None:

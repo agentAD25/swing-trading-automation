@@ -1,6 +1,6 @@
 # Lane 4 close-capacity and execution-economics contract
 
-- Contract version: `lane4.close_capacity.3` / `lane4.execution_economics.2`
+- Contract version: `lane4.close_capacity.4` / `lane4.execution_economics.2`
 - Status: proposed. Default denied.
 - Required Operator decision, not issued:
   `OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A`
@@ -30,10 +30,15 @@ and campaign identity, known broker identity, actual filled quantity,
 open position quantity, reserved close quantity, outstanding broker-child
 exits, unresolved quantity, source authorization, and the existing
 campaign advisory lock. UNKNOWN executions remain frozen. Grouped OCO
-reservation accounting requires durable nested broker observation of the
-parent and both child identities. Caller `coverage_verified=True` is not
-proof. Reservation release requires a stored broker-authoritative
-terminal observation. A cancellation request is not a release.
+reservation accounting requires durable child receipts bound to the parent
+fill, then a nested observation whose child identities match those receipts.
+Caller `coverage_verified=True`, provenance labels, and newly constructed
+observation objects are not authentication. Reservation release requires a
+stored terminal observation that matches the durable child receipt and, when
+a close intent exists, the durable close-intent broker observation. A
+cancellation request is not a release. `DISPOSABLE_TEST_OBSERVATION` is
+rejected unless an isolated disposable test context is explicitly enabled.
+Late fill after a terminal cancel freezes close-capacity mutations.
 
 ## Durable fill prices
 
