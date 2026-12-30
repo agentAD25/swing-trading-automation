@@ -20,6 +20,7 @@ from sqlalchemy.engine.url import make_url
 from sqlalchemy.pool import NullPool
 
 from swingtrade.lane2a.contract import ApprovedTradeHandoff, lane3a_economics_digest
+from swingtrade.lane2a.contract import ProfitTarget as Lane2AProfitTarget
 from swingtrade.lane2a.lane4a_adapter import LANE4A_OBSERVED_COMMIT, LANE4A_OBSERVED_TREE
 from swingtrade.lane2a.lane4a_consumer import Lane4AConsumerBinding
 
@@ -167,7 +168,7 @@ def binding() -> Lane4AConsumerBinding:
     )
 
 
-def seed_approved(connection: object, suffix: str) -> str:
+def seed_approved(connection: object, suffix: str, *, protected: bool = False) -> str:
     from swingtrade.lane4a.schema import freeze_revision
     from swingtrade.lane4a.store import (
         accept_approval,
@@ -238,9 +239,22 @@ def seed_approved(connection: object, suffix: str) -> str:
         entry_limit_price=Decimal("190.50"),
         time_in_force="DAY",
         entry_valid_until=EXPIRES,
-        stop_loss_price=None,
-        stop_trigger_type="NONE",
-        targets=(),
+        stop_loss_price=Decimal("180.00") if protected else None,
+        stop_trigger_type="STOP" if protected else "NONE",
+        targets=(
+            (
+                __import__("swingtrade.lane4a.schema", fromlist=["ProfitTarget"]).ProfitTarget(
+                    price=Decimal("200.00"),
+                    quantity=Decimal("1"),
+                    percent=None,
+                    provenance=__import__(
+                        "swingtrade.lane4a.types", fromlist=["FieldProvenance"]
+                    ).FieldProvenance.OPERATOR_SUPPLIED,
+                ),
+            )
+            if protected
+            else ()
+        ),
         time_rules=(),
         campaign_id="campaign_paper_001",
         approval_identity="attended_confirm_0001",
@@ -266,7 +280,9 @@ def seed_approved(connection: object, suffix: str) -> str:
     return request
 
 
-def lane2a_handoff(suffix: str, request_id: str) -> ApprovedTradeHandoff:
+def lane2a_handoff(
+    suffix: str, request_id: str, *, protected: bool = False
+) -> ApprovedTradeHandoff:
     item = ApprovedTradeHandoff(
         schema_version="lane3a.completion.1",
         source_instruction_id=f"idea_{suffix}",
@@ -289,9 +305,20 @@ def lane2a_handoff(suffix: str, request_id: str) -> ApprovedTradeHandoff:
         time_in_force="DAY",
         entry_valid_until=EXPIRES,
         max_notional=Decimal("500"),
-        stop_loss_price=None,
-        stop_trigger_type=None,
-        take_profit_targets=(),
+        stop_loss_price=Decimal("180.00") if protected else None,
+        stop_trigger_type="STOP" if protected else None,
+        take_profit_targets=(
+            (
+                Lane2AProfitTarget(
+                    rank=1,
+                    price=Decimal("200.00"),
+                    quantity=Decimal("1"),
+                    percent=None,
+                ),
+            )
+            if protected
+            else ()
+        ),
         time_rules=(),
         host=PAPER_HOST,
         economic_authorization_ref="CURRENT_AAPL_BUY_1_LIMIT_DAY",

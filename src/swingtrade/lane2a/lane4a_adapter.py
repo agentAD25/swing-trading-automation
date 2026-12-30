@@ -153,7 +153,7 @@ class Lane4ACompatibility:
 
 @dataclass(frozen=True)
 class Lane4AFillEventMapping:
-    """Typed Lane 2A fill mapped onto Lane 4A v4 FillEvent identity."""
+    """Typed Lane 2A fill mapped onto Lane 4A v5 FillEvent identity."""
 
     broker_fill_id: str
     broker_order_id: str
@@ -187,7 +187,7 @@ def inspect_published_contract() -> Lane4ACompatibility:
 
 
 def fill_event_identity(broker_order_id: str, broker_fill_id: str, role: str) -> str:
-    """Lane 4A v4 fill identity is scoped to the exact broker order and role."""
+    """Lane 4A fill identity is scoped to the exact broker order and role."""
 
     if broker_order_id == "" or broker_fill_id == "" or role not in {"ENTRY", "EXIT"}:
         raise Lane2ARejected("FILL_EVENT_IDENTITY_REQUIRED")
@@ -206,7 +206,7 @@ def map_fill_event(
     bound_client_order_id: str | None = None,
     bound_broker_order_id: str | None = None,
 ) -> Lane4AFillEventMapping:
-    """Map a Lane 2A fill onto the v4 consumer FillEvent. Fail closed on gaps."""
+    """Map a Lane 2A fill onto the v5 consumer FillEvent. Fail closed on gaps."""
 
     if role == "EXIT":
         require_exit_fill_binding(

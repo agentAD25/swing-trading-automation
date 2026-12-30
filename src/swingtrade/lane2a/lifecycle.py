@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from typing import Any, cast
 
 from swingtrade.alpaca_paper_lifecycle import (
     ExecutableStatsEdgeInstruction,
@@ -42,7 +43,7 @@ from swingtrade.lane2a.contract import (
     validate_new_entry,
     validate_structure,
 )
-from swingtrade.lane2a.durability import DurableTradeRecord, SyntheticDurabilityPort
+from swingtrade.lane2a.durability import DurabilityPort, DurableTradeRecord
 from swingtrade.lane2a.errors import Lane2ARejected
 from swingtrade.lane2a.exits import (
     MarketObservation,
@@ -50,6 +51,7 @@ from swingtrade.lane2a.exits import (
     protection_status,
     target_plan,
 )
+from swingtrade.lane2a.native_oco import observation_from_broker_payload
 from swingtrade.persistence import canonical_decimal
 
 ENTRY_STATES = (
@@ -63,9 +65,7 @@ ENTRY_STATES = (
     "EXPIRED",
     "UNKNOWN",
 )
-RECOVERY_STATES = frozenset(
-    {"SUBMITTED", "ACKNOWLEDGED", "PARTIALLY_FILLED", "FILLED", "UNKNOWN"}
-)
+RECOVERY_STATES = frozenset({"SUBMITTED", "ACKNOWLEDGED", "PARTIALLY_FILLED", "FILLED", "UNKNOWN"})
 LEASE_OWNER = "lane2a-consumer"
 ACTIVE_COVERAGE = frozenset({"accepted", "new", "partially_filled", "filled"})
 
@@ -107,7 +107,7 @@ def run_approved_trade_lifecycle(
     handoff: ApprovedTradeHandoff,
     *,
     now: datetime,
-    durability: SyntheticDurabilityPort,
+    durability: DurabilityPort,
     broker: SyntheticLane2ABroker | None,
     grant: EconomicGrant | None = None,
     session: SessionFacts | None = None,
@@ -124,9 +124,9 @@ def run_approved_trade_lifecycle(
     """Consume an existing durable admission. Do not mint approval."""
 
     validate_structure(handoff)
-    record = durability.require_admitted_handoff(handoff)
-    durability.claim_outbox(handoff, lease_owner=LEASE_OWNER)
-    existing = record.entry_state in RECOVERY_STATES or record.client_order_id is not None
+    durability.require_admitted_handoff(handoff)
+    record = durability.claim_outbox(handoff, lease_owner=LEASE_OWNER)
+    existing = record.pre_dispatch_committed or record.entry_state in RECOVERY_STATES
     if existing:
         return _recover_existing(
             handoff,
@@ -151,18 +151,28 @@ def run_approved_trade_lifecycle(
         raise
 
     if not handoff.protection_requested() and not handoff.time_rules:
-        return _run_certified_entry(
+        if getattr(durability, "synthetic_boundary", False) is True:
+            return _run_certified_entry(
+                handoff,
+                durability,
+                now=now,
+                session=session,
+                observed=observed,
+                ledger=ledger,
+                open_writer=open_writer,
+                open_reader=open_reader,
+                commit=commit,
+                close=close,
+                synthetic=synthetic,
+            )
+        if broker is None or getattr(broker, "synthetic_boundary", False) is not True:
+            raise Lane2ARejected("SYNTHETIC_BOUNDARY_REQUIRED")
+        return _run_unprotected_adapter_entry(
             handoff,
             durability,
+            broker,
             now=now,
-            session=session,
-            observed=observed,
-            ledger=ledger,
-            open_writer=open_writer,
-            open_reader=open_reader,
-            commit=commit,
-            close=close,
-            synthetic=synthetic,
+            crash_after_post=crash_after_post,
         )
 
     if broker is None or getattr(broker, "synthetic_boundary", False) is not True:
@@ -182,7 +192,7 @@ def run_approved_trade_lifecycle(
 
 def _recover_existing(
     handoff: ApprovedTradeHandoff,
-    durability: SyntheticDurabilityPort,
+    durability: DurabilityPort,
     broker: SyntheticLane2ABroker | None,
     record: DurableTradeRecord,
     *,
@@ -224,7 +234,7 @@ def _recover_existing(
 
 def _run_certified_entry(
     handoff: ApprovedTradeHandoff,
-    durability: SyntheticDurabilityPort,
+    durability: DurabilityPort,
     *,
     now: datetime,
     session: SessionFacts | None,
@@ -261,7 +271,8 @@ def _run_certified_entry(
         session_id=handoff.campaign_id,
     )
     assert observed is not None
-    _intent, _identity, broker_id = identities(order, observed_at=observed.observed_at)
+    _intent, _identity, generated_id = identities(order, observed_at=observed.observed_at)
+    broker_id = _durable_entry_client_id(durability, handoff.source_instruction_id, generated_id)
     durability.persist_pre_dispatch(handoff.source_instruction_id, client_order_id=broker_id)
     durability.persist_state(
         handoff.source_instruction_id,
@@ -297,6 +308,14 @@ def _run_certified_entry(
         remaining_qty=record.accounting.open_position,
         protection_state="UNPROTECTED",
         client_order_id=result.broker_client_order_id,
+        broker_entry_id=result.broker_client_order_id,
+        fill_event_id=(
+            f"{result.broker_client_order_id}:entry:{canonical_decimal(filled)}"
+            if filled > 0
+            else None
+        ),
+        cumulative_qty=filled if filled > 0 else None,
+        role="ENTRY" if filled > 0 else None,
     )
     return ApprovedTradeResult(
         result.reason,
@@ -313,9 +332,33 @@ def _run_certified_entry(
     )
 
 
+def _run_unprotected_adapter_entry(
+    handoff: ApprovedTradeHandoff,
+    durability: DurabilityPort,
+    broker: SyntheticLane2ABroker,
+    *,
+    now: datetime,
+    crash_after_post: bool,
+) -> ApprovedTradeResult:
+    del now
+    client_id = _durable_entry_client_id(
+        durability, handoff.source_instruction_id, _client_id(handoff, "entry")
+    )
+    request = _entry_request(handoff, client_id, "NONE")
+    return _submit_entry(
+        handoff,
+        durability,
+        broker,
+        client_id=client_id,
+        request=request,
+        crash_after_post=crash_after_post,
+        protection_pending=False,
+    )
+
+
 def _run_protected_entry(
     handoff: ApprovedTradeHandoff,
-    durability: SyntheticDurabilityPort,
+    durability: DurabilityPort,
     broker: SyntheticLane2ABroker,
     *,
     now: datetime,
@@ -329,14 +372,40 @@ def _run_protected_entry(
     require_whole_share_allocation(handoff.quantity, allocations)
     if plan.model == "SEQUENTIAL_OCO_AFTER_FILL" and not grant.allow_multi_target:
         raise Lane2ARejected("MULTI_TARGET_UNAUTHORIZED")
-    client_id = _client_id(handoff, "entry")
+    client_id = _durable_entry_client_id(
+        durability, handoff.source_instruction_id, _client_id(handoff, "entry")
+    )
     request = _entry_request(handoff, client_id, plan.model)
+    result = _submit_entry(
+        handoff,
+        durability,
+        broker,
+        client_id=client_id,
+        request=request,
+        crash_after_post=crash_after_post,
+        protection_pending=True,
+    )
+    if result.entry_state == "FILLED":
+        _account_native_protection(handoff, durability, broker, client_id, plan.native)
+    return durability_result(handoff, durability, result)
+
+
+def _submit_entry(
+    handoff: ApprovedTradeHandoff,
+    durability: DurabilityPort,
+    broker: SyntheticLane2ABroker,
+    *,
+    client_id: str,
+    request: dict[str, object],
+    crash_after_post: bool,
+    protection_pending: bool,
+) -> ApprovedTradeResult:
     durability.persist_pre_dispatch(handoff.source_instruction_id, client_order_id=client_id)
     durability.persist_state(
         handoff.source_instruction_id,
         entry_state="SUBMITTED",
         client_order_id=client_id,
-        protection_state="PROTECTION_PENDING",
+        protection_state="PROTECTION_PENDING" if protection_pending else "UNPROTECTED",
     )
     try:
         if crash_after_post:
@@ -347,13 +416,13 @@ def _run_protected_entry(
             handoff.source_instruction_id,
             entry_state="UNKNOWN",
             last_outcome="UNKNOWN",
-            protection_state="PROTECTION_PENDING",
+            protection_state="PROTECTION_PENDING" if protection_pending else "UNPROTECTED",
             remaining_qty=Decimal("0"),
         )
         return ApprovedTradeResult(
             "BROKER_OUTCOME_UNKNOWN",
             "UNKNOWN",
-            "PROTECTION_PENDING",
+            "PROTECTION_PENDING" if protection_pending else "UNPROTECTED",
             1,
             False,
             client_id,
@@ -374,13 +443,14 @@ def _run_protected_entry(
             fill_event_id(response, fallback=f"{client_id}:entry:{filled_qty}"),
             filled_qty,
         )
-    protection = "PROTECTION_PENDING"
-    if state == "FILLED":
+    protection = "PROTECTION_PENDING" if protection_pending else "UNPROTECTED"
+    if protection_pending and state == "FILLED":
         protection = _protection_from_broker(response)
         if protection != "PROTECTED":
             protection = "PROTECTION_GAP"
-    elif state == "PARTIALLY_FILLED":
+    elif protection_pending and state == "PARTIALLY_FILLED":
         protection = "PROTECTION_GAP"
+    event = fill_event_id(response, fallback=f"{client_id}:entry:{filled_qty}")
     durability.persist_state(
         handoff.source_instruction_id,
         entry_state=state,
@@ -390,6 +460,10 @@ def _run_protected_entry(
         protection_state=protection,
         broker_entry_id=str(response.get("id", "")),
         client_order_id=client_id,
+        fill_event_id=event if filled_qty > 0 else None,
+        broker_order_id=str(response.get("id", "")),
+        cumulative_qty=filled_qty if filled_qty > 0 else None,
+        role="ENTRY" if filled_qty > 0 else None,
     )
     return ApprovedTradeResult(
         state,
@@ -408,7 +482,7 @@ def _run_protected_entry(
 
 def confirm_entry_fill(
     handoff: ApprovedTradeHandoff,
-    durability: SyntheticDurabilityPort,
+    durability: DurabilityPort,
     broker: SyntheticLane2ABroker,
     *,
     filled_qty: Decimal,
@@ -445,7 +519,22 @@ def confirm_entry_fill(
         remaining_qty=record.accounting.open_position,
         protection_state=protection,
         last_outcome=state,
+        broker_entry_id=str(response.get("id", "")),
+        client_order_id=record.client_order_id,
+        fill_event_id=event if qty > 0 else None,
+        broker_order_id=str(response.get("id", "")),
+        cumulative_qty=qty if qty > 0 else None,
+        role="ENTRY" if qty > 0 else None,
     )
+    if handoff.protection_requested() and state == "FILLED" and record.client_order_id:
+        plan = classify_protection(handoff)
+        _account_native_protection(
+            handoff,
+            durability,
+            broker,
+            record.client_order_id,
+            plan.native,
+        )
     return ApprovedTradeResult(
         state,
         state,
@@ -463,7 +552,7 @@ def confirm_entry_fill(
 
 def trigger_protective_leg(
     handoff: ApprovedTradeHandoff,
-    durability: SyntheticDurabilityPort,
+    durability: DurabilityPort,
     broker: SyntheticLane2ABroker,
     *,
     leg: str,
@@ -508,21 +597,19 @@ def trigger_protective_leg(
 
 def manage_time_exit(
     handoff: ApprovedTradeHandoff,
-    durability: SyntheticDurabilityPort,
+    durability: DurabilityPort,
     broker: SyntheticLane2ABroker | None,
     *,
     now: datetime,
     observation: MarketObservation | None,
     grant: EconomicGrant,
 ) -> ApprovedTradeResult:
-    return _manage_exits(
-        handoff, durability, broker, now=now, observation=observation, grant=grant
-    )
+    return _manage_exits(handoff, durability, broker, now=now, observation=observation, grant=grant)
 
 
 def observe_exit_fill(
     handoff: ApprovedTradeHandoff,
-    durability: SyntheticDurabilityPort,
+    durability: DurabilityPort,
     broker: SyntheticLane2ABroker,
     *,
     filled_qty: Decimal,
@@ -569,7 +656,7 @@ def observe_exit_fill(
 
 def _manage_exits(
     handoff: ApprovedTradeHandoff,
-    durability: SyntheticDurabilityPort,
+    durability: DurabilityPort,
     broker: SyntheticLane2ABroker | None,
     *,
     now: datetime,
@@ -625,9 +712,7 @@ def _manage_exits(
     if record.accounting.open_position <= 0:
         return _result_from_record(record, reason="POSITION_ALREADY_CLOSED")
     record.accounting.reserve_exit(decision.close_quantity)
-    durability.record_exit_intent(
-        handoff.source_instruction_id, decision.once_only_id, "SUBMITTED"
-    )
+    durability.record_exit_intent(handoff.source_instruction_id, decision.once_only_id, "SUBMITTED")
     exit_client = _client_id(handoff, f"exit:{decision.once_only_id}")
     request = _exit_request(handoff, exit_client, decision.close_quantity)
     try:
@@ -672,7 +757,7 @@ def _manage_exits(
 
 def _reconcile(
     handoff: ApprovedTradeHandoff,
-    durability: SyntheticDurabilityPort,
+    durability: DurabilityPort,
     broker: SyntheticLane2ABroker | None,
     client_order_id: str | None,
 ) -> ApprovedTradeResult:
@@ -728,6 +813,15 @@ def _reconcile(
         protection_state=protection,
         last_outcome=state,
         broker_entry_id=str(found.get("id", "")),
+        client_order_id=client_order_id,
+        fill_event_id=(
+            fill_event_id(found, fallback=f"{client_order_id}:entry:{canonical_decimal(qty)}")
+            if qty > 0
+            else None
+        ),
+        broker_order_id=str(found.get("id", "")),
+        cumulative_qty=qty if qty > 0 else None,
+        role="ENTRY" if qty > 0 else None,
     )
     return ApprovedTradeResult(
         "RECONCILED",
@@ -744,9 +838,7 @@ def _reconcile(
     )
 
 
-def _entry_request(
-    handoff: ApprovedTradeHandoff, client_id: str, model: str
-) -> dict[str, object]:
+def _entry_request(handoff: ApprovedTradeHandoff, client_id: str, model: str) -> dict[str, object]:
     request: dict[str, object] = {
         "symbol": handoff.instrument,
         "qty": canonical_decimal(handoff.quantity),
@@ -833,6 +925,111 @@ def _map_lane2_outcome(outcome: str) -> str:
     return mapping.get(outcome, outcome if outcome in ENTRY_STATES else "UNKNOWN")
 
 
+def _durable_entry_client_id(durability: DurabilityPort, instruction_id: str, fallback: str) -> str:
+    record = durability.restart_view(instruction_id)
+    if record.client_order_id:
+        return record.client_order_id
+    return fallback
+
+
+def durability_result(
+    handoff: ApprovedTradeHandoff,
+    durability: DurabilityPort,
+    result: ApprovedTradeResult,
+) -> ApprovedTradeResult:
+    record = durability.restart_view(handoff.source_instruction_id)
+    protection = result.protection_state
+    if record.blocked_reason == "EXECUTION_FROZEN":
+        protection = "PROTECTION_GAP"
+    return ApprovedTradeResult(
+        result.reason,
+        record.entry_state if record.entry_state in ENTRY_STATES else result.entry_state,
+        protection,
+        result.submit_calls,
+        False,
+        record.client_order_id or result.client_order_id,
+        record.filled_qty if record.filled_qty > 0 else result.filled_qty,
+        record.accounting.open_position,
+        result.lane2_lifecycle,
+        record.accounting.unfilled_entry_qty,
+        record.accounting.open_position,
+    )
+
+
+def _account_native_protection(
+    handoff: ApprovedTradeHandoff,
+    durability: DurabilityPort,
+    broker: SyntheticLane2ABroker,
+    client_id: str,
+    native: bool,
+) -> None:
+    persist_oco = getattr(durability, "persist_native_oco_evidence", None)
+    reserve_exit = getattr(durability, "reserve_exit", None)
+    bind_exit = getattr(durability, "bind_exit_order", None)
+    persist_coverage = getattr(durability, "persist_coverage_evidence", None)
+    if not all(callable(item) for item in (persist_oco, reserve_exit, bind_exit, persist_coverage)):
+        return
+    persist_oco_fn = cast(Callable[..., Any], persist_oco)
+    reserve_exit_fn = cast(Callable[..., Any], reserve_exit)
+    bind_exit_fn = cast(Callable[..., Any], bind_exit)
+    persist_coverage_fn = cast(Callable[..., Any], persist_coverage)
+    parent = broker.lookup(client_id)
+    if parent is None or not native:
+        return
+    observation = observation_from_broker_payload(
+        parent,
+        account_binding=str(getattr(durability, "account_binding", "")),
+        reservation_id_stop=f"{handoff.source_instruction_id}:stop",
+        reservation_id_target=f"{handoff.source_instruction_id}:target",
+        synthetic_boundary=True,
+    )
+    persist_oco_fn(
+        handoff.source_instruction_id,
+        evidence_id=f"oco:{observation.coverage_group}",
+        coverage_group=observation.coverage_group,
+        reservation_id_a=observation.reservation_id_a,
+        reservation_id_b=observation.reservation_id_b,
+        client_order_id_a=observation.client_order_id_a,
+        client_order_id_b=observation.client_order_id_b,
+        broker_order_id_a=observation.broker_order_id_a,
+        broker_order_id_b=observation.broker_order_id_b,
+        observation=observation,
+    )
+    reserve_exit_fn(
+        handoff.source_instruction_id,
+        reservation_id=observation.reservation_id_a,
+        exit_kind="STOP",
+        quantity=handoff.quantity,
+        client_order_id=observation.client_order_id_a,
+        coverage_group=observation.coverage_group,
+    )
+    reserve_exit_fn(
+        handoff.source_instruction_id,
+        reservation_id=observation.reservation_id_b,
+        exit_kind="TARGET",
+        quantity=handoff.quantity,
+        client_order_id=observation.client_order_id_b,
+        coverage_group=observation.coverage_group,
+    )
+    bind_exit_fn(
+        handoff.source_instruction_id,
+        reservation_id=observation.reservation_id_a,
+        broker_order_id=observation.broker_order_id_a,
+        client_order_id=observation.client_order_id_a,
+    )
+    bind_exit_fn(
+        handoff.source_instruction_id,
+        reservation_id=observation.reservation_id_b,
+        broker_order_id=observation.broker_order_id_b,
+        client_order_id=observation.client_order_id_b,
+    )
+    persist_coverage_fn(
+        handoff.source_instruction_id,
+        coverage_group=observation.coverage_group,
+        reservation_ids=(observation.reservation_id_a, observation.reservation_id_b),
+    )
+
+
 def _client_id(handoff: ApprovedTradeHandoff, role: str) -> str:
     payload = "|".join(
         (
@@ -872,7 +1069,7 @@ def _result_from_record(record: DurableTradeRecord, *, reason: str) -> ApprovedT
 
 def apply_multi_target_fill(
     handoff: ApprovedTradeHandoff,
-    durability: SyntheticDurabilityPort,
+    durability: DurabilityPort,
     *,
     rank: int,
     filled_qty: Decimal,
@@ -907,18 +1104,16 @@ def apply_multi_target_fill(
         filled = broker.fill(exit_client, filled_qty)
         event = str(filled.get("fill_event_id") or event)
     record.accounting.apply_exit_fill(event, record.accounting.cumulative_exit_fills + filled_qty)
-    record.accounting.fill_events[
-        f"{handoff.source_instruction_id}:target:{rank}:{filled_qty}"
-    ] = filled_qty
+    record.accounting.fill_events[f"{handoff.source_instruction_id}:target:{rank}:{filled_qty}"] = (
+        filled_qty
+    )
     remaining = record.accounting.open_position
     protection = "CLOSED" if remaining == 0 else "PROTECTION_GAP"
     if remaining > 0 and record.protection_state == "PROTECTED":
         protection = "PROTECTED"
     if remaining > 0:
         protection = "PROTECTION_GAP"
-    durability.record_exit_intent(
-        handoff.source_instruction_id, f"target-{rank}", "FILLED"
-    )
+    durability.record_exit_intent(handoff.source_instruction_id, f"target-{rank}", "FILLED")
     durability.persist_state(
         handoff.source_instruction_id,
         entry_state="FILLED",
