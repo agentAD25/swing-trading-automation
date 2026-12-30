@@ -3,6 +3,101 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 1 P2 PR #186 arrival metadata onto canonical 1505d59
+Lane 1 history-preserving merge of independently verified PR #186 arrival-metadata successor `91129314` onto canonical PR #192 `1505d59`. Telemetry ADR-0019 Option A remains Accepted and is distinct from Lane 3A custody ADR-0019. `research_delivery.py` records optional HMAC-sealed arrival metadata best-effort after inspect, authenticated publish, and mandatory ADR-0014 research persist. Isolated metadata faults become `TELEMETRY_GAP`. Writer, historical recovery, Lane 4A v5, and Lane 2A remain. No provider, operational database, scheduler, or broker operations. Independent verification of this descendant is not claimed in this paragraph.
+
+## 2026-12-28 — Lane 1 ADR-0019 arrival-metadata Option A acceptance record
+
+### Scope
+
+Record already-issued Operator decision
+`OPERATOR_ADR0019_STATSEDGE_ARRIVAL_METADATA_OPTION_A_ACCEPTED` on a
+separate descendant of the PR #186/`e95fe0c` merge. Do not rewrite
+certified `b229d539`. Do not promote canonical main.
+
+### Policy distinction
+
+Telemetry ADR file `docs/adr/0019-statsedge-arrival-metadata.md` is now
+Accepted Option A. Lane 3A custody ADR-0019 remains a distinct filename
+and a distinct Operator token. Neither identity is renumbered. This is
+not Windows Gmail deployment and not a scheduler change.
+
+## 2026-12-28 — Lane 1 PR #186 onto e95fe0c history-preserving merge
+
+### Scope
+
+Merge independently verified PR #186 arrival-metadata source `b229d539`
+onto canonical `e95fe0c` without rewriting specialist source and without
+promoting canonical main.
+
+### Evidence
+
+The only content conflict was docs/CURRENT_STATE.md. ENGINEERING_JOURNAL.md auto-merged. PR #191 DRY_RUN preservation remains.
+Writer blob `b84e9990` remains. Optional HMAC-sealed arrival metadata remains
+isolated from authenticated publication and ADR-0014 research persistence.
+Parent PASS `ac914429-871d-406b-be34-f4cf7aae0062` is not transferred.
+Lane 2 `e95fe0c` acceptance packet and production Gmail checkout are
+untouched. No Gmail network, scheduler, broker, or `LIVE` activity.
+
+## 2026-12-24 — Lane 3 privacy-minimized StatsEdge arrival metadata
+
+Parent canonical `origin/main` is
+`f081791705498fff14bf064e9ef2357307f83ad4`, tree
+`017fc4cd055a7b53346f41f92aa599fe75b07010`. Isolated worktree
+`D:\swing-trading-automation-lane3-arrival-metadata`, branch
+`cursor/lane3-statsedge-arrival-metadata`. Protected Gmail checkout
+`D:\swing-trading-automation` at `70e20d19` was not modified.
+
+A 2026-12-24 read-only cadence review could not compute Evening Note
+arrival percentiles because ADR-0014 coarsens `received_at` to a date
+and stdout is not retained. This descendant records prospective
+non-body metadata from already-authorized acquisition responses:
+HMAC identity (digest is HMAC input only), Gmail internal unix when the
+Eastern `_eastern` stamp is present, weekday, subject class
+(`EVENING_NOTE` / `INTRADAY_ALERT` / `OTHER` / `UNKNOWN`), trade-idea
+class, entry/stop/target presence, amendment flag, processing time, and
+schema `lane3.arrival.1`. Header Date is `UNOBSERVED`, not invented.
+Missing versus observed-absent is explicit.
+
+The hook is `ResearchCandidateStore.deliver`, which already runs before
+`on_completed`. Certified Gmail pilot blob
+`4a193800011f69a96f943a51f75b4627fe8a443a` is unchanged, so Dual S+A
+Gmail public-authorization rebind is not required. Metadata-write
+failure raises into research delivery so the Gmail checkpoint does not
+advance. Atomic tmp+replace, current-user ACL helper, 90-day retention,
+capacity 4096, and fail-closed tamper match the ADR-0014 store. No extra
+Gmail GET. No publisher or broker import. Lane 3A is untouched. The
+six-slot Task Scheduler cadence is unchanged. Proposed ADR-0019 is not
+Accepted and is not a deploy grant.
+
+Focused offline tests `tests/group4_email/test_arrival_metadata.py` (14
+passed) and `tests/group4_email/test_research_delivery.py` (37 passed,
+including capacity). Ruff passed on the touched files. Mypy `--strict
+--follow-imports=silent` passed on `arrival_metadata.py`. No Gmail call,
+PostgreSQL write, Alpaca POST, or LIVE path. This entry does not embed
+its own hash.
+
+## 2026-12-24 — Lane 3 PR #186 arrival-metadata failure isolation
+
+Operator-directed revision of Proposed ADR-0019 Option A. Optional
+scheduling metadata must not independently prevent authentic StatsEdge
+inspection, authenticated publication, or required research persistence.
+Accepted ADR-0014 remains the checkpoint contract for research evidence.
+No accepted ADR conflict was found.
+
+`ResearchCandidateStore.deliver` now inspects, publishes, and persists
+research first, then `ArrivalMetadataStore.observe`. Isolated
+`ArrivalMetadataRejected` codes become `NO_ORDER_ARRIVAL_GAP` telemetry
+rows. Tampered `arrival-metadata.json` is left in place. Capacity
+exhaustion is a gap, not a poll abort. `observe_maintain` no longer
+raises into `poll-once`. Mandatory research HMAC tamper still fail-closes
+checkpoint. Certified Gmail pilot blob
+`4a193800011f69a96f943a51f75b4627fe8a443a` is unchanged. Predecessor
+verifier `05886004-8d19-4b5d-be48-9e274b03a3d8` is not reused. Six-slot
+Task Scheduler, Lane 3A, Lane 2 broker path, and protected checkout
+`70e20d19` are unchanged. ADR-0019 remains Proposed. This entry does
+not embed its own hash.
+
 ## 2026-12-30 — Lane 1 P0 combined: absorb PR #188 successor 481f6c9 native OCO
 Lane 1 combined candidate absorbs GitHub PR #188 successor `481f6c9` onto `5f75b83`. Native OCO nested observation and over-reserve denial are included. In-tree Lane 4A combined-test path is preserved. Prior independent PASS of `5f75b83` does not transfer. No provider, operational database, or broker operations.
 
