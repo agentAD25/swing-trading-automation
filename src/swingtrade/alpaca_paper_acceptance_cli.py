@@ -544,6 +544,11 @@ def classify_operational_sitting(
     commit_factory = commit if callable(commit) else production_commit
     close_factory = close if callable(close) else (production_close if production else None)
     try:
+        observe_order = None
+        if synthetic is None:
+            from swingtrade.alpaca_paper_broker_read import observe_client_order
+
+            observe_order = observe_client_order
         result = invoke_operational_lifecycle(
             order,
             session,
@@ -554,10 +559,10 @@ def classify_operational_sitting(
             open_reader=reader_factory,
             commit=commit_factory,
             close=close_factory,
-
             synthetic=synthetic,
             release_id=release_id,
             close_context=close_context,
+            observe_order=observe_order,
         )
         lines.append(f"LIFECYCLE={result.reason}")
         lines.append(f"SUBMIT_CALLS={result.submit_calls}")

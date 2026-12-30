@@ -36,6 +36,7 @@ from swingtrade.alpaca_paper_standing_authorization import (
 from swingtrade.alpaca_paper_unattended_runtime import process_instruction
 
 PRODUCTION_ACTIVATION = False
+LANE2A_PROTECTIVE_ROUTES_ENABLED = False
 ACTIVATION_DECISION = "OPERATOR_LANE2_STANDING_PAPER_RUNTIME_AUTHORIZED"
 ACTIVATION_CAMPAIGN_ID = "paper-campaign-1"
 ACTIVATION_RUNTIME = "lane2-paper-standing"
@@ -476,6 +477,7 @@ def classify_unattended_sitting(
         commit=production_commit,
         close=production_close,
         release_id=release_id,
+        observe_order=_observe_production_order,
     )
     submitted = result.submit_calls == 1
     acknowledged = result.reason in {"ACKNOWLEDGED", "FILL"}
@@ -624,6 +626,7 @@ def classify_unattended_statsedge_sitting(
         commit=production_commit,
         close=production_close,
         release_id=release_id,
+        observe_order=_observe_production_order,
     )
     submitted = result.submit_calls == 1
     acknowledged = result.reason in {"ACKNOWLEDGED", "FILL"}
@@ -822,12 +825,12 @@ def reconcile_uncertain_submission(submission_state: str) -> dict[str, object]:
 def _observe_production_order(broker_client_order_id: str) -> object:
     """Read one PAPER order by client identity. This does not submit."""
 
-    from swingtrade.alpaca_paper_broker_read import read_paper_broker
+    from swingtrade.alpaca_paper_broker_read import BrokerReadError, observe_client_order
 
-    decision = read_paper_broker("order_client", client_order_id=broker_client_order_id)
-    if decision.observation is None:
-        raise GrantError("ORDER_UNCONFIRMED")
-    return decision.observation
+    try:
+        return observe_client_order(broker_client_order_id)
+    except BrokerReadError as error:
+        raise GrantError(error.reason) from None
 
 
 def reconcile_published_acknowledged_fill(
@@ -980,6 +983,54 @@ def reconcile_published_acknowledged_fill(
         "filled_avg_price": filled_avg_price,
         "live": "DENIED",
         "production": True,
+    }
+
+
+def consume_published_lane2a_handoff(
+    handoff: object | None = None,
+    *,
+    now: datetime | None = None,
+) -> dict[str, object] | None:
+    """Validate a published Lane 2A handoff. Protective routes stay denied."""
+
+    if handoff is None:
+        return None
+    current = datetime.now(UTC) if now is None else now
+    from swingtrade.lane2a.contract import ApprovedTradeHandoff
+    from swingtrade.lane2a.errors import Lane2ARejected
+    from swingtrade.lane2a.lifecycle import consume_approved_trade
+
+    if not isinstance(handoff, ApprovedTradeHandoff):
+        return {
+            "status": "BLOCKED",
+            "reason": "HANDOFF_REJECTED",
+            "submit_calls": 0,
+            "live": "DENIED",
+        }
+    try:
+        consume_approved_trade(handoff, now=current)
+    except Lane2ARejected as error:
+        return {
+            "status": "BLOCKED",
+            "reason": error.reason,
+            "submit_calls": 0,
+            "live": "DENIED",
+        }
+    if (
+        handoff.protection_requested() or handoff.time_rules
+    ) and not LANE2A_PROTECTIVE_ROUTES_ENABLED:
+        return {
+            "status": "BLOCKED",
+            "reason": "PROTECTIVE_ROUTES_DISABLED",
+            "submit_calls": 0,
+            "live": "DENIED",
+        }
+    return {
+        "status": "HANDOFF_VALIDATED",
+        "reason": "ENTRY_ONLY",
+        "submit_calls": 0,
+        "live": "DENIED",
+        "instruction_id": handoff.source_instruction_id,
     }
 
 
@@ -1287,6 +1338,17 @@ def run_scheduled_cycle() -> int:
                 "live": "DENIED",
             },
         )
+    handoff = consume_published_lane2a_handoff()
+    if handoff is not None and handoff.get("status") == "BLOCKED":
+        return emit_unattended_cycle_report(
+            CYCLE_BLOCKED,
+            {
+                "status": "BLOCKED",
+                "reason": str(handoff.get("reason", "PROTECTIVE_ROUTES_DISABLED")),
+                "submit_calls": 0,
+                "live": "DENIED",
+            },
+        )
     try:
         discovered = discover_unattended_statsedge_instruction()
     except GrantError as error:
@@ -1311,6 +1373,16 @@ def run_scheduled_cycle() -> int:
             discovered=None,
         )
         return emit_unattended_cycle_report(outcome, terminal)
+    if fill is not None and fill.get("instruction_id") == discovered.get("instruction_id"):
+        return emit_unattended_cycle_report(
+            CYCLE_FILL_RECONCILED if fill.get("reason") == "FILL" else CYCLE_UNCERTAIN,
+            {
+                "status": "FILL" if fill.get("reason") == "FILL" else "BLOCKED",
+                "reason": "FILL" if fill.get("reason") == "FILL" else "RECONCILE_REQUIRED",
+                "submit_calls": 0,
+                "live": "DENIED",
+            },
+        )
     consumed = dispatch_production(discovered)
     outcome, terminal = classify_scheduled_cycle_outcome(
         activation=activation,

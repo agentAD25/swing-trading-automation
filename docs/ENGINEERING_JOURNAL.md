@@ -3,6 +3,9 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 2 autonomous broker runtime and terminal fill persistence
+Lane 2 candidate from canonical `fd568a2bd1b05aaa00cd7bece67442c2326747c0` / `200e1e78ee2522234e21b93e41b6d3809d0b2c87`. The attended MARKET close runner classified a submitted SELL as `ACKNOWLEDGED_FILL_PENDING` because the attended CLI persisted ACKNOWLEDGED from the POST response and did not call `reconcile_acknowledged_fill`. Durable close later became FILL through scheduled `reconcile_published_acknowledged_fill`. This candidate persists a correctly bound broker-observed terminal fill on the attended and unattended production paths without another submission. Native broker serialization covers simple LIMIT DAY, bracket, OTO, and OCO. Protective routes and the operational scheduler remain disabled. ADR-0020 remains Proposed. Historical MARKET close packet is unchanged. No broker POST, operational PostgreSQL mutation, or LIVE.
+
 ## 2026-12-30 — Lane 1 P0 isolated combine PR #193 MARKET onto canonical 16760c01
 Lane 1 isolated history-preserving merge of independently certified Lane 2 PR #193 `e352dc94163778962fd0127838f4cb2d99d368f7` / `9c7228bdb35b43efa54e5f0d4a6924d3e080d7f5` onto canonical combined `16760c01c5fb010d070a0f6e282b27e775a53544` / `3356aaecf0361485495d0ec5f7cf3d6d163127e3`. GitHub `main` is already `16760c01` after `--ff-only`. Independent verifier `7517ca64-1185-4048-a37b-2874c0394b07` `INDEPENDENT_EXACT_TREE_PASS` does not transfer to this new tree. Writer blob becomes `fd70733`. ADR-0021 remains Proposed. Conflicts were coordinator CURRENT_STATE and ENGINEERING_JOURNAL. Specialist PR #193 branch is untouched. No Gmail, OAuth, operational PostgreSQL, broker submission, or LIVE. Independent verification of this descendant is not claimed in this paragraph.
 

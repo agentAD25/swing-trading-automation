@@ -31,7 +31,6 @@ from swingtrade.alpaca_paper_lifecycle import (
     operational_order_gate,
 )
 from swingtrade.alpaca_paper_order_sim import SYMBOL
-from swingtrade.persistence import canonical_decimal
 
 PAPER_ORDER_URL = f"https://{PAPER_HOST}/v2/orders"
 PAPER_LOOKUP_URL = f"https://{PAPER_HOST}/v2/orders:by_client_order_id"
@@ -144,29 +143,34 @@ def build_paper_order_request(
         raise GrantError("CLIENT_ORDER_ID_REJECTED")
     if order.side not in {"BUY", "SELL"}:
         raise GrantError("SHORT_SALE_DENIED")
+    from swingtrade.alpaca_paper_broker_serialize import (
+        serialize_simple_limit_day,
+        serialize_simple_market_sell,
+    )
+
     if order.order_type == "MARKET":
         if order.side != "SELL" or order.limit_price is not None:
             raise GrantError("ORDER_TYPE_REJECTED")
-        return {
-            "symbol": order.symbol,
-            "qty": canonical_decimal(order.quantity),
-            "side": "sell",
-            "type": "market",
-            "time_in_force": "day",
-            "extended_hours": False,
-            "client_order_id": broker_client_order_id,
-        }
+        return serialize_simple_market_sell(
+            symbol=order.symbol,
+            quantity=order.quantity,
+            client_order_id=broker_client_order_id,
+            host=order.host,
+        )
     if order.order_type != "LIMIT" or order.limit_price is None:
         raise GrantError("ORDER_TYPE_REJECTED")
-    return {
-        "symbol": order.symbol,
-        "qty": canonical_decimal(order.quantity),
-        "side": "sell" if order.side == "SELL" else "buy",
-        "type": "limit",
-        "time_in_force": "day",
-        "limit_price": canonical_decimal(order.limit_price),
-        "client_order_id": broker_client_order_id,
-    }
+    body = serialize_simple_limit_day(
+        symbol=order.symbol,
+        quantity=order.quantity,
+        side=order.side,
+        limit_price=order.limit_price,
+        client_order_id=broker_client_order_id,
+        extended_hours=False,
+        host=order.host,
+    )
+    # Current certified LIMIT DAY dispatch omits the default-false field.
+    body.pop("extended_hours", None)
+    return body
 
 
 def paper_order_lookup_url(broker_client_order_id: str) -> str:
