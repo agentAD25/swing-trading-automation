@@ -94,9 +94,15 @@ def verify_trusted_operational_release(
         return "HOST_DENIED"
     if order.symbol != SYMBOL or order.quantity != MAX_QTY:
         return "ECONOMIC_BOUNDARY_REJECTED"
-    if order.order_type != "LIMIT" or order.time_in_force != "DAY":
+    if order.time_in_force != "DAY":
         return "ECONOMIC_BOUNDARY_REJECTED"
-    if order.limit_price > MAX_NOTIONAL:
+    if order.order_type == "LIMIT":
+        if order.limit_price is None or order.limit_price > MAX_NOTIONAL:
+            return "ECONOMIC_BOUNDARY_REJECTED"
+    elif order.order_type == "MARKET":
+        if order.side != "SELL" or order.limit_price is not None:
+            return "ECONOMIC_BOUNDARY_REJECTED"
+    else:
         return "ECONOMIC_BOUNDARY_REJECTED"
     try:
         require_accepted_writer()

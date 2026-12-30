@@ -144,6 +144,20 @@ def build_paper_order_request(
         raise GrantError("CLIENT_ORDER_ID_REJECTED")
     if order.side not in {"BUY", "SELL"}:
         raise GrantError("SHORT_SALE_DENIED")
+    if order.order_type == "MARKET":
+        if order.side != "SELL" or order.limit_price is not None:
+            raise GrantError("ORDER_TYPE_REJECTED")
+        return {
+            "symbol": order.symbol,
+            "qty": canonical_decimal(order.quantity),
+            "side": "sell",
+            "type": "market",
+            "time_in_force": "day",
+            "extended_hours": "false",
+            "client_order_id": broker_client_order_id,
+        }
+    if order.order_type != "LIMIT" or order.limit_price is None:
+        raise GrantError("ORDER_TYPE_REJECTED")
     return {
         "symbol": order.symbol,
         "qty": canonical_decimal(order.quantity),

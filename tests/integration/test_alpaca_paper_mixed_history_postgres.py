@@ -1048,6 +1048,263 @@ def test_track_c_public_cli_recovers_mixed_history_and_submits_once(
         engine.dispose()
 
 
+def test_track_c_public_cli_market_close_recovers_mixed_history_and_submits_once(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    engine = _engine()
+    created: list[str] = []
+    campaign = f"camp{uuid4().hex[:8]}"
+    account = f"acct{uuid4().hex[:8]}"
+    now = datetime(2026, 12, 28, 15, 0, tzinfo=UTC)
+    started = now - timedelta(minutes=10)
+    calls: list[dict[str, str]] = []
+    close_id = f"direct_aapl_close_{uuid4().hex[:8]}"
+    try:
+        _insert_dry_run(engine, created)
+        _insert_preservation_stub(engine, created)
+        _parent_order, parent_intent = _admit(
+            engine,
+            campaign=campaign,
+            account=account,
+            instruction=_PARENT,
+            observed_at=_DAY1,
+            limit_price=Decimal("342"),
+            created=created,
+        )
+        _progress(engine, parent_intent.intent_id, outcome="FILL")
+        standing = tmp_path / "swing-trading" / "lane2-paper-standing"
+        standing.mkdir(parents=True)
+        (standing / "close-only-sell.json").write_text(
+            json.dumps(
+                {
+                    "decision": "OPERATOR_LANE2_STANDING_CLOSE_ONLY_SELL_AMENDMENT_AUTHORIZED",
+                    "close_only_sell": True,
+                    "allow_short": False,
+                    "unattended_sell": False,
+                    "attended_market_close": True,
+                    "max_sell_qty": "1",
+                    "host": "paper-api.alpaca.markets",
+                    "instrument": "AAPL",
+                    "live": "DENIED",
+                    "revoked": False,
+                    "expires_at": "2027-01-04T16:42:11Z",
+                }
+            ),
+            encoding="utf-8",
+        )
+        (standing / "attended-close-only-sell.json").write_text(
+            json.dumps(
+                {
+                    "decision": "OPERATOR_LANE2_ATTENDED_CLOSE_ONLY_SELL_AUTHORIZED",
+                    "instruction_id": close_id,
+                    "parent_instruction_id": _PARENT,
+                    "account_id": account,
+                    "campaign_id": campaign,
+                    "host": "paper-api.alpaca.markets",
+                    "live": "DENIED",
+                    "revoked": False,
+                    "order_type": "MARKET",
+                    "expires_at": "2027-01-04T16:42:11Z",
+                }
+            ),
+            encoding="utf-8",
+        )
+        identity = {"commit": "a" * 40, "tree": "b" * 40, "status": "VERIFIED"}
+        grant = type("G", (), {"grant_id": campaign, "account_id": account})()
+
+        def _open_prod() -> object:
+            return _open(engine)
+
+        def _commit_prod(connection: object) -> None:
+            connection.commit()  # type: ignore[attr-defined]
+
+        def _close_prod(connection: object) -> None:
+            connection.close()  # type: ignore[attr-defined]
+
+        def _https(method: str, url: str, payload: bytes) -> dict[str, object]:
+            assert method == "POST"
+            assert url == "https://paper-api.alpaca.markets/v2/orders"
+            body = json.loads(payload.decode("utf-8"))
+            request = {str(key): str(value) for key, value in body.items()}
+            calls.append(request)
+            return {
+                "status": "filled",
+                "client_order_id": request["client_order_id"],
+                "symbol": "AAPL",
+                "id": "paper-close-market-1",
+                "filled_qty": "1",
+                "filled_avg_price": "341.90",
+            }
+
+        observed = ObservationSet(
+            account_id=account,
+            clock_open=True,
+            asset_tradable=True,
+            position=Decimal("1"),
+            open_orders=0,
+            day_count=0,
+            campaign_count=1,
+            observed_at=now,
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_grant.program_data_directory", lambda: tmp_path
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_close_only.program_data_directory", lambda: tmp_path
+        )
+        for target in (
+            "swingtrade.alpaca_paper_acceptance_cli.checkout_identity",
+            "swingtrade.alpaca_paper_m13_acceptance.checkout_identity",
+            "swingtrade.alpaca_paper_evidence.checkout_identity",
+            "swingtrade.alpaca_paper_operational_release.checkout_identity",
+        ):
+            monkeypatch.setattr(target, lambda: identity)
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_acceptance_cli.authorize_campaign", lambda: grant
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_lifecycle.authorize_campaign", lambda: grant
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_campaign.authorize_campaign", lambda: grant
+        )
+        for target in (
+            "swingtrade.alpaca_paper_acceptance_cli.operational_order_gate",
+            "swingtrade.alpaca_paper_lifecycle.operational_order_gate",
+            "swingtrade.alpaca_paper_dispatch.operational_order_gate",
+        ):
+            monkeypatch.setattr(target, lambda: None)
+        for target in (
+            "swingtrade.alpaca_paper_acceptance_cli.application_role_certified",
+            "swingtrade.alpaca_paper_lifecycle.application_role_certified",
+            "swingtrade.alpaca_paper_dispatch.application_role_certified",
+        ):
+            monkeypatch.setattr(target, lambda: True)
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_lifecycle.campaign_atomic_ceiling_certified",
+            lambda: True,
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_acceptance_cli.campaign_atomic_ceiling_certified",
+            lambda: True,
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_lifecycle.release_replay_certified", lambda: True
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_lifecycle.require_accepted_writer", lambda: None
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_lifecycle.require_certified_campaign_admission",
+            lambda: None,
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_campaign._session_start", lambda _root: started
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_campaign.publication_root", lambda: tmp_path
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_operational_release.load_published_release",
+            lambda: ({"instruction_id": close_id, "side": "SELL"}, "a" * 64),
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_operational_observations.collect_operational_observations",
+            lambda **_kwargs: observed,
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_acceptance_cli.production_admission_counts",
+            lambda _order, _observed_at: (0, 1),
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_acceptance_cli.production_open_connection",
+            _open_prod,
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_acceptance_cli.production_commit", _commit_prod
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_acceptance_cli.production_close", _close_prod
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_operational_release.verify_signed_operational_release",
+            lambda *args, **kwargs: "OPERATIONAL_RELEASE_VERIFIED",
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_dispatch.paper_https_order_transport", _https
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_one_time_enrollment.broker_targets_present",
+            lambda: True,
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_dispatch.require_production_dispatch_ready",
+            lambda **_kwargs: None,
+        )
+        monkeypatch.setattr(
+            "swingtrade.alpaca_paper_acceptance_cli.require_checkout_imports",
+            lambda: None,
+        )
+        monkeypatch.setenv("LANE2_TRACK", "C")
+        monkeypatch.setenv("LANE2_INSTRUCTION_ID", close_id)
+        monkeypatch.setenv("LANE2_PARENT_INSTRUCTION_ID", _PARENT)
+        monkeypatch.setenv("LANE2_ORDER_TYPE", "MARKET")
+        monkeypatch.delenv("LANE2_LIMIT_PRICE", raising=False)
+        monkeypatch.setenv("LANE2_CAMPAIGN_ID", campaign)
+        monkeypatch.setenv("LANE2_ACCOUNT_ID", account)
+        monkeypatch.delenv("LANE2_OFFLINE_MATRIX", raising=False)
+        code, lines = classify_operational_sitting(now=now)
+        text = "\n".join(lines)
+        assert "CLOSE_ONLY_TRACK=ATTENDED" in text
+        assert "LIFECYCLE=FILL" in text
+        assert "SUBMIT_CALLS=1" in text
+        assert code == 0
+        assert len(calls) == 1
+        assert calls[0]["type"] == "market"
+        assert calls[0]["side"] == "sell"
+        assert calls[0]["qty"] == "1"
+        assert calls[0]["time_in_force"] == "day"
+        assert "limit_price" not in calls[0]
+        recovered = recover_historical_instruction(
+            ledger=IntegratedPaperLedger(),
+            connection=_open(engine),
+            instruction_id=close_id,
+            campaign_id=campaign,
+            account_id=account,
+        )
+        assert recovered.intent.order_type == "market"
+        assert recovered.intent.limit_price is None
+        parent = recover_historical_instruction(
+            ledger=IntegratedPaperLedger(),
+            connection=_open(engine),
+            instruction_id=_PARENT,
+            campaign_id=campaign,
+            account_id=account,
+        )
+        assert parent.intent.order_type == "limit"
+        assert parent.intent.limit_price == Decimal("342")
+        assert parent.intent.side == "BUY"
+        replay, replay_lines = classify_operational_sitting(now=now)
+        replay_text = "\n".join(replay_lines)
+        assert "SUBMIT_CALLS=0" in replay_text
+        assert replay != 0
+        assert len(calls) == 1
+        reader = _open(engine)
+        try:
+            listed = list_durable_admissions(reader, ledger=IntegratedPaperLedger())
+            created.extend(
+                str(row.get("intent_id"))
+                for row in listed
+                if str(row.get("intent_id")) not in created
+            )
+        finally:
+            reader.close()  # type: ignore[attr-defined]
+    finally:
+        _cleanup(engine, created, [])
+        engine.dispose()
+
+
 def test_preservation_stub_listing_succeeds_and_direct_recovery_is_denied() -> None:
     engine = _engine()
     created: list[str] = []

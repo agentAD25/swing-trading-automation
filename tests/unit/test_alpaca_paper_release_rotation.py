@@ -59,7 +59,7 @@ def _fields(
         "decision": "OPERATOR_LANE2_PAPER_ORDER_RELEASE_AUTHORIZED",
         "commit": commit,
         "tree": tree,
-        "writer_blob": "b84e99908dd4cc3261fe6b5a4cbe49830a5b4c48",
+        "writer_blob": "fd70733ce925f45e12df45fb2daea26f14adff9a",
         "final_writer_evidence": "EVIDENCE_BOUND",
         "release_consume_evidence": "EVIDENCE_BOUND",
         "runtime_app_role_evidence": "EVIDENCE_BOUND",

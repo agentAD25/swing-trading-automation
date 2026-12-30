@@ -407,10 +407,13 @@ def order_from_admission(
 ) -> ApprovedOrder:
     """Rebuild approved terms from stored economics. Current prices are unused."""
 
-    if intent.limit_price is None:
-        raise GrantError("LIMIT_PRICE_REJECTED")
     order_type = "LIMIT" if intent.order_type == "limit" else intent.order_type.upper()
     time_in_force = "DAY" if intent.time_in_force == "day" else intent.time_in_force.upper()
+    if order_type == "MARKET":
+        if intent.limit_price is not None or intent.side != "SELL":
+            raise GrantError("ORDER_TYPE_REJECTED")
+    elif intent.limit_price is None:
+        raise GrantError("LIMIT_PRICE_REJECTED")
     return ApprovedOrder(
         symbol=intent.symbol,
         side=intent.side,
