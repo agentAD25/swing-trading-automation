@@ -3,12 +3,17 @@
 Lane 2 and Lane 2A consume these interfaces after Lane 1 integration.
 This handoff is not submission authority.
 
-- Close contract: `lane4.close_capacity.2`
+- Close contract: `lane4.close_capacity.3`
 - Economics contract: `lane4.execution_economics.2`
 - Schema: revision `0004_instruction_receipts`; Lane 4A v5 unchanged
 - Proposed policy, not accepted:
   `OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A`
+- `CLOSE_CAPACITY_POLICY_ACCEPTED` remains false
 - `authorizes_submission` remains false
+
+Lane 2 owns authenticated broker-payload parsing, including
+`inspect_child_orders`. Lane 4 stores the typed nested identities Lane 2
+supplies. Lane 4 does not parse Alpaca payloads.
 
 ## New exposure admission
 
@@ -19,6 +24,25 @@ record_paper_intent(
 ```
 
 Counts every admission, including unverified SELL.
+
+## Nested broker observation
+
+```text
+record_nested_broker_observation(
+    connection, observation: NestedBrokerObservation
+) -> NestedBrokerObservation
+```
+
+`NestedBrokerObservation` fields: `observation_id`, `parent_intent_id`,
+`parent_digest`, `account_binding`, `parent_broker_order_id`,
+`order_class`, `coverage_group`, `child_broker_order_ids`,
+`child_client_order_ids`, `observed_at`, `provenance`.
+
+`order_class=oco` requires exactly two distinct child broker ids and a
+coverage group. Parent broker identity must match the stored parent fill
+observation. Provenance is `BROKER_OBSERVATION` or
+`DISPOSABLE_TEST_OBSERVATION`. A coverage-group string is not native OCO
+proof. Caller `coverage_verified=True` is not proof.
 
 ## Verified risk-reducing close
 
@@ -43,6 +67,9 @@ or child executions stay frozen. Default denied until Option A is accepted.
 
 ```text
 record_close_reservation(connection, reservation: CloseReservation) -> CloseReservation
+record_broker_child_terminal_observation(
+    connection, observation: BrokerChildTerminalObservation
+) -> BrokerChildTerminalObservation
 release_close_reservation(
     connection, reservation, *, broker_status, observation_id
 ) -> CloseReservation
@@ -51,10 +78,19 @@ recover_close_capacity(connection, parent_intent_id, parent_digest) -> CloseCapa
 
 `CloseReservation` fields: `reservation_id`, `parent_intent_id`,
 `quantity`, `coverage_group`, `coverage_verified`, `broker_order_id`,
-`account_binding`. Native OCO legs with the same verified `coverage_group`
-count once. Release requires broker-authoritative terminal status
+`account_binding`. Grouped de-dupe occurs only after durable nested OCO
+proof whose child broker ids include the reservation `broker_order_id`.
+
+`BrokerChildTerminalObservation` fields: `observation_id`,
+`parent_intent_id`, `reservation_id`, `broker_order_id`, `broker_status`,
+`observed_at`, `account_binding`, `provenance`, `frozen_fill_quantity`.
+
+Release requires a stored terminal observation whose identity, broker
+order, account, and status match the reservation. Terminal status is
 `filled`, `canceled`, `expired`, or `rejected`. A cancellation request
-does not release quantity.
+does not release quantity. Unrelated, stale, or contradictory observations
+are rejected. A late fill after cancellation cannot increase closed
+quantity.
 
 ## Fill-average observations
 
@@ -84,3 +120,7 @@ unresolved, remaining close quantity, and unchanged new-exposure counts.
 status, conflict, incremental notional, and realized P&L when both
 entry and exit cumulative averages exist. Unknown historical cost leaves
 realized P&L empty.
+
+Lane 2 must pass broker-observed parent and child identities from
+`observe_client_order` / `inspect_child_orders`. Lane 2A nested-OCO rules
+remain: a caller coverage group is not native OCO proof.

@@ -20,8 +20,12 @@ from swingtrade.execution_ledger import LedgerConflict, LedgerRejected
 from swingtrade.execution_ledger_paper import record_paper_intent, record_paper_outcome
 from swingtrade.execution_ledger_paper_close import (
     CLOSE_CAPACITY_POLICY_ACCEPTED,
+    BrokerChildTerminalObservation,
     CloseReservation,
+    NestedBrokerObservation,
+    record_broker_child_terminal_observation,
     record_close_reservation,
+    record_nested_broker_observation,
     record_verified_close_intent,
     recover_close_capacity,
     release_close_reservation,
@@ -296,6 +300,22 @@ def test_oco_partial_cancel_economics_restart_and_live(engine: Engine) -> None:
     parent, digest = _admit_filled_parent(engine, 30, daily, campaign)
     with engine.connect() as connection:
         connection.begin()
+        record_nested_broker_observation(
+            connection,
+            NestedBrokerObservation(
+                observation_id=_token("observe", "oco001"),
+                parent_intent_id=parent.intent_id,
+                parent_digest=digest,
+                account_binding=ACCOUNT,
+                parent_broker_order_id="brk030xxxx",
+                order_class="oco",
+                coverage_group=_token("ocogrp", "001"),
+                child_broker_order_ids=("brkstop030", "brktgt0030"),
+                child_client_order_ids=(_token("client", "stop30"), _token("client", "tgt030")),
+                observed_at="2026-12-30T16:01:00Z",
+                provenance="DISPOSABLE_TEST_OBSERVATION",
+            ),
+        )
         record_close_reservation(
             connection,
             CloseReservation(
@@ -783,6 +803,28 @@ def test_concurrent_reservations_release_and_missing_cost(engine: Engine) -> Non
             )
         connection.rollback()
         connection.begin()
+        with pytest.raises(LedgerConflict):
+            release_close_reservation(
+                connection,
+                reservation,
+                broker_status="canceled",
+                observation_id=_token("observe", "term01"),
+            )
+        connection.rollback()
+        connection.begin()
+        record_broker_child_terminal_observation(
+            connection,
+            BrokerChildTerminalObservation(
+                observation_id=_token("observe", "term01"),
+                parent_intent_id=parent.intent_id,
+                reservation_id=reservation.reservation_id,
+                broker_order_id=reservation.broker_order_id,
+                broker_status="canceled",
+                observed_at="2026-12-30T16:40:00Z",
+                account_binding=ACCOUNT,
+                provenance="DISPOSABLE_TEST_OBSERVATION",
+            ),
+        )
         release_close_reservation(
             connection,
             reservation,
@@ -795,6 +837,86 @@ def test_concurrent_reservations_release_and_missing_cost(engine: Engine) -> Non
     assert view.reserved_quantity == "0"
     assert recovered.realized_pnl == ""
     assert recovered.filled_avg_price == ""
+
+
+def test_forged_coverage_and_exhausted_capacity_close(engine: Engine) -> None:
+    campaign = _token("campaign", "both01")
+    parents = []
+    for serial in range(71, 79):
+        daily = _token("risk", "day0700") if serial <= 73 else _token("risk", f"day{serial:04d}")
+        parents.append(_admit_filled_parent(engine, serial, daily, campaign))
+    parent, digest = parents[0]
+    with engine.connect() as connection:
+        connection.begin()
+        with pytest.raises(LedgerConflict):
+            record_close_reservation(
+                connection,
+                CloseReservation(
+                    reservation_id=_token("reserve", "forg01"),
+                    parent_intent_id=parent.intent_id,
+                    quantity=Decimal("1"),
+                    coverage_group=_token("ocogrp", "forged"),
+                    coverage_verified=True,
+                    broker_order_id="brkforged1",
+                    account_binding=ACCOUNT,
+                ),
+            )
+        connection.rollback()
+        connection.begin()
+        stored = record_verified_close_intent(
+            connection,
+            _request(
+                parent,
+                digest,
+                paper(
+                    intent_id=_token("intentc", "071"),
+                    decision_id=_token("decisionc", "071"),
+                    client_order_id=_token("clientc", "071"),
+                    correlation_id=_token("corrc", "071"),
+                    campaign_id=campaign,
+                    account_namespace=_token("account", "0001"),
+                    daily_risk_id=_token("risk", "day0700"),
+                    session_id=_token("session", "001"),
+                    side="SELL",
+                    quantity=Decimal("1"),
+                    campaign_binding=BINDING,
+                    account_binding=ACCOUNT,
+                ),
+                parent_broker_order_id="brk071xxxx",
+                broker_identity="brk071xxxx",
+                filled_quantity=Decimal("1"),
+            ),
+            event_id=_token("eventc", "071"),
+        )
+        view = recover_close_capacity(connection, parent.intent_id, digest)
+        connection.commit()
+    assert stored.inserted is True
+    assert stored.authorizes_submission is False
+    assert view.new_exposure_campaign == 8
+    extra = paper(
+        intent_id=_token("intentp", "079"),
+        decision_id=_token("decisionp", "079"),
+        client_order_id=_token("clientp", "079"),
+        correlation_id=_token("corrp", "079"),
+        campaign_id=campaign,
+        account_namespace=_token("account", "0001"),
+        daily_risk_id=_token("risk", "day0700"),
+        session_id=_token("session", "001"),
+        side="SELL",
+        campaign_binding=BINDING,
+        account_binding=ACCOUNT,
+    )
+    with engine.connect() as connection:
+        connection.begin()
+        with pytest.raises(LedgerConflict):
+            record_paper_intent(
+                connection,
+                extra,
+                event_id=_token("eventp", "079"),
+                admission_ceiling=3,
+                campaign_ceiling=8,
+            )
+        connection.rollback()
 
 
 def test_populated_revision_0004_upgrade_preserves_canonical_rows() -> None:

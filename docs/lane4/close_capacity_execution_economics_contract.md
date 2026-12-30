@@ -1,6 +1,6 @@
 # Lane 4 close-capacity and execution-economics contract
 
-- Contract version: `lane4.close_capacity.2` / `lane4.execution_economics.2`
+- Contract version: `lane4.close_capacity.3` / `lane4.execution_economics.2`
 - Status: proposed. Default denied.
 - Required Operator decision, not issued:
   `OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A`
@@ -29,8 +29,11 @@ A verified close requires an authenticated parent BUY, matching account
 and campaign identity, known broker identity, actual filled quantity,
 open position quantity, reserved close quantity, outstanding broker-child
 exits, unresolved quantity, source authorization, and the existing
-campaign advisory lock. UNKNOWN executions remain frozen. Reservation
-release requires broker-authoritative terminal evidence.
+campaign advisory lock. UNKNOWN executions remain frozen. Grouped OCO
+reservation accounting requires durable nested broker observation of the
+parent and both child identities. Caller `coverage_verified=True` is not
+proof. Reservation release requires a stored broker-authoritative
+terminal observation. A cancellation request is not a release.
 
 ## Durable fill prices
 
