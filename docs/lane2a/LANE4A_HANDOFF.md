@@ -69,16 +69,22 @@ Protected plans may be stored with `PROTECTION_UNSUPPORTED` and
 If the certified API reports an accounting conflict after writing freeze or
 discrepancy evidence, the adapter commits that safety evidence and then
 re-raises. Genuine broker-native OCO evidence cannot be originated in this
-isolated scope. The adapter persists only caller-supplied distinct client
-and broker identities and otherwise fails closed.
+isolated scope. The adapter persists native OCO evidence only from a nested
+broker observation with distinct client and broker identities. A
+caller-supplied coverage group is not proof. Synthetic nested observations
+may exercise accounting and are not real broker protection. Missing
+observation fails closed with `BROKER_NATIVE_OCO_UNSUPPORTED`.
 
 ## Remaining dependency
 
 The certified published consumer includes the v4 accounting fields and the
-v5 native OCO evidence requirement. Lane 2A still keeps
-`SyntheticDurabilityPort` for offline lifecycle tests. Production adapter
-wiring remains false. Isolated disposable PostgreSQL tests are not
-operational migration.
+v5 native OCO evidence requirement. The isolated lifecycle consumes
+`DurabilityPort`. `SyntheticDurabilityPort` remains the certified
+unprotected production-path fixture store. `Lane4ADurabilityAdapter` is
+the isolated v5 persistence consumer. Production adapter wiring remains
+false. Isolated disposable PostgreSQL tests are not operational migration.
+Lane 4A admission of protected instructions remains
+`PROTECTION_UNSUPPORTED`.
 
 Exact remaining dependency:
 

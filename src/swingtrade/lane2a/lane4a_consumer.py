@@ -33,6 +33,11 @@ from swingtrade.lane2a.lane4a_adapter import (
     require_native_oco_evidence,
     require_release_observation,
 )
+from swingtrade.lane2a.native_oco import (
+    BrokerNativeOcoObservation,
+    originate_native_oco_evidence,
+    require_verified_broker_native_oco,
+)
 
 T = TypeVar("T")
 
@@ -81,6 +86,12 @@ class Lane4ADurabilityAdapter:
         self._handoffs: dict[str, ApprovedTradeHandoff] = {}
         self._handoff_ids: dict[str, str] = {}
         self._claims: dict[str, Any] = {}
+        self._exit_intents: dict[str, dict[str, str]] = {}
+        self._oco_observations: dict[str, BrokerNativeOcoObservation] = {}
+
+    @property
+    def account_binding(self) -> str:
+        return self._binding.account_binding
 
     def require_authenticated_approval(self, handoff: ApprovedTradeHandoff) -> ApprovalReceipt:
         snapshot = self._transact(
@@ -121,7 +132,13 @@ class Lane4ADurabilityAdapter:
                 event_id=_admission_event_id(handoff.source_instruction_id),
             )
 
-        view = self._transact(_admit)
+        try:
+            view = self._transact(_admit)
+        except Exception as error:
+            code = getattr(error, "code", None)
+            if isinstance(code, str) and code != "":
+                raise Lane2ARejected(code) from error
+            raise
         if view.account_binding != self._binding.account_binding:
             raise Lane2ARejected("ACCOUNT_BINDING_MISMATCH")
         if view.authorizes_submission or LANE4A_AUTHORIZES_SUBMISSION:
@@ -129,6 +146,9 @@ class Lane4ADurabilityAdapter:
         self._handoffs[handoff.source_instruction_id] = handoff
         self._handoff_ids[handoff.source_instruction_id] = view.admission.handoff_id
         return self.restart_view(handoff.source_instruction_id)
+
+    def require_admitted(self, handoff: ApprovedTradeHandoff) -> DurableTradeRecord:
+        return self.require_admitted_handoff(handoff)
 
     def claim_outbox(
         self, handoff: ApprovedTradeHandoff, *, lease_owner: str
@@ -175,15 +195,26 @@ class Lane4ADurabilityAdapter:
         self.restart_view(instruction_id)
 
     def persist_state(self, instruction_id: str, **kwargs: object) -> DurableTradeRecord:
+        entry_state = str(kwargs.get("entry_state") or "")
+        if entry_state == "UNKNOWN":
+            self.persist_unknown(instruction_id)
         fill_id = kwargs.get("fill_event_id")
-        if isinstance(fill_id, str) and fill_id != "":
+        filled_qty = kwargs.get("cumulative_qty", kwargs.get("filled_qty"))
+        broker_order_id = str(kwargs.get("broker_order_id") or kwargs.get("broker_entry_id") or "")
+        client_order_id = str(kwargs.get("client_order_id") or "")
+        if client_order_id == "":
+            client_order_id = self.restart_view(instruction_id).client_order_id or ""
+        qty = Decimal(str(filled_qty)) if filled_qty is not None else Decimal("0")
+        if isinstance(fill_id, str) and fill_id != "" and qty > 0:
+            if broker_order_id == "":
+                raise Lane2ARejected("FILL_EVENT_IDENTITY_REQUIRED")
             self.persist_fill(
                 instruction_id,
                 fill_event_id=fill_id,
-                broker_order_id=str(kwargs.get("broker_order_id", "")),
-                client_order_id=str(kwargs.get("client_order_id", "")),
-                role=str(kwargs.get("role", "ENTRY")),
-                cumulative_qty=Decimal(str(kwargs.get("cumulative_qty", "0"))),
+                broker_order_id=broker_order_id,
+                client_order_id=client_order_id,
+                role=str(kwargs.get("role") or "ENTRY"),
+                cumulative_qty=qty,
                 reservation_id=(
                     str(kwargs["reservation_id"])
                     if kwargs.get("reservation_id") is not None
@@ -203,11 +234,15 @@ class Lane4ADurabilityAdapter:
         return self.restart_view(instruction_id)
 
     def record_exit_intent(self, instruction_id: str, intent_id: str, state: str) -> None:
+        intents = self._exit_intents.setdefault(instruction_id, {})
+        prior = intents.get(intent_id)
+        if prior in {"FILLED", "CANCELED", "CLOSED"} and state != prior:
+            raise Lane2ARejected("EXIT_INTENT_TERMINAL")
         if state == "UNKNOWN":
             self.hold_unknown_exit(instruction_id, reservation_id=intent_id)
-            return
-        if state in {"RESERVED", "STOP", "TARGET", "TIMED", "CONDITIONAL", "OCO"}:
+        elif state in {"RESERVED", "STOP", "TARGET", "TIMED", "CONDITIONAL", "OCO"}:
             raise Lane2ARejected("EXIT_RESERVATION_FIELDS_REQUIRED")
+        intents[intent_id] = state
         self.restart_view(instruction_id)
 
     def restart_view(self, instruction_id: str) -> DurableTradeRecord:
@@ -240,7 +275,7 @@ class Lane4ADurabilityAdapter:
             lease_owner=None if claim is None else claim.lease_owner,
             claim_generation=0 if claim is None else claim.claim_generation,
             pre_dispatch_committed=str(view.get("broker_state", ""))
-            not in {"", "ADMITTED", "PREPARED"},
+            not in {"", "ADMITTED", "PREPARED", "CLAIMED"},
             entry_state=str(view.get("broker_state", "PREPARED")),
             filled_qty=position.cumulative_entry_fills,
             remaining_qty=position.unfilled_entry_qty,
@@ -248,6 +283,8 @@ class Lane4ADurabilityAdapter:
             last_outcome=str(view.get("broker_state", "NONE")),
             accounting=accounting,
             blocked_reason="EXECUTION_FROZEN" if position.execution_frozen else None,
+            exit_intents=dict(self._exit_intents.get(instruction_id, {})),
+            broker_entry_id=str(view.get("broker_order_id") or "") or None,
         )
 
     def persist_unknown(self, instruction_id: str) -> DurableTradeRecord:
@@ -408,6 +445,7 @@ class Lane4ADurabilityAdapter:
         client_order_id_b: str,
         broker_order_id_a: str,
         broker_order_id_b: str,
+        observation: BrokerNativeOcoObservation | None = None,
     ) -> Any:
         require_native_oco_evidence(
             client_order_id_a=client_order_id_a,
@@ -417,7 +455,28 @@ class Lane4ADurabilityAdapter:
         )
         if evidence_id == "" or coverage_group == "":
             raise Lane2ARejected("NATIVE_OCO_EVIDENCE_REQUIRED")
+        verified = require_verified_broker_native_oco(
+            observation,
+            account_binding=self._binding.account_binding,
+            coverage_group=coverage_group,
+            reservation_id_a=reservation_id_a,
+            reservation_id_b=reservation_id_b,
+            client_order_id_a=client_order_id_a,
+            client_order_id_b=client_order_id_b,
+            broker_order_id_a=broker_order_id_a,
+            broker_order_id_b=broker_order_id_b,
+        )
         claim = self._require_claim(instruction_id)
+        self._require_matching_reservations(
+            claim.handoff_id,
+            coverage_group=coverage_group,
+            reservation_id_a=reservation_id_a,
+            reservation_id_b=reservation_id_b,
+            client_order_id_a=client_order_id_a,
+            client_order_id_b=client_order_id_b,
+            broker_order_id_a=broker_order_id_a,
+            broker_order_id_b=broker_order_id_b,
+        )
         accounting = self._accounting_module()
         evidence = accounting.NativeOcoEvidence(
             evidence_id=evidence_id,
@@ -432,7 +491,7 @@ class Lane4ADurabilityAdapter:
             broker_order_id_b=broker_order_id_b,
             observed_at=self._now(),
         )
-        return self._transact(
+        stored = self._transact(
             lambda connection: self._consumer.persist_native_oco_evidence(
                 connection,
                 evidence,
@@ -441,6 +500,12 @@ class Lane4ADurabilityAdapter:
                 now=self._now(),
             )
         )
+        self._oco_observations[instruction_id] = verified
+        return stored
+
+    def originate_native_oco_evidence(self, instruction_id: str) -> Any:
+        del instruction_id
+        return originate_native_oco_evidence()
 
     def start_cancel_replace(
         self,
@@ -575,6 +640,8 @@ class Lane4ADurabilityAdapter:
             "unfilled_entry_qty": position.unfilled_entry_qty,
             "may_resubmit": False,
             "authorizes_submission": False,
+            "genuine_broker_native_oco": False,
+            "synthetic_oco_observation": instruction_id in self._oco_observations,
         }
 
     def _grant(self) -> Any:
@@ -604,6 +671,58 @@ class Lane4ADurabilityAdapter:
         if claim is None:
             raise Lane2ARejected("CLAIM_REQUIRED")
         return claim
+
+    def _require_matching_reservations(
+        self,
+        handoff_id: str,
+        *,
+        coverage_group: str,
+        reservation_id_a: str,
+        reservation_id_b: str,
+        client_order_id_a: str,
+        client_order_id_b: str,
+        broker_order_id_a: str,
+        broker_order_id_b: str,
+    ) -> None:
+        expected = {
+            reservation_id_a: (client_order_id_a, broker_order_id_a),
+            reservation_id_b: (client_order_id_b, broker_order_id_b),
+        }
+
+        def _read(connection: Connection) -> list[Any]:
+            return list(
+                connection.execute(
+                    text(
+                        "SELECT reservation_id, client_order_id, broker_order_id, "
+                        "coverage_group, account_binding FROM lane4a_exit_reservations "
+                        "WHERE handoff_id = :id"
+                    ),
+                    {"id": handoff_id},
+                ).mappings()
+            )
+
+        rows = self._transact(_read)
+        present = {
+            str(row["reservation_id"]): row
+            for row in rows
+            if str(row["reservation_id"]) in expected
+        }
+        if not present:
+            return
+        if set(present) != set(expected):
+            raise Lane2ARejected("NATIVE_OCO_EVIDENCE_REQUIRED")
+        for reservation_id, (client_id, broker_id) in expected.items():
+            row = present[reservation_id]
+            if str(row.get("account_binding") or "") != self._binding.account_binding:
+                raise Lane2ARejected("ACCOUNT_BINDING_MISMATCH")
+            if str(row.get("client_order_id") or "") != client_id:
+                raise Lane2ARejected("NATIVE_OCO_EVIDENCE_REQUIRED")
+            bound = str(row.get("broker_order_id") or "")
+            if bound not in {"", broker_id}:
+                raise Lane2ARejected("BROKER_IDENTITY_CONFLICT")
+            group = str(row.get("coverage_group") or "")
+            if group not in {"", coverage_group}:
+                raise Lane2ARejected("NATIVE_OCO_EVIDENCE_REQUIRED")
 
     def _transact(self, operation: Callable[[Connection], T]) -> T:
         connection = self._engine.connect()

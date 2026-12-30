@@ -72,6 +72,8 @@ class DurabilityPort(Protocol):
 
     def require_admitted_handoff(self, handoff: ApprovedTradeHandoff) -> DurableTradeRecord: ...
 
+    def require_admitted(self, handoff: ApprovedTradeHandoff) -> DurableTradeRecord: ...
+
     def claim_outbox(
         self, handoff: ApprovedTradeHandoff, *, lease_owner: str
     ) -> DurableTradeRecord: ...
@@ -252,7 +254,23 @@ class SyntheticDurabilityPort:
         broker_entry_id: str | None = None,
         closed: bool | None = None,
         blocked_reason: str | None = None,
+        fill_event_id: str | None = None,
+        broker_order_id: str | None = None,
+        role: str | None = None,
+        reservation_id: str | None = None,
+        bound_client_order_id: str | None = None,
+        bound_broker_order_id: str | None = None,
+        cumulative_qty: Decimal | None = None,
     ) -> DurableTradeRecord:
+        del (
+            fill_event_id,
+            broker_order_id,
+            role,
+            reservation_id,
+            bound_client_order_id,
+            bound_broker_order_id,
+            cumulative_qty,
+        )
         record = self.records[instruction_id]
         record.entry_state = entry_state
         if protection_state is not None:

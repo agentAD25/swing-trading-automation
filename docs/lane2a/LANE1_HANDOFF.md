@@ -7,7 +7,10 @@ Status: specialist packet. Not integration approval.
 Lane 2A adds `src/swingtrade/lane2a/` and offline tests. It reuses the
 certified Lane 2 entry lifecycle for currently authorized unprotected
 AAPL BUY 1 LIMIT DAY instructions. Protective, multi-target, and timed
-exits are implemented as fail-closed engineering support.
+exits are implemented as fail-closed engineering support. The isolated
+lifecycle consumes `DurabilityPort`. The v5 adapter persists native OCO
+evidence only from a nested broker observation. Isolated DRY_RUN cannot
+originate genuine Alpaca native OCO.
 
 This branch does not change Lane 3A, Lane 4A, Lane 1, PR #187, or the
 installed Lane 2 runtime. PR #185 is not merged or imported.

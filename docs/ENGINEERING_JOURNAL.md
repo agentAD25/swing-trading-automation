@@ -3,6 +3,49 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 2A v5 consumer call chain and native OCO fail-closed accounting
+
+### Scope
+
+Finish the isolated Lane 2A consumer of certified Lane 4A
+`lane4a.trade_completion.5`. This entry does not submit a PAPER order, does
+not mutate operational PostgreSQL, does not wire the installed runtime, and
+does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `d766ce8e35242a1a88c858912ab3d2a7a9153cd1` /
+  `b18d8fccd531ef460c5b7171e8f91c3c3536b291`.
+- Canonical main `e95fe0c45b6ca0c50e298322372c4c835e277d49` /
+  `77f005fce92215c6b4ec2c9e1a7680f3f70dff0f`. Lane 2A was not rebased.
+- Certified Lane 4A v5 `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528`.
+- First-party Alpaca order-class documentation, accessed 2026-12-30:
+  `https://docs.alpaca.markets/us/docs/orders-at-alpaca` and
+  `https://docs.alpaca.markets/us/reference/postorder`. Equity
+  `order_class` includes `oco` and `bracket`. Isolated DRY_RUN still cannot
+  observe a live nested OCO payload.
+- Focused pytest: 150 passed, 1 skipped. The skip is not a pass.
+- Ruff on changed Lane 2A files: pass. Strict mypy on `swingtrade.lane2a`:
+  pass.
+
+### Change
+
+The approved-trade lifecycle now types durability as `DurabilityPort`.
+`Lane4ADurabilityAdapter` is on the isolated call chain for unprotected
+admitted handoffs. Native OCO evidence requires a nested broker
+observation. Caller coverage groups cannot over-reserve. Synthetic nested
+observations are labeled non-genuine. Lane 4A still refuses protected
+admission with `PROTECTION_UNSUPPORTED`.
+
+### Readiness
+
+Production adapter wiring remains false. Genuine broker-native OCO
+observation is unavailable in this isolated scope. Lane 1 integration,
+guarded operational migration, and later economic authority remain
+outstanding. Independent exact-tree verification of this descendant is not
+claimed in this entry. This entry does not embed its own hash.
+
 ## 2026-12-28 — Lane 2A isolated Lane 4A v5 persistence consumer
 
 ### Scope

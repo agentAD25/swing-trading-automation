@@ -198,6 +198,8 @@ class SyntheticLane2ABroker:
         stop = payload.get("stop_loss")
         qty = str(payload.get("qty", "1"))
         legs: list[dict[str, object]] = []
+        parent_client = str(order.get("client_order_id") or "")
+        parent_id = str(order.get("id") or "")
         if isinstance(take, dict):
             legs.append(
                 {
@@ -206,6 +208,8 @@ class SyntheticLane2ABroker:
                     "qty": qty,
                     "limit_price": take.get("limit_price"),
                     "filled_qty": "0",
+                    "id": f"{parent_id}:take_profit",
+                    "client_order_id": f"{parent_client}:take_profit",
                 }
             )
         if isinstance(stop, dict):
@@ -216,6 +220,8 @@ class SyntheticLane2ABroker:
                     "qty": qty,
                     "stop_price": stop.get("stop_price"),
                     "filled_qty": "0",
+                    "id": f"{parent_id}:stop_loss",
+                    "client_order_id": f"{parent_client}:stop_loss",
                 }
             )
         order["legs"] = legs
