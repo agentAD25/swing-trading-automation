@@ -3,6 +3,9 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 1 P0 combined-tree in-tree Lane 4A consumer path
+Coordinator repair: combined-tree Lane 2A v5 disposable tests use in-tree Lane 4A when certified v5 `d047a300` is an ancestor, instead of pinning a sibling worktree HEAD. Relevant unit 309 passed / 2 skipped; disposable integration 83 passed. No provider, operational database, or broker operations. Independent verification of this descendant is not claimed in this paragraph.
+
 ## 2026-12-30 — Lane 1 P0 combined step 4: Lane 2A v5 consumer onto v5 durability tree
 Lane 1 combined candidate step 4: merged published Lane 2A PR #188 `d766ce8e` / `b18d8fcc` (v5 consumer) onto the Lane 3A + Lane 4A v5 descendant of canonical `e95fe0c` with `--no-ff`. ADR-0020 remains Proposed. ADR-0019 remains Accepted. PR #186 is excluded. Coordinator docs keep both unique records. No provider, operational database, or broker operations. Combined-tree tests and independent verification of this descendant are not claimed in this paragraph.
 

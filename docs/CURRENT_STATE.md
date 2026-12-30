@@ -1,6 +1,12 @@
 # Current State
 - Last updated: 2026-12-30
   Source: Lane 1 coordinator
+  Change: Combined-tree coordinator repair so Lane 2A v5 disposable consumer tests load in-tree Lane 4A when the combined checkout contains certified ancestor `d047a300` / `06c5d358`. Isolated sibling `LANE4A_SOURCE_ROOT` remains for PR #188-only checkouts. Parent merge SHA `a2aaca4d588a8f9df9c7d20fc4db99a9c6801f64` / `6cca31fab4ffbd7991105aeaa9f3af14793d17ed`. Repair commit cannot embed its own hash. No Gmail, OAuth, credential mutation, production PostgreSQL, broker submission, or LIVE.
+  Evidence: original four 167eddd failures reproduced; repaired tests 6/6; relevant unit 309 passed, 2 skipped (`FINAL_WRITER_RECOVERY_PRESENT`); disposable 55434 integration 83 passed, 0 skipped; ruff clean on touched Lane 2A/3A/4A modules; mypy `--strict --follow-imports=silent` 63 files; ScriptDirectory heads at `0004_instruction_receipts`; guarded Alembic dest `head` remains `0003_durable_dry_run_observation`; `0005_trade_completion_approval` is not an Alembic revision.
+  Remaining risks: independent exact-tree verification of this descendant is not transferred from parent PASSes. Canonical main is not advanced.
+  Next action: independent exact-tree verification of this descendant, then one integration grant pending Operator SHA/tree approval.
+- Last updated: 2026-12-30
+  Source: Lane 1 coordinator
   Change: Combined off-main candidate step 4 — history-preserving merge of published Lane 2A PR #188 `d766ce8e35242a1a88c858912ab3d2a7a9153cd1` (tree `b18d8fccd531ef460c5b7171e8f91c3c3536b291`, isolated v5 consumer) onto the Lane 3A commissioning + Lane 4A v5 descendant of canonical `e95fe0c45b6ca0c50e298322372c4c835e277d49`. ADR-0020 remains Proposed. ADR-0019 Option A remains Accepted. PR #186 arrival metadata is not included. Contract remains `lane4a.trade_completion.5`. Proposed 0005 remains guarded. No Gmail, OAuth, credential mutation, production PostgreSQL, broker submission, or LIVE. This descendant cannot embed its own hash.
   Evidence: git merge --no-ff --no-commit d766ce8e; conflicts limited to coordinator CURRENT_STATE and ENGINEERING_JOURNAL; LANE4A_CONTRACT_VERSION is lane4a.trade_completion.5; ADR-0020 Status Proposed; Accepted ADR-0019 blob 2f2d76917c565fc764984d12f5e9ee75b5e32d65.
   Remaining risks: combined-tree tests and independent exact-tree verification are not transferred from parent PASSes.
