@@ -13,7 +13,8 @@ evidence only from a nested broker observation. Isolated DRY_RUN cannot
 originate genuine Alpaca native OCO.
 
 This branch does not change Lane 3A, Lane 4A, Lane 1, PR #187, or the
-installed Lane 2 runtime. PR #185 is not merged or imported.
+installed Lane 2 runtime. PR #185 is not merged or imported. The isolated
+v5 consumer requires an existing durable admission and cannot create one.
 
 ## Economic authorization still required
 
@@ -57,8 +58,10 @@ Lane 2A does not modify:
 - durable campaign admission
 - production release authorization
 
-Canonical main is `e95fe0c45b6ca0c50e298322372c4c835e277d49` /
-`77f005fce92215c6b4ec2c9e1a7680f3f70dff0f`. Lane 2A remains based on
+Assignment-time canonical main was `e95fe0c45b6ca0c50e298322372c4c835e277d49` /
+`77f005fce92215c6b4ec2c9e1a7680f3f70dff0f`. Current `origin/main` is
+`1505d594f5f69aeca5740378d5a149ab40cb089d` /
+`c9d179769a94fe021a553632ed3461e218a28db2`. Lane 2A remains based on
 `f081791705498fff14bf064e9ef2357307f83ad4` and was not rebased. Lane 1 must
 reconcile shared current-state and journal records before integration.
 Lane 2A remains a consumer of the certified Lane 2 entry path. Combined

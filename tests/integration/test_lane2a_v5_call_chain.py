@@ -18,10 +18,9 @@ from swingtrade.lane2a.lifecycle import run_approved_trade_lifecycle
 from tests.integration.lane2a_v5_support import (
     NOW,
     binding,
+    bound_handoff,
     engine,
-    lane2a_handoff,
     prepare,
-    seed_approved,
     truncate_lane4a,
 )
 from tests.unit.lane2a_support import NOW as UNIT_NOW
@@ -62,9 +61,7 @@ def _grant(**overrides: object):
 
 
 def _seed(pg_engine, suffix: str, *, protected: bool = False):
-    with pg_engine.begin() as connection:
-        request = seed_approved(connection, suffix, protected=protected)
-    return lane2a_handoff(suffix, request, protected=protected)
+    return bound_handoff(pg_engine, suffix, protected=protected)
 
 
 def test_v5_unprotected_lifecycle_claim_intent_and_identity(pg_engine) -> None:
@@ -88,6 +85,18 @@ def test_v5_unprotected_lifecycle_claim_intent_and_identity(pg_engine) -> None:
     assert reconstructed["may_resubmit"] is False
     assert reconstructed["authorizes_submission"] is False
     assert reconstructed["genuine_broker_native_oco"] is False
+    assert record.entry_state == "ACKNOWLEDGED"
+    assert record.broker_entry_id is not None
+    assert record.filled_qty == Decimal("0")
+    replay = run_approved_trade_lifecycle(
+        handoff,
+        now=NOW,
+        durability=adapter,
+        broker=broker,
+        grant=_grant(),
+    )
+    assert replay.submit_calls == 0
+    assert replay.resubmit_permitted is False
 
 
 def test_v5_protected_admission_is_unsupported(pg_engine) -> None:
@@ -102,7 +111,7 @@ def test_v5_protected_admission_is_unsupported(pg_engine) -> None:
             broker=broker,
             grant=_grant(),
         )
-    assert caught.value.reason == "PROTECTION_UNSUPPORTED"
+    assert caught.value.reason == "DURABLE_ADMISSION_REQUIRED"
     assert broker.calls == []
 
 
@@ -121,6 +130,9 @@ def test_v5_partial_fill_on_lifecycle_call_chain(pg_engine) -> None:
     position = adapter.read_position(handoff.source_instruction_id)
     assert position.open_position == Decimal("0.5")
     assert position.unfilled_entry_qty == Decimal("0.5")
+    record = adapter.restart_view(handoff.source_instruction_id)
+    assert record.entry_state == "PARTIAL_FILL"
+    assert record.broker_entry_id is not None
 
 
 def test_v5_expired_authorization_sell_and_live_are_denied(pg_engine) -> None:
@@ -155,6 +167,7 @@ def test_v5_expired_authorization_sell_and_live_are_denied(pg_engine) -> None:
         "APPROVAL_REVISION_CONFLICT",
         "DURABLE_APPROVAL_REQUIRED",
         "SIDE_REJECTED",
+        "ECONOMICS_MISMATCH",
     }
     live = replace(handoff, host=LIVE_HOST)
     with pytest.raises(Lane2ARejected) as live_denied:
@@ -169,6 +182,7 @@ def test_v5_expired_authorization_sell_and_live_are_denied(pg_engine) -> None:
         "LIVE_HOST_DENIED",
         "HOST_DENIED",
         "APPROVAL_REVISION_CONFLICT",
+        "ECONOMICS_MISMATCH",
     }
     assert broker.calls == []
 
@@ -226,3 +240,67 @@ def test_missing_operational_release_fail_closed(monkeypatch: pytest.MonkeyPatch
     reason = getattr(caught.value, "reason", str(caught.value))
     assert reason == "OPERATIONAL_RELEASE_ABSENT"
     assert durability.restart_view(item.source_instruction_id).filled_qty == Decimal("0")
+
+
+def test_v5_unknown_submission_and_fresh_adapter_recovery(pg_engine) -> None:
+    handoff = _seed(pg_engine, "chain0005")
+    adapter = _adapter(pg_engine)
+    broker = SyntheticLane2ABroker(fault="unknown")
+    unknown = run_approved_trade_lifecycle(
+        handoff,
+        now=NOW,
+        durability=adapter,
+        broker=broker,
+        grant=_grant(),
+    )
+    assert unknown.entry_state == "UNKNOWN"
+    assert unknown.resubmit_permitted is False
+    fresh = _adapter(pg_engine)
+    recovered = fresh.recover_durable(handoff.source_instruction_id)
+    assert recovered.entry_state == "UNKNOWN"
+    assert recovered.client_order_id == unknown.client_order_id
+    replay = run_approved_trade_lifecycle(
+        handoff,
+        now=NOW,
+        durability=fresh,
+        broker=broker,
+        grant=_grant(),
+    )
+    assert replay.submit_calls == 0
+    assert replay.resubmit_permitted is False
+    assert len(broker.calls) == 1
+
+
+def test_v5_confirmed_fill_and_protection_gap_fail_closed(pg_engine) -> None:
+    handoff = _seed(pg_engine, "chain0006")
+    adapter = _adapter(pg_engine)
+    broker = SyntheticLane2ABroker()
+    broker.fault = None
+    filled_broker = SyntheticLane2ABroker()
+    original_submit = filled_broker.submit
+
+    def submit_filled(request, *, host="paper-api.alpaca.markets"):
+        order = original_submit(request, host=host)
+        return filled_broker.fill(str(order["client_order_id"]), Decimal("1"))
+
+    filled_broker.submit = submit_filled  # type: ignore[method-assign]
+    filled = run_approved_trade_lifecycle(
+        handoff,
+        now=NOW,
+        durability=adapter,
+        broker=filled_broker,
+        grant=_grant(),
+    )
+    assert filled.entry_state == "FILLED"
+    position = adapter.read_position(handoff.source_instruction_id)
+    assert position.open_position == Decimal("1")
+    protected = _seed(pg_engine, "chain0007", protected=True)
+    with pytest.raises(Lane2ARejected) as gap:
+        run_approved_trade_lifecycle(
+            protected,
+            now=NOW,
+            durability=_adapter(pg_engine),
+            broker=SyntheticLane2ABroker(),
+            grant=_grant(),
+        )
+    assert gap.value.reason == "DURABLE_ADMISSION_REQUIRED"

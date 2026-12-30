@@ -280,8 +280,84 @@ def seed_approved(connection: object, suffix: str, *, protected: bool = False) -
     return request
 
 
+def stored_receipt_digest(engine: Engine, request_id: str) -> str:
+    with engine.connect() as connection:
+        digest = connection.execute(
+            text(
+                "SELECT economics_digest FROM lane4a_approval_receipts "
+                "WHERE approval_request_id = :id"
+            ),
+            {"id": request_id},
+        ).scalar()
+    if not isinstance(digest, str) or digest == "":
+        raise AssertionError("STORED_RECEIPT_DIGEST_ABSENT")
+    return digest
+
+
+def stored_admission(engine: Engine, request_id: str) -> dict[str, str] | None:
+    with engine.connect() as connection:
+        row = (
+            connection.execute(
+                text(
+                    "SELECT h.handoff_id, h.intent_id, h.client_order_id, "
+                    "h.account_namespace FROM lane4a_approval_requests r "
+                    "JOIN lane4a_approval_receipts rec "
+                    "ON rec.approval_request_id = r.approval_request_id "
+                    "JOIN lane4a_execution_handoffs h "
+                    "ON h.approval_receipt_id = rec.approval_receipt_id "
+                    "WHERE r.approval_request_id = :id"
+                ),
+                {"id": request_id},
+            )
+            .mappings()
+            .first()
+        )
+    if row is None:
+        return None
+    return {key: str(row[key]) for key in row.keys()}
+
+
+def admit_fixture(engine: Engine, request_id: str, suffix: str) -> dict[str, str]:
+    """Seed a Lane 4A admission for isolated tests. Not lifecycle authority."""
+
+    from swingtrade.lane4a.admission import OperationalGrant, admit_handoff
+
+    grant = OperationalGrant(
+        campaign_id=binding().campaign_id,
+        campaign_binding=binding().campaign_binding,
+        account_namespace=binding().account_namespace,
+        account_binding=binding().account_binding,
+        environment=binding().environment,
+        host=binding().host,
+        session_id=binding().session_id,
+        daily_risk_id=binding().daily_risk_id,
+    )
+    event_id = "lane2a_admit_idea_" + "".join(
+        char if char.isalnum() or char == "_" else "_" for char in suffix.lower()
+    )
+    with engine.begin() as connection:
+        admit_handoff(
+            connection,
+            request_id,
+            grant=grant,
+            recorded_at=NOW,
+            event_id=event_id[:64],
+        )
+    stored = stored_admission(engine, request_id)
+    if stored is None:
+        raise AssertionError("FIXTURE_ADMISSION_ABSENT")
+    return stored
+
+
 def lane2a_handoff(
-    suffix: str, request_id: str, *, protected: bool = False
+    suffix: str,
+    request_id: str,
+    *,
+    protected: bool = False,
+    approval_receipt_digest: str | None = None,
+    durable_admission_id: str | None = None,
+    outbox_delivery_id: str | None = None,
+    account_id: str | None = None,
 ) -> ApprovedTradeHandoff:
     item = ApprovedTradeHandoff(
         schema_version="lane3a.completion.1",
@@ -291,12 +367,12 @@ def lane2a_handoff(
         completion_revision=1,
         approval_request_id=request_id,
         approval_identity="attended_confirm_0001",
-        approval_receipt_digest="c" * 64,
+        approval_receipt_digest=approval_receipt_digest or ("c" * 64),
         approval_expiration=EXPIRES,
         campaign_id="campaign_paper_001",
-        account_id="acct",
-        durable_admission_id=f"adm-{suffix}",
-        outbox_delivery_id=f"out-{suffix}",
+        account_id=account_id or "account_synthetic",
+        durable_admission_id=durable_admission_id or f"adm-{suffix}",
+        outbox_delivery_id=outbox_delivery_id or f"out-{suffix}",
         instrument="AAPL",
         side="BUY",
         quantity=Decimal("1"),
@@ -334,3 +410,21 @@ def lane2a_handoff(
     from dataclasses import replace
 
     return replace(item, upstream_approval_digest=lane3a_economics_digest(item))
+
+
+def bound_handoff(
+    engine: Engine, suffix: str, *, protected: bool = False, admit: bool = True
+) -> ApprovedTradeHandoff:
+    with engine.begin() as connection:
+        request = seed_approved(connection, suffix, protected=protected)
+    digest = stored_receipt_digest(engine, request)
+    admission = admit_fixture(engine, request, suffix) if admit and not protected else None
+    return lane2a_handoff(
+        suffix,
+        request,
+        protected=protected,
+        approval_receipt_digest=digest,
+        durable_admission_id=None if admission is None else admission["handoff_id"],
+        outbox_delivery_id=None if admission is None else admission["intent_id"],
+        account_id="account_synthetic",
+    )
