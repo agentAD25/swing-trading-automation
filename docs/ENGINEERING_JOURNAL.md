@@ -3,6 +3,47 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 2A autonomous protected PAPER lifecycle source
+
+### Scope
+
+Implement the Lane 2A-owned autonomous PAPER entry-to-exit state machine on
+top of certified Lane 2A v5 and Lane 4A v5. This entry does not submit a
+PAPER order, does not mutate operational PostgreSQL, does not activate the
+protected route, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `54315e420dbc9f5acd95323f8dc5bc3a0cfa1853` /
+  `8874c66ae2443cbbce8cdec82bd2cf42fb8ba0a6`.
+- Canonical main `fd568a2bd1b05aaa00cd7bece67442c2326747c0` /
+  `200e1e78ee2522234e21b93e41b6d3809d0b2c87`.
+- Certified Lane 4A v5 `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528`.
+- Lane 1 contract consumed from local coordinator checkout
+  `cursor/lane1-p0-adr0021-autonomous-release` at
+  `44c63b5be5066e54e8b2d16ed41faf45d6b0501f` /
+  `5a092737b9106a1da2eb98952d8ecc4b9e79de83`. The unpublished GitHub ref
+  was not fetchable.
+- Native bracket, OTO, and OCO serialization uses admitted handoff
+  economics only. Premarket bracket/OTO/OCO fails closed. A queued simple
+  entry is not treated as active protection.
+- Automatic exit reconciliation observes broker-held legs and does not
+  submit a new SELL as proof. Sibling cancellation is not inferred.
+- Timed close resolves resting protection first. Cancellation uncertainty
+  freezes new exit submissions.
+- UNKNOWN recovery does not resubmit.
+- Production route flag remains closed. Protected production grant remains
+  denied.
+- Lane 4A protected admission remains `PROTECTION_UNSUPPORTED`.
+
+### Remaining dependency
+
+Durable v5 persistence of the protected autonomous lifecycle requires Lane
+4A protected admission. That admission is currently
+`PROTECTION_UNSUPPORTED`. Lane 2A does not modify Lane 4A production
+modules.
+
 ## 2026-12-30 — Lane 2A v5 existing-admission enforcement
 
 ### Scope

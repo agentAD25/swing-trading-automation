@@ -94,7 +94,8 @@ unprotected production-path fixture store. `Lane4ADurabilityAdapter` is
 the isolated v5 persistence consumer. Production adapter wiring remains
 false. Isolated disposable PostgreSQL tests are not operational migration.
 Lane 4A admission of protected instructions remains
-`PROTECTION_UNSUPPORTED`.
+`PROTECTION_UNSUPPORTED`. Durable protected autonomous lifecycle
+persistence on v5 remains blocked by that admission result.
 
 Exact remaining dependency:
 

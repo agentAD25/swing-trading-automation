@@ -12,7 +12,10 @@ Supported claims:
   after the parent is completely filled. TIF must be `day` or `gtc`.
   Extended hours are not supported.
 - OCO is an exit pair after a position exists.
+- OTO is an entry plus one protective child.
 - Native brackets do not express multiple profit targets.
+- Extended hours are unsupported for bracket, OTO, and OCO.
+- A queued premarket simple LIMIT DAY order is not active protection.
 - Crypto supports only `simple`. This campaign is equity AAPL.
 
 These notes are documentation evidence, not operational PAPER proof.

@@ -14,6 +14,8 @@ from swingtrade.lane2a.errors import Lane2ARejected
 # Equity order_class: simple, oco, oto, bracket.
 # Bracket/OCO: TIF day or gtc; extended hours unsupported; one take-profit + one stop.
 # Bracket children activate only after the parent is completely filled.
+# OTO: one protective child. Premarket bracket/OTO/OCO is unsupported.
+# Premarket simple LIMIT DAY may queue; a queued entry is not active protection.
 
 
 @dataclass(frozen=True)
@@ -44,8 +46,19 @@ def classify_protection(handoff: ApprovedTradeHandoff) -> ProtectionPlan:
         raise Lane2ARejected("BRACKET_TIF_UNSUPPORTED")
     if handoff.entry_order_type not in {"LIMIT", "MARKET"}:
         raise Lane2ARejected("BRACKET_ORDER_TYPE_UNSUPPORTED")
-    if handoff.stop_loss_price is None or not handoff.take_profit_targets:
+    has_stop = handoff.stop_loss_price is not None
+    has_target = bool(handoff.take_profit_targets)
+    if not has_stop and not has_target:
         raise Lane2ARejected("PROTECTION_INCOMPLETE")
+    if has_stop != has_target:
+        return ProtectionPlan(
+            model="OTO",
+            native=True,
+            whole_share_required=True,
+            single_target_only=True,
+            children_after_full_fill=True,
+            reason="ALPACA_NATIVE_OTO",
+        )
     if len(handoff.take_profit_targets) == 1:
         return ProtectionPlan(
             model="BRACKET",
