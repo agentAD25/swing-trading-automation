@@ -24,7 +24,7 @@ from swingtrade.lane2a.lane4a_consumer import Lane4AConsumerBinding
 
 URL_ENV = "LANE4A_DISPOSABLE_POSTGRES_URL"
 LANE4A_ROOT_ENV = "LANE4A_SOURCE_ROOT"
-DEFAULT_LANE4A_ROOT = Path(r"D:\SwingTrade\lane4a-trade-completion-durability")
+DEFAULT_LANE4A_ROOT = Path(r"D:\SwingTrade\lane4a-v5-certified-readonly")
 FORBIDDEN_PORTS = {5432, 5433, 55433}
 NOW = datetime(2026, 12, 24, 15, 0, tzinfo=UTC)
 EXPIRES = NOW + timedelta(hours=4)

@@ -150,6 +150,16 @@ def test_exit_reservation_bind_fill_and_release(pg_engine) -> None:
     position = adapter.read_position(handoff.source_instruction_id)
     assert position.open_position == Decimal("0")
     assert position.cumulative_exit_fills == Decimal("1")
+    restarted = adapter.restart_view(handoff.source_instruction_id)
+    assert restarted.accounting.order_exit_fills["broker-stop-1"] == Decimal("1")
+    replay = restarted.accounting.apply_exit_order_observation(
+        broker_order_id="broker-stop-1",
+        observation_id="fill-exit-1-replay",
+        cumulative_qty=Decimal("1"),
+        execution_event=True,
+    )
+    assert replay == Decimal("0")
+    assert restarted.accounting.cumulative_exit_fills == Decimal("1")
 
 
 def test_unknown_exit_does_not_release_and_release_requires_observation(pg_engine) -> None:

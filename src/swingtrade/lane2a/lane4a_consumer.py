@@ -447,12 +447,24 @@ class Lane4ADurabilityAdapter:
         handoff = self._handoffs[instruction_id]
         handoff_id = self._require_handoff_id(instruction_id)
 
-        def _read(connection: Connection) -> tuple[dict[str, object], Any]:
+        def _read(connection: Connection) -> tuple[dict[str, object], Any, dict[str, Decimal]]:
             view = self._consumer.reconcile_handoff_view(connection, handoff_id)
             position = self._consumer.read_position_accounting(connection, handoff_id)
-            return view, position
+            rows = connection.execute(
+                text(
+                    "SELECT broker_order_id, accepted_cumulative_qty "
+                    "FROM lane4a_broker_order_accounting "
+                    "WHERE handoff_id = :id AND role = 'EXIT'"
+                ),
+                {"id": handoff_id},
+            ).mappings()
+            order_exit_fills = {
+                str(row["broker_order_id"]): Decimal(str(row["accepted_cumulative_qty"]))
+                for row in rows
+            }
+            return view, position, order_exit_fills
 
-        view, position = self._transact(_read, handoff_id=handoff_id)
+        view, position, order_exit_fills = self._transact(_read, handoff_id=handoff_id)
         broker_order_id = str(view.get("broker_order_id") or "") or self._stored_broker_order_id(
             handoff_id
         )
@@ -462,6 +474,8 @@ class Lane4ADurabilityAdapter:
             cumulative_exit_fills=position.cumulative_exit_fills,
             outstanding_exit_reservations=position.outstanding_exit_reservations,
         )
+        if order_exit_fills:
+            accounting.restore_exit_orders(order_exit_fills)
         claim = self._claims.get(instruction_id)
         blocked = self._blocked_reasons.get(instruction_id)
         if position.execution_frozen:

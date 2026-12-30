@@ -34,6 +34,11 @@ PostgreSQL, does not activate a scheduler, and does not authorize `LIVE`.
   PostgreSQL on `127.0.0.1:55434`: 67 passed.
 - `py -3 -m ruff check` on Lane 2A source and corrected tests: passed.
 - `py -3 -m mypy --strict src/swingtrade/lane2a`: passed.
+- Independent verifier `75933fcf-25f3-4205-b27d-dafe42a92314` returned
+  `INDEPENDENT_EXACT_TREE_PASS` for `70ad5602fc426daa9e861f88f5cc580c44a27f03` /
+  `e9be449d7ab7cdd698123a66c92259df5e65dc78` and noted that adapter restart
+  did not restore per-order exit maps. This successor restores Lane 4A
+  `accepted_cumulative_qty` EXIT rows on `restart_view`.
 
 ## 2026-12-30 — Lane 2A autonomous protected PAPER lifecycle source
 
