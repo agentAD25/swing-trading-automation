@@ -19,10 +19,12 @@ from sqlalchemy.pool import NullPool
 from swingtrade.execution_ledger import LedgerConflict, LedgerRejected
 from swingtrade.execution_ledger_paper import record_paper_intent, record_paper_outcome
 from swingtrade.execution_ledger_paper_close import (
+    CLOSE_CAPACITY_POLICY_ACCEPTED,
     CloseReservation,
     record_close_reservation,
     record_verified_close_intent,
     recover_close_capacity,
+    release_close_reservation,
 )
 from swingtrade.execution_ledger_paper_economics import (
     FillPriceObservation,
@@ -63,7 +65,11 @@ def engine(monkeypatch: pytest.MonkeyPatch) -> Engine:
         raise RuntimeError("DISPOSABLE_TARGET_REFUSED")
     if parsed.database in {"swingtrade_receipt_dev", "swingtrade_receipt_test"}:
         raise RuntimeError("OPERATIONAL_DATABASE_REFUSED")
-    created = create_engine(parsed, poolclass=NullPool)
+    created = create_engine(
+        parsed,
+        poolclass=NullPool,
+        connect_args={"connect_timeout": 5},
+    )
     try:
         with created.connect() as connection:
             connection.begin()
@@ -363,6 +369,7 @@ def test_oco_partial_cancel_economics_restart_and_live(engine: Engine) -> None:
                 broker_identity="brk030xxxx",
                 filled_quantity=Decimal("1"),
                 reserved_close_quantity=Decimal("1"),
+                outstanding_broker_child_ids=("brkstop030", "brktgt0030"),
             ),
             event_id=_token("eventc", "030"),
         )
@@ -527,6 +534,269 @@ def test_unverified_close_and_duplicate_or_conflicting_fills(engine: Engine) -> 
     assert recovered.conflict is True
 
 
+def test_parent_proof_flat_rollback_pnl_and_policy_default(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daily = _token("risk", "day0500")
+    campaign = _token("campaign", "proof1")
+    parent, digest = _admit_filled_parent(engine, 50, daily, campaign)
+    close = paper(
+        intent_id=_token("intentc", "050"),
+        decision_id=_token("decisionc", "050"),
+        client_order_id=_token("clientc", "050"),
+        correlation_id=_token("corrc", "050"),
+        campaign_id=campaign,
+        account_namespace=_token("account", "0001"),
+        daily_risk_id=daily,
+        session_id=_token("session", "001"),
+        side="SELL",
+        quantity=Decimal("1"),
+        campaign_binding=BINDING,
+        account_binding=ACCOUNT,
+    )
+    with engine.connect() as connection:
+        connection.begin()
+        with pytest.raises(LedgerConflict):
+            record_verified_close_intent(
+                connection,
+                _request(
+                    parent,
+                    digest,
+                    close,
+                    parent_intent_id=_token("intentp", "999"),
+                    parent_broker_order_id="brk050xxxx",
+                    broker_identity="brk050xxxx",
+                    filled_quantity=Decimal("1"),
+                ),
+                event_id=_token("eventc", "050"),
+            )
+        connection.rollback()
+        connection.begin()
+        with pytest.raises(LedgerConflict):
+            record_verified_close_intent(
+                connection,
+                _request(
+                    parent,
+                    digest,
+                    paper(
+                        intent_id=_token("intentc", "051"),
+                        decision_id=_token("decisionc", "051"),
+                        client_order_id=_token("clientc", "051"),
+                        correlation_id=_token("corrc", "051"),
+                        campaign_id=campaign,
+                        account_namespace=_token("account", "0001"),
+                        daily_risk_id=daily,
+                        session_id=_token("session", "001"),
+                        side="SELL",
+                        quantity=Decimal("2"),
+                        campaign_binding=BINDING,
+                        account_binding=ACCOUNT,
+                    ),
+                    parent_broker_order_id="brk050xxxx",
+                    broker_identity="brk050xxxx",
+                    filled_quantity=Decimal("1"),
+                ),
+                event_id=_token("eventc", "051"),
+            )
+        connection.rollback()
+        connection.begin()
+        admitted = record_verified_close_intent(
+            connection,
+            _request(
+                parent,
+                digest,
+                close,
+                parent_broker_order_id="brk050xxxx",
+                broker_identity="brk050xxxx",
+                filled_quantity=Decimal("1"),
+            ),
+            event_id=_token("eventc", "050"),
+        )
+        connection.rollback()
+        connection.begin()
+        replay = record_verified_close_intent(
+            connection,
+            _request(
+                parent,
+                digest,
+                close,
+                parent_broker_order_id="brk050xxxx",
+                broker_identity="brk050xxxx",
+                filled_quantity=Decimal("1"),
+            ),
+            event_id=_token("eventc", "050"),
+        )
+        connection.commit()
+    assert admitted.authorizes_submission is False
+    assert replay.inserted is True
+    with engine.connect() as connection:
+        connection.begin()
+        record_paper_outcome(
+            connection,
+            close.intent_id,
+            "FILL",
+            event_id=_token("eventcf", "050"),
+            fill_quantity=Decimal("1"),
+            broker_order_id="brkcls0050",
+            broker_status="filled",
+            observed_at="2026-12-30T16:30:00Z",
+        )
+        record_fill_price_observation(
+            connection,
+            FillPriceObservation(
+                intent_id=parent.intent_id,
+                digest=digest,
+                broker_order_id="brk050xxxx",
+                client_order_id=parent.client_order_id,
+                role="ENTRY",
+                side="BUY",
+                quantity=Decimal("1"),
+                order_type="limit",
+                cumulative_fill_quantity=Decimal("1"),
+                filled_avg_price=Decimal("10"),
+                observed_at="2026-12-30T16:00:00Z",
+                broker_status="filled",
+                account_binding=ACCOUNT,
+            ),
+        )
+        priced = record_fill_price_observation(
+            connection,
+            FillPriceObservation(
+                intent_id=close.intent_id,
+                digest=admitted.digest,
+                broker_order_id="brkcls0050",
+                client_order_id=close.client_order_id,
+                role="EXIT",
+                side="SELL",
+                quantity=Decimal("1"),
+                order_type="limit",
+                cumulative_fill_quantity=Decimal("1"),
+                filled_avg_price=Decimal("12"),
+                observed_at="2026-12-30T16:30:00Z",
+                broker_status="filled",
+                account_binding=ACCOUNT,
+            ),
+        )
+        view = recover_close_capacity(connection, parent.intent_id, digest)
+        connection.commit()
+    assert priced.realized_pnl == "2"
+    assert priced.authorizes_submission is False
+    with engine.connect() as connection:
+        connection.begin()
+        with pytest.raises(LedgerConflict):
+            record_verified_close_intent(
+                connection,
+                _request(
+                    parent,
+                    digest,
+                    paper(
+                        intent_id=_token("intentc", "052"),
+                        decision_id=_token("decisionc", "052"),
+                        client_order_id=_token("clientc", "052"),
+                        correlation_id=_token("corrc", "052"),
+                        campaign_id=campaign,
+                        account_namespace=_token("account", "0001"),
+                        daily_risk_id=daily,
+                        session_id=_token("session", "001"),
+                        side="SELL",
+                        quantity=Decimal("1"),
+                        campaign_binding=BINDING,
+                        account_binding=ACCOUNT,
+                    ),
+                    parent_broker_order_id="brk050xxxx",
+                    broker_identity="brk050xxxx",
+                    filled_quantity=Decimal("1"),
+                    open_position_quantity=Decimal("0"),
+                ),
+                event_id=_token("eventc", "052"),
+            )
+        connection.rollback()
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_POLICY_ACCEPTED",
+        False,
+    )
+    assert CLOSE_CAPACITY_POLICY_ACCEPTED is False
+    with engine.connect() as connection:
+        connection.begin()
+        with pytest.raises(LedgerRejected):
+            record_verified_close_intent(
+                connection,
+                _request(
+                    parent,
+                    digest,
+                    close,
+                    parent_broker_order_id="brk050xxxx",
+                    broker_identity="brk050xxxx",
+                    filled_quantity=Decimal("1"),
+                ),
+                event_id=_token("eventc", "053"),
+            )
+        connection.rollback()
+    assert view.remaining_close_quantity == "0"
+
+
+def test_concurrent_reservations_release_and_missing_cost(engine: Engine) -> None:
+    daily = _token("risk", "day0600")
+    campaign = _token("campaign", "rsrv01")
+    parent, digest = _admit_filled_parent(engine, 60, daily, campaign)
+
+    def _reserve(serial: int) -> str:
+        reservation = CloseReservation(
+            reservation_id=_token("reserve", f"{serial:03d}"),
+            parent_intent_id=parent.intent_id,
+            quantity=Decimal("1"),
+            coverage_group="",
+            coverage_verified=False,
+            broker_order_id=f"brkrsv{serial:03d}",
+            account_binding=ACCOUNT,
+        )
+        try:
+            with engine.connect() as connection:
+                connection.begin()
+                record_close_reservation(connection, reservation)
+                connection.commit()
+            return "RESERVED"
+        except LedgerConflict:
+            return "CONFLICT"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(_reserve, (61, 62)))
+    assert results.count("RESERVED") == 1
+    winner = 61 if results[0] == "RESERVED" else 62
+    reservation = CloseReservation(
+        reservation_id=_token("reserve", f"{winner:03d}"),
+        parent_intent_id=parent.intent_id,
+        quantity=Decimal("1"),
+        coverage_group="",
+        coverage_verified=False,
+        broker_order_id=f"brkrsv{winner:03d}",
+        account_binding=ACCOUNT,
+    )
+    with engine.connect() as connection:
+        connection.begin()
+        with pytest.raises(LedgerRejected):
+            release_close_reservation(
+                connection,
+                reservation,
+                broker_status="pending_cancel",
+                observation_id=_token("observe", "req001"),
+            )
+        connection.rollback()
+        connection.begin()
+        release_close_reservation(
+            connection,
+            reservation,
+            broker_status="canceled",
+            observation_id=_token("observe", "term01"),
+        )
+        view = recover_close_capacity(connection, parent.intent_id, digest)
+        recovered = recover_terminal_economics(connection, parent.intent_id, digest)
+        connection.commit()
+    assert view.reserved_quantity == "0"
+    assert recovered.realized_pnl == ""
+    assert recovered.filled_avg_price == ""
+
+
 def test_populated_revision_0004_upgrade_preserves_canonical_rows() -> None:
     raw = os.getenv("LANE4A_DISPOSABLE_POSTGRES_URL", "")
     if raw == "":
@@ -534,10 +804,18 @@ def test_populated_revision_0004_upgrade_preserves_canonical_rows() -> None:
     parsed = make_url(raw)
     if parsed.host != "127.0.0.1" or parsed.port in {5432, 5433, 55433}:
         raise RuntimeError("DISPOSABLE_TARGET_REFUSED")
-    created = create_engine(parsed, poolclass=NullPool)
+    if parsed.database in {"swingtrade_receipt_dev", "swingtrade_receipt_test", "postgres"}:
+        raise RuntimeError("OPERATIONAL_DATABASE_REFUSED")
+    created = create_engine(
+        parsed,
+        poolclass=NullPool,
+        connect_args={"connect_timeout": 5},
+    )
     try:
         with created.connect() as connection:
             connection.begin()
+            connection.execute(text("DROP SCHEMA public CASCADE"))
+            connection.execute(text("CREATE SCHEMA public"))
             apply_canonical_revisions(connection)
             connection.execute(
                 text(

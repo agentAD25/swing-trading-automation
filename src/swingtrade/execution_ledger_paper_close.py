@@ -29,6 +29,7 @@ from swingtrade.execution_ledger_paper import (
     _begin_savepoint,
     _campaign_lock,
     _current_fill_quantity,
+    _current_outcome,
     _document,
     _execute,
     _find_intent,
@@ -37,6 +38,7 @@ from swingtrade.execution_ledger_paper import (
     _insert_order,
     _insert_outbox,
     _insert_tick,
+    _latest_observation,
     _load,
     _require_binding,
     _require_same,
@@ -47,7 +49,7 @@ from swingtrade.execution_ledger_paper import (
 from swingtrade.idempotency import canonical_json, idempotency_key
 from swingtrade.persistence import IdempotencyRow, canonical_decimal
 
-CONTRACT_VERSION = "lane4.close_capacity.1"
+CONTRACT_VERSION = "lane4.close_capacity.2"
 PROPOSED_DECISION = "OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A"
 CLOSE_CAPACITY_POLICY_ACCEPTED = False
 NEW_EXPOSURE_DAILY_CEILING = 3
@@ -73,12 +75,14 @@ class VerifiedCloseRequest:
     parent_digest: str
     parent_broker_order_id: str
     filled_quantity: Decimal
+    open_position_quantity: Decimal
     reserved_close_quantity: Decimal
     unresolved_exit_quantity: Decimal
     broker_identity: str
     source_authorization: str
     coverage_group: str = ""
     coverage_verified: bool = False
+    outstanding_broker_child_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -123,6 +127,7 @@ def record_close_reservation(
     try:
         parent = _require_parent(connection, reservation.parent_intent_id, None)
         _campaign_lock_from_parent(connection, parent)
+        _require_unfrozen(connection, reservation.parent_intent_id)
         document = {
             "account_binding": reservation.account_binding,
             "broker_order_id": reservation.broker_order_id,
@@ -202,6 +207,10 @@ def record_verified_close_intent(
                 raise LedgerConflict()
             parent = _require_parent(connection, request.parent_intent_id, request.parent_digest)
             _require_parent_match(parent, request)
+            _require_parent_broker(connection, parent, request)
+            _require_unfrozen(connection, request.parent_intent_id)
+            _require_open_position(connection, request)
+            _require_broker_children(connection, request)
             _require_capacity(
                 connection,
                 parent,
@@ -346,17 +355,58 @@ def _require_parent_match(parent: dict[str, Any], request: VerifiedCloseRequest)
         or parent.get("environment") != intent.environment
     ):
         raise LedgerConflict()
-    stored_broker = str(parent.get("broker_order_id", ""))
     if request.parent_broker_order_id == "" or not _BROKER.fullmatch(
         request.parent_broker_order_id
     ):
         raise LedgerRejected()
     if request.broker_identity != request.parent_broker_order_id:
         raise LedgerRejected()
-    if stored_broker not in {"", request.parent_broker_order_id}:
-        raise LedgerConflict()
     if intent.quantity <= 0:
         raise LedgerRejected()
+
+
+def _require_parent_broker(
+    connection: object, parent: dict[str, Any], request: VerifiedCloseRequest
+) -> None:
+    latest = _latest_observation(connection, str(parent["intent_id"]))
+    stored_broker = str(latest.get("broker_order_id", "") or parent.get("broker_order_id", ""))
+    if stored_broker == "":
+        raise LedgerConflict()
+    if stored_broker != request.parent_broker_order_id:
+        raise LedgerConflict()
+
+
+def _require_unfrozen(connection: object, parent_intent_id: str) -> None:
+    if _current_outcome(connection, parent_intent_id) == "UNKNOWN":
+        raise LedgerConflict()
+    for document in _close_documents(connection, parent_intent_id):
+        if _current_outcome(connection, str(document["intent_id"])) == "UNKNOWN":
+            raise LedgerConflict()
+
+
+def _require_open_position(connection: object, request: VerifiedCloseRequest) -> None:
+    filled = Decimal(_current_fill_quantity(connection, request.parent_intent_id) or "0")
+    closed = _closed_quantity(connection, request.parent_intent_id)
+    open_quantity = filled - closed
+    if request.open_position_quantity != open_quantity:
+        raise LedgerConflict()
+    if request.intent.quantity > open_quantity:
+        raise LedgerConflict()
+
+
+def _require_broker_children(connection: object, request: VerifiedCloseRequest) -> None:
+    released = _released_reservation_ids(connection, request.parent_intent_id)
+    stored = tuple(
+        sorted(
+            str(document.get("broker_order_id", ""))
+            for document in _reservation_documents(connection, request.parent_intent_id)
+            if str(document.get("broker_order_id", "")) != ""
+            and str(document.get("reservation_id", "")) not in released
+        )
+    )
+    claimed = tuple(sorted(request.outstanding_broker_child_ids))
+    if claimed != stored:
+        raise LedgerConflict()
 
 
 def _require_capacity(
@@ -414,7 +464,10 @@ def _unresolved_quantity(connection: object, parent_intent_id: str) -> Decimal:
 def _reserved_quantity(connection: object, parent_intent_id: str) -> Decimal:
     grouped: dict[str, Decimal] = {}
     ungrouped = Decimal("0")
+    released = _released_reservation_ids(connection, parent_intent_id)
     for document in _reservation_documents(connection, parent_intent_id):
+        if str(document.get("reservation_id", "")) in released:
+            continue
         quantity = Decimal(str(document["quantity"]))
         group = str(document.get("coverage_group", ""))
         verified = document.get("coverage_verified") is True
@@ -534,6 +587,81 @@ def _insert_close_unit(connection: object, document: dict[str, Any]) -> None:
     _insert_event(connection, document, str(document["event_id"]))
     _insert_outbox(connection, document)
     _insert_tick(connection, document, "close")
+
+
+def release_close_reservation(
+    connection: object,
+    reservation: CloseReservation,
+    *,
+    broker_status: str,
+    observation_id: str,
+) -> CloseReservation:
+    """Release a reservation only after broker-authoritative terminal evidence."""
+
+    _require_policy()
+    _require_reservation(reservation)
+    if broker_status not in {"filled", "canceled", "expired", "rejected"}:
+        raise LedgerRejected()
+    if not _TOKEN_PARENT.fullmatch(observation_id):
+        raise LedgerRejected()
+    _require_transaction(connection)
+    savepoint = _begin_savepoint(connection)
+    try:
+        parent = _require_parent(connection, reservation.parent_intent_id, None)
+        _campaign_lock_from_parent(connection, parent)
+        _require_unfrozen(connection, reservation.parent_intent_id)
+        stored = _load(
+            connection,
+            _reservation_key(reservation.parent_intent_id, reservation.reservation_id),
+        )
+        if stored is None:
+            raise LedgerConflict()
+        if str(stored.get("broker_order_id", "")) != reservation.broker_order_id:
+            raise LedgerConflict()
+        document = {
+            "broker_order_id": reservation.broker_order_id,
+            "broker_status": broker_status,
+            "kind": "CLOSE_RESERVATION_RELEASE",
+            "mode": PAPER_MODE,
+            "observation_id": observation_id,
+            "parent_intent_id": reservation.parent_intent_id,
+            "reservation_id": reservation.reservation_id,
+        }
+        key = _release_key(reservation.parent_intent_id, reservation.reservation_id)
+        existing = _load(connection, key)
+        if existing is not None:
+            if canonical_json(existing) != canonical_json(document):
+                raise LedgerConflict()
+        elif not _insert_idempotency(connection, key, document):
+            raise LedgerConflict()
+        commit = getattr(savepoint, "commit", None)
+        if not callable(commit):
+            raise LedgerUnavailable()
+        commit()
+    except (LedgerConflict, LedgerRejected, LedgerUnavailable, DomainValidationError):
+        _rollback(savepoint)
+        raise
+    except (psycopg.Error, SQLAlchemyError):
+        _rollback(savepoint)
+        raise LedgerUnavailable() from None
+    return reservation
+
+
+def _released_reservation_ids(connection: object, parent_intent_id: str) -> set[str]:
+    released: set[str] = set()
+    for document in _range_documents(connection, f"v1:paper_crrl:{parent_intent_id}:"):
+        reservation_id = document.get("reservation_id")
+        if document.get("kind") == "CLOSE_RESERVATION_RELEASE" and type(reservation_id) is str:
+            released.add(reservation_id)
+    return released
+
+
+def _release_key(parent_intent_id: str, reservation_id: str) -> str:
+    return idempotency_key(
+        "paper_crrl",
+        parent_intent_id,
+        {"reservation_id": reservation_id},
+    )
 
 
 def _load_required_close(connection: object, key: str) -> dict[str, Any]:

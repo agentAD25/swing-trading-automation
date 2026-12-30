@@ -1,6 +1,6 @@
 # Lane 4 close-capacity and execution-economics contract
 
-- Contract version: `lane4.close_capacity.1` / `lane4.execution_economics.1`
+- Contract version: `lane4.close_capacity.2` / `lane4.execution_economics.2`
 - Status: proposed. Default denied.
 - Required Operator decision, not issued:
   `OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A`
@@ -25,18 +25,24 @@ Proposed, inactive rules:
 - No short creation, oversell, counter reset, or rewrite of historical
   admission records
 
-A verified close requires an authenticated parent BUY, actual filled
-quantity, reserved close quantity, unresolved exits, broker identity,
-source authorization, and the existing campaign advisory lock.
+A verified close requires an authenticated parent BUY, matching account
+and campaign identity, known broker identity, actual filled quantity,
+open position quantity, reserved close quantity, outstanding broker-child
+exits, unresolved quantity, source authorization, and the existing
+campaign advisory lock. UNKNOWN executions remain frozen. Reservation
+release requires broker-authoritative terminal evidence.
 
 ## Durable fill prices
 
 Observations bind intent, digest, broker order, client order, side,
 quantity, order type, cumulative fill quantity, broker-observed average,
-observation time, and terminal status. Missing averages stay empty.
-Partial-fill prices are not invented. Conflicting quantity or average
-freezes later observations. Realized P&L is recorded only when both
-entry and exit averages are present.
+observation time, terminal status, observation kind, and provenance.
+Cumulative averages and individual fill prices are stored separately.
+Missing averages stay empty. Partial-fill prices are not invented.
+Incremental notional uses cumulative-difference accounting. A canceled
+status cannot increase filled quantity. Conflicting, regressive, or
+out-of-order observations freeze later writes. Realized P&L is recorded
+only when both entry and exit cumulative averages are present.
 
 Historical AAPL observed prices remain separate evidence until a governed
 import procedure is accepted.

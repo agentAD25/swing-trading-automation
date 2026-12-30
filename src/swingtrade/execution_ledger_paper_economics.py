@@ -34,10 +34,12 @@ from swingtrade.execution_ledger_paper import (
 from swingtrade.idempotency import canonical_json, idempotency_key
 from swingtrade.persistence import IdempotencyRow, canonical_decimal
 
-CONTRACT_VERSION = "lane4.execution_economics.1"
+CONTRACT_VERSION = "lane4.execution_economics.2"
 _TOKEN = re.compile(r"^[a-z][a-z0-9_]{7,63}$")
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
 _ROLES = frozenset({"ENTRY", "EXIT"})
+_KINDS = frozenset({"CUMULATIVE_AVERAGE", "INDIVIDUAL_FILL"})
+_PROVENANCE = frozenset({"BROKER_OBSERVATION", "DISPOSABLE_TEST_OBSERVATION"})
 _TERMINAL = frozenset({"filled", "rejected", "canceled", "expired"})
 
 
@@ -56,6 +58,9 @@ class FillPriceObservation:
     observed_at: str
     broker_status: str
     account_binding: str
+    observation_kind: str = "CUMULATIVE_AVERAGE"
+    provenance: str = "BROKER_OBSERVATION"
+    individual_fill_price: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -68,6 +73,7 @@ class FillPriceApplyResult:
     filled_avg_price: str
     broker_status: str
     realized_pnl: str
+    incremental_notional: str
     authorizes_submission: bool
 
 
@@ -81,6 +87,7 @@ class TerminalEconomics:
     observation_count: int
     conflict: bool
     realized_pnl: str
+    incremental_notional: str
     authorizes_submission: bool
 
 
@@ -170,6 +177,7 @@ def record_fill_price_observation(
         filled_avg_price=str(latest.get("filled_avg_price", "")),
         broker_status=str(latest.get("broker_status", "")),
         realized_pnl=pnl,
+        incremental_notional=_incremental_notional(connection, observation.intent_id),
         authorizes_submission=False,
     )
 
@@ -199,6 +207,7 @@ def recover_terminal_economics(
         observation_count=len(observations),
         conflict=_conflict_recorded(connection, intent_id),
         realized_pnl=_realized_pnl(connection, found, latest),
+        incremental_notional=_incremental_notional(connection, intent_id),
         authorizes_submission=False,
     )
 
@@ -216,6 +225,8 @@ def _observation_document(observation: FillPriceObservation) -> dict[str, Any]:
         raise LedgerRejected()
     if observation.order_type not in {"limit", "market"}:
         raise LedgerRejected()
+    if observation.observation_kind not in _KINDS or observation.provenance not in _PROVENANCE:
+        raise LedgerRejected()
     broker_id = _optional_broker_order_id(observation.broker_order_id)
     status = _optional_broker_status(observation.broker_status)
     observed = _optional_observed_at(observation.observed_at)
@@ -231,6 +242,11 @@ def _observation_document(observation: FillPriceObservation) -> dict[str, Any]:
             if observation.filled_avg_price is None
             else canonical_decimal(observation.filled_avg_price)
         )
+        individual = (
+            ""
+            if observation.individual_fill_price is None
+            else canonical_decimal(observation.individual_fill_price)
+        )
     except DomainValidationError:
         raise LedgerRejected() from None
     if observation.quantity <= 0 or observation.cumulative_fill_quantity < 0:
@@ -240,6 +256,18 @@ def _observation_document(observation: FillPriceObservation) -> dict[str, Any]:
     if observation.filled_avg_price is not None and observation.filled_avg_price <= 0:
         raise LedgerRejected()
     if observation.cumulative_fill_quantity == 0 and observation.filled_avg_price is not None:
+        raise LedgerRejected()
+    if (
+        observation.observation_kind == "INDIVIDUAL_FILL"
+        and observation.filled_avg_price is not None
+    ):
+        raise LedgerRejected()
+    if (
+        observation.observation_kind == "CUMULATIVE_AVERAGE"
+        and observation.individual_fill_price is not None
+    ):
+        raise LedgerRejected()
+    if observation.individual_fill_price is not None and observation.individual_fill_price <= 0:
         raise LedgerRejected()
     return {
         "account_binding": observation.account_binding,
@@ -252,11 +280,14 @@ def _observation_document(observation: FillPriceObservation) -> dict[str, Any]:
         "intent_id": observation.intent_id,
         "kind": "FILL_PRICE",
         "mode": PAPER_MODE,
+        "observation_kind": observation.observation_kind,
         "observed_at": observed,
         "order_type": observation.order_type,
+        "provenance": observation.provenance,
         "quantity": quantity,
         "role": observation.role,
         "side": observation.side,
+        "individual_fill_price": individual,
     }
 
 
@@ -266,6 +297,14 @@ def _require_progression(current: dict[str, Any], proposed: dict[str, Any]) -> N
     previous_qty = Decimal(str(current.get("cumulative_fill_quantity", "0")))
     next_qty = Decimal(str(proposed.get("cumulative_fill_quantity", "0")))
     if next_qty < previous_qty:
+        raise LedgerConflict()
+    previous_at = str(current.get("observed_at", ""))
+    next_at = str(proposed.get("observed_at", ""))
+    if next_at < previous_at:
+        raise LedgerConflict()
+    if next_at == previous_at and next_qty != previous_qty:
+        raise LedgerConflict()
+    if str(proposed.get("broker_status", "")) == "canceled" and next_qty > previous_qty:
         raise LedgerConflict()
     previous_avg = str(current.get("filled_avg_price", ""))
     next_avg = str(proposed.get("filled_avg_price", ""))
@@ -296,6 +335,35 @@ def _realized_pnl(connection: object, found: dict[str, Any], latest: dict[str, A
         return ""
     pnl = (Decimal(exit_avg) - Decimal(entry_avg)) * Decimal(exit_qty)
     return canonical_decimal(pnl)
+
+
+def _incremental_notional(connection: object, intent_id: str) -> str:
+    observations = [
+        item
+        for item in _select_observations(connection, intent_id)
+        if item.get("observation_kind", "CUMULATIVE_AVERAGE") == "CUMULATIVE_AVERAGE"
+    ]
+    if len(observations) < 2:
+        return ""
+    ordered = sorted(
+        observations,
+        key=lambda item: (
+            Decimal(str(item.get("cumulative_fill_quantity", "0"))),
+            str(item.get("observed_at", "")),
+        ),
+    )
+    previous = ordered[-2]
+    latest = ordered[-1]
+    previous_avg = str(previous.get("filled_avg_price", ""))
+    latest_avg = str(latest.get("filled_avg_price", ""))
+    if previous_avg == "" or latest_avg == "":
+        return ""
+    previous_qty = Decimal(str(previous.get("cumulative_fill_quantity", "0")))
+    latest_qty = Decimal(str(latest.get("cumulative_fill_quantity", "0")))
+    if latest_qty <= previous_qty:
+        return ""
+    notional = (Decimal(latest_avg) * latest_qty) - (Decimal(previous_avg) * previous_qty)
+    return canonical_decimal(notional)
 
 
 def _observation_key(
