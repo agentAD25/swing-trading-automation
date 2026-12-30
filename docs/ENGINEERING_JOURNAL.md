@@ -3,6 +3,9 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 1 P2 PR #186 combined verification against PR #192
+Coordinator combined tests of parent merge `d62201ae` / `141700db` (parents `1505d59` + `91129314`). Focused Lane 3 files: 253 passed, 1 deselected (`test_expiration_and_capacity_rules`, separately 1 passed in 579.71s). Additional Lane 3A custody, poll-handoff, and LIVE denials: 29 passed. Disposable Lane 2A v5 consumer/call-chain on loopback 55434: 24 passed. Ruff passed on `arrival_metadata.py`, `research_delivery.py`, and `test_arrival_metadata.py`. Strict mypy `--follow-imports=silent` passed on `arrival_metadata.py`. The same command on `research_delivery.py` reports four inherited errors at lines 279-281 and 330 (`call-overload` / `arg-type` on object-typed fields); that is not a clean full-module pass and matches certified blob `b154b110`. Writer, Gmail pilot, economic admission, production runtime, and Lane 3A custody blobs match canonical `1505d59`. Scheduler and task XML are unchanged. Independent verification of this descendant is not claimed in this paragraph.
+
 ## 2026-12-30 — Lane 1 P2 PR #186 arrival metadata onto canonical 1505d59
 Lane 1 history-preserving merge of independently verified PR #186 arrival-metadata successor `91129314` onto canonical PR #192 `1505d59`. Telemetry ADR-0019 Option A remains Accepted and is distinct from Lane 3A custody ADR-0019. `research_delivery.py` records optional HMAC-sealed arrival metadata best-effort after inspect, authenticated publish, and mandatory ADR-0014 research persist. Isolated metadata faults become `TELEMETRY_GAP`. Writer, historical recovery, Lane 4A v5, and Lane 2A remain. No provider, operational database, scheduler, or broker operations. Independent verification of this descendant is not claimed in this paragraph.
 
