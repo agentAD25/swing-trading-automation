@@ -118,4 +118,5 @@ Lane 2A consumes an already admitted outbox item. Duplicate delivery must
 replay, not resubmit. UNKNOWN submission requires reconciliation by stable
 `client_order_id`. Crash after POST must not mint a second broker identity.
 Stale lease generation must fail closed. Unfilled entry is not an open
-position. Oversell reservation is refused.
+position. Oversell reservation is refused. The execution consumer rejects a
+missing durable admission and does not call Lane 4A admission.

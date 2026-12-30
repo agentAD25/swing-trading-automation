@@ -13,7 +13,8 @@ evidence only from a nested broker observation. Isolated DRY_RUN cannot
 originate genuine Alpaca native OCO.
 
 This branch does not change Lane 3A, Lane 4A, Lane 1, PR #187, or the
-installed Lane 2 runtime. PR #185 is not merged or imported.
+installed Lane 2 runtime. PR #185 is not merged or imported. The isolated
+v5 consumer requires an existing durable admission and cannot create one.
 
 ## Economic authorization still required
 

@@ -3,6 +3,40 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-30 — Lane 2A v5 existing-admission enforcement
+
+### Scope
+
+Correct the remaining Lane 2A admission-boundary discrepancy. The execution
+consumer must consume an existing durable admission and must not create one.
+This entry does not submit a PAPER order, does not mutate operational
+PostgreSQL, does not wire the installed runtime, and does not authorize
+`LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `be4e335ab95661025e6309ba30663c3921bc2edd` /
+  `8f566083750fbfa1cb574863b08382b9d45a5b5c`.
+- Canonical main `1505d594f5f69aeca5740378d5a149ab40cb089d` /
+  `c9d179769a94fe021a553632ed3461e218a28db2`. Lane 2A was not rebased.
+- Certified Lane 4A v5 `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528`.
+- Predecessor reproduction on disposable PostgreSQL port 55434: an
+  authenticated approved request with no admission caused
+  `require_admitted_handoff()` to create handoff, intent, and outbox rows.
+- After correction, the same request is rejected with
+  `DURABLE_ADMISSION_REQUIRED` and admission counts remain zero.
+- Focused pytest: 137 passed. Ruff on changed Lane 2A files: pass. Strict
+  mypy on `swingtrade.lane2a`: pass.
+
+### Change
+
+`require_admitted_handoff()` now locks the approval request, retrieves an
+existing admission through a Lane 2A read-only lookup, and rejects missing
+admission before any admission-capable Lane 4A call. Existing identities
+must match the caller envelope. Failed identity checks do not change durable
+economic state.
+
 ## 2026-12-30 — Lane 2A v5 consumer binding, transaction safety, and restart recovery
 
 ### Scope

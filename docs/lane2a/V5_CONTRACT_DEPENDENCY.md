@@ -50,7 +50,11 @@ as durable `CANCELLED` without treating either as a fill.
 
 Lane 4A `require_admitted_handoff()` calls `admit_handoff()`. If the
 approval is not already `HANDOFF_ADMITTED`, that call creates the
-admission. Lane 2A does not mint `handoff_id` or `intent_id`. After
-admission exists, caller admission and outbox identities must match the
-stored values. Isolated tests may seed admission as fixture setup. Fixture
-seeding is not lifecycle admission authority.
+admission. The published v5 consumer facade has no separate
+existing-admission retrieval function. Lane 2A therefore uses a read-only
+adapter lookup of `lane4a_execution_handoffs` and does not invoke the
+admission-capable Lane 4A API. Missing admission is rejected with
+`DURABLE_ADMISSION_REQUIRED`. Lane 2A does not mint `handoff_id` or
+`intent_id`. After admission exists, caller admission and outbox identities
+must match the stored values. Isolated tests may seed admission as fixture
+setup. Fixture seeding is not lifecycle admission authority.

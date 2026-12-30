@@ -111,7 +111,7 @@ def test_v5_protected_admission_is_unsupported(pg_engine) -> None:
             broker=broker,
             grant=_grant(),
         )
-    assert caught.value.reason == "PROTECTION_UNSUPPORTED"
+    assert caught.value.reason == "DURABLE_ADMISSION_REQUIRED"
     assert broker.calls == []
 
 
@@ -303,4 +303,4 @@ def test_v5_confirmed_fill_and_protection_gap_fail_closed(pg_engine) -> None:
             broker=SyntheticLane2ABroker(),
             grant=_grant(),
         )
-    assert gap.value.reason == "PROTECTION_UNSUPPORTED"
+    assert gap.value.reason == "DURABLE_ADMISSION_REQUIRED"

@@ -185,40 +185,33 @@ class Lane4ADurabilityAdapter:
 
     def require_admitted_handoff(self, handoff: ApprovedTradeHandoff) -> DurableTradeRecord:
         self.require_authenticated_approval(handoff)
-        grant = self._grant()
-        existing = self._transact(
-            lambda connection: _lookup_admission(connection, handoff.approval_request_id)
-        )
-        if existing is not None:
-            _require_caller_matches_admission(handoff, existing, self._binding)
 
-        def _admit(connection: Connection) -> Any:
-            return self._consumer.require_admitted_handoff(
-                connection,
-                handoff.approval_request_id,
-                grant=grant,
-                recorded_at=self._now(),
-                event_id=_admission_event_id(handoff.source_instruction_id),
-            )
+        def _retrieve(connection: Connection) -> dict[str, str]:
+            _lock_approval_request(connection, handoff.approval_request_id)
+            existing = _lookup_admission(connection, handoff.approval_request_id)
+            if existing is None:
+                raise Lane2ARejected("DURABLE_ADMISSION_REQUIRED")
+            _lock_handoff_row(connection, existing["handoff_id"])
+            _require_caller_matches_admission(handoff, existing, self._binding)
+            stored_account = self._store.load_handoff_account(connection, existing["handoff_id"])
+            if stored_account["account_binding"] != self._binding.account_binding:
+                raise Lane2ARejected("ACCOUNT_BINDING_MISMATCH")
+            if stored_account["campaign_id"] != self._binding.campaign_id:
+                raise Lane2ARejected("CAMPAIGN_BINDING_MISMATCH")
+            view = self._consumer.reconcile_handoff_view(connection, existing["handoff_id"])
+            if view.get("authorizes_submission") or LANE4A_AUTHORIZES_SUBMISSION:
+                raise Lane2ARejected("SUBMISSION_NOT_AUTHORIZED")
+            return existing
 
         try:
-            view = self._transact(_admit)
+            stored = self._transact(_retrieve)
+        except Lane2ARejected:
+            raise
         except Exception as error:
             code = getattr(error, "code", None)
             if isinstance(code, str) and code != "":
                 raise Lane2ARejected(code) from error
             raise
-        if view.account_binding != self._binding.account_binding:
-            raise Lane2ARejected("ACCOUNT_BINDING_MISMATCH")
-        if view.authorizes_submission or LANE4A_AUTHORIZES_SUBMISSION:
-            raise Lane2ARejected("SUBMISSION_NOT_AUTHORIZED")
-        stored = self._transact(
-            lambda connection: _lookup_admission(connection, handoff.approval_request_id)
-        )
-        if stored is None:
-            raise Lane2ARejected("DURABLE_ADMISSION_REQUIRED")
-        if existing is not None:
-            _require_caller_matches_admission(handoff, stored, self._binding)
         self._handoffs[handoff.source_instruction_id] = handoff
         self._handoff_ids[handoff.source_instruction_id] = stored["handoff_id"]
         return self.restart_view(handoff.source_instruction_id)
@@ -903,19 +896,6 @@ class Lane4ADurabilityAdapter:
             and not observation.genuine_broker_native_oco,
         }
 
-    def _grant(self) -> Any:
-        admission = importlib.import_module("swingtrade.lane4a.admission")
-        return admission.OperationalGrant(
-            campaign_id=self._binding.campaign_id,
-            campaign_binding=self._binding.campaign_binding,
-            account_namespace=self._binding.account_namespace,
-            account_binding=self._binding.account_binding,
-            environment=self._binding.environment,
-            host=self._binding.host,
-            session_id=self._binding.session_id,
-            daily_risk_id=self._binding.daily_risk_id,
-        )
-
     def _accounting_module(self) -> ModuleType:
         return importlib.import_module("swingtrade.lane4a.accounting")
 
@@ -1099,18 +1079,6 @@ def _extend_combined_lane4a_path() -> None:
         swingtrade.__path__.append(lane4a_swingtrade)
 
 
-def _admission_event_id(instruction_id: str) -> str:
-    """PAPER writer event identities are lowercase tokens without hyphens."""
-
-    cleaned = "".join(
-        char if char.isalnum() or char == "_" else "_" for char in instruction_id.lower()
-    )
-    token = f"lane2a_admit_{cleaned}"
-    if len(token) < 8:
-        token = f"{token}_event"
-    return token[:64]
-
-
 def _observation_event_id(instruction_id: str, kind: str) -> str:
     cleaned = "".join(
         char if char.isalnum() or char == "_" else "_" for char in instruction_id.lower()
@@ -1136,6 +1104,30 @@ def _load_certified_consumer() -> ModuleType:
     if contract.authorizes_submission:
         raise Lane2ARejected("SUBMISSION_NOT_AUTHORIZED")
     return consumer
+
+
+def _lock_approval_request(connection: Connection, approval_request_id: str) -> None:
+    row = connection.execute(
+        text(
+            "SELECT approval_request_id FROM lane4a_approval_requests "
+            "WHERE approval_request_id = :id FOR UPDATE"
+        ),
+        {"id": approval_request_id},
+    ).first()
+    if row is None:
+        raise Lane2ARejected("REQUEST_ABSENT")
+
+
+def _lock_handoff_row(connection: Connection, handoff_id: str) -> None:
+    row = connection.execute(
+        text(
+            "SELECT handoff_id FROM lane4a_execution_handoffs "
+            "WHERE handoff_id = :id FOR UPDATE"
+        ),
+        {"id": handoff_id},
+    ).first()
+    if row is None:
+        raise Lane2ARejected("DURABLE_ADMISSION_REQUIRED")
 
 
 def _lookup_admission(connection: Connection, approval_request_id: str) -> dict[str, str] | None:
