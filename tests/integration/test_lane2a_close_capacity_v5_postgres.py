@@ -1,0 +1,604 @@
+"""Combined Lane 2A close-capacity.5 producer-to-consumer acceptance.
+
+Uses actual Lane 2 receipt production, Lane 4 reservation accounting, Lane 4A
+persistence, and Lane 2A lifecycle code. External broker transport is a
+controlled fixture. Synthetic provider responses are not Alpaca acceptance.
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import text
+
+from swingtrade.lane2a.authority import CURRENT_PRODUCTION_GRANT
+from swingtrade.lane2a.autonomous import (
+    production_autonomous_route_enabled,
+    reconcile_protective_exits,
+    recover_autonomous_lifecycle,
+    run_autonomous_protected_lifecycle,
+)
+from swingtrade.lane2a.broker import SyntheticLane2ABroker
+from swingtrade.lane2a.close_capacity import (
+    CLOSE_CAPACITY_CONTRACT,
+    LANE2_PRODUCER_COMMIT,
+    LANE4_OBSERVED_COMMIT,
+    close_capacity_module,
+    producer_module,
+)
+from swingtrade.lane2a.errors import Lane2ARejected
+from swingtrade.lane2a.lane4a_adapter import LANE4A_OBSERVED_COMMIT
+from swingtrade.lane2a.lane4a_consumer import Lane4ADurabilityAdapter
+from swingtrade.lane2a.lifecycle import confirm_entry_fill, trigger_protective_leg
+from tests.integration.lane2a_v5_support import (
+    LANE2_OBSERVED_COMMIT as SUPPORT_LANE2,
+)
+from tests.integration.lane2a_v5_support import (
+    LANE4_OBSERVED_COMMIT as SUPPORT_LANE4,
+)
+from tests.integration.lane2a_v5_support import (
+    NOW,
+    admit_fixture,
+    binding,
+    bound_handoff,
+    engine,
+    prepare,
+    seed_approved,
+    stored_admission,
+    truncate_lane4a,
+)
+from tests.unit.lane2a_support import engineering_grant
+
+
+@pytest.fixture(scope="module")
+def pg_engine():
+    eng = engine()
+    prepare(eng)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_rows(pg_engine):
+    truncate_lane4a(pg_engine)
+    yield
+
+
+def _adapter(pg_engine) -> Lane4ADurabilityAdapter:
+    return Lane4ADurabilityAdapter(
+        pg_engine,
+        binding=binding(),
+        lease_owner="lane2a-consumer",
+        now=lambda: NOW,
+    )
+
+
+def _grant(**overrides: object):
+    values: dict[str, object] = {
+        "grant_id": "CURRENT_AAPL_BUY_1_LIMIT_DAY",
+        "max_notional": Decimal("500"),
+    }
+    values.update(overrides)
+    return engineering_grant(**values)
+
+
+def _run(pg_engine, suffix: str, *, fault: str | None = None):
+    handoff = bound_handoff(pg_engine, suffix, protected=True)
+    adapter = _adapter(pg_engine)
+    broker = SyntheticLane2ABroker(fault=fault)
+    result = run_autonomous_protected_lifecycle(
+        handoff,
+        now=NOW,
+        durability=adapter,
+        broker=broker,
+        grant=_grant(),
+    )
+    return handoff, adapter, broker, result
+
+
+def _enable_isolated_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    close = close_capacity_module()
+    monkeypatch.setattr(close, "CLOSE_CAPACITY_POLICY_ACCEPTED", True)
+
+
+def test_dependency_identities_are_the_frozen_candidates() -> None:
+    assert LANE4A_OBSERVED_COMMIT == "72b0470b7801584492f475ca0b869bf4581ba436"
+    assert LANE4_OBSERVED_COMMIT == SUPPORT_LANE4
+    assert LANE2_PRODUCER_COMMIT == SUPPORT_LANE2
+    assert close_capacity_module().CONTRACT_VERSION == CLOSE_CAPACITY_CONTRACT
+    assert producer_module().PRODUCER_CONTRACT == "lane2.close_capacity.v5.producer.1"
+    assert close_capacity_module().CLOSE_CAPACITY_POLICY_ACCEPTED is False
+    assert production_autonomous_route_enabled() is False
+    assert CURRENT_PRODUCTION_GRANT.allow_timed_exit is False
+    assert CURRENT_PRODUCTION_GRANT.allow_close_exit is False
+
+
+def test_automatic_target_exit_without_operator_sell(pg_engine) -> None:
+    target, target_adapter, target_broker, _ = _run(pg_engine, "cc5tgt01")
+    confirm_entry_fill(target, target_adapter, target_broker, filled_qty=Decimal("1"))
+    trigger_protective_leg(target, target_adapter, target_broker, leg="take_profit")
+    closed = reconcile_protective_exits(target, target_adapter, target_broker)
+    assert closed.reason == "CLOSED"
+    assert all(call.get("side") != "sell" for call in target_broker.calls)
+    assert len(target_broker.calls) == 1
+
+
+def test_automatic_stop_exit_without_operator_sell(pg_engine) -> None:
+    stop, stop_adapter, stop_broker, _ = _run(pg_engine, "cc5stp01")
+    confirm_entry_fill(stop, stop_adapter, stop_broker, filled_qty=Decimal("1"))
+    trigger_protective_leg(stop, stop_adapter, stop_broker, leg="stop_loss")
+    stopped = reconcile_protective_exits(stop, stop_adapter, stop_broker)
+    assert stopped.reason == "CLOSED"
+    assert len(stop_broker.calls) == 1
+
+
+def test_policy_denied_reservation_and_release_fail_closed(pg_engine) -> None:
+    handoff, adapter, broker, _ = _run(pg_engine, "cc5den01")
+    confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    record = adapter.restart_view(handoff.source_instruction_id)
+    parent = broker.lookup(record.client_order_id or "")
+    assert parent is not None
+    legs = parent.get("legs")
+    assert isinstance(legs, list) and legs
+    child_id = str(legs[0]["id"])
+    with pytest.raises(Lane2ARejected) as denied:
+        adapter.reserve_close_capacity(
+            handoff.source_instruction_id,
+            role=f"child_{child_id}",
+            quantity=Decimal("1"),
+            broker_order_id=child_id,
+        )
+    assert denied.value.reason == "CLOSE_CAPACITY_DENIED"
+    with pytest.raises(Lane2ARejected) as released:
+        adapter.release_close_capacity(
+            handoff.source_instruction_id,
+            role=f"child_{child_id}",
+            quantity=Decimal("1"),
+            broker_order_id=child_id,
+            broker_status="canceled",
+        )
+    assert released.value.reason == "CLOSE_CAPACITY_DENIED"
+
+
+def test_actual_combined_payload_is_rejected_by_lane2_parse(
+    pg_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enable_isolated_policy(monkeypatch)
+    handoff, adapter, broker, _ = _run(pg_engine, "cc5prs01")
+    confirm = pytest.raises(Lane2ARejected)
+    with confirm as caught:
+        confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    assert caught.value.reason == "CLIENT_ORDER_ID_REJECTED"
+    record = adapter.restart_view(handoff.source_instruction_id)
+    assert record.client_order_id is not None
+    assert not str(record.client_order_id).startswith("lane2")
+    parent = broker.lookup(record.client_order_id)
+    assert parent is not None
+    with pytest.raises(Lane2ARejected) as parsed:
+        adapter.consume_close_capacity_after_parent_fill(
+            handoff.source_instruction_id,
+            parent,
+            account_id=handoff.account_id,
+            campaign_id=handoff.campaign_id,
+        )
+    assert parsed.value.reason == "CLIENT_ORDER_ID_REJECTED"
+
+
+def test_producer_identities_do_not_match_lane4a_admission(
+    pg_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enable_isolated_policy(monkeypatch)
+    handoff, adapter, broker, _ = _run(pg_engine, "cc5idn01")
+    with pytest.raises(Lane2ARejected):
+        confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    record = adapter.restart_view(handoff.source_instruction_id)
+    parent = broker.lookup(record.client_order_id or "")
+    assert parent is not None
+    forged = dict(parent)
+    forged["client_order_id"] = "lane2forgedparent01"
+    with pytest.raises(Lane2ARejected) as caught:
+        adapter.consume_close_capacity_after_parent_fill(
+            handoff.source_instruction_id,
+            forged,
+            account_id=handoff.account_id,
+            campaign_id=handoff.campaign_id,
+        )
+    assert caught.value.reason in {
+        "BROKER_IDENTITY_CONFLICT",
+        "CLIENT_ORDER_MISMATCH",
+        "ORDER_UNCONFIRMED",
+        "ORDER_ID_REJECTED",
+        "MALFORMED_BODY",
+        "CLIENT_ORDER_ID_REJECTED",
+    }
+
+
+def test_isolated_unverified_reservation_release_requires_terminal_proof(
+    pg_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enable_isolated_policy(monkeypatch)
+    handoff, adapter, broker, _ = _run(pg_engine, "cc5rsv01")
+    with pytest.raises(Lane2ARejected):
+        confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    record = adapter.restart_view(handoff.source_instruction_id)
+    parent = broker.lookup(record.client_order_id or "")
+    assert parent is not None
+    legs = [item for item in parent.get("legs", []) if isinstance(item, dict)]
+    child_id = str(legs[0]["id"])
+    reserved = adapter.reserve_close_capacity(
+        handoff.source_instruction_id,
+        role=f"child_{child_id}",
+        quantity=Decimal("1"),
+        broker_order_id=child_id,
+    )
+    assert reserved.broker_order_id == child_id
+    replay = adapter.reserve_close_capacity(
+        handoff.source_instruction_id,
+        role=f"child_{child_id}",
+        quantity=Decimal("1"),
+        broker_order_id=child_id,
+    )
+    assert replay.reservation_id == reserved.reservation_id
+    with pytest.raises(Lane2ARejected) as missing_terminal:
+        adapter.release_close_capacity(
+            handoff.source_instruction_id,
+            role=f"child_{child_id}",
+            quantity=Decimal("1"),
+            broker_order_id=child_id,
+            broker_status="canceled",
+        )
+    assert missing_terminal.value.reason == "CLOSE_CAPACITY_CONFLICT"
+    with pytest.raises(Lane2ARejected) as duplicate_release:
+        adapter.release_close_capacity(
+            handoff.source_instruction_id,
+            role=f"child_{child_id}",
+            quantity=Decimal("1"),
+            broker_order_id=child_id,
+            broker_status="canceled",
+        )
+    assert duplicate_release.value.reason == "CLOSE_CAPACITY_CONFLICT"
+    recovered = adapter.recover_close_capacity_view(handoff.source_instruction_id)
+    assert recovered.reserved_quantity == "1"
+    assert recovered.policy_accepted is True
+    assert recovered.authorizes_submission is False
+
+
+def test_concurrent_reservations_cannot_oversell(
+    pg_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enable_isolated_policy(monkeypatch)
+    handoff, adapter, broker, _ = _run(pg_engine, "cc5con01")
+    with pytest.raises(Lane2ARejected):
+        confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    record = adapter.restart_view(handoff.source_instruction_id)
+    parent = broker.lookup(record.client_order_id or "")
+    assert parent is not None
+    legs = [item for item in parent.get("legs", []) if isinstance(item, dict)]
+    child_ids = [str(item["id"]) for item in legs]
+
+    def _reserve(child_id: str) -> str:
+        local = _adapter(pg_engine)
+        local.require_admitted_handoff(handoff)
+        local.claim_outbox(handoff, lease_owner="lane2a-consumer")
+        try:
+            local.reserve_close_capacity(
+                handoff.source_instruction_id,
+                role=f"child_{child_id}",
+                quantity=Decimal("1"),
+                broker_order_id=child_id,
+            )
+            return "RESERVED"
+        except Lane2ARejected as error:
+            return error.reason
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(_reserve, child_ids[:2]))
+    assert outcomes.count("RESERVED") == 1
+    recovered = adapter.recover_close_capacity_view(handoff.source_instruction_id)
+    assert recovered.reserved_quantity == "1"
+    assert Decimal(recovered.remaining_close_quantity) == Decimal("0")
+
+
+def test_partial_and_cumulative_fills_and_duplicate_entry(pg_engine) -> None:
+    handoff, adapter, broker, _ = _run(pg_engine, "cc5prt01")
+    partial = confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("0.4"))
+    assert partial.entry_state == "PARTIALLY_FILLED"
+    complete = confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    assert complete.entry_state == "FILLED"
+    replay = confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    assert replay.filled_qty == Decimal("1")
+    record = adapter.restart_view(handoff.source_instruction_id)
+    parent = broker.lookup(record.client_order_id or "")
+    assert parent is not None
+    broker.partial_fill_leg(str(parent["client_order_id"]), "take_profit", Decimal("0.4"))
+    first = reconcile_protective_exits(handoff, adapter, broker)
+    assert first.reason in {"EXIT_PARTIALLY_FILLED", "PARTIAL_EXIT"}
+    broker.partial_fill_leg(str(parent["client_order_id"]), "take_profit", Decimal("1"))
+    stored = broker.orders[str(parent["id"])]
+    legs = stored.get("legs")
+    assert isinstance(legs, list)
+    for item in legs:
+        if isinstance(item, dict) and item.get("leg") == "stop_loss":
+            item["status"] = "canceled"
+    closed = reconcile_protective_exits(handoff, adapter, broker)
+    assert closed.reason == "CLOSED"
+
+
+def test_late_fill_after_sibling_cancel_and_unknown_cancel_does_not_resubmit(
+    pg_engine,
+) -> None:
+    handoff, adapter, broker, _ = _run(pg_engine, "cc5lat01")
+    confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    trigger_protective_leg(handoff, adapter, broker, leg="take_profit")
+    closed = reconcile_protective_exits(handoff, adapter, broker)
+    assert closed.reason == "CLOSED"
+    record = adapter.restart_view(handoff.source_instruction_id)
+    parent = broker.lookup(record.client_order_id or "")
+    assert parent is not None
+    legs = parent.get("legs")
+    assert isinstance(legs, list)
+    stop = next(item for item in legs if isinstance(item, dict) and item.get("leg") == "stop_loss")
+    stop["status"] = "filled"
+    stop["filled_qty"] = "1"
+    stop["fill_event_id"] = f"{stop['id']}:late"
+    late = reconcile_protective_exits(handoff, adapter, broker)
+    assert late.reason in {
+        "CLOSED",
+        "SIMULTANEOUS_EXIT_CONFLICT",
+        "LATE_FILL_AFTER_TERMINAL",
+        "SIBLING_CANCEL_UNCONFIRMED",
+    }
+    assert late.resubmit_permitted is False
+
+
+def test_unknown_cancel_does_not_resubmit(pg_engine) -> None:
+    uncertain = bound_handoff(pg_engine, "cc5unk01", protected=True, timed=True)
+    uncertain_adapter = _adapter(pg_engine)
+    uncertain_broker = SyntheticLane2ABroker(fault="cancel_uncertain")
+    run_autonomous_protected_lifecycle(
+        uncertain,
+        now=NOW,
+        durability=uncertain_adapter,
+        broker=uncertain_broker,
+        grant=_grant(allow_timed_exit=True),
+    )
+    confirm_entry_fill(uncertain, uncertain_adapter, uncertain_broker, filled_qty=Decimal("1"))
+    from swingtrade.lane2a.lifecycle import manage_time_exit
+
+    with pytest.raises(Lane2ARejected) as frozen:
+        manage_time_exit(
+            uncertain,
+            uncertain_adapter,
+            uncertain_broker,
+            now=NOW,
+            observation=None,
+            grant=_grant(allow_timed_exit=True),
+        )
+    assert frozen.value.reason == "CANCEL_UNCERTAIN_FREEZE"
+    recovered = recover_autonomous_lifecycle(
+        uncertain,
+        _adapter(pg_engine),
+        uncertain_broker,
+        now=NOW,
+        grant=_grant(),
+    )
+    assert recovered.resubmit_permitted is False
+    assert len(uncertain_broker.calls) == 1
+
+
+def test_timed_exit_isolated_policy_handles_resting_protection(pg_engine) -> None:
+    handoff = bound_handoff(pg_engine, "cc5tmd01", protected=True, timed=True)
+    adapter = _adapter(pg_engine)
+    broker = SyntheticLane2ABroker()
+    run_autonomous_protected_lifecycle(
+        handoff,
+        now=NOW,
+        durability=adapter,
+        broker=broker,
+        grant=_grant(allow_timed_exit=True),
+    )
+    confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    timed = handoff
+    with pytest.raises(Lane2ARejected) as denied:
+        run_autonomous_protected_lifecycle(
+            timed,
+            now=NOW,
+            durability=adapter,
+            broker=broker,
+            grant=CURRENT_PRODUCTION_GRANT,
+        )
+    assert denied.value.reason in {
+        "PROTECTIVE_EXIT_UNAUTHORIZED",
+        "AUTHORIZATION_EXPIRED",
+        "TIMED_EXIT_UNAUTHORIZED",
+        "CLOSE_EXIT_UNAUTHORIZED",
+    }
+    from swingtrade.lane2a.lifecycle import manage_time_exit
+
+    with pytest.raises(Lane2ARejected) as isolated:
+        manage_time_exit(
+            timed,
+            adapter,
+            broker,
+            now=NOW,
+            observation=None,
+            grant=_grant(allow_timed_exit=True),
+        )
+    assert isolated.value.reason in {
+        "TIMED_CLOSE_PRICE_UNAUTHORIZED",
+        "OVERFILL_DENIED",
+    }
+    record = adapter.restart_view(handoff.source_instruction_id)
+    parent = broker.lookup(record.client_order_id or "")
+    assert parent is not None
+    legs = parent.get("legs")
+    assert isinstance(legs, list)
+    canceled = {"canceled", "cancelled"}
+    assert all(
+        str(item.get("status")) in canceled for item in legs if isinstance(item, dict)
+    )
+    assert all(call.get("side") != "sell" for call in broker.calls)
+
+
+def test_fresh_process_restart_and_flat_agreement(pg_engine) -> None:
+    handoff, adapter, broker, _ = _run(pg_engine, "cc5rst01")
+    confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    trigger_protective_leg(handoff, adapter, broker, leg="take_profit")
+    closed = reconcile_protective_exits(handoff, adapter, broker)
+    assert closed.reason == "CLOSED"
+    fresh = _adapter(pg_engine)
+    recovered = fresh.recover_durable(handoff.source_instruction_id)
+    reconstructed = fresh.reconstruct_after_restart(handoff.source_instruction_id)
+    assert recovered.closed is True
+    assert reconstructed["may_resubmit"] is False
+    assert reconstructed["close_capacity_contract"] == "lane4.close_capacity.5"
+    assert reconstructed["close_capacity_policy_accepted"] is False
+    replay = recover_autonomous_lifecycle(
+        handoff, fresh, broker, now=NOW, grant=_grant()
+    )
+    assert replay.reason == "CLOSED"
+    assert replay.resubmit_permitted is False
+    assert broker.observe_position() == Decimal("0")
+
+
+def test_missing_admission_wrong_account_and_live_remain_denied(pg_engine) -> None:
+    missing = bound_handoff(pg_engine, "cc5mis01", protected=True, admit=False)
+    with pytest.raises(Lane2ARejected) as absent:
+        _adapter(pg_engine).require_admitted_handoff(missing)
+    assert absent.value.reason == "DURABLE_ADMISSION_REQUIRED"
+    handoff = bound_handoff(pg_engine, "cc5acc01", protected=True)
+    wrong = Lane4ADurabilityAdapter(
+        pg_engine,
+        binding=replace(binding(), account_binding="ef" * 32),
+        lease_owner="lane2a-consumer",
+        now=lambda: NOW,
+    )
+    with pytest.raises(Lane2ARejected):
+        wrong.require_admitted_handoff(handoff)
+    with pg_engine.connect() as connection:
+        live = connection.execute(text("SELECT 1")).scalar()
+    assert live == 1
+    assert production_autonomous_route_enabled() is False
+
+
+def test_exhausted_daily_capacity_still_blocks_new_exposure(pg_engine) -> None:
+    bound_handoff(pg_engine, "cc5cap01", protected=True)
+    bound_handoff(pg_engine, "cc5cap02", protected=True)
+    bound_handoff(pg_engine, "cc5cap03", protected=True)
+    with pg_engine.begin() as connection:
+        request = seed_approved(connection, "cc5cap04", protected=True)
+    from swingtrade.lane4a.errors import (
+        TradeCompletionDurabilityConflict,
+        TradeCompletionDurabilityRejected,
+    )
+
+    with pytest.raises(
+        (TradeCompletionDurabilityRejected, TradeCompletionDurabilityConflict)
+    ):
+        admit_fixture(pg_engine, request, "cc5cap04", protected=True)
+    assert stored_admission(pg_engine, request) is None
+    capacity = _adapter(pg_engine).inspect_admission_capacity()
+    assert capacity.daily_ceiling == 3
+    assert capacity.campaign_ceiling == 8
+    assert capacity.close_capacity_contract == "lane4.close_capacity.5"
+    assert capacity.policy_accepted is False
+
+
+def test_exhausted_campaign_capacity_still_blocks_new_exposure(pg_engine) -> None:
+    serial = 1
+    for day, count in (
+        ("risk_paper_day0001", 3),
+        ("risk_paper_day0002", 3),
+        ("risk_paper_day0003", 2),
+    ):
+        for _ in range(count):
+            suffix = f"cc5cmp{serial:02d}"
+            with pg_engine.begin() as connection:
+                request = seed_approved(connection, suffix, protected=True)
+            admit_fixture(
+                pg_engine,
+                request,
+                suffix,
+                protected=True,
+                daily_risk_id=day,
+                session_id=f"session_paper_{serial:03d}",
+            )
+            serial += 1
+    with pg_engine.begin() as connection:
+        request = seed_approved(connection, "cc5cmp09", protected=True)
+    from swingtrade.lane4a.errors import (
+        TradeCompletionDurabilityConflict,
+        TradeCompletionDurabilityRejected,
+    )
+
+    with pytest.raises(
+        (TradeCompletionDurabilityRejected, TradeCompletionDurabilityConflict)
+    ):
+        admit_fixture(
+            pg_engine,
+            request,
+            "cc5cmp09",
+            protected=True,
+            daily_risk_id="risk_paper_day0004",
+            session_id="session_paper_900",
+        )
+    assert stored_admission(pg_engine, request) is None
+    capacity = _adapter(pg_engine).inspect_admission_capacity()
+    assert capacity.campaign_ceiling == 8
+    assert capacity.daily_ceiling == 3
+
+
+def test_uncertified_lane2_successor_still_rejects_lane4a_client_ids() -> None:
+    import importlib.util
+    import subprocess
+    from pathlib import Path
+
+    root = Path(r"D:\SwingTrade\lane2-dc776a96-readonly")
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=str(root),
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    tree = subprocess.run(
+        ["git", "rev-parse", "HEAD^{tree}"],
+        cwd=str(root),
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert head == "dc776a96eb5ea22fd259819e4d9abd606f89989b"
+    assert tree == "f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e"
+    observations_path = root / "src" / "swingtrade" / "alpaca_paper_observations.py"
+    spec = importlib.util.spec_from_file_location(
+        "lane2_successor_observations", observations_path
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    broker_read = importlib.import_module("swingtrade.alpaca_paper_broker_read")
+    with pytest.raises(broker_read.BrokerReadError) as caught:
+        module.parse_individual_order(
+            {
+                "id": "synth-1",
+                "client_order_id": "client_0123456789abcdef01234567",
+                "status": "filled",
+                "symbol": "AAPL",
+                "side": "buy",
+                "type": "limit",
+                "time_in_force": "day",
+                "qty": "1",
+                "filled_qty": "1",
+            },
+            route="order_client",
+            lookup_identity="client_0123456789abcdef01234567",
+            observed_at=NOW,
+            session_id="session_paper_001",
+            campaign_id="campaign_paper_001",
+            account_id="account_synthetic",
+        )
+    assert caught.value.reason == "CLIENT_ORDER_ID_REJECTED"

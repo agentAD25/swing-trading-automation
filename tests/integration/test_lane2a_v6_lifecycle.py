@@ -276,7 +276,7 @@ def test_v6_campaign_ceiling_and_exit_observation_remain_possible(pg_engine) -> 
     assert capacity.daily_ceiling == 3
     assert capacity.campaign_ceiling == 8
     assert capacity.option_a_issued is False
-    assert capacity.close_capacity_contract == "lane4.close_capacity.2"
+    assert capacity.close_capacity_contract == "lane4.close_capacity.5"
     assert capacity.policy_accepted is False
     record = adapter.require_admitted_handoff(first)
     assert record.admission_id
@@ -447,7 +447,7 @@ def test_v6_fresh_process_recovery_uses_typed_reconstruction(pg_engine) -> None:
     assert reconstructed["max_notional"] == "190.50"
     assert reconstructed["authorization_ref"] == "attended_confirm_0001"
     assert reconstructed["receipt_digest"]
-    assert reconstructed["close_capacity_contract"] == "lane4.close_capacity.2"
+    assert reconstructed["close_capacity_contract"] == "lane4.close_capacity.5"
     assert reconstructed["execution_economics_contract"] == "lane4.execution_economics.2"
     assert reconstructed["close_capacity_policy_accepted"] is False
 

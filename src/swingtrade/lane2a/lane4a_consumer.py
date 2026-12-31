@@ -23,6 +23,20 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from swingtrade.lane2a.accounting import PositionAccounting
+from swingtrade.lane2a.close_capacity import (
+    CLOSE_CAPACITY_CONTRACT,
+    authenticated_parent_observation,
+    close_capacity_module,
+    close_observation_id,
+    close_reservation_id,
+    paper_intent_from_parent,
+    persist_producer_receipts,
+    policy_accepted,
+    record_protective_reservation,
+    recover_parent_close_capacity,
+    release_protective_reservation,
+    require_parent_close_capacity_reconciled,
+)
 from swingtrade.lane2a.contract import (
     ApprovedTradeHandoff,
     ProfitTarget,
@@ -1046,9 +1060,11 @@ class Lane4ADurabilityAdapter:
         handoff_id = self._require_handoff_id(instruction_id)
 
         def _protected(connection: Connection) -> dict[str, object]:
-            recovered = self._consumer.reconcile_handoff_view(connection, handoff_id)
+            recovered = dict(self._consumer.reconcile_handoff_view(connection, handoff_id))
             economics = self._consumer.read_observed_fill_economics(connection, handoff_id)
             protected = self._fresh_process_view(connection, handoff_id)
+            if protected is not None and getattr(protected, "admission_digest", None):
+                recovered["admission_digest"] = str(protected.admission_digest)
             canonical = self._canonical_lane4_contracts(connection, recovered)
             return {
                 "recovered": recovered,
@@ -1132,16 +1148,19 @@ class Lane4ADurabilityAdapter:
         if instruction_id is not None:
             record = self.restart_view(instruction_id)
             parent_intent_id = record.outbox_id
-            parent_digest = record.economics_digest
 
         def _read(connection: Connection) -> Any:
+            digest = parent_digest
+            if instruction_id is not None and parent_intent_id not in {None, ""}:
+                identity = self._close_parent_identity(connection, instruction_id)
+                digest = identity["admission_digest"]
             view = self._consumer.inspect_admission_capacity(
                 connection,
                 campaign_id=self._binding.campaign_id,
                 account_namespace=self._binding.account_namespace,
                 daily_risk_id=self._binding.daily_risk_id,
                 parent_intent_id=parent_intent_id,
-                parent_digest=parent_digest,
+                parent_digest=digest,
             )
             if view.authorizes_submission:
                 raise Lane2ARejected("SUBMISSION_NOT_AUTHORIZED")
@@ -1187,17 +1206,24 @@ class Lane4ADurabilityAdapter:
     def _canonical_lane4_contracts(
         self, connection: Connection, recovered: Mapping[str, object]
     ) -> dict[str, object]:
-        close = importlib.import_module("swingtrade.execution_ledger_paper_close")
+        close = close_capacity_module()
         economics = importlib.import_module("swingtrade.execution_ledger_paper_economics")
-        if close.CONTRACT_VERSION != "lane4.close_capacity.2":
+        if close.CONTRACT_VERSION != CLOSE_CAPACITY_CONTRACT:
             raise Lane2ARejected("CLOSE_CAPACITY_CONTRACT_MISMATCH")
         if economics.CONTRACT_VERSION != "lane4.execution_economics.2":
             raise Lane2ARejected("EXECUTION_ECONOMICS_CONTRACT_MISMATCH")
         intent_id = recovered.get("intent_id")
-        digest = recovered.get("economics_digest") or recovered.get("admission_digest")
+        digest = recovered.get("admission_digest")
         terminal = None
+        close_capacity = None
         if intent_id not in {None, ""} and digest not in {None, ""}:
             ledger = importlib.import_module("swingtrade.execution_ledger")
+            try:
+                close_capacity = recover_parent_close_capacity(
+                    connection, str(intent_id), str(digest)
+                )
+            except Lane2ARejected:
+                close_capacity = None
             try:
                 terminal = economics.recover_terminal_economics(
                     connection, str(intent_id), str(digest)
@@ -1213,6 +1239,7 @@ class Lane4ADurabilityAdapter:
             "execution_economics_contract": economics.CONTRACT_VERSION,
             "close_capacity_policy_accepted": bool(close.close_capacity_policy_accepted()),
             "writer_terminal_economics": terminal,
+            "close_capacity": close_capacity,
         }
 
     def _operational_grant(self) -> Any:
@@ -1244,6 +1271,165 @@ class Lane4ADurabilityAdapter:
                     raise
 
         self._transact(_write, handoff_id=handoff_id)
+
+    def consume_close_capacity_after_parent_fill(
+        self,
+        instruction_id: str,
+        broker_payload: Mapping[str, object],
+        *,
+        account_id: str,
+        campaign_id: str,
+    ) -> tuple[Any, ...]:
+        """Parse the nested parent, persist Lane 2 receipts, then reserve.
+
+        Production policy remains denied. Isolated tests may enable policy
+        in-process. This method does not enter the producer context.
+        """
+
+        if not policy_accepted():
+            return ()
+        identity_holder: dict[str, str] = {}
+
+        def _parent(connection: Connection) -> dict[str, Any]:
+            identity = self._close_parent_identity(connection, instruction_id)
+            identity_holder.update(identity)
+            paper = importlib.import_module("swingtrade.execution_ledger_paper")
+            found = paper._find_intent(connection, identity["intent_id"])
+            if found is None:
+                raise Lane2ARejected("DURABLE_ADMISSION_REQUIRED")
+            return dict(found)
+
+        parent = self._transact(_parent, handoff_id=self._require_handoff_id(instruction_id))
+        observation = authenticated_parent_observation(
+            _nested_parse_body(broker_payload, observed_at=self._now()),
+            observed_at=self._now(),
+            session_id=self._binding.session_id,
+            campaign_id=campaign_id,
+            account_id=account_id,
+        )
+        intent = paper_intent_from_parent(parent)
+        order = _producer_order(
+            intent,
+            account_id=account_id,
+            campaign_id=campaign_id,
+            session_id=self._binding.session_id,
+        )
+
+        def _receipts(connection: Connection) -> tuple[Any, ...]:
+            return persist_producer_receipts(
+                connection,
+                order=order,
+                intent=intent,
+                digest=identity_holder["admission_digest"],
+                observation=observation,
+                broker_client_order_id=str(observation.client_order_id),
+            )
+
+        receipts = self._transact(
+            _receipts, handoff_id=self._require_handoff_id(instruction_id)
+        )
+        if not receipts:
+            raise Lane2ARejected("BROKER_EVIDENCE_REQUIRED")
+        reserved: list[Any] = []
+        for receipt in receipts:
+            reserved.append(
+                self.reserve_close_capacity(
+                    instruction_id,
+                    role=f"child_{receipt.broker_order_id}",
+                    quantity=Decimal(str(receipt.quantity)),
+                    broker_order_id=str(receipt.broker_order_id),
+                )
+            )
+        return tuple(reserved)
+
+    def reserve_close_capacity(
+        self,
+        instruction_id: str,
+        *,
+        role: str,
+        quantity: Decimal,
+        broker_order_id: str,
+        coverage_group: str = "",
+        coverage_verified: bool = False,
+    ) -> Any:
+        def _write(connection: Connection) -> Any:
+            identity = self._close_parent_identity(connection, instruction_id)
+            return record_protective_reservation(
+                connection,
+                reservation_id=close_reservation_id(instruction_id, role),
+                parent_intent_id=identity["intent_id"],
+                quantity=quantity,
+                broker_order_id=broker_order_id,
+                account_binding=self._binding.account_binding,
+                coverage_group=coverage_group,
+                coverage_verified=coverage_verified,
+            )
+
+        return self._transact(_write, handoff_id=self._require_handoff_id(instruction_id))
+
+    def release_close_capacity(
+        self,
+        instruction_id: str,
+        *,
+        role: str,
+        quantity: Decimal,
+        broker_order_id: str,
+        broker_status: str,
+        coverage_group: str = "",
+        coverage_verified: bool = False,
+    ) -> Any:
+        close = close_capacity_module()
+        observation_id = close_observation_id(
+            instruction_id, broker_order_id, broker_status, "release"
+        )
+
+        def _write(connection: Connection) -> Any:
+            identity = self._close_parent_identity(connection, instruction_id)
+            reservation = close.CloseReservation(
+                reservation_id=close_reservation_id(instruction_id, role),
+                parent_intent_id=identity["intent_id"],
+                quantity=quantity,
+                coverage_group=coverage_group,
+                coverage_verified=coverage_verified,
+                broker_order_id=broker_order_id,
+                account_binding=self._binding.account_binding,
+            )
+            return release_protective_reservation(
+                connection,
+                reservation,
+                broker_status=broker_status,
+                observation_id=observation_id,
+            )
+
+        return self._transact(_write, handoff_id=self._require_handoff_id(instruction_id))
+
+    def recover_close_capacity_view(self, instruction_id: str) -> Any:
+        def _read(connection: Connection) -> Any:
+            identity = self._close_parent_identity(connection, instruction_id)
+            require_parent_close_capacity_reconciled(
+                connection, identity["intent_id"], identity["admission_digest"]
+            )
+            return recover_parent_close_capacity(
+                connection, identity["intent_id"], identity["admission_digest"]
+            )
+
+        return self._transact(_read, handoff_id=self._require_handoff_id(instruction_id))
+
+    def _close_parent_identity(
+        self, connection: Connection, instruction_id: str
+    ) -> dict[str, str]:
+        handoff_id = self._require_handoff_id(instruction_id)
+        recovered = self._consumer.reconcile_handoff_view(connection, handoff_id)
+        protected = self._fresh_process_view(connection, handoff_id)
+        digest = None if protected is None else getattr(protected, "admission_digest", None)
+        intent_id = recovered.get("intent_id")
+        if digest in {None, ""} or intent_id in {None, ""}:
+            raise Lane2ARejected("DURABLE_ADMISSION_REQUIRED")
+        return {
+            "intent_id": str(intent_id),
+            "admission_digest": str(digest),
+            "client_order_id": str(recovered.get("client_order_id") or ""),
+        }
 
     def persist_broker_position_observation(
         self,
@@ -1477,27 +1663,74 @@ class Lane4ADurabilityAdapter:
             connection.close()
 
 
-def _extend_combined_lane4a_path() -> None:
-    """Allow isolated combined tests to load certified Lane 4A beside Lane 2A."""
-
-    import os
+def _extend_package_root(root: str, *, marker: str, prepend: bool) -> None:
     import sys
     from pathlib import Path
 
-    root = os.environ.get("LANE4A_SOURCE_ROOT", "")
     if root == "":
         return
     src = Path(root) / "src"
-    package = src / "swingtrade" / "lane4a"
-    if not package.is_dir():
+    marker_path = src / "swingtrade" / marker
+    if not marker_path.exists():
         raise Lane2ARejected("LANE4A_RUNTIME_UNAVAILABLE")
     if str(src) not in sys.path:
         sys.path.append(str(src))
     import swingtrade
 
-    lane4a_swingtrade = str(src / "swingtrade")
-    if lane4a_swingtrade not in [str(item) for item in swingtrade.__path__]:
-        swingtrade.__path__.append(lane4a_swingtrade)
+    package_root = str(src / "swingtrade")
+    paths = [str(item) for item in swingtrade.__path__]
+    if package_root in paths:
+        if prepend:
+            swingtrade.__path__.remove(package_root)
+            swingtrade.__path__.insert(1 if swingtrade.__path__ else 0, package_root)
+        return
+    if prepend:
+        swingtrade.__path__.insert(1 if swingtrade.__path__ else 0, package_root)
+    else:
+        swingtrade.__path__.append(package_root)
+
+
+def _bind_lane4_close_capacity_v5() -> None:
+    import importlib.util
+    import os
+    import sys
+    from pathlib import Path
+
+    root = os.environ.get("LANE4_SOURCE_ROOT", r"D:\SwingTrade\lane4-5719eb2-readonly")
+    close_path = Path(root) / "src" / "swingtrade" / "execution_ledger_paper_close.py"
+    if not close_path.is_file():
+        raise Lane2ARejected("CLOSE_CAPACITY_CONTRACT_MISMATCH")
+    existing = sys.modules.get("swingtrade.execution_ledger_paper_close")
+    if existing is not None and getattr(existing, "CONTRACT_VERSION", None) == (
+        "lane4.close_capacity.5"
+    ):
+        return
+    spec = importlib.util.spec_from_file_location(
+        "swingtrade.execution_ledger_paper_close",
+        close_path,
+    )
+    if spec is None or spec.loader is None:
+        raise Lane2ARejected("CLOSE_CAPACITY_CONTRACT_MISMATCH")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["swingtrade.execution_ledger_paper_close"] = module
+    spec.loader.exec_module(module)
+
+
+def _extend_combined_lane4a_path() -> None:
+    """Load Lane 4 .5, Lane 2 producer, and Lane 4A beside Lane 2A."""
+
+    import os
+
+    _bind_lane4_close_capacity_v5()
+    _extend_package_root(
+        os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-754d60e-readonly"),
+        marker="alpaca_paper_close_capacity_producer.py",
+        prepend=False,
+    )
+    lane4a_root = os.environ.get("LANE4A_SOURCE_ROOT", "")
+    if lane4a_root == "":
+        return
+    _extend_package_root(lane4a_root, marker="lane4a", prepend=False)
 
 
 def _optional_price(value: object) -> Decimal | None:
@@ -1517,6 +1750,58 @@ def _observation_event_id(instruction_id: str, kind: str) -> str:
     if len(token) < 8:
         token = f"{token}_event"
     return token[:64]
+
+
+def _nested_parse_body(
+    payload: Mapping[str, object], *, observed_at: datetime
+) -> dict[str, object]:
+    stamp = observed_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    body = dict(payload)
+    body.setdefault("created_at", stamp)
+    body.setdefault("updated_at", stamp)
+    filled = Decimal(str(body.get("filled_qty") or "0"))
+    if filled > 0:
+        body.setdefault("filled_at", stamp)
+        if body.get("filled_avg_price") in {None, ""} and body.get("limit_price") not in {
+            None,
+            "",
+        }:
+            body["filled_avg_price"] = body.get("limit_price")
+    legs = body.get("legs")
+    if isinstance(legs, list):
+        enriched: list[dict[str, object]] = []
+        for item in legs:
+            if not isinstance(item, dict):
+                continue
+            leg = dict(item)
+            if str(leg.get("leg") or "") == "stop_loss":
+                leg.setdefault("type", "stop")
+            if str(leg.get("leg") or "") == "take_profit":
+                leg.setdefault("type", "limit")
+            leg.setdefault("side", "sell")
+            leg.setdefault("symbol", body.get("symbol", "AAPL"))
+            enriched.append(leg)
+        body["legs"] = enriched
+    return body
+
+
+def _producer_order(
+    intent: Any, *, account_id: str, campaign_id: str, session_id: str
+) -> Any:
+    lifecycle = importlib.import_module("swingtrade.alpaca_paper_lifecycle")
+    return lifecycle.ApprovedOrder(
+        symbol=str(intent.symbol),
+        side=str(intent.side),
+        quantity=intent.quantity,
+        limit_price=intent.limit_price,
+        order_type="LIMIT",
+        time_in_force="DAY",
+        campaign_id=campaign_id,
+        account_id=account_id,
+        session_id=session_id,
+        host="paper-api.alpaca.markets",
+        instruction_id=str(intent.intent_id),
+    )
 
 
 def _load_certified_consumer() -> ModuleType:

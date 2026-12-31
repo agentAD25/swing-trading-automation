@@ -566,6 +566,7 @@ def confirm_entry_fill(
             record.client_order_id,
             plan.native,
         )
+        _consume_close_capacity_after_fill(handoff, durability, broker, record.client_order_id)
     return ApprovedTradeResult(
         state,
         state,
@@ -1416,6 +1417,19 @@ def _release_canceled_sibling_reservation(
         reason="CANCELLED",
         observation_id=observation_id,
     )
+    release_close = getattr(durability, "release_close_capacity", None)
+    if callable(release_close):
+        try:
+            release_close(
+                instruction_id,
+                role=f"child_{broker_order_id}",
+                quantity=Decimal(str(sibling.get("qty") or "1")),
+                broker_order_id=broker_order_id,
+                broker_status="canceled",
+            )
+        except Lane2ARejected as error:
+            if error.reason not in {"CLOSE_CAPACITY_DENIED", "CLOSE_CAPACITY_CONFLICT"}:
+                raise
 
 
 def _confirm_durable_terminal_flat(
@@ -1435,6 +1449,26 @@ def _confirm_durable_terminal_flat(
         broker_position_qty=str(observed_qty),
     )
     confirm(instruction_id)
+
+
+def _consume_close_capacity_after_fill(
+    handoff: ApprovedTradeHandoff,
+    durability: DurabilityPort,
+    broker: SyntheticLane2ABroker,
+    client_id: str,
+) -> None:
+    consume = getattr(durability, "consume_close_capacity_after_parent_fill", None)
+    if not callable(consume):
+        return
+    parent = broker.lookup(client_id)
+    if parent is None:
+        raise Lane2ARejected("MISSING_PROTECTIVE_CHILD")
+    consume(
+        handoff.source_instruction_id,
+        parent,
+        account_id=handoff.account_id,
+        campaign_id=handoff.campaign_id,
+    )
 
 
 def persist_durable_broker_held_exit(
@@ -1499,3 +1533,16 @@ def persist_durable_broker_held_exit(
         bound_broker_order_id=broker_order_id,
         fill_price=None if observed_price in {None, ""} else Decimal(str(observed_price)),
     )
+    release_close = getattr(durability, "release_close_capacity", None)
+    if callable(release_close) and str(chosen.get("status") or "") == "filled":
+        try:
+            release_close(
+                instruction_id,
+                role=f"child_{broker_order_id}",
+                quantity=reserved_qty,
+                broker_order_id=broker_order_id,
+                broker_status="filled",
+            )
+        except Lane2ARejected as error:
+            if error.reason not in {"CLOSE_CAPACITY_DENIED", "CLOSE_CAPACITY_CONFLICT"}:
+                raise

@@ -1,0 +1,293 @@
+"""Lane 2A consumption of Lane 4 close-capacity.5 and Lane 2 receipts.
+
+This module calls the published typed APIs. It does not create a reservation
+ledger, enter the Lane 4 producer context, or treat caller-supplied child
+identifiers as native-relationship proof. Production policy remains denied.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib
+from collections.abc import Mapping
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from swingtrade.lane2a.errors import Lane2ARejected
+
+CLOSE_CAPACITY_CONTRACT = "lane4.close_capacity.5"
+PRODUCER_CONTRACT = "lane2.close_capacity.v5.producer.1"
+LANE4_OBSERVED_COMMIT = "5719eb27203596de4a026904acdaf847ab4a0768"
+LANE4_OBSERVED_TREE = "8ba86687b238fd239cb79fd939d244e339fa2787"
+LANE4_CLOSE_BLOB = "b1a53a43aaeacf90568c4ff12989f469573aec05"
+LANE2_PRODUCER_COMMIT = "754d60e4ab1c3567f6d9c0d371e3612d0b3df533"
+LANE2_PRODUCER_TREE = "102fc8aa20540b80e2fc56bed687c649e8093c86"
+LANE2_PRODUCER_CLOSE_BLOB = "33c4a0533b8750ccd5a94aa75c1bb8bb823d241d"
+LANE4_PRODUCER_CERTIFIED_PARENT = "22ebe0859ad02b70e761a130b2130b9915c3cb01"
+
+
+def close_capacity_module() -> Any:
+    close = importlib.import_module("swingtrade.execution_ledger_paper_close")
+    if getattr(close, "CONTRACT_VERSION", None) != CLOSE_CAPACITY_CONTRACT:
+        raise Lane2ARejected("CLOSE_CAPACITY_CONTRACT_MISMATCH")
+    return close
+
+
+def _bind_module(module_name: str, path: str) -> Any:
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    existing = sys.modules.get(module_name)
+    file_name = Path(path)
+    existing_file = Path(getattr(existing, "__file__", "") or "")
+    if existing is not None and existing_file.resolve() == file_name.resolve():
+        return existing
+    spec = importlib.util.spec_from_file_location(module_name, file_name)
+    if spec is None or spec.loader is None:
+        raise Lane2ARejected("LANE2_PRODUCER_UNAVAILABLE")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def bind_lane2_producer_modules(root: str) -> None:
+    from pathlib import Path
+
+    src = Path(root) / "src" / "swingtrade"
+    _bind_module(
+        "swingtrade.alpaca_paper_broker_read",
+        str(src / "alpaca_paper_broker_read.py"),
+    )
+    _bind_module(
+        "swingtrade.alpaca_paper_observations",
+        str(src / "alpaca_paper_observations.py"),
+    )
+    _bind_module(
+        "swingtrade.alpaca_paper_broker_serialize",
+        str(src / "alpaca_paper_broker_serialize.py"),
+    )
+    _bind_module(
+        "swingtrade.alpaca_paper_close_capacity_producer",
+        str(src / "alpaca_paper_close_capacity_producer.py"),
+    )
+
+
+def producer_module() -> Any:
+    import os
+
+    bind_lane2_producer_modules(
+        os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-754d60e-readonly")
+    )
+    try:
+        producer = importlib.import_module("swingtrade.alpaca_paper_close_capacity_producer")
+    except ImportError as error:
+        raise Lane2ARejected("LANE2_PRODUCER_UNAVAILABLE") from error
+    if getattr(producer, "PRODUCER_CONTRACT", None) != PRODUCER_CONTRACT:
+        raise Lane2ARejected("LANE2_PRODUCER_CONTRACT_MISMATCH")
+    return producer
+
+
+def policy_accepted() -> bool:
+    return bool(close_capacity_module().close_capacity_policy_accepted())
+
+
+def close_reservation_id(instruction_id: str, role: str) -> str:
+    digest = hashlib.sha256(f"lane2a.close|{instruction_id}|{role}".encode()).hexdigest()
+    return f"r{digest[:20]}"
+
+
+def close_observation_id(*parts: str) -> str:
+    digest = hashlib.sha256("|".join(parts).encode()).hexdigest()
+    return f"o{digest[:20]}"
+
+
+def paper_intent_from_parent(parent: Mapping[str, Any]) -> Any:
+    paper = importlib.import_module("swingtrade.execution_ledger_paper")
+    limit = parent.get("limit_price")
+    return paper.PaperIntent(
+        intent_id=str(parent["intent_id"]),
+        decision_id=str(parent["decision_id"]),
+        instrument_id=str(parent["instrument_id"]),
+        symbol=str(parent["symbol"]),
+        side=str(parent["side"]),
+        quantity=Decimal(str(parent["quantity"])),
+        limit_price=None if limit in {None, ""} else Decimal(str(limit)),
+        client_order_id=str(parent["client_order_id"]),
+        campaign_id=str(parent["campaign_id"]),
+        campaign_binding=str(parent["campaign_binding"]),
+        account_namespace=str(parent["account_namespace"]),
+        account_binding=str(parent["account_binding"]),
+        session_id=str(parent["session_id"]),
+        daily_risk_id=str(parent["daily_risk_id"]),
+        correlation_id=str(parent["correlation_id"]),
+        environment=str(parent["environment"]),
+        order_type=str(parent.get("order_type", "limit")),
+        time_in_force=str(parent.get("time_in_force", "day")),
+        source_fingerprint=str(parent.get("source_fingerprint", "")),
+    )
+
+
+def authenticated_parent_observation(
+    payload: Mapping[str, object],
+    *,
+    observed_at: datetime,
+    session_id: str,
+    campaign_id: str,
+    account_id: str,
+) -> Any:
+    """Parse one already-fetched nested parent document. Does not open a socket."""
+
+    observations = importlib.import_module("swingtrade.alpaca_paper_observations")
+    broker_read = importlib.import_module("swingtrade.alpaca_paper_broker_read")
+    body = dict(payload)
+    client_order_id = str(body.get("client_order_id") or "")
+    try:
+        return observations.parse_individual_order(
+            body,
+            route="order_client",
+            lookup_identity=client_order_id,
+            observed_at=observed_at,
+            session_id=session_id,
+            campaign_id=campaign_id,
+            account_id=account_id,
+        )
+    except broker_read.BrokerReadError as error:
+        raise Lane2ARejected(str(error.reason)) from error
+
+
+def persist_producer_receipts(
+    connection: object,
+    *,
+    order: object,
+    intent: object,
+    digest: str,
+    observation: object,
+    broker_client_order_id: str,
+    reservation_ids: dict[str, str] | None = None,
+) -> tuple[Any, ...]:
+    """Consume Lane 2 receipt production. Lane 2A does not enter producer context."""
+
+    producer = producer_module()
+    grant = importlib.import_module("swingtrade.alpaca_paper_grant")
+    try:
+        stored = producer.persist_authenticated_broker_receipts(
+            connection,
+            order=order,
+            intent=intent,
+            digest=digest,
+            observation=observation,
+            broker_client_order_id=broker_client_order_id,
+            reservation_ids=reservation_ids,
+        )
+    except grant.GrantError as error:
+        raise Lane2ARejected(str(error)) from error
+    return tuple(stored)
+
+
+def record_protective_reservation(
+    connection: object,
+    *,
+    reservation_id: str,
+    parent_intent_id: str,
+    quantity: Decimal,
+    broker_order_id: str,
+    account_binding: str,
+    coverage_group: str = "",
+    coverage_verified: bool = False,
+) -> Any:
+    close = close_capacity_module()
+    reservation = close.CloseReservation(
+        reservation_id=reservation_id,
+        parent_intent_id=parent_intent_id,
+        quantity=quantity,
+        coverage_group=coverage_group,
+        coverage_verified=coverage_verified,
+        broker_order_id=broker_order_id,
+        account_binding=account_binding,
+    )
+    ledger = importlib.import_module("swingtrade.execution_ledger")
+    try:
+        return close.record_close_reservation(connection, reservation)
+    except ledger.LedgerRejected as error:
+        raise Lane2ARejected("CLOSE_CAPACITY_DENIED") from error
+    except ledger.LedgerConflict as error:
+        raise Lane2ARejected("CLOSE_CAPACITY_CONFLICT") from error
+    except ledger.LedgerUnavailable as error:
+        raise Lane2ARejected("CLOSE_CAPACITY_UNAVAILABLE") from error
+
+
+def release_protective_reservation(
+    connection: object,
+    reservation: object,
+    *,
+    broker_status: str,
+    observation_id: str,
+) -> Any:
+    close = close_capacity_module()
+    ledger = importlib.import_module("swingtrade.execution_ledger")
+    try:
+        return close.release_close_reservation(
+            connection,
+            reservation,
+            broker_status=broker_status,
+            observation_id=observation_id,
+        )
+    except ledger.LedgerRejected as error:
+        raise Lane2ARejected("CLOSE_CAPACITY_DENIED") from error
+    except ledger.LedgerConflict as error:
+        raise Lane2ARejected("CLOSE_CAPACITY_CONFLICT") from error
+    except ledger.LedgerUnavailable as error:
+        raise Lane2ARejected("CLOSE_CAPACITY_UNAVAILABLE") from error
+
+
+def recover_parent_close_capacity(
+    connection: object, parent_intent_id: str, parent_digest: str
+) -> Any:
+    close = close_capacity_module()
+    ledger = importlib.import_module("swingtrade.execution_ledger")
+    try:
+        return close.recover_close_capacity(connection, parent_intent_id, parent_digest)
+    except ledger.LedgerRejected as error:
+        raise Lane2ARejected("CLOSE_CAPACITY_DENIED") from error
+    except ledger.LedgerConflict as error:
+        raise Lane2ARejected("CLOSE_CAPACITY_CONFLICT") from error
+    except ledger.LedgerUnavailable as error:
+        raise Lane2ARejected("CLOSE_CAPACITY_UNAVAILABLE") from error
+
+
+def require_parent_close_capacity_reconciled(
+    connection: object, parent_intent_id: str, parent_digest: str
+) -> Any:
+    close = close_capacity_module()
+    ledger = importlib.import_module("swingtrade.execution_ledger")
+    try:
+        return close.require_close_capacity_reconciled(
+            connection, parent_intent_id, parent_digest
+        )
+    except ledger.LedgerRejected as error:
+        raise Lane2ARejected("CLOSE_CAPACITY_DENIED") from error
+    except ledger.LedgerConflict as error:
+        raise Lane2ARejected("CLOSE_CAPACITY_CONFLICT") from error
+    except ledger.LedgerUnavailable as error:
+        raise Lane2ARejected("CLOSE_CAPACITY_UNAVAILABLE") from error
+
+
+def record_verified_close(
+    connection: object,
+    request: object,
+    *,
+    event_id: str,
+) -> Any:
+    close = close_capacity_module()
+    ledger = importlib.import_module("swingtrade.execution_ledger")
+    try:
+        return close.record_verified_close_intent(connection, request, event_id=event_id)
+    except ledger.LedgerRejected as error:
+        raise Lane2ARejected("CLOSE_CAPACITY_DENIED") from error
+    except ledger.LedgerConflict as error:
+        raise Lane2ARejected("CLOSE_CAPACITY_CONFLICT") from error
+    except ledger.LedgerUnavailable as error:
+        raise Lane2ARejected("CLOSE_CAPACITY_UNAVAILABLE") from error

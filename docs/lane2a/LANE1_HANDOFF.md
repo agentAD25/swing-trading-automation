@@ -1,92 +1,99 @@
-# Lane 1 handoff — Lane 2A approved-trade lifecycle
+# Lane 1 handoff — Lane 2A close-capacity.5 consumer
 
 Status: specialist packet. Not integration approval.
-
-## Implementation scope
-
-Lane 2A consumes independently verified Lane 4A v6 durability and the
-certified Lane 2 serializer in isolated combined tests. The execution
-consumer retrieves an existing admission with `require_existing_admission`
-and reconstructs committed state with
-`reconstruct_fresh_process_lifecycle_view`. Isolated protected fixtures may
-call `admit_protected_developmental_handoff`. That call is not operational
-submission authority.
-
-This branch does not change Lane 3A, Lane 4A, Lane 1, or the installed
-Lane 2 runtime. Production adapter wiring remains false.
-`authorizes_submission` remains false. `may_resubmit` remains false.
+Classification: independent consumer work complete; producer-to-consumer
+acceptance blocked. `LANE2A_CLOSE_CAPACITY_V5_AUTONOMOUS_CONSUMER_CERTIFIED`
+is not claimed.
 
 ## Identities
 
-- Parent Lane 2A: `10baa81f81f0ea67a0d6420fca8c937c11ad2c84` /
-  `2cf959614489803279d72b1dceb33adfe41e72b5`
-- Certified starting candidate: `1291924b1f35b48b803bd5bc40527ba1f3a64fd6` /
-  `7dfcb44798bcec218d7ac4d87a432064ac8f9813`
-- Assignment-time canonical main:
-  `ad6dbe21e2b662d0dd8abad447e434eeb7d752d4` /
-  `ef794d28922c0e1687999025f82d31b99466e616`
-- Current `origin/main`: `17bd431c0de1c9ae1cc785cb41e19118c87c3167` /
-  `5934cdcd674264283674bfa40a8bab95b08246cc`
-- Assignment-time Lane 4A v6:
-  `e40a09eb7fc4d133173ca43126865e6e8060cc4e` /
-  `09399ddd0a2b8af0ad4f56de147392cea8ba9469`
-- Certified Lane 4A successor consumed here:
-  `72b0470b7801584492f475ca0b869bf4581ba436` /
+- Parent Lane 2A: `c9d06521a926f354cc08753e9ebe26f0a6bac532` /
+  `6674c9d88a3415c617b6a7c4270682b77d3744b9`
+- Canonical main: `8d0f28497c15e58d19f916af42be22540e3e2772` /
+  `33228ecaf41386d382309e8d12d2e687c9c02871`
+- Lane 4A v6: `72b0470b7801584492f475ca0b869bf4581ba436` /
   `069dbd521356871752e51069d0089b8397b8d3b8`
-- Lane 4A independent verifier: `52d8425a-9193-4142-ba02-c49d7a84705f`
-- Lane 2 PR #196: `d117144cf44e9b46cc2fd7bcfa3cc497367c3cd7` /
-  `d9d3c951afe83a8720d1c78af1169d4a3d075ef5`
-- Lane 2 independent verifier: `d642999d-2db8-4532-a5c0-6e3b4650dee0`
+- Lane 4 PR #198: `5719eb27203596de4a026904acdaf847ab4a0768` /
+  `8ba86687b238fd239cb79fd939d244e339fa2787` (`lane4.close_capacity.5`,
+  close blob `b1a53a43aaeacf90568c4ff12989f469573aec05`)
+- Certified Lane 2 producer: `754d60e4ab1c3567f6d9c0d371e3612d0b3df533` /
+  `102fc8aa20540b80e2fc56bed687c649e8093c86`
+  (`lane2.close_capacity.v5.producer.1`, close blob
+  `33c4a0533b8750ccd5a94aa75c1bb8bb823d241d`)
+- Rechecked uncertified PR #199 head:
+  `dc776a96eb5ea22fd259819e4d9abd606f89989b` /
+  `f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e`
 - Successor SHA/tree: attested after this commit
-- Original PRs `#188` and `#189` are closed. This successor preserves that
-  ancestry and remains on `cursor/lane2a-approved-trade-lifecycle`.
+- Independent verifier: pending exact-tree review of the published successor
+
+## Actual reservation and release call sites
+
+- `Lane4ADurabilityAdapter.reserve_close_capacity` →
+  `record_close_reservation`
+- `Lane4ADurabilityAdapter.release_close_capacity` →
+  `release_close_reservation`
+- `Lane4ADurabilityAdapter.recover_close_capacity_view` →
+  `require_close_capacity_reconciled` and `recover_close_capacity`
+- `Lane4ADurabilityAdapter.consume_close_capacity_after_parent_fill` →
+  `parse_individual_order` then `persist_authenticated_broker_receipts`
+- Lifecycle hooks: `confirm_entry_fill`,
+  `persist_durable_broker_held_exit`,
+  `_release_canceled_sibling_reservation`
+
+Lane 2A does not enter `authenticated_close_capacity_producer()`.
+Lane 4A `reserve_exit_quantity` remains the v6 lifecycle reservation path.
+`record_verified_close_intent` is wrapped and unused on the automatic
+protective-child path. A later close-only SELL remains a separate
+authorization path and stays denied without an approved close price.
 
 ## Combined acceptance
 
-Isolated tests used disposable PostgreSQL on `127.0.0.1:55434` and a
-synthetic broker. Target fulfillment and stop fulfillment both closed
-without resubmission. Fresh-process reconstruction uses typed Lane 4A
-views. Canonical close-capacity and execution-economics contracts are
-inspected and remain default-denied. This is not operational PAPER
-acceptance.
+Disposable PostgreSQL `127.0.0.1:55434`. Synthetic broker only.
 
-## Proposed migration
+- Automatic target exit: PASS, no Operator SELL
+- Automatic stop exit: PASS, no Operator SELL
+- Timed exit under isolated grant: resting protection canceled; close
+  remains denied (`TIMED_CLOSE_PRICE_UNAUTHORIZED` or `OVERFILL_DENIED`)
+- 18 historical mismatch reproductions: PASS
+- Policy-denied reservation/release: `CLOSE_CAPACITY_DENIED`
+- Isolated unverified reservation replay and duplicate release denial: PASS
+- Concurrent unverified reservations: one reserved, no oversell
+- Fresh-process restart: PASS
+- Missing admission, wrong account, production route, LIVE: denied
+- Daily ceiling 3 / campaign ceiling 8 exhaustion: PASS
 
-Revision 0004 compatibility in separate Lane 4 modules does not install
-the protected v6 schema. The Lane 4A review stub
-`docs/lane4a/proposed/0005_trade_completion_approval.py` still raises
-`PROPOSED_REVISION_NOT_AUTHORIZED`. Operational application requires
-independent Lane 4A verification, Lane 1 guarded-allowlist acceptance,
-and a separate Operator grant.
+Required suites: 213 passed, 0 failed, 0 skipped. Ruff passed. Strict mypy
+passed.
 
-## Economic authorization still required
+## Producer-to-consumer blocker
 
-Current grant remains PAPER AAPL BUY 1 LIMIT DAY, max notional 500.
-Required later Operator decisions before operational use:
+Owner: Lane 2 producer and Lane 4A admission identities.
 
-- Protective stop authorization
-- Take-profit / bracket / OCO authorization
-- Close-exit / SELL authorization for protection and timed liquidation
-- Multi-target authorization
-- Any quantity, instrument, or MARKET expansion
+The actual combined payload uses the Lane 4A writer client id
+`client_<digest>`. Lane 2 `parse_individual_order` requires a `lane2`
+client id. Reproduction:
+`tests/integration/test_lane2a_close_capacity_v5_postgres.py::test_actual_combined_payload_is_rejected_by_lane2_parse`
+raises `CLIENT_ORDER_ID_REJECTED`.
 
-## Runtime dependencies
+The uncertified PR #199 successor `dc776a96` still rejects the same
+Lane 4A client id:
+`test_uncertified_lane2_successor_still_rejects_lane4a_client_ids`.
 
-- Lane 1 integration of certified Lane 4A v6
-  `72b0470b7801584492f475ca0b869bf4581ba436` /
-  `069dbd521356871752e51069d0089b8397b8d3b8`
-- Guarded operational migration and application-role grants
-- Production CLI/runtime wiring. Current classification:
-  `PRODUCTION_ENTRYPOINT_NOT_WIRED`
-- Close-capacity Option A remains unissued. Ceilings remain 3/day and
-  8/campaign.
-- No scheduled task is installed by this branch
+A second identity mismatch remains even if the broker client id were
+rewritten: Lane 2 `identities(order).intent_id` is not the Lane 4A
+admission `intent_id`. Certified producer `754d60e` also still consumes
+Lane 4 close blob `33c4a053`, not frozen successor blob `b1a53a43`.
 
-## Integration sequencing
+## Remaining gates
 
-1. Independent exact-tree verification of this Lane 2A candidate
-2. Lane 1 review against Lane 4A v6 and Lane 2 PR #196
-3. Do not integrate before Lane 4A durability exists for production use
-4. Economic grants remain a separate Operator decision
-5. Do not promote Proposed ADR-0020
-6. Do not self-merge
+- Lane 2 / Lane 4A identity reconciliation before producer receipts can
+  bind to the existing durable admission
+- Independent certification of Lane 2 successor `dc776a96` if Lane 1
+  selects that producer
+- Lane 1 integration of certified Lane 4A v6 and Lane 4 `.5`
+- Guarded revision 0005 remains `PROPOSED_REVISION_NOT_AUTHORIZED`
+- Revision 0004 compatibility does not install the protected v6 schema
+- Production route remains closed
+- Economic grants for stops, targets, brackets, and timed exits remain
+  unauthorized
+- Zero operational mutations
