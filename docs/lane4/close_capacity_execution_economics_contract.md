@@ -39,12 +39,13 @@ a close intent exists, the durable close-intent broker observation. A
 cancellation request is not a release. `DISPOSABLE_TEST_OBSERVATION` is
 rejected unless an isolated disposable test context is explicitly enabled.
 Operational `BROKER_OBSERVATION` receipts require
-`authenticated_close_capacity_producer()`. A provenance string, object
+`authenticated_close_capacity_producer()`. That context is trusted-producer
+authorization, not broker-origin authenticity. A provenance string, object
 type, caller digest, or extra database row is not authenticity. Late fill
 after a terminal cancel persists the late observation and
-`CLOSE_CAPACITY_FREEZE` on a controlled same-engine connection that does
-not take the campaign lock, then raises. Outer caller rollback does not
-erase that freeze.
+`CLOSE_CAPACITY_FREEZE` on a NullPool connection that does not borrow the
+caller's pool or campaign lock, then raises. Outer caller rollback does not
+erase that freeze. `LedgerUnavailable` is not durable freeze evidence.
 
 ## Durable fill prices
 

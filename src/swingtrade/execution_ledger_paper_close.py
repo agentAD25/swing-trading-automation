@@ -19,8 +19,9 @@ from decimal import Decimal
 from typing import Any, cast
 
 import psycopg
-from sqlalchemy import select
+from sqlalchemy import create_engine, select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.pool import NullPool
 
 from swingtrade.domain import DomainValidationError
 from swingtrade.execution_ledger import LedgerConflict, LedgerRejected, LedgerUnavailable
@@ -430,6 +431,47 @@ def recover_close_capacity(
     )
 
 
+def require_close_capacity_reconciled(
+    connection: object,
+    parent_intent_id: str,
+    parent_digest: str,
+) -> CloseCapacityView:
+    """Refuse admission when a late fill is durable but the freeze is absent.
+
+    ``LedgerUnavailable`` is not evidence that close capacity is safe. Callers
+    must re-observe broker children and retry late-fill persistence before any
+    further close admission when freeze durability is unresolved.
+    """
+
+    view = recover_close_capacity(connection, parent_intent_id, parent_digest)
+    if _load(connection, _freeze_key(parent_intent_id)) is not None:
+        return view
+    latest_by_child: dict[str, dict[str, Any]] = {}
+    for document in _range_documents(connection, f"v1:paper_cchh:{parent_intent_id}:"):
+        broker_id = str(document.get("broker_order_id", ""))
+        if broker_id == "":
+            continue
+        current = latest_by_child.get(broker_id)
+        if current is None or str(current.get("observed_at", "")) <= str(
+            document.get("observed_at", "")
+        ):
+            latest_by_child[broker_id] = document
+    terminal_fill: dict[str, Decimal] = {}
+    for document in _range_documents(connection, f"v1:paper_cchh:{parent_intent_id}:"):
+        broker_id = str(document.get("broker_order_id", ""))
+        status = str(document.get("broker_status", ""))
+        fill = Decimal(str(document.get("fill_quantity", "0")))
+        if status in {"canceled", "expired", "rejected"}:
+            terminal_fill[broker_id] = max(terminal_fill.get(broker_id, Decimal("0")), fill)
+    for broker_id, document in latest_by_child.items():
+        prior = terminal_fill.get(broker_id)
+        if prior is None:
+            continue
+        if Decimal(str(document.get("fill_quantity", "0"))) > prior:
+            raise LedgerConflict()
+    return view
+
+
 def _require_policy() -> None:
     if not close_capacity_policy_accepted():
         raise LedgerRejected()
@@ -817,6 +859,7 @@ def record_child_broker_observation(
     _require_transaction(connection)
     savepoint = _begin_savepoint(connection)
     freeze_committed = False
+    savepoint_closed = False
     try:
         parent = _require_parent(
             connection, observation.parent_intent_id, observation.parent_digest
@@ -824,6 +867,9 @@ def record_child_broker_observation(
         _campaign_lock_from_parent(connection, parent)
         _require_unfrozen(connection, observation.parent_intent_id)
         _require_parent_observation_binding(connection, parent, observation)
+        _require_known_nested_child(
+            connection, observation.parent_intent_id, observation.broker_order_id
+        )
         latest = _latest_child(
             connection, observation.parent_intent_id, observation.broker_order_id
         )
@@ -852,6 +898,7 @@ def record_child_broker_observation(
                     and incoming_fill > current_fill
                 ):
                     _rollback(savepoint)
+                    savepoint_closed = True
                     _persist_late_fill_durably(
                         connection,
                         history_key,
@@ -878,11 +925,12 @@ def record_child_broker_observation(
             raise LedgerUnavailable()
         commit()
     except (LedgerConflict, LedgerRejected, LedgerUnavailable, DomainValidationError):
-        if not freeze_committed:
+        if not freeze_committed and not savepoint_closed:
             _rollback(savepoint)
         raise
     except (psycopg.Error, SQLAlchemyError):
-        _rollback(savepoint)
+        if not savepoint_closed:
+            _rollback(savepoint)
         raise LedgerUnavailable() from None
     return observation
 
@@ -1040,6 +1088,17 @@ def _durable_engine(connection: object) -> object | None:
     return None
 
 
+def _nullpool_durable_engine(engine: object) -> object:
+    url = getattr(engine, "url", None)
+    if url is None:
+        raise LedgerUnavailable()
+    return create_engine(
+        url,
+        poolclass=NullPool,
+        connect_args={"connect_timeout": 5},
+    )
+
+
 def _late_fill_freeze_document(parent_intent_id: str, broker_order_id: str) -> dict[str, Any]:
     return {
         "broker_order_id": broker_order_id,
@@ -1109,45 +1168,55 @@ def _persist_late_fill_on_engine(
     freeze_key: str,
     freeze: dict[str, Any],
 ) -> None:
-    connect = getattr(engine, "connect", None)
+    durable_engine = _nullpool_durable_engine(engine)
+    connect = getattr(durable_engine, "connect", None)
+    dispose = getattr(durable_engine, "dispose", None)
     if not callable(connect):
         raise LedgerUnavailable()
     committed = False
     try:
-        with connect() as durable:
-            transaction = durable.begin()
+        try:
+            with connect() as durable:
+                transaction = durable.begin()
+                try:
+                    _write_late_fill_rows(durable, history_key, document, freeze_key, freeze)
+                    commit = getattr(transaction, "commit", None)
+                    if not callable(commit):
+                        raise LedgerUnavailable()
+                    commit()
+                    committed = True
+                except (LedgerConflict, LedgerRejected, LedgerUnavailable, DomainValidationError):
+                    rollback = getattr(transaction, "rollback", None)
+                    if callable(rollback):
+                        rollback()
+                    raise
+                except (psycopg.Error, SQLAlchemyError):
+                    rollback = getattr(transaction, "rollback", None)
+                    if callable(rollback):
+                        rollback()
+                    raise LedgerUnavailable() from None
+        except (LedgerConflict, LedgerRejected, LedgerUnavailable):
+            if not committed:
+                try:
+                    _confirm_late_fill_durable(
+                        durable_engine, history_key, document, freeze_key, freeze
+                    )
+                    return
+                except (LedgerConflict, LedgerRejected, LedgerUnavailable):
+                    raise
+            raise
+        except (psycopg.Error, SQLAlchemyError):
             try:
-                _write_late_fill_rows(durable, history_key, document, freeze_key, freeze)
-                commit = getattr(transaction, "commit", None)
-                if not callable(commit):
-                    raise LedgerUnavailable()
-                commit()
-                committed = True
-            except (LedgerConflict, LedgerRejected, LedgerUnavailable, DomainValidationError):
-                rollback = getattr(transaction, "rollback", None)
-                if callable(rollback):
-                    rollback()
-                raise
-            except (psycopg.Error, SQLAlchemyError):
-                rollback = getattr(transaction, "rollback", None)
-                if callable(rollback):
-                    rollback()
-                raise LedgerUnavailable() from None
-    except (LedgerConflict, LedgerRejected, LedgerUnavailable):
-        if not committed:
-            try:
-                _confirm_late_fill_durable(engine, history_key, document, freeze_key, freeze)
+                _confirm_late_fill_durable(
+                    durable_engine, history_key, document, freeze_key, freeze
+                )
                 return
             except (LedgerConflict, LedgerRejected, LedgerUnavailable):
-                raise
-        raise
-    except (psycopg.Error, SQLAlchemyError):
-        try:
-            _confirm_late_fill_durable(engine, history_key, document, freeze_key, freeze)
-            return
-        except (LedgerConflict, LedgerRejected, LedgerUnavailable):
-            raise LedgerUnavailable() from None
-    _confirm_late_fill_durable(engine, history_key, document, freeze_key, freeze)
+                raise LedgerUnavailable() from None
+        _confirm_late_fill_durable(durable_engine, history_key, document, freeze_key, freeze)
+    finally:
+        if callable(dispose):
+            dispose()
 
 
 def _persist_late_fill_in_memory(
@@ -1517,6 +1586,58 @@ def _require_parent_identity(
         raise LedgerConflict()
 
 
+def _sibling_filled_quantity(
+    connection: object, parent_intent_id: str, broker_order_id: str
+) -> Decimal:
+    seen: set[str] = set()
+    total = Decimal("0")
+    for document in _range_documents(connection, f"v1:paper_cchh:{parent_intent_id}:"):
+        sibling_id = str(document.get("broker_order_id", ""))
+        if sibling_id in {"", broker_order_id} or sibling_id in seen:
+            continue
+        latest = _latest_child(connection, parent_intent_id, sibling_id)
+        if latest is None:
+            continue
+        seen.add(sibling_id)
+        total += Decimal(str(latest.get("fill_quantity", "0")))
+    return total
+
+
+def _require_child_protective_quantity(
+    connection: object,
+    parent_intent_id: str,
+    observation: ChildBrokerObservation,
+    filled: Decimal,
+) -> None:
+    if observation.quantity > filled:
+        raise LedgerConflict()
+    if observation.quantity == filled:
+        return
+    sibling_filled = _sibling_filled_quantity(
+        connection, parent_intent_id, observation.broker_order_id
+    )
+    if sibling_filled <= 0:
+        raise LedgerConflict()
+    if observation.broker_status in {"canceled", "expired", "rejected"}:
+        return
+    remaining = filled - sibling_filled
+    if remaining <= 0 or observation.quantity != remaining:
+        raise LedgerConflict()
+
+
+def _require_known_nested_child(
+    connection: object, parent_intent_id: str, broker_order_id: str
+) -> None:
+    nested_docs = list(_range_documents(connection, f"v1:paper_cnst:{parent_intent_id}:"))
+    if not nested_docs:
+        return
+    allowed: set[str] = set()
+    for document in nested_docs:
+        allowed.update(str(item) for item in document.get("child_broker_order_ids", ()))
+    if broker_order_id not in allowed:
+        raise LedgerConflict()
+
+
 def _require_parent_observation_binding(
     connection: object,
     parent: dict[str, Any],
@@ -1533,8 +1654,11 @@ def _require_parent_observation_binding(
     filled = Decimal(_current_fill_quantity(connection, parent_id) or "0")
     if filled <= 0:
         raise LedgerConflict()
-    if observation.quantity != filled:
-        raise LedgerConflict()
+    if isinstance(observation, NestedBrokerObservation):
+        if observation.quantity != filled:
+            raise LedgerConflict()
+    else:
+        _require_child_protective_quantity(connection, parent_id, observation, filled)
     parent_observed = str(latest.get("observed_at", ""))
     claimed_parent_observed = (
         observation.parent_observed_at
@@ -1576,7 +1700,8 @@ def _require_nested_child_receipts(
             raise LedgerConflict()
         if str(child.get("environment", "")) != observation.environment:
             raise LedgerConflict()
-        if Decimal(str(child.get("quantity", "0"))) != observation.quantity:
+        child_quantity = Decimal(str(child.get("quantity", "0")))
+        if child_quantity <= 0 or child_quantity > observation.quantity:
             raise LedgerConflict()
         if str(child.get("observed_at", "")) > observation.observed_at:
             raise LedgerConflict()
