@@ -80,10 +80,23 @@ record_child_broker_observation(
 `observed_at`, `provenance`.
 
 The parent must already have a durable FILL whose broker identity matches
-`parent_broker_order_id`. Child side is `SELL`. Quantity must equal the
-parent filled quantity. A late fill after `canceled`/`expired`/`rejected`
-is retained and freezes close-capacity mutations on a durable same-engine
-write that survives outer caller rollback.
+`parent_broker_order_id`. Child side is `SELL`. An initial child quantity
+equals the parent filled quantity. After an authenticated sibling fill,
+Alpaca may reduce the remaining protective sibling to the open quantity;
+Lane 4 accepts that reduced live quantity when it equals parent filled
+quantity minus sibling filled quantity. A later canceled, expired, or
+rejected sibling may retain its last positive quantity after the other leg
+has filled. Nested activation proof still uses the full parent filled
+quantity. After nested OCO proof exists, a new child broker identity is
+`LedgerConflict` until Lane 2 supplies authenticated replacement lineage.
+`replaced` is not a stored child status. `inspect_child_orders` currently
+omits child quantity; Lane 2 must supply authenticated broker `qty` on
+`ChildBrokerObservation`. A late fill after `canceled`/`expired`/`rejected`
+is retained and freezes close-capacity mutations on a NullPool connection
+that does not borrow the caller's pool or campaign lock. Outer rollback does
+not erase that freeze. `LedgerUnavailable` is not freeze evidence. Call
+`require_close_capacity_reconciled` and retry the broker observation before
+any further close admission.
 
 ## Nested broker observation
 
@@ -136,7 +149,16 @@ release_close_reservation(
     connection, reservation, *, broker_status, observation_id
 ) -> CloseReservation
 recover_close_capacity(connection, parent_intent_id, parent_digest) -> CloseCapacityView
+require_close_capacity_reconciled(
+    connection, parent_intent_id, parent_digest
+) -> CloseCapacityView
 ```
+
+`require_close_capacity_reconciled` is the mandatory consumer step after
+`LedgerUnavailable` on a late-fill observation. Absence of a freeze row is
+not safety. The caller must re-observe broker children and retry the late
+observation until the freeze is durable or authoritative reconciliation
+shows no late fill.
 
 `CloseReservation` fields: `reservation_id`, `parent_intent_id`,
 `quantity`, `coverage_group`, `coverage_verified`, `broker_order_id`,
@@ -194,8 +216,11 @@ entry and exit cumulative averages exist. Unknown historical cost leaves
 realized P&L empty.
 
 Lane 2 must pass broker-observed parent and child identities from
-`observe_client_order` / `inspect_child_orders`. Lane 2 PR #197
+`observe_client_order` / `inspect_child_orders`. Current canonical main
 `alpaca_paper_verified_close` still consumes `lane4.close_capacity.2`
-and does not yet persist `.4` child receipts. That wiring remains Lane 2
-work. Lane 2A nested-OCO rules remain: a caller coverage group is not
-native OCO proof.
+and `ChildOrderView` still omits quantity. That wiring remains Lane 2
+work. Combined-path execution against `.5` is incomplete until Lane 2
+and Lane 2A pin this contract. Lane 2A nested-OCO rules remain: a caller
+coverage group is not native OCO proof. Replacement after `replaced` or a
+new child broker identity remains unsupported until Lane 2 supplies
+authenticated replacement lineage.

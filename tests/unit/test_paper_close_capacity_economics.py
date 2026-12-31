@@ -1534,3 +1534,132 @@ def test_lane2_inspect_child_orders_producer_fixture(
         record_child_broker_observation(connection, observation)
     with authenticated_close_capacity_producer():
         record_child_broker_observation(connection, observation)
+
+
+def test_adjusted_sibling_quantity_and_replacement_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+
+    def child(
+        oid: str, bid: str, cid: str, qty: str, fill: str, status: str, stamp: str
+    ) -> ChildBrokerObservation:
+        return ChildBrokerObservation(
+            observation_id=oid,
+            parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+            parent_digest=digest,
+            account_binding=ACCOUNT,
+            environment="alpaca_paper",
+            symbol="AAPL",
+            instrument_id="instrument_equity",
+            parent_broker_order_id="brkparent001",
+            broker_order_id=bid,
+            client_order_id=cid,
+            side="SELL",
+            quantity=Decimal(qty),
+            fill_quantity=Decimal(fill),
+            broker_status=status,
+            observed_at=stamp,
+            provenance="DISPOSABLE_TEST_OBSERVATION",
+        )
+
+    record_child_broker_observation(
+        connection,
+        child(
+            "observe_t001",
+            "brktgt001",
+            "client_tgt_001",
+            "2",
+            "0",
+            "new",
+            "2026-12-30T15:01:00Z",
+        ),
+    )
+    record_child_broker_observation(
+        connection,
+        child(
+            "observe_s001",
+            "brkstp001",
+            "client_stp_001",
+            "2",
+            "0",
+            "new",
+            "2026-12-30T15:01:00Z",
+        ),
+    )
+    with pytest.raises(LedgerConflict):
+        record_child_broker_observation(
+            connection,
+            child(
+                "observe_s002",
+                "brkstp001",
+                "client_stp_001",
+                "1",
+                "0",
+                "new",
+                "2026-12-30T15:01:30Z",
+            ),
+        )
+    record_child_broker_observation(
+        connection,
+        child(
+            "observe_t002",
+            "brktgt001",
+            "client_tgt_001",
+            "2",
+            "1",
+            "partially_filled",
+            "2026-12-30T15:02:00Z",
+        ),
+    )
+    record_child_broker_observation(
+        connection,
+        child(
+            "observe_s003",
+            "brkstp001",
+            "client_stp_001",
+            "1",
+            "0",
+            "new",
+            "2026-12-30T15:02:30Z",
+        ),
+    )
+    record_nested_broker_observation(
+        connection,
+        NestedBrokerObservation(
+            observation_id="observe_n001",
+            parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+            parent_digest=digest,
+            account_binding=ACCOUNT,
+            environment="alpaca_paper",
+            symbol="AAPL",
+            instrument_id="instrument_equity",
+            parent_side="BUY",
+            child_side="SELL",
+            quantity=Decimal("2"),
+            parent_broker_order_id="brkparent001",
+            parent_broker_status="filled",
+            parent_observed_at="2026-12-30T15:00:00Z",
+            order_class="oco",
+            coverage_group="brkparent001",
+            child_broker_order_ids=("brktgt001", "brkstp001"),
+            child_client_order_ids=("client_tgt_001", "client_stp_001"),
+            observed_at="2026-12-30T15:03:00Z",
+            provenance="DISPOSABLE_TEST_OBSERVATION",
+        ),
+    )
+    with pytest.raises(LedgerConflict):
+        record_child_broker_observation(
+            connection,
+            child(
+                "observe_r001",
+                "brkrepl001",
+                "client_rpl_001",
+                "1",
+                "0",
+                "new",
+                "2026-12-30T15:03:30Z",
+            ),
+        )
