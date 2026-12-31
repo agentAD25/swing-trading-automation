@@ -12,11 +12,19 @@ from swingtrade.execution_ledger_paper import (
     record_paper_outcome,
 )
 from swingtrade.execution_ledger_paper_close import (
+    CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT,
     CLOSE_CAPACITY_POLICY_ACCEPTED,
+    BrokerChildTerminalObservation,
+    ChildBrokerObservation,
     CloseReservation,
+    NestedBrokerObservation,
     VerifiedCloseRequest,
+    close_capacity_disposable_test_context,
     close_capacity_policy_accepted,
+    record_broker_child_terminal_observation,
+    record_child_broker_observation,
     record_close_reservation,
+    record_nested_broker_observation,
     record_verified_close_intent,
     recover_close_capacity,
     release_close_reservation,
@@ -33,6 +41,14 @@ def _accept(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_POLICY_ACCEPTED",
         True,
+    )
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT",
+        True,
+    )
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.close_capacity_authenticated_producer",
+        lambda: True,
     )
 
 
@@ -99,9 +115,141 @@ def _request(
     return VerifiedCloseRequest(**values)  # type: ignore[arg-type]
 
 
+def _child(
+    parent: object,
+    digest: str,
+    *,
+    serial: int = 1,
+    broker_order_id: str,
+    client_order_id: str,
+    status: str = "new",
+    fill: str = "0",
+    observed_at: str = "2026-12-30T15:01:00Z",
+    observation_id: str | None = None,
+    quantity: str = "2",
+) -> ChildBrokerObservation:
+    return ChildBrokerObservation(
+        observation_id=observation_id or f"observe_chd_{serial:03d}_{broker_order_id[-3:]}",
+        parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+        parent_digest=digest,
+        account_binding=ACCOUNT,
+        environment="alpaca_paper",
+        symbol="AAPL",
+        instrument_id="instrument_equity",
+        parent_broker_order_id=f"brkparent{serial:03d}",
+        broker_order_id=broker_order_id,
+        client_order_id=client_order_id,
+        side="SELL",
+        quantity=Decimal(quantity),
+        fill_quantity=Decimal(fill),
+        broker_status=status,
+        observed_at=observed_at,
+        provenance="DISPOSABLE_TEST_OBSERVATION",
+    )
+
+
+def _record_oco_children(
+    connection: Connection,
+    parent: object,
+    digest: str,
+    *,
+    serial: int = 1,
+    children: tuple[str, str] = ("brkstop001", "brktarget01"),
+    quantity: str = "2",
+) -> None:
+    record_child_broker_observation(
+        connection,
+        _child(
+            parent,
+            digest,
+            serial=serial,
+            broker_order_id=children[0],
+            client_order_id=f"client_stop_{serial:03d}",
+            observation_id=f"observe_stp_{serial:03d}",
+            quantity=quantity,
+        ),
+    )
+    record_child_broker_observation(
+        connection,
+        _child(
+            parent,
+            digest,
+            serial=serial,
+            broker_order_id=children[1],
+            client_order_id=f"client_tgt_{serial:04d}",
+            observation_id=f"observe_tgt_{serial:03d}",
+            quantity=quantity,
+        ),
+    )
+
+
+def _oco_observation(
+    parent: object,
+    digest: str,
+    *,
+    serial: int = 1,
+    coverage_group: str | None = None,
+    children: tuple[str, str] = ("brkstop001", "brktarget01"),
+    quantity: str = "2",
+) -> NestedBrokerObservation:
+    parent_broker = f"brkparent{serial:03d}"
+    return NestedBrokerObservation(
+        observation_id=f"observe_oco_{serial:03d}",
+        parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+        parent_digest=digest,
+        account_binding=ACCOUNT,
+        environment="alpaca_paper",
+        symbol="AAPL",
+        instrument_id="instrument_equity",
+        parent_side="BUY",
+        child_side="SELL",
+        quantity=Decimal(quantity),
+        parent_broker_order_id=parent_broker,
+        parent_broker_status="filled",
+        parent_observed_at="2026-12-30T15:00:00Z",
+        order_class="oco",
+        coverage_group=coverage_group or parent_broker,
+        child_broker_order_ids=children,
+        child_client_order_ids=(f"client_stop_{serial:03d}", f"client_tgt_{serial:04d}"),
+        observed_at="2026-12-30T15:02:00Z",
+        provenance="DISPOSABLE_TEST_OBSERVATION",
+    )
+
+
+def _terminal(
+    reservation: CloseReservation,
+    *,
+    observation_id: str,
+    broker_status: str,
+    frozen: str = "0",
+    parent_digest: str = "0" * 64,
+    quantity: str = "2",
+) -> BrokerChildTerminalObservation:
+    return BrokerChildTerminalObservation(
+        observation_id=observation_id,
+        parent_intent_id=reservation.parent_intent_id,
+        parent_digest=parent_digest,
+        reservation_id=reservation.reservation_id,
+        broker_order_id=reservation.broker_order_id,
+        parent_broker_order_id="brkparent001",
+        broker_status=broker_status,
+        observed_at="2026-12-30T15:04:00Z",
+        account_binding=reservation.account_binding,
+        environment="alpaca_paper",
+        symbol="AAPL",
+        instrument_id="instrument_equity",
+        side="SELL",
+        quantity=Decimal(quantity),
+        provenance="DISPOSABLE_TEST_OBSERVATION",
+        frozen_fill_quantity=Decimal(frozen),
+    )
+
+
 def test_proposed_close_capacity_is_default_denied() -> None:
     assert CLOSE_CAPACITY_POLICY_ACCEPTED is False
     assert close_capacity_policy_accepted() is False
+    assert CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT is False
+    assert close_capacity_disposable_test_context() is False
     connection = Connection()
     parent, digest = _admit_parent(connection)
     with pytest.raises(LedgerRejected):
@@ -109,6 +257,39 @@ def test_proposed_close_capacity_is_default_denied() -> None:
             connection,
             _request(parent, digest, _close_intent()),
             event_id="event_close_denied",
+        )
+    with pytest.raises(LedgerRejected):
+        record_child_broker_observation(
+            connection,
+            _child(
+                parent,
+                digest,
+                broker_order_id="brkstop001",
+                client_order_id="client_stop_001",
+            ),
+        )
+    with pytest.raises(LedgerRejected):
+        record_nested_broker_observation(connection, _oco_observation(parent, digest))
+    reservation = CloseReservation(
+        reservation_id="reserve_denied_01",
+        parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+        quantity=Decimal("2"),
+        coverage_group="",
+        coverage_verified=False,
+        broker_order_id="brkstop001",
+        account_binding=ACCOUNT,
+    )
+    with pytest.raises(LedgerRejected):
+        record_close_reservation(connection, reservation)
+    with pytest.raises(LedgerRejected):
+        record_broker_child_terminal_observation(
+            connection,
+            _terminal(
+                reservation,
+                observation_id="observe_denied_01",
+                broker_status="canceled",
+                parent_digest=digest,
+            ),
         )
 
 
@@ -262,13 +443,15 @@ def test_oco_reservation_counts_once(monkeypatch: pytest.MonkeyPatch) -> None:
     _accept(monkeypatch)
     connection = Connection()
     parent, digest = _admit_parent(connection)
+    _record_oco_children(connection, parent, digest)
+    record_nested_broker_observation(connection, _oco_observation(parent, digest))
     record_close_reservation(
         connection,
         CloseReservation(
             reservation_id="reserve_stop_001",
             parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
             quantity=Decimal("2"),
-            coverage_group="oco_group_001",
+            coverage_group="brkparent001",
             coverage_verified=True,
             broker_order_id="brkstop001",
             account_binding=ACCOUNT,
@@ -280,7 +463,7 @@ def test_oco_reservation_counts_once(monkeypatch: pytest.MonkeyPatch) -> None:
             reservation_id="reserve_tgt_0001",
             parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
             quantity=Decimal("2"),
-            coverage_group="oco_group_001",
+            coverage_group="brkparent001",
             coverage_verified=True,
             broker_order_id="brktarget01",
             account_binding=ACCOUNT,
@@ -642,8 +825,45 @@ def test_cancel_request_does_not_release_reservation(
             broker_status="pending_cancel",
             observation_id="observe_cancel_req",
         )
+    with pytest.raises(LedgerConflict):
+        release_close_reservation(
+            connection,
+            reservation,
+            broker_status="canceled",
+            observation_id="observe_cancel_term",
+        )
     view = recover_close_capacity(connection, parent.intent_id, digest)  # type: ignore[attr-defined]
     assert view.reserved_quantity == "2"
+    with pytest.raises(LedgerConflict):
+        record_broker_child_terminal_observation(
+            connection,
+            _terminal(
+                reservation,
+                observation_id="observe_cancel_term",
+                broker_status="canceled",
+                parent_digest=digest,
+            ),
+        )
+    record_child_broker_observation(
+        connection,
+        _child(
+            parent,
+            digest,
+            broker_order_id="brkstop009",
+            client_order_id="client_stop_009",
+            status="canceled",
+            observation_id="observe_chd_009",
+        ),
+    )
+    record_broker_child_terminal_observation(
+        connection,
+        _terminal(
+            reservation,
+            observation_id="observe_cancel_term",
+            broker_status="canceled",
+            parent_digest=digest,
+        ),
+    )
     release_close_reservation(
         connection,
         reservation,
@@ -817,6 +1037,364 @@ def test_canceled_status_cannot_increase_fill_quantity(
         )
 
 
+def test_forged_coverage_without_nested_proof_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    with pytest.raises(LedgerConflict):
+        record_close_reservation(
+            connection,
+            CloseReservation(
+                reservation_id="reserve_forged_01",
+                parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+                quantity=Decimal("2"),
+                coverage_group="brkparent001",
+                coverage_verified=True,
+                broker_order_id="brkstop001",
+                account_binding=ACCOUNT,
+            ),
+        )
+    with pytest.raises(LedgerConflict):
+        record_nested_broker_observation(connection, _oco_observation(parent, digest))
+    _record_oco_children(connection, parent, digest)
+    record_nested_broker_observation(connection, _oco_observation(parent, digest))
+    with pytest.raises(LedgerConflict):
+        record_close_reservation(
+            connection,
+            CloseReservation(
+                reservation_id="reserve_mismatch1",
+                parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+                quantity=Decimal("2"),
+                coverage_group="brkparent001",
+                coverage_verified=True,
+                broker_order_id="brkother001",
+                account_binding=ACCOUNT,
+            ),
+        )
+
+
+def test_unrelated_and_stale_terminal_observations_are_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    reservation = CloseReservation(
+        reservation_id="reserve_stop_010",
+        parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+        quantity=Decimal("2"),
+        coverage_group="",
+        coverage_verified=False,
+        broker_order_id="brkstop010",
+        account_binding=ACCOUNT,
+    )
+    record_close_reservation(connection, reservation)
+    with pytest.raises(LedgerConflict):
+        record_broker_child_terminal_observation(
+            connection,
+            BrokerChildTerminalObservation(
+                observation_id="observe_unrelated1",
+                parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+                parent_digest=digest,
+                reservation_id=reservation.reservation_id,
+                broker_order_id="brkother010",
+                parent_broker_order_id="brkparent001",
+                broker_status="canceled",
+                observed_at="2026-12-30T15:04:00Z",
+                account_binding=ACCOUNT,
+                environment="alpaca_paper",
+                symbol="AAPL",
+                instrument_id="instrument_equity",
+                side="SELL",
+                quantity=Decimal("2"),
+                provenance="DISPOSABLE_TEST_OBSERVATION",
+            ),
+        )
+    record_child_broker_observation(
+        connection,
+        _child(
+            parent,
+            digest,
+            broker_order_id="brkstop010",
+            client_order_id="client_stop_010",
+            status="canceled",
+            observation_id="observe_chd_010",
+        ),
+    )
+    record_broker_child_terminal_observation(
+        connection,
+        _terminal(
+            reservation,
+            observation_id="observe_cancel_new",
+            broker_status="canceled",
+            parent_digest=digest,
+        ),
+    )
+    with pytest.raises(LedgerConflict):
+        record_broker_child_terminal_observation(
+            connection,
+            BrokerChildTerminalObservation(
+                observation_id="observe_cancel_old",
+                parent_intent_id=reservation.parent_intent_id,
+                parent_digest=digest,
+                reservation_id=reservation.reservation_id,
+                broker_order_id=reservation.broker_order_id,
+                parent_broker_order_id="brkparent001",
+                broker_status="canceled",
+                observed_at="2026-12-30T15:03:00Z",
+                account_binding=ACCOUNT,
+                environment="alpaca_paper",
+                symbol="AAPL",
+                instrument_id="instrument_equity",
+                side="SELL",
+                quantity=Decimal("2"),
+                provenance="DISPOSABLE_TEST_OBSERVATION",
+            ),
+        )
+    recover_close_capacity(connection, parent.intent_id, digest)  # type: ignore[attr-defined]
+
+
+def test_isolated_option_a_close_when_both_ceilings_exhausted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent = None
+    digest = ""
+    for serial in range(1, 9):
+        intent = paper(
+            intent_id=f"intent_both_{serial:03d}",
+            decision_id=f"decision_both_{serial:03d}",
+            client_order_id=f"client_both_{serial:03d}",
+            correlation_id=f"corr_both_{serial:03d}",
+            daily_risk_id="risk_both_000001" if serial <= 3 else f"risk_both_{serial:06d}",
+        )
+        stored = record_paper_intent(
+            connection,
+            intent,
+            event_id=f"event_both_{serial:03d}",
+            admission_ceiling=3,
+            campaign_ceiling=8,
+        )
+        if serial == 1:
+            parent = intent
+            digest = stored.digest
+            record_paper_outcome(
+                connection,
+                intent.intent_id,
+                "FILL",
+                event_id="event_both_fill",
+                fill_quantity=Decimal("1"),
+                broker_order_id="brkparent001",
+                broker_status="filled",
+                observed_at="2026-12-30T15:00:00Z",
+            )
+    assert parent is not None
+    close = record_verified_close_intent(
+        connection,
+        _request(parent, digest, _close_intent(quantity="1"), filled_quantity=Decimal("1")),
+        event_id="event_both_close",
+    )
+    assert close.inserted is True
+    view = recover_close_capacity(connection, parent.intent_id, digest)  # type: ignore[attr-defined]
+    assert view.new_exposure_daily == 3
+    assert view.new_exposure_campaign == 8
+    with pytest.raises(LedgerConflict):
+        record_paper_intent(
+            connection,
+            paper(
+                intent_id="intent_both_sell",
+                decision_id="decision_both_sell",
+                client_order_id="client_both_sell",
+                correlation_id="corr_both_sell",
+                side="SELL",
+                daily_risk_id="risk_both_000009",
+            ),
+            event_id="event_both_sell",
+            admission_ceiling=3,
+            campaign_ceiling=8,
+        )
+
+
+def test_forged_caller_observations_cannot_prove_coverage_or_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_POLICY_ACCEPTED",
+        True,
+    )
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT",
+        True,
+    )
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.close_capacity_authenticated_producer",
+        lambda: True,
+    )
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    forged_nested = _oco_observation(
+        parent,
+        digest,
+        children=("brkfakechild1", "brkfakechild2"),
+    )
+    with pytest.raises(LedgerConflict):
+        record_nested_broker_observation(connection, forged_nested)
+    reservation = CloseReservation(
+        reservation_id="reserve_fraud_01",
+        parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+        quantity=Decimal("2"),
+        coverage_group="",
+        coverage_verified=False,
+        broker_order_id="brkfakechild1",
+        account_binding=ACCOUNT,
+    )
+    record_close_reservation(connection, reservation)
+    with pytest.raises(LedgerConflict):
+        record_broker_child_terminal_observation(
+            connection,
+            BrokerChildTerminalObservation(
+                observation_id="observe_fraud_t1",
+                parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+                parent_digest=digest,
+                reservation_id=reservation.reservation_id,
+                broker_order_id=reservation.broker_order_id,
+                parent_broker_order_id="brkparent001",
+                broker_status="canceled",
+                observed_at="2026-12-30T15:04:00Z",
+                account_binding=ACCOUNT,
+                environment="alpaca_paper",
+                symbol="AAPL",
+                instrument_id="instrument_equity",
+                side="SELL",
+                quantity=Decimal("2"),
+                provenance="BROKER_OBSERVATION",
+            ),
+        )
+    with pytest.raises(LedgerConflict):
+        release_close_reservation(
+            connection,
+            reservation,
+            broker_status="canceled",
+            observation_id="observe_fraud_t1",
+        )
+    view = recover_close_capacity(connection, parent.intent_id, digest)  # type: ignore[attr-defined]
+    assert view.reserved_quantity == "2"
+
+
+def test_disposable_provenance_is_rejected_outside_test_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_POLICY_ACCEPTED",
+        True,
+    )
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    with pytest.raises(LedgerRejected):
+        record_child_broker_observation(
+            connection,
+            _child(
+                parent,
+                digest,
+                broker_order_id="brkstop001",
+                client_order_id="client_stop_001",
+            ),
+        )
+
+
+def test_late_fill_after_cancel_freezes_close_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    record_child_broker_observation(
+        connection,
+        _child(
+            parent,
+            digest,
+            broker_order_id="brkstop001",
+            client_order_id="client_stop_001",
+            status="canceled",
+            fill="1",
+            observation_id="observe_chd_can",
+        ),
+    )
+    connection.commit()
+    with pytest.raises(LedgerConflict):
+        record_child_broker_observation(
+            connection,
+            _child(
+                parent,
+                digest,
+                broker_order_id="brkstop001",
+                client_order_id="client_stop_001",
+                status="filled",
+                fill="2",
+                observed_at="2026-12-30T15:06:00Z",
+                observation_id="observe_chd_late",
+            ),
+        )
+    connection.rollback()
+    with pytest.raises(LedgerConflict):
+        record_verified_close_intent(
+            connection,
+            _request(parent, digest, _close_intent()),
+            event_id="event_frozen_close",
+        )
+
+
+def test_fixture_parser_binds_nested_children_before_reservation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from swingtrade.alpaca_paper_broker_serialize import inspect_child_orders
+
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    payload = {
+        "id": "brkparent001",
+        "order_class": "oco",
+        "status": "filled",
+        "legs": [
+            {
+                "id": "brkstop001",
+                "client_order_id": "client_stop_001",
+                "type": "stop",
+                "status": "new",
+            },
+            {
+                "id": "brktarget01",
+                "client_order_id": "client_tgt_0001",
+                "type": "limit",
+                "status": "new",
+            },
+        ],
+    }
+    children = inspect_child_orders(payload, parent_filled=True)
+    assert tuple(child.broker_order_id for child in children) == ("brkstop001", "brktarget01")
+    _record_oco_children(connection, parent, digest)
+    record_nested_broker_observation(connection, _oco_observation(parent, digest))
+    record_close_reservation(
+        connection,
+        CloseReservation(
+            reservation_id="reserve_parse_01",
+            parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+            quantity=Decimal("2"),
+            coverage_group="brkparent001",
+            coverage_verified=True,
+            broker_order_id=children[0].broker_order_id,
+            account_binding=ACCOUNT,
+        ),
+    )
+    view = recover_close_capacity(connection, parent.intent_id, digest)  # type: ignore[attr-defined]
+    assert view.reserved_quantity == "2"
+    assert view.authorizes_submission is False
+
+
 def test_live_environment_close_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     _accept(monkeypatch)
     connection = Connection()
@@ -838,3 +1416,121 @@ def test_live_environment_close_is_rejected(monkeypatch: pytest.MonkeyPatch) -> 
             _request(parent, digest, live),
             event_id="event_close_live",
         )
+
+
+def test_operational_child_receipt_requires_authenticated_producer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_POLICY_ACCEPTED",
+        True,
+    )
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    observation = ChildBrokerObservation(
+        observation_id="observe_prod_001",
+        parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+        parent_digest=digest,
+        account_binding=ACCOUNT,
+        environment="alpaca_paper",
+        symbol="AAPL",
+        instrument_id="instrument_equity",
+        parent_broker_order_id="brkparent001",
+        broker_order_id="brkstop001",
+        client_order_id="client_stop_001",
+        side="SELL",
+        quantity=Decimal("2"),
+        fill_quantity=Decimal("0"),
+        broker_status="new",
+        observed_at="2026-12-30T15:01:00Z",
+        provenance="BROKER_OBSERVATION",
+    )
+    with pytest.raises(LedgerRejected):
+        record_child_broker_observation(connection, observation)
+    from swingtrade.execution_ledger_paper_close import authenticated_close_capacity_producer
+
+    with authenticated_close_capacity_producer():
+        stored = record_child_broker_observation(connection, observation)
+    assert stored.broker_order_id == "brkstop001"
+
+
+def test_same_timestamp_status_regression_is_conflict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    record_child_broker_observation(
+        connection,
+        _child(
+            parent,
+            digest,
+            broker_order_id="brkstop001",
+            client_order_id="client_stop_001",
+            status="partially_filled",
+            fill="1",
+            observation_id="observe_chd_part",
+        ),
+    )
+    with pytest.raises(LedgerConflict):
+        record_child_broker_observation(
+            connection,
+            _child(
+                parent,
+                digest,
+                broker_order_id="brkstop001",
+                client_order_id="client_stop_001",
+                status="new",
+                fill="1",
+                observation_id="observe_chd_back",
+            ),
+        )
+
+
+def test_lane2_inspect_child_orders_producer_fixture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from swingtrade.alpaca_paper_broker_serialize import inspect_child_orders
+    from swingtrade.execution_ledger_paper_close import authenticated_close_capacity_producer
+
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_POLICY_ACCEPTED",
+        True,
+    )
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    payload = {
+        "id": "brkparent001",
+        "status": "filled",
+        "legs": [
+            {
+                "id": "brkstop001",
+                "client_order_id": "client_stop_001",
+                "type": "stop",
+                "status": "new",
+            }
+        ],
+    }
+    views = inspect_child_orders(payload, parent_filled=True)
+    observation = ChildBrokerObservation(
+        observation_id="observe_l2fx_001",
+        parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+        parent_digest=digest,
+        account_binding=ACCOUNT,
+        environment="alpaca_paper",
+        symbol="AAPL",
+        instrument_id="instrument_equity",
+        parent_broker_order_id="brkparent001",
+        broker_order_id=views[0].broker_order_id,
+        client_order_id=views[0].client_order_id,
+        side="SELL",
+        quantity=Decimal("2"),
+        fill_quantity=Decimal("0"),
+        broker_status=views[0].status,
+        observed_at="2026-12-30T15:01:00Z",
+        provenance="BROKER_OBSERVATION",
+    )
+    with pytest.raises(LedgerRejected):
+        record_child_broker_observation(connection, observation)
+    with authenticated_close_capacity_producer():
+        record_child_broker_observation(connection, observation)
