@@ -75,7 +75,7 @@ def test_acknowledged_fill_persists_without_resubmit() -> None:
         open_reader=links.open,
         commit=links.commit,
         close=links.close,
-        observe_order=lambda _client: (_ for _ in ()).throw(AssertionError("NO_SECOND_LOOKUP")),
+        observe_order=lambda _client: _filled(broker_id),
         digest=digest,
     )
     assert replay.reason == "FILL"

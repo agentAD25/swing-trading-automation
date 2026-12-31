@@ -250,7 +250,14 @@ def test_disposable_postgres_partial_then_terminal_fill_economics() -> None:
             open_reader=open_conn,
             commit=commit,
             close=close,
-            observe_order=lambda _client: (_ for _ in ()).throw(AssertionError("NO_SECOND_LOOKUP")),
+            observe_order=lambda _client: _observation(
+                broker_id,
+                broker_order_id,
+                filled_qty="1",
+                status="filled",
+                average="338.10",
+                observed_at=_NOW + timedelta(seconds=3),
+            ),
             digest=first.digest,
         )
         assert restart.reason == "FILL"

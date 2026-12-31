@@ -267,7 +267,7 @@ def broker_read_url(
     else:
         if not _order_token(order_id):
             raise BrokerReadError("ORDER_ID_REJECTED")
-        url = f"{origin}/v2/orders/{order_id}"
+        url = f"{origin}/v2/orders/{order_id}?nested=true"
     if url == _ACCOUNT_URL or classify_route("GET", url) != "READ":
         raise BrokerReadError("ROUTE_DENIED")
     return url
@@ -313,7 +313,23 @@ def observe_client_order(broker_client_order_id: str) -> object:
     decision = read_paper_broker("order_client", client_order_id=broker_client_order_id)
     if decision.observation is None:
         raise BrokerReadError("ORDER_UNCONFIRMED")
-    return decision.observation
+    observation = decision.observation
+    broker_order_id = str(getattr(observation, "broker_order_id", "") or "")
+    nested_legs = getattr(observation, "nested_legs", ())
+    if broker_order_id == "" or nested_legs:
+        return observation
+    try:
+        nested = read_paper_broker("order_id", order_id=broker_order_id)
+    except BrokerReadError:
+        return observation
+    nested_observation = nested.observation
+    if nested_observation is None:
+        return observation
+    if str(getattr(nested_observation, "client_order_id", "") or "") != broker_client_order_id:
+        raise BrokerReadError("CLIENT_ORDER_MISMATCH")
+    if str(getattr(nested_observation, "broker_order_id", "") or "") != broker_order_id:
+        raise BrokerReadError("ORDER_ID_MISMATCH")
+    return nested_observation
 
 
 def read_paper_broker(

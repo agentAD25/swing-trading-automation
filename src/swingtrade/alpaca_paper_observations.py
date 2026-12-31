@@ -38,6 +38,66 @@ _KNOWN = _OPEN | {
 }
 
 
+class NestedLegObservation:
+    """One authenticated nested broker child. Caller-created legs are not proof."""
+
+    __slots__ = (
+        "broker_order_id",
+        "client_order_id",
+        "filled_avg_price",
+        "filled_qty",
+        "order_type",
+        "qty",
+        "side",
+        "status",
+        "symbol",
+    )
+
+    def __init__(
+        self,
+        *,
+        broker_order_id: str,
+        client_order_id: str,
+        symbol: str | None,
+        side: str | None,
+        order_type: str | None,
+        qty: Decimal,
+        filled_qty: Decimal,
+        status: str,
+        filled_avg_price: Decimal | None,
+    ) -> None:
+        self.broker_order_id = broker_order_id
+        self.client_order_id = client_order_id
+        self.symbol = symbol
+        self.side = side
+        self.order_type = order_type
+        self.qty = qty
+        self.filled_qty = filled_qty
+        self.status = status
+        self.filled_avg_price = filled_avg_price
+
+    def as_payload(self) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "id": self.broker_order_id,
+            "client_order_id": self.client_order_id,
+            "qty": format(self.qty, "f"),
+            "filled_qty": format(self.filled_qty, "f"),
+            "status": self.status,
+        }
+        if self.symbol is not None:
+            payload["symbol"] = self.symbol
+        if self.side is not None:
+            payload["side"] = self.side
+        if self.order_type is not None:
+            payload["type"] = self.order_type
+        if self.filled_avg_price is not None:
+            payload["filled_avg_price"] = format(self.filled_avg_price, "f")
+        return payload
+
+    def __repr__(self) -> str:
+        return "NestedLegObservation()"
+
+
 class ClockObservation:
     """One market-clock reading bound to the session that observed it."""
 
@@ -444,7 +504,9 @@ class IndividualOrderObservation:
         "filled_qty",
         "historical_fills_included",
         "lookup_identity",
+        "nested_legs",
         "observed_at",
+        "order_class",
         "order_type",
         "provider_created_at",
         "provider_updated_at",
@@ -479,6 +541,8 @@ class IndividualOrderObservation:
         session_id: str,
         campaign_id: str,
         account_id: str,
+        order_class: str | None = None,
+        nested_legs: tuple[NestedLegObservation, ...] = (),
     ) -> None:
         self.route = route
         self.lookup_identity = lookup_identity
@@ -499,6 +563,8 @@ class IndividualOrderObservation:
         self.session_id = session_id
         self.campaign_id = campaign_id
         self.account_id = account_id
+        self.order_class = order_class
+        self.nested_legs = nested_legs
         self.campaign_owned = False
         self.historical_fills_included = False
 
@@ -570,6 +636,8 @@ def parse_individual_order(
         raise BrokerReadError("TIMESTAMP_REJECTED")
     if filled == 0 and filled_at is not None:
         raise BrokerReadError("TIMESTAMP_REJECTED")
+    order_class = _supplied_order_class(body)
+    nested_legs = _supplied_nested_legs(body)
     return IndividualOrderObservation(
         route=route,
         lookup_identity=lookup_identity,
@@ -590,7 +658,92 @@ def parse_individual_order(
         session_id=session_id,
         campaign_id=campaign_id,
         account_id=account_id,
+        order_class=order_class,
+        nested_legs=nested_legs,
     )
+
+
+def nested_payload(observation: IndividualOrderObservation) -> dict[str, object]:
+    """Rebuild an inspectable nested payload from one authenticated observation."""
+
+    payload: dict[str, object] = {
+        "id": observation.broker_order_id,
+        "client_order_id": observation.client_order_id,
+        "status": observation.status,
+        "qty": format(observation.qty, "f"),
+        "filled_qty": format(observation.filled_qty, "f"),
+        "legs": [leg.as_payload() for leg in observation.nested_legs],
+    }
+    if observation.order_class is not None:
+        payload["order_class"] = observation.order_class
+    if observation.symbol is not None:
+        payload["symbol"] = observation.symbol
+    if observation.side is not None:
+        payload["side"] = observation.side
+    return payload
+
+
+def _supplied_order_class(body: dict[str, object]) -> str | None:
+    if "order_class" not in body or body.get("order_class") in {None, ""}:
+        return None
+    value = body.get("order_class")
+    if type(value) is not str or value not in {"simple", "bracket", "oto", "oco"}:
+        raise BrokerReadError("MALFORMED_BODY")
+    return value
+
+
+def _supplied_nested_legs(body: dict[str, object]) -> tuple[NestedLegObservation, ...]:
+    if "legs" not in body or body.get("legs") is None:
+        return ()
+    legs = body.get("legs")
+    if not isinstance(legs, list):
+        raise BrokerReadError("MALFORMED_BODY")
+    parsed: list[NestedLegObservation] = []
+    seen: set[str] = set()
+    for item in legs:
+        if not isinstance(item, dict):
+            raise BrokerReadError("MALFORMED_BODY")
+        broker = item.get("id")
+        client = item.get("client_order_id")
+        status = item.get("status")
+        if not _order_token(broker):
+            raise BrokerReadError("ORDER_ID_REJECTED")
+        if type(client) is not str or client == "" or not client.isascii() or len(client) > 128:
+            raise BrokerReadError("CLIENT_ORDER_ID_REJECTED")
+        if type(status) is not str or status == "":
+            raise BrokerReadError("MALFORMED_BODY")
+        if str(broker) in seen:
+            raise BrokerReadError("MALFORMED_BODY")
+        seen.add(str(broker))
+        if "qty" not in item or item.get("qty") is None:
+            raise BrokerReadError("ORDER_UNCONFIRMED")
+        if "filled_qty" not in item or item.get("filled_qty") is None:
+            raise BrokerReadError("ORDER_UNCONFIRMED")
+        qty = _decimal(item.get("qty"))
+        filled = _decimal(item.get("filled_qty"))
+        if qty <= 0 or filled > qty:
+            raise BrokerReadError("MALFORMED_BODY")
+        average = None
+        if "filled_avg_price" in item and item.get("filled_avg_price") is not None:
+            average = _decimal(item.get("filled_avg_price"))
+            if average <= 0:
+                raise BrokerReadError("MALFORMED_BODY")
+        parsed.append(
+            NestedLegObservation(
+                broker_order_id=str(broker),
+                client_order_id=client,
+                symbol=_supplied_symbol(item),
+                side=_supplied_choice(item, "side", frozenset({"buy", "sell"})),
+                order_type=_supplied_choice(
+                    item, "type", frozenset({"market", "limit", "stop", "stop_limit"})
+                ),
+                qty=qty,
+                filled_qty=filled,
+                status=status,
+                filled_avg_price=average,
+            )
+        )
+    return tuple(parsed)
 
 
 def _supplied_symbol(body: dict[str, object]) -> str | None:

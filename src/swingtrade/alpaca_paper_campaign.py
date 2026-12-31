@@ -245,7 +245,9 @@ def classify_route(method: str, url: str) -> str:
     if "#" in path_and_query or ".." in path_and_query:
         raise GrantError("ROUTE_DENIED")
     path, question, query = path_and_query.partition("?")
-    if question == "?" and not _client_order_query(path, query):
+    if question == "?" and not (
+        _client_order_query(path, query) or _nested_order_query(path, query)
+    ):
         raise GrantError("ROUTE_DENIED")
     if method == "GET" and (path in READ_PATHS or path == _LOOKUP or _order_lookup(path)):
         return "READ"
@@ -773,6 +775,12 @@ def _client_order_query(path: str, query: str) -> bool:
     if suffix == "" or len(suffix) > 100:
         return False
     return all(character.isalnum() or character in {"-", "_"} for character in suffix)
+
+
+def _nested_order_query(path: str, query: str) -> bool:
+    """Allow only nested=true on one order-id lookup. Every other query is refused."""
+
+    return _order_lookup(path) and query == "nested=true"
 
 
 def _order_lookup(path: str) -> bool:

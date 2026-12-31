@@ -148,7 +148,7 @@ def test_immediate_fill_persists_without_second_submit() -> None:
         open_reader=links.open,
         commit=links.commit,
         close=links.close,
-        observe_order=lambda _client: (_ for _ in ()).throw(AssertionError("NO_SECOND_LOOKUP")),
+        observe_order=observe,
         digest=digest,
     )
     assert terminal.reason == "FILL"

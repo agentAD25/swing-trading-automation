@@ -31,12 +31,15 @@ from swingtrade.alpaca_paper_campaign import (
     load_verified_campaign,
     require_same_account,
 )
+from swingtrade.alpaca_paper_close_capacity_producer import (
+    persist_authenticated_broker_receipts,
+)
 from swingtrade.alpaca_paper_fill_economics import (
     persist_authenticated_fill_economics,
     recover_authenticated_terminal_economics,
 )
 from swingtrade.alpaca_paper_grant import PRODUCTION_PUBLIC_MODULUS, GrantError
-from swingtrade.alpaca_paper_observations import FRESHNESS
+from swingtrade.alpaca_paper_observations import FRESHNESS, IndividualOrderObservation
 from swingtrade.alpaca_paper_order_sim import (
     MAX_NEW_CAMPAIGN,
     MAX_NEW_PER_DAY,
@@ -1273,6 +1276,16 @@ def run_lifecycle(
             recover_authenticated_terminal_economics(
                 _open(open_reader), intent_id=intent.intent_id, digest=writer_digest
             )
+            if observe_order is not None:
+                _persist_authenticated_broker_receipts(
+                    order,
+                    intent,
+                    writer_digest,
+                    observe_order(broker_id),
+                    broker_id,
+                    open_writer=lambda: _open(open_writer),
+                    commit=commit,
+                )
         if outcome == "ACKNOWLEDGED" and observe_order is not None:
             filled_result = _persist_acknowledged_terminal_fill(
                 order,
@@ -1793,6 +1806,22 @@ def reconcile_acknowledged_fill(
             recover_authenticated_terminal_economics(
                 reader, intent_id=intent.intent_id, digest=writer_digest
             )
+            try:
+                filled_observation = observe_order(broker_id)
+            except GrantError as error:
+                if error.reason not in {"ORDER_UNCONFIRMED", "RECONCILE_REQUIRED"}:
+                    raise
+                filled_observation = None
+            if filled_observation is not None:
+                _persist_authenticated_broker_receipts(
+                    order,
+                    intent,
+                    writer_digest,
+                    filled_observation,
+                    broker_id,
+                    open_writer=lambda: _open(open_writer),
+                    commit=commit,
+                )
             return LifecycleResult(
                 "FILL",
                 intent.intent_id,
@@ -1812,7 +1841,20 @@ def reconcile_acknowledged_fill(
                 0,
                 False,
             )
-        observed = observe_order(broker_id)
+        try:
+            observed = observe_order(broker_id)
+        except GrantError as error:
+            if error.reason in {"ORDER_UNCONFIRMED", "RECONCILE_REQUIRED"}:
+                return LifecycleResult(
+                    "RECONCILE_REQUIRED",
+                    intent.intent_id,
+                    writer_digest,
+                    broker_id,
+                    "ACKNOWLEDGED",
+                    0,
+                    False,
+                )
+            raise
         client_order_id = str(getattr(observed, "client_order_id", "") or "")
         broker_order_id = str(getattr(observed, "broker_order_id", "") or "")
         status = str(getattr(observed, "status", "") or "")
@@ -1872,6 +1914,15 @@ def reconcile_acknowledged_fill(
         recover_authenticated_terminal_economics(
             confirmed_reader, intent_id=intent.intent_id, digest=writer_digest
         )
+        _persist_authenticated_broker_receipts(
+            order,
+            intent,
+            writer_digest,
+            observed,
+            broker_id,
+            open_writer=lambda: _open(open_writer),
+            commit=commit,
+        )
         return LifecycleResult(
             "FILL",
             intent.intent_id,
@@ -1883,6 +1934,32 @@ def reconcile_acknowledged_fill(
         )
     finally:
         _close_all()
+
+
+def _persist_authenticated_broker_receipts(
+    order: ApprovedOrder,
+    intent: PaperIntent,
+    digest: str,
+    observation: object,
+    broker_client_order_id: str,
+    *,
+    open_writer: Callable[[], object],
+    commit: Callable[[object], None],
+) -> None:
+    """Persist nested close-capacity receipts after authenticated parse. Never submits."""
+
+    if type(observation) is not IndividualOrderObservation:
+        return
+    writer = open_writer()
+    persist_authenticated_broker_receipts(
+        writer,
+        order=order,
+        intent=intent,
+        digest=digest,
+        observation=observation,
+        broker_client_order_id=broker_client_order_id,
+    )
+    _commit(commit, writer)
 
 
 def _persist_observed_fill_economics(
