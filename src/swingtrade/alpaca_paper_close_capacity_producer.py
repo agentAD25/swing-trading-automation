@@ -28,6 +28,7 @@ from swingtrade.execution_ledger_paper_close import (
     record_broker_child_terminal_observation,
     record_child_broker_observation,
     record_nested_broker_observation,
+    require_close_capacity_reconciled,
 )
 
 PRODUCER_CONTRACT = "lane2.close_capacity.v5.producer.1"
@@ -53,7 +54,6 @@ _UNKNOWN_STATUSES = frozenset(
         "pending_cancel",
         "pending_replace",
         "done_for_day",
-        "replaced",
         "stopped",
         "suspended",
         "calculated",
@@ -112,10 +112,21 @@ def persist_authenticated_broker_receipts(
         return ()
     try:
         with authenticated_close_capacity_producer():
-            for leg, child in zip(parsed.nested_legs, children, strict=True):
+            pairs = list(zip(parsed.nested_legs, children, strict=True))
+            persist_order = sorted(
+                pairs,
+                key=lambda pair: pair[0].filled_qty,
+                reverse=True,
+            )
+            stored_by_id: dict[str, ChildBrokerObservation] = {}
+            for leg, child in persist_order:
                 if child.broker_order_id != leg.broker_order_id:
                     raise GrantError("BROKER_IDENTITY_CONFLICT")
                 if child.client_order_id != leg.client_order_id:
+                    raise GrantError("BROKER_IDENTITY_CONFLICT")
+                if child.quantity is not None and child.quantity != leg.qty:
+                    raise GrantError("BROKER_IDENTITY_CONFLICT")
+                if child.fill_quantity is not None and child.fill_quantity != leg.filled_qty:
                     raise GrantError("BROKER_IDENTITY_CONFLICT")
                 receipt = _child_receipt(
                     order=order,
@@ -126,7 +137,7 @@ def persist_authenticated_broker_receipts(
                     observed_at=observed_at,
                 )
                 stored = record_child_broker_observation(connection, receipt)
-                receipts.append(stored)
+                stored_by_id[leg.broker_order_id] = stored
                 reservation_id = None if reservation_ids is None else reservation_ids.get(
                     leg.broker_order_id
                 )
@@ -141,6 +152,7 @@ def persist_authenticated_broker_receipts(
                             reservation_id=reservation_id,
                         ),
                     )
+            receipts = [stored_by_id[leg.broker_order_id] for leg, _child in pairs]
             nested = _nested_receipt(
                 order=order,
                 intent=intent,
@@ -152,11 +164,16 @@ def persist_authenticated_broker_receipts(
             )
             if nested is not None:
                 record_nested_broker_observation(connection, nested)
+            require_close_capacity_reconciled(connection, intent.intent_id, digest)
     except LedgerConflict:
         raise GrantError("CLOSE_CAPACITY_CONFLICT") from None
     except LedgerRejected:
         raise GrantError("CLOSE_CAPACITY_DENIED") from None
     except LedgerUnavailable:
+        try:
+            require_close_capacity_reconciled(connection, intent.intent_id, digest)
+        except (LedgerConflict, LedgerRejected, LedgerUnavailable):
+            pass
         raise GrantError("CLOSE_CAPACITY_UNAVAILABLE") from None
     return tuple(receipts)
 
@@ -233,9 +250,12 @@ def _child_receipt(
         raise GrantError("BROKER_IDENTITY_CONFLICT")
     quantity = _decimal(getattr(leg, "qty", None))
     fill_quantity = _decimal(getattr(leg, "filled_qty", None))
-    if quantity != parent.filled_qty:
+    if quantity <= 0 or quantity > parent.filled_qty:
         raise GrantError("BROKER_IDENTITY_CONFLICT")
-    status = _child_status(str(getattr(leg, "status", "") or ""))
+    raw_status = str(getattr(leg, "status", "") or "")
+    if raw_status == "replaced":
+        raise GrantError("CLOSE_CAPACITY_REPLACEMENT_UNSUPPORTED")
+    status = _child_status(raw_status)
     token = durable_client_token(client_order_id)
     observation_id = durable_observation_id(
         intent.intent_id,
@@ -364,6 +384,8 @@ def _recover_parent(connection: object, intent_id: str, digest: str) -> object:
 
 
 def _child_status(status: str) -> str:
+    if status == "replaced":
+        raise GrantError("CLOSE_CAPACITY_REPLACEMENT_UNSUPPORTED")
     if status in _CHILD_STATUSES:
         return status
     if status in _UNKNOWN_STATUSES or status == "":

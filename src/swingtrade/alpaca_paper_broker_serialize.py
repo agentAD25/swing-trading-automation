@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from swingtrade.alpaca_paper_campaign import LIVE_HOST, PAPER_HOST
 from swingtrade.alpaca_paper_grant import GrantError
@@ -129,6 +129,8 @@ class ChildOrderView:
     client_order_id: str
     broker_order_id: str
     live_protection: bool
+    quantity: Decimal | None = None
+    fill_quantity: Decimal | None = None
 
 
 def require_protective_routes_disabled() -> None:
@@ -417,6 +419,8 @@ def inspect_child_orders(
                 client_order_id=str(item.get("client_order_id") or ""),
                 broker_order_id=str(item.get("id") or ""),
                 live_protection=live,
+                quantity=_optional_child_decimal(item.get("qty")),
+                fill_quantity=_optional_child_decimal(item.get("filled_qty")),
             )
         )
     return tuple(views)
@@ -505,6 +509,18 @@ def _stop_loss(stop_price: Decimal, stop_limit: Decimal | None) -> dict[str, str
             raise GrantError("PROTECTION_INCOMPLETE")
         payload["limit_price"] = canonical_decimal(stop_limit)
     return payload
+
+
+def _optional_child_decimal(value: object) -> Decimal | None:
+    if value in {None, ""}:
+        return None
+    try:
+        parsed = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        raise GrantError("CHILD_ORDER_MALFORMED") from None
+    if parsed < 0:
+        raise GrantError("CHILD_ORDER_MALFORMED")
+    return parsed
 
 
 def _child_role(item: Mapping[str, object]) -> str:

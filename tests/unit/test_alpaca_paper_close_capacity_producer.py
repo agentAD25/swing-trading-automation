@@ -104,6 +104,8 @@ def test_parse_retains_authenticated_nested_legs() -> None:
     children = inspect_child_orders(nested_payload(observation), parent_filled=True)
     assert {child.broker_order_id for child in children} == {"brkstop001", "brktgt0001"}
     assert all(child.live_protection is False or child.status == "new" for child in children)
+    assert all(child.quantity == Decimal("1") for child in children)
+    assert all(child.fill_quantity == Decimal("0") for child in children)
 
 
 def test_nested_order_lookup_is_allowlisted_and_other_queries_denied() -> None:
@@ -210,6 +212,41 @@ def test_missing_child_client_id_fails_closed() -> None:
     with pytest.raises(BrokerReadError) as caught:
         _parse(body, broker_id)
     assert caught.value.reason == "CLIENT_ORDER_ID_REJECTED"
+
+
+def test_replaced_child_status_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from swingtrade import alpaca_paper_close_capacity_producer as producer
+
+    order = _order()
+    intent, _identity, broker_id = identities(order, observed_at=_NOW)
+    body = _parent_body(broker_id)
+    legs = list(body["legs"])  # type: ignore[arg-type]
+    legs[0] = dict(legs[0])
+    legs[0]["status"] = "replaced"
+    body["legs"] = legs
+    observation = _parse(body, broker_id)
+    monkeypatch.setattr(producer, "_writer_connection", lambda _connection: True)
+    monkeypatch.setattr(
+        producer,
+        "_recover_parent",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            outcome="FILL",
+            broker_order_id="brkparent001",
+            observed_at="2026-12-30T15:00:00Z",
+            authorizes_submission=False,
+        ),
+    )
+    monkeypatch.setattr(producer, "close_capacity_policy_accepted", lambda: True)
+    with pytest.raises(GrantError) as caught:
+        persist_authenticated_broker_receipts(
+            object(),
+            order=order,
+            intent=intent,
+            digest="a" * 64,
+            observation=observation,
+            broker_client_order_id=broker_id,
+        )
+    assert caught.value.reason == "CLOSE_CAPACITY_REPLACEMENT_UNSUPPORTED"
 
 
 def test_policy_and_verified_close_remain_denied() -> None:

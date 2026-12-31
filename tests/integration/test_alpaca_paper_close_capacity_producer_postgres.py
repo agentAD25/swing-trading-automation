@@ -22,7 +22,12 @@ from swingtrade.alpaca_paper_lifecycle import (
     run_lifecycle,
 )
 from swingtrade.alpaca_paper_observations import parse_individual_order
-from swingtrade.execution_ledger_paper_close import _latest_child, _latest_nested
+from swingtrade.execution_ledger_paper_close import (
+    _latest_child,
+    _latest_nested,
+    recover_close_capacity,
+    require_close_capacity_reconciled,
+)
 from swingtrade.execution_ledger_paper_economics import recover_terminal_economics
 from tests.integration.test_alpaca_paper_mixed_history_postgres import (
     DISPOSABLE_ENV,
@@ -96,6 +101,8 @@ def _legs(
     target_fill: str = "0",
     stop_id: str = "brkstop001",
     target_id: str = "brktgt0001",
+    stop_qty: str = "1",
+    target_qty: str = "1",
 ) -> list[dict[str, str]]:
     return [
         {
@@ -104,7 +111,7 @@ def _legs(
             "symbol": "AAPL",
             "side": "sell",
             "type": "stop",
-            "qty": "1",
+            "qty": stop_qty,
             "filled_qty": stop_fill,
             "status": stop_status,
         },
@@ -114,7 +121,7 @@ def _legs(
             "symbol": "AAPL",
             "side": "sell",
             "type": "limit",
-            "qty": "1",
+            "qty": target_qty,
             "filled_qty": target_fill,
             "status": target_status,
         },
@@ -644,7 +651,170 @@ def test_late_fill_after_cancellation_freezes(monkeypatch: pytest.MonkeyPatch) -
             close(reader)
         assert stop is not None
         assert Decimal(str(stop["fill_quantity"])) == Decimal("1")
+        reader = open_conn()
+        try:
+            freeze = reader.execute(  # type: ignore[attr-defined]
+                text(
+                    "SELECT COUNT(*) FROM idempotency_records "
+                    "WHERE key LIKE :prefix"
+                ),
+                {"prefix": f"v1:paper_cfrz:{intent.intent_id}:%"},
+            ).scalar()
+            view = require_close_capacity_reconciled(
+                reader, intent.intent_id, str(first.digest)
+            )
+        finally:
+            close(reader)
+        assert freeze == 1
+        assert view.authorizes_submission is False
     finally:
+        _cleanup(engine, created, [])
+        engine.dispose()
+
+
+def test_reduced_sibling_quantity_after_authenticated_fill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = _engine()
+    created: list[str] = []
+    try:
+        (
+            order,
+            intent,
+            broker_id,
+            broker_order_id,
+            campaign,
+            account,
+            ledger,
+            first,
+            filled,
+            open_conn,
+            commit,
+            close,
+        ) = _fill_with_legs(engine, monkeypatch)
+        created.append(intent.intent_id)
+        assert filled.reason == "FILL"
+        reduced = reconcile_acknowledged_fill(
+            order,
+            ledger,
+            now=_NOW + timedelta(seconds=3),
+            open_writer=open_conn,
+            open_reader=open_conn,
+            commit=commit,
+            close=close,
+            observe_order=lambda _client: _observation(
+                client_order_id=broker_id,
+                broker_order_id=broker_order_id,
+                campaign_id=campaign,
+                account_id=account,
+                filled_qty="1",
+                status="filled",
+                observed_at=_NOW + timedelta(seconds=3),
+                legs=_legs(
+                    stop_status="new",
+                    stop_qty="0.6",
+                    target_status="partially_filled",
+                    target_fill="0.4",
+                    target_qty="1",
+                ),
+            ),
+            digest=first.digest,
+        )
+        assert reduced.reason == "FILL"
+        assert reduced.submit_calls == 0
+        reader = open_conn()
+        try:
+            stop = _latest_child(reader, intent.intent_id, "brkstop001")
+            target = _latest_child(reader, intent.intent_id, "brktgt0001")
+        finally:
+            close(reader)
+        assert stop is not None and stop["quantity"] == "0.6"
+        assert target is not None and target["fill_quantity"] == "0.4"
+    finally:
+        _cleanup(engine, created, [])
+        engine.dispose()
+
+
+def test_pool_exhaustion_late_fill_freeze_survives_rollback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlalchemy.pool import QueuePool
+
+    engine = _engine()
+    created: list[str] = []
+    pooled = None
+    try:
+        (
+            order,
+            intent,
+            broker_id,
+            broker_order_id,
+            campaign,
+            account,
+            _ledger,
+            first,
+            filled,
+            open_conn,
+            _commit,
+            close,
+        ) = _fill_with_legs(engine, monkeypatch, stop_status="canceled")
+        created.append(intent.intent_id)
+        assert filled.reason == "FILL"
+        pooled = create_engine(
+            "postgresql+psycopg://postgres@127.0.0.1:55433/swingtrade_receipt_test",
+            poolclass=QueuePool,
+            pool_size=1,
+            max_overflow=0,
+            pool_timeout=2,
+        )
+        writer = pooled.connect()
+        try:
+            writer.begin()
+            with pytest.raises(GrantError) as caught:
+                persist_authenticated_broker_receipts(
+                    writer,
+                    order=order,
+                    intent=intent,
+                    digest=str(first.digest),
+                    observation=_observation(
+                        client_order_id=broker_id,
+                        broker_order_id=broker_order_id,
+                        campaign_id=campaign,
+                        account_id=account,
+                        filled_qty="1",
+                        status="filled",
+                        observed_at=_NOW + timedelta(seconds=3),
+                        legs=_legs(
+                            stop_status="filled",
+                            stop_fill="1",
+                            target_status="canceled",
+                        ),
+                    ),
+                    broker_client_order_id=broker_id,
+                )
+            assert caught.value.reason == "CLOSE_CAPACITY_CONFLICT"
+            writer.rollback()
+        finally:
+            writer.close()
+        reader = open_conn()
+        try:
+            freeze = reader.execute(  # type: ignore[attr-defined]
+                text(
+                    "SELECT COUNT(*) FROM idempotency_records "
+                    "WHERE key LIKE :prefix"
+                ),
+                {"prefix": f"v1:paper_cfrz:{intent.intent_id}:%"},
+            ).scalar()
+            recovered = recover_close_capacity(
+                reader, intent.intent_id, str(first.digest)
+            )
+        finally:
+            close(reader)
+        assert freeze == 1
+        assert recovered.authorizes_submission is False
+    finally:
+        if pooled is not None:
+            pooled.dispose()
         _cleanup(engine, created, [])
         engine.dispose()
 
