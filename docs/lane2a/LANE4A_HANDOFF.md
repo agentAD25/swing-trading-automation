@@ -40,6 +40,8 @@ owns the PostgreSQL transaction. `authorizes_submission` remains false.
 - Fresh-process reconstruction:
   `reconstruct_fresh_process_lifecycle_view`,
   `read_per_order_accounting`
+- Canonical Lane 4 inspection consumed beside those views:
+  `lane4.close_capacity.2`, `lane4.execution_economics.2`
 - Fill persistence: `persist_fill_event` with optional `fill_price`
 - Exit reservation, bind, observation, native OCO, and coverage
 - Protection events, parent identity, fill economics, and capacity

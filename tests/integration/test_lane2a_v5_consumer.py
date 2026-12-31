@@ -113,7 +113,15 @@ def test_entry_fill_replay_and_restart_reconstruction(pg_engine) -> None:
 
 
 def test_exit_reservation_bind_fill_and_release(pg_engine) -> None:
-    adapter, handoff = _ready(pg_engine, "v5c0001")
+    adapter = _adapter(pg_engine)
+    handoff = bound_handoff(pg_engine, "v5c0001", protected=True)
+    adapter.require_authenticated_approval(handoff)
+    adapter.require_admitted_handoff(handoff)
+    adapter.claim_outbox(handoff, lease_owner="lane2a-consumer")
+    record = adapter.restart_view(handoff.source_instruction_id)
+    adapter.persist_pre_dispatch(
+        handoff.source_instruction_id, client_order_id=record.client_order_id or ""
+    )
     client = adapter.restart_view(handoff.source_instruction_id).client_order_id or ""
     adapter.persist_fill(
         handoff.source_instruction_id,

@@ -3,6 +3,50 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2026-12-31 — Lane 2A v6 typed reconstruction and remaining acceptance
+
+### Scope
+
+Continue the Lane 2A protected-admission-to-terminal-exit call chain on the
+certified Lane 4A v6 interface. Remove private SQL dependence for fresh-process
+and per-order accounting views. Consume canonical Lane 4 close-capacity and
+execution-economics contracts. Preserve existing accounting corrections. This
+entry does not submit a PAPER order, does not mutate operational PostgreSQL,
+does not activate a scheduler, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `10baa81f81f0ea67a0d6420fca8c937c11ad2c84` /
+  `2cf959614489803279d72b1dceb33adfe41e72b5`.
+- Certified Lane 2A starting candidate
+  `1291924b1f35b48b803bd5bc40527ba1f3a64fd6` /
+  `7dfcb44798bcec218d7ac4d87a432064ac8f9813` remains an ancestor.
+- Assignment-time canonical main
+  `ad6dbe21e2b662d0dd8abad447e434eeb7d752d4` /
+  `ef794d28922c0e1687999025f82d31b99466e616`.
+- Current `origin/main` `17bd431c0de1c9ae1cc785cb41e19118c87c3167` /
+  `5934cdcd674264283674bfa40a8bab95b08246cc`. This branch was not rebased.
+- Certified Lane 4A successor
+  `72b0470b7801584492f475ca0b869bf4581ba436` /
+  `069dbd521356871752e51069d0089b8397b8d3b8`. Independent verifier
+  `52d8425a-9193-4142-ba02-c49d7a84705f`. Assignment-time v6 `e40a09e` is
+  superseded.
+- Lane 2 PR #196 `d117144cf44e9b46cc2fd7bcfa3cc497367c3cd7` /
+  `d9d3c951afe83a8720d1c78af1169d4a3d075ef5`.
+- Combined tests loaded Lane 4A from
+  `D:\SwingTrade\lane4a-v6-72b0470-readonly` and Lane 2 from
+  `D:\SwingTrade\lane2-pr196-readonly`.
+- Relevant suites: 105 unit, 67 v5 PostgreSQL, 24 v6 PostgreSQL; 196 passed,
+  0 failed, 0 skipped. Ruff passed. Strict mypy on `swingtrade.lane2a`
+  passed.
+- Lane 2 `serialize_bracket` still rejects fractional quantity with
+  `BRACKET_FRACTIONAL_UNSUPPORTED`. PostgreSQL accounting accepted a 0.25
+  partial fill. The required lifecycle payload remains whole-share quantity
+  1, so no Lane 2 source change was required.
+- Proposed `0005_trade_completion_approval.py` still raises
+  `PROPOSED_REVISION_NOT_AUTHORIZED`. Revision 0004 compatibility does not
+  install the protected v6 schema.
+
 ## 2026-12-30 — Lane 2A v6 PostgreSQL-backed autonomous protected lifecycle
 
 ### Scope

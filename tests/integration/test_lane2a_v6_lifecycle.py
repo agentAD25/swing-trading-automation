@@ -7,11 +7,15 @@ This is not operational PAPER acceptance.
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine.url import make_url
+from sqlalchemy.exc import SQLAlchemyError
 from swingtrade.lane4a.errors import (
     TradeCompletionDurabilityConflict,
     TradeCompletionDurabilityRejected,
@@ -268,16 +272,12 @@ def test_v6_campaign_ceiling_and_exit_observation_remain_possible(pg_engine) -> 
         admit_fixture(pg_engine, request, "v6cap004", protected=True)
     assert stored_admission(pg_engine, request) is None
     adapter = _adapter(pg_engine)
-    with pg_engine.begin() as connection:
-        capacity = adapter._consumer.inspect_admission_capacity(
-            connection,
-            campaign_id=binding().campaign_id,
-            account_namespace=binding().account_namespace,
-            daily_risk_id=binding().daily_risk_id,
-        )
+    capacity = adapter.inspect_admission_capacity()
     assert capacity.daily_ceiling == 3
     assert capacity.campaign_ceiling == 8
     assert capacity.option_a_issued is False
+    assert capacity.close_capacity_contract == "lane4.close_capacity.2"
+    assert capacity.policy_accepted is False
     record = adapter.require_admitted_handoff(first)
     assert record.admission_id
 
@@ -447,3 +447,130 @@ def test_v6_fresh_process_recovery_uses_typed_reconstruction(pg_engine) -> None:
     assert reconstructed["max_notional"] == "190.50"
     assert reconstructed["authorization_ref"] == "attended_confirm_0001"
     assert reconstructed["receipt_digest"]
+    assert reconstructed["close_capacity_contract"] == "lane4.close_capacity.2"
+    assert reconstructed["execution_economics_contract"] == "lane4.execution_economics.2"
+    assert reconstructed["close_capacity_policy_accepted"] is False
+
+
+def test_v6_consumer_does_not_read_private_order_accounting_sql(pg_engine) -> None:
+    del pg_engine
+    source = Path("src/swingtrade/lane2a/lane4a_consumer.py").read_text(encoding="utf-8")
+    assert "lane4a_broker_order_accounting" not in source
+    assert "lane4a_broker_orders" not in source
+    assert "lane4a_exit_reservations" not in source
+
+
+def test_v6_cancel_replace_keeps_reservation_identity(pg_engine) -> None:
+    handoff, adapter, broker, _entered = _run(pg_engine, "v6rpl001")
+    confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    replaced = adapter.start_cancel_replace(
+        handoff.source_instruction_id,
+        reservation_id=f"{handoff.source_instruction_id}:stop",
+        replacement_reservation_id=f"{handoff.source_instruction_id}:stop2",
+        replacement_client_order_id="lane2v6rpl001",
+    )
+    assert replaced is not None
+    reconstructed = adapter.reconstruct_after_restart(handoff.source_instruction_id)
+    assert reconstructed["may_resubmit"] is False
+    assert reconstructed["require_fresh_reconciliation_claim"] is True
+
+
+def test_v6_stale_claim_is_rejected(pg_engine) -> None:
+    handoff, adapter, _broker, _entered = _run(pg_engine, "v6stl001")
+    record = adapter.restart_view(handoff.source_instruction_id)
+    with pg_engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE lane4a_execution_handoffs SET claim_generation = claim_generation + 1 "
+                "WHERE handoff_id = :id"
+            ),
+            {"id": record.admission_id},
+        )
+    with pytest.raises((Lane2ARejected, TradeCompletionDurabilityConflict)) as caught:
+        adapter.persist_fill(
+            handoff.source_instruction_id,
+            fill_event_id="fill-v6-stale-1",
+            broker_order_id=record.broker_entry_id or "brokerv6stl1",
+            client_order_id=record.client_order_id or "",
+            role="ENTRY",
+            cumulative_qty=Decimal("1"),
+        )
+    reason = getattr(caught.value, "reason", None) or getattr(caught.value, "code", None)
+    assert reason in {"STALE_CLAIM_GENERATION", "HANDOFF_LEASE_HELD", "CLAIM_REQUIRED"}
+
+
+def test_v6_database_failure_fails_closed(pg_engine) -> None:
+    del pg_engine
+    raw = os.environ["LANE4A_DISPOSABLE_POSTGRES_URL"]
+    parsed = make_url(raw)
+    assert parsed.host == "127.0.0.1"
+    assert parsed.port == 55434
+    broken = create_engine(
+        parsed.set(database="lane4a_missing_database"),
+        pool_pre_ping=True,
+    )
+    adapter = Lane4ADurabilityAdapter(
+        broken,
+        binding=binding(),
+        lease_owner="lane2a-consumer",
+        now=lambda: NOW,
+    )
+    with pytest.raises(SQLAlchemyError):
+        adapter.inspect_admission_capacity()
+    broken.dispose()
+
+
+def test_v6_absent_authorization_ref_is_not_invented(pg_engine) -> None:
+    handoff = _protected(pg_engine, "v6auth001")
+    adapter = _adapter(pg_engine)
+    record = adapter.require_admitted_handoff(handoff)
+    with pg_engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE lane4a_execution_handoffs SET authorization_ref = NULL "
+                "WHERE handoff_id = :id"
+            ),
+            {"id": record.admission_id},
+        )
+    fresh = _adapter(pg_engine)
+    with pytest.raises(Lane2ARejected) as caught:
+        fresh.recover_durable(handoff.source_instruction_id)
+    assert caught.value.reason == "AUTHORIZATION_REF_ABSENT"
+
+
+def test_v6_fractional_accounting_is_distinct_from_whole_share_serializer(
+    pg_engine,
+) -> None:
+    extend_lane2_package_path()
+    from swingtrade.alpaca_paper_broker_serialize import serialize_bracket
+
+    from swingtrade.alpaca_paper_grant import GrantError
+
+    handoff, adapter, broker, _entered = _run(pg_engine, "v6frc001")
+    partial = confirm_entry_fill(
+        handoff, adapter, broker, filled_qty=Decimal("0.25")
+    )
+    assert partial.entry_state == "PARTIALLY_FILLED"
+    position = adapter.read_position(handoff.source_instruction_id)
+    assert position.cumulative_entry_fills == Decimal("0.25")
+    with pytest.raises(GrantError) as caught:
+        serialize_bracket(
+            symbol="AAPL",
+            quantity=Decimal("0.25"),
+            side="BUY",
+            client_order_id="lane2v6frc001",
+            take_profit_limit=Decimal("200.00"),
+            stop_price=Decimal("180.00"),
+            limit_price=Decimal("190.50"),
+        )
+    assert caught.value.reason == "BRACKET_FRACTIONAL_UNSUPPORTED"
+    payload = serialize_bracket(
+        symbol="AAPL",
+        quantity=Decimal("1"),
+        side="BUY",
+        client_order_id="lane2v6frc002",
+        take_profit_limit=Decimal("200.00"),
+        stop_price=Decimal("180.00"),
+        limit_price=Decimal("190.50"),
+    )
+    assert payload["qty"] == "1"

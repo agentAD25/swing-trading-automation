@@ -65,7 +65,7 @@ def _seed(pg_engine, suffix: str, *, protected: bool = False, admit: bool = True
 
 
 def test_v5_unprotected_lifecycle_claim_intent_and_identity(pg_engine) -> None:
-    handoff = _seed(pg_engine, "chain0001")
+    handoff = _seed(pg_engine, "chain0001", protected=True)
     adapter = _adapter(pg_engine)
     broker = SyntheticLane2ABroker()
     result = run_approved_trade_lifecycle(
@@ -116,7 +116,7 @@ def test_v5_protected_admission_is_unsupported(pg_engine) -> None:
 
 
 def test_v5_partial_fill_on_lifecycle_call_chain(pg_engine) -> None:
-    handoff = _seed(pg_engine, "chain0003")
+    handoff = _seed(pg_engine, "chain0003", protected=True)
     adapter = _adapter(pg_engine)
     broker = SyntheticLane2ABroker(fault="partial")
     partial = run_approved_trade_lifecycle(

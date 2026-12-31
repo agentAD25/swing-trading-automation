@@ -137,7 +137,7 @@ def test_receipt_is_built_from_stored_digest_not_caller_proof(pg_engine) -> None
 
 
 def test_persist_ack_records_broker_identity_without_fill(pg_engine) -> None:
-    adapter, handoff = _ready(pg_engine, "bindack1")
+    adapter, handoff = _ready(pg_engine, "bindack1", protected=True)
     client = adapter.restart_view(handoff.source_instruction_id).client_order_id or ""
     adapter.persist_ack(
         handoff.source_instruction_id,

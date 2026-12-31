@@ -18,7 +18,9 @@ Lane 2 runtime. Production adapter wiring remains false.
 
 ## Identities
 
-- Parent Lane 2A: `1291924b1f35b48b803bd5bc40527ba1f3a64fd6` /
+- Parent Lane 2A: `10baa81f81f0ea67a0d6420fca8c937c11ad2c84` /
+  `2cf959614489803279d72b1dceb33adfe41e72b5`
+- Certified starting candidate: `1291924b1f35b48b803bd5bc40527ba1f3a64fd6` /
   `7dfcb44798bcec218d7ac4d87a432064ac8f9813`
 - Assignment-time canonical main:
   `ad6dbe21e2b662d0dd8abad447e434eeb7d752d4` /
@@ -43,7 +45,19 @@ Lane 2 runtime. Production adapter wiring remains false.
 
 Isolated tests used disposable PostgreSQL on `127.0.0.1:55434` and a
 synthetic broker. Target fulfillment and stop fulfillment both closed
-without resubmission. This is not operational PAPER acceptance.
+without resubmission. Fresh-process reconstruction uses typed Lane 4A
+views. Canonical close-capacity and execution-economics contracts are
+inspected and remain default-denied. This is not operational PAPER
+acceptance.
+
+## Proposed migration
+
+Revision 0004 compatibility in separate Lane 4 modules does not install
+the protected v6 schema. The Lane 4A review stub
+`docs/lane4a/proposed/0005_trade_completion_approval.py` still raises
+`PROPOSED_REVISION_NOT_AUTHORIZED`. Operational application requires
+independent Lane 4A verification, Lane 1 guarded-allowlist acceptance,
+and a separate Operator grant.
 
 ## Economic authorization still required
 

@@ -96,6 +96,15 @@ def run_autonomous_protected_lifecycle(
     ):
         raise Lane2ARejected("PROTECTIVE_EXIT_UNAUTHORIZED")
     require_grant(handoff, active, now=now)
+    inspect = getattr(durability, "inspect_admission_capacity", None)
+    if callable(inspect):
+        capacity = inspect()
+        if getattr(capacity, "authorizes_submission", False):
+            raise Lane2ARejected("SUBMISSION_NOT_AUTHORIZED")
+        if getattr(capacity, "daily_ceiling", 3) != 3 or getattr(
+            capacity, "campaign_ceiling", 8
+        ) != 8:
+            raise Lane2ARejected("ADMISSION_CEILING_MISMATCH")
     plan = classify_protection(handoff) if handoff.protection_requested() else None
     model = "NONE" if plan is None else plan.model
     request = serialize_entry(handoff, "preview", model)
