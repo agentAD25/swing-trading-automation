@@ -46,6 +46,10 @@ def _accept(monkeypatch: pytest.MonkeyPatch) -> None:
         "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT",
         True,
     )
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.close_capacity_authenticated_producer",
+        lambda: True,
+    )
 
 
 def _admit_parent(connection: Connection, serial: int = 1) -> tuple[object, str]:
@@ -1225,6 +1229,10 @@ def test_forged_caller_observations_cannot_prove_coverage_or_release(
         "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT",
         True,
     )
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.close_capacity_authenticated_producer",
+        lambda: True,
+    )
     connection = Connection()
     parent, digest = _admit_parent(connection)
     forged_nested = _oco_observation(
@@ -1315,6 +1323,7 @@ def test_late_fill_after_cancel_freezes_close_capacity(
             observation_id="observe_chd_can",
         ),
     )
+    connection.commit()
     with pytest.raises(LedgerConflict):
         record_child_broker_observation(
             connection,
@@ -1329,6 +1338,7 @@ def test_late_fill_after_cancel_freezes_close_capacity(
                 observation_id="observe_chd_late",
             ),
         )
+    connection.rollback()
     with pytest.raises(LedgerConflict):
         record_verified_close_intent(
             connection,
@@ -1406,3 +1416,121 @@ def test_live_environment_close_is_rejected(monkeypatch: pytest.MonkeyPatch) -> 
             _request(parent, digest, live),
             event_id="event_close_live",
         )
+
+
+def test_operational_child_receipt_requires_authenticated_producer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_POLICY_ACCEPTED",
+        True,
+    )
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    observation = ChildBrokerObservation(
+        observation_id="observe_prod_001",
+        parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+        parent_digest=digest,
+        account_binding=ACCOUNT,
+        environment="alpaca_paper",
+        symbol="AAPL",
+        instrument_id="instrument_equity",
+        parent_broker_order_id="brkparent001",
+        broker_order_id="brkstop001",
+        client_order_id="client_stop_001",
+        side="SELL",
+        quantity=Decimal("2"),
+        fill_quantity=Decimal("0"),
+        broker_status="new",
+        observed_at="2026-12-30T15:01:00Z",
+        provenance="BROKER_OBSERVATION",
+    )
+    with pytest.raises(LedgerRejected):
+        record_child_broker_observation(connection, observation)
+    from swingtrade.execution_ledger_paper_close import authenticated_close_capacity_producer
+
+    with authenticated_close_capacity_producer():
+        stored = record_child_broker_observation(connection, observation)
+    assert stored.broker_order_id == "brkstop001"
+
+
+def test_same_timestamp_status_regression_is_conflict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _accept(monkeypatch)
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    record_child_broker_observation(
+        connection,
+        _child(
+            parent,
+            digest,
+            broker_order_id="brkstop001",
+            client_order_id="client_stop_001",
+            status="partially_filled",
+            fill="1",
+            observation_id="observe_chd_part",
+        ),
+    )
+    with pytest.raises(LedgerConflict):
+        record_child_broker_observation(
+            connection,
+            _child(
+                parent,
+                digest,
+                broker_order_id="brkstop001",
+                client_order_id="client_stop_001",
+                status="new",
+                fill="1",
+                observation_id="observe_chd_back",
+            ),
+        )
+
+
+def test_lane2_inspect_child_orders_producer_fixture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from swingtrade.alpaca_paper_broker_serialize import inspect_child_orders
+    from swingtrade.execution_ledger_paper_close import authenticated_close_capacity_producer
+
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_POLICY_ACCEPTED",
+        True,
+    )
+    connection = Connection()
+    parent, digest = _admit_parent(connection)
+    payload = {
+        "id": "brkparent001",
+        "status": "filled",
+        "legs": [
+            {
+                "id": "brkstop001",
+                "client_order_id": "client_stop_001",
+                "type": "stop",
+                "status": "new",
+            }
+        ],
+    }
+    views = inspect_child_orders(payload, parent_filled=True)
+    observation = ChildBrokerObservation(
+        observation_id="observe_l2fx_001",
+        parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+        parent_digest=digest,
+        account_binding=ACCOUNT,
+        environment="alpaca_paper",
+        symbol="AAPL",
+        instrument_id="instrument_equity",
+        parent_broker_order_id="brkparent001",
+        broker_order_id=views[0].broker_order_id,
+        client_order_id=views[0].client_order_id,
+        side="SELL",
+        quantity=Decimal("2"),
+        fill_quantity=Decimal("0"),
+        broker_status=views[0].status,
+        observed_at="2026-12-30T15:01:00Z",
+        provenance="BROKER_OBSERVATION",
+    )
+    with pytest.raises(LedgerRejected):
+        record_child_broker_observation(connection, observation)
+    with authenticated_close_capacity_producer():
+        record_child_broker_observation(connection, observation)

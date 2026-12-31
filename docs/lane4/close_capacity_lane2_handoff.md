@@ -3,7 +3,7 @@
 Lane 2 and Lane 2A consume these interfaces after Lane 1 integration.
 This handoff is not submission authority.
 
-- Close contract: `lane4.close_capacity.4`
+- Close contract: `lane4.close_capacity.5`
 - Economics contract: `lane4.execution_economics.2`
 - Schema: revision `0004_instruction_receipts`; Lane 4A v6 remains a separate
   guarded 0005 proposal and is not required for these 0004 receipts
@@ -22,21 +22,29 @@ Alpaca payloads and does not treat caller labels, booleans, hashes of
 untrusted data, or newly constructed dataclasses as independent
 authentication.
 
-Operational provenance is `BROKER_OBSERVATION`. Disposable provenance
+Operational provenance is `BROKER_OBSERVATION`. That label is structural
+validation only. Lane 4 accepts operational child, nested, and terminal
+receipts only while `authenticated_close_capacity_producer()` is active.
+Lane 2 must enter that context after an authenticated broker read and
+`inspect_child_orders` / `observe_client_order`. Ordinary application
+callers that construct `ChildBrokerObservation` without that producer
+context are `LedgerRejected`. Disposable provenance
 `DISPOSABLE_TEST_OBSERVATION` is accepted only when
 `CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT` is true in an isolated test
 process. Production and canonical configuration keep that flag false.
 
-Residual assumption: Lane 2 must persist these receipts only from
-authenticated broker reads. Lane 4 binds every close-capacity mutation to
-durable parent-fill, child-receipt, nested, and close-intent observations
-already stored on revision 0004. A persisted assertion without that chain
-is refused.
+Trusted-producer authorization is not broker-origin authenticity. Lane 2
+remains responsible for refusing to persist receipts that did not come
+from an authenticated broker payload. Lane 4 does not re-parse Alpaca
+payloads. Observed timestamps must be normalized to
+`YYYY-MM-DDTHH:MM:SSZ`. Protective children are bound only after the
+parent broker status is `filled`.
 
 ## Persistence ordering
 
 1. Parent BUY admitted and filled through `record_paper_outcome`.
-2. Lane 2 parses nested children and calls
+2. Lane 2 parses nested children, enters
+   `authenticated_close_capacity_producer()`, and calls
    `record_child_broker_observation` for each child.
 3. `record_nested_broker_observation` binds those durable child receipts.
 4. `record_close_reservation` may group OCO quantity only after that nested
@@ -74,7 +82,8 @@ record_child_broker_observation(
 The parent must already have a durable FILL whose broker identity matches
 `parent_broker_order_id`. Child side is `SELL`. Quantity must equal the
 parent filled quantity. A late fill after `canceled`/`expired`/`rejected`
-is retained and freezes close-capacity mutations.
+is retained and freezes close-capacity mutations on a durable same-engine
+write that survives outer caller rollback.
 
 ## Nested broker observation
 

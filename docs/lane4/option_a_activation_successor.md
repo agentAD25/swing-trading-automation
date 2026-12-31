@@ -8,7 +8,7 @@ set `CLOSE_CAPACITY_POLICY_ACCEPTED=True`.
 ## Current source
 
 - Canonical policy flag: `CLOSE_CAPACITY_POLICY_ACCEPTED = False`
-- Close contract: `lane4.close_capacity.4`
+- Close contract: `lane4.close_capacity.5`
 - Economics contract: `lane4.execution_economics.2`
 - Writer blob: `fd70733ce925f45e12df45fb2daea26f14adff9a`
 - Schema: revision `0004_instruction_receipts`

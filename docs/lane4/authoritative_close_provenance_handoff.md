@@ -12,7 +12,7 @@ authority.
 - Prior provenance successor PR #198:
   `b3e8cbb891fef2c2a19febd52841f2bf5f6a9809` /
   `880aede784e8b7d2b6de75cb735e384eefd33a2d` was not on canonical main
-- Close contract: `lane4.close_capacity.4`
+- Close contract: `lane4.close_capacity.5`
 - Economics contract: `lane4.execution_economics.2`
 - Writer blob remains `fd70733ce925f45e12df45fb2daea26f14adff9a`
 - `CLOSE_CAPACITY_POLICY_ACCEPTED = False`
@@ -38,10 +38,14 @@ when a close intent exists, the durable close-intent broker observation.
 explicitly enables `CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT`. Canonical
 and production configuration keep that flag false.
 
-Residual assumption: Lane 2 must persist child, nested, terminal, and
-fill-price receipts only from authenticated broker reads. Lane 4 does not
-re-parse Alpaca payloads and cannot independently prove the original HTTP
-response.
+Operational child, nested, and terminal receipts also require
+`authenticated_close_capacity_producer()`. That context is trusted-producer
+authorization, not broker-origin authenticity. Lane 2 must enter it only
+after an authenticated broker read. A caller-created
+`ChildBrokerObservation` with provenance `BROKER_OBSERVATION` is refused
+outside that context. Late-fill freeze is committed on a controlled
+same-engine connection that does not take the campaign lock, so outer
+rollback cannot erase it.
 
 ## Lane 1
 

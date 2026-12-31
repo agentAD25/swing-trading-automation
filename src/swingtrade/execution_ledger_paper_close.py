@@ -9,10 +9,14 @@ policy is accepted. Until then every close-capacity mutation fail-closes.
 
 from __future__ import annotations
 
+import copy
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 from sqlalchemy import select
@@ -51,7 +55,7 @@ from swingtrade.execution_ledger_paper import (
 from swingtrade.idempotency import canonical_json, idempotency_key
 from swingtrade.persistence import IdempotencyRow, canonical_decimal
 
-CONTRACT_VERSION = "lane4.close_capacity.4"
+CONTRACT_VERSION = "lane4.close_capacity.5"
 PROPOSED_DECISION = "OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A"
 CLOSE_CAPACITY_POLICY_ACCEPTED = False
 CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT = False
@@ -71,7 +75,18 @@ _SYMBOL = re.compile(r"^[A-Z][A-Z0-9.]{0,8}$")
 _ORDER_CLASSES = frozenset({"simple", "bracket", "oto", "oco"})
 _OPERATIONAL_PROVENANCE = "BROKER_OBSERVATION"
 _DISPOSABLE_PROVENANCE = "DISPOSABLE_TEST_OBSERVATION"
+_AUTHENTICATED_PRODUCER: ContextVar[bool] = ContextVar(
+    "close_capacity_authenticated_producer",
+    default=False,
+)
 _TERMINAL = frozenset({"filled", "canceled", "expired", "rejected"})
+_LIVE_STATUS_RANK = {
+    "unknown": 0,
+    "pending_new": 1,
+    "accepted": 2,
+    "new": 2,
+    "partially_filled": 3,
+}
 _CHILD_STATUSES = frozenset(
     {
         "new",
@@ -206,6 +221,23 @@ def close_capacity_policy_accepted() -> bool:
 
 def close_capacity_disposable_test_context() -> bool:
     return CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT is True
+
+
+def close_capacity_authenticated_producer() -> bool:
+    """Trusted-producer authorization. This is not broker-origin authenticity."""
+
+    return _AUTHENTICATED_PRODUCER.get() is True
+
+
+@contextmanager
+def authenticated_close_capacity_producer() -> Iterator[None]:
+    """Lane 2 enters this only after an authenticated broker read and parse."""
+
+    token = _AUTHENTICATED_PRODUCER.set(True)
+    try:
+        yield
+    finally:
+        _AUTHENTICATED_PRODUCER.reset(token)
 
 
 def record_close_reservation(
@@ -814,28 +846,19 @@ def record_child_broker_observation(
                     raise LedgerConflict()
                 if str(latest.get("client_order_id", "")) != observation.client_order_id:
                     raise LedgerConflict()
+                _require_same_timestamp_progress(latest, observation, incoming_fill, current_fill)
                 if (
                     str(latest.get("broker_status", "")) in {"canceled", "expired", "rejected"}
                     and incoming_fill > current_fill
                 ):
-                    if not _insert_idempotency(connection, history_key, document):
-                        raise LedgerConflict()
-                    freeze = {
-                        "broker_order_id": observation.broker_order_id,
-                        "kind": "CLOSE_CAPACITY_FREEZE",
-                        "mode": PAPER_MODE,
-                        "parent_intent_id": observation.parent_intent_id,
-                        "reason": "LATE_FILL_AFTER_TERMINAL",
-                    }
-                    if _load(connection, _freeze_key(observation.parent_intent_id)) is None:
-                        if not _insert_idempotency(
-                            connection, _freeze_key(observation.parent_intent_id), freeze
-                        ):
-                            raise LedgerConflict()
-                    commit = getattr(savepoint, "commit", None)
-                    if not callable(commit):
-                        raise LedgerUnavailable()
-                    commit()
+                    _rollback(savepoint)
+                    _persist_late_fill_durably(
+                        connection,
+                        history_key,
+                        document,
+                        observation.parent_intent_id,
+                        observation.broker_order_id,
+                    )
                     freeze_committed = True
                     raise LedgerConflict()
                 if (
@@ -974,10 +997,194 @@ def record_broker_child_terminal_observation(
 
 def _require_provenance(value: str) -> None:
     if value == _OPERATIONAL_PROVENANCE:
+        if not close_capacity_authenticated_producer():
+            raise LedgerRejected()
         return
     if value == _DISPOSABLE_PROVENANCE and close_capacity_disposable_test_context():
         return
     raise LedgerRejected()
+
+
+def _require_same_timestamp_progress(
+    latest: dict[str, Any],
+    observation: ChildBrokerObservation,
+    incoming_fill: Decimal,
+    current_fill: Decimal,
+) -> None:
+    if str(latest.get("observed_at", "")) != observation.observed_at:
+        return
+    latest_status = str(latest.get("broker_status", ""))
+    if latest_status == observation.broker_status and incoming_fill == current_fill:
+        return
+    if incoming_fill > current_fill:
+        return
+    if observation.broker_status in _TERMINAL and incoming_fill == current_fill:
+        return
+    latest_rank = _LIVE_STATUS_RANK.get(latest_status)
+    incoming_rank = _LIVE_STATUS_RANK.get(observation.broker_status)
+    if (
+        latest_rank is not None
+        and incoming_rank is not None
+        and incoming_rank > latest_rank
+        and incoming_fill == current_fill
+    ):
+        return
+    raise LedgerConflict()
+
+
+def _durable_engine(connection: object) -> object | None:
+    engine = getattr(connection, "engine", None)
+    connect = getattr(engine, "connect", None)
+    if engine is not None and callable(connect):
+        return cast(object, engine)
+    return None
+
+
+def _late_fill_freeze_document(parent_intent_id: str, broker_order_id: str) -> dict[str, Any]:
+    return {
+        "broker_order_id": broker_order_id,
+        "kind": "CLOSE_CAPACITY_FREEZE",
+        "mode": PAPER_MODE,
+        "parent_intent_id": parent_intent_id,
+        "reason": "LATE_FILL_AFTER_TERMINAL",
+    }
+
+
+def _write_late_fill_rows(
+    connection: object,
+    history_key: str,
+    document: dict[str, Any],
+    freeze_key: str,
+    freeze: dict[str, Any],
+) -> None:
+    existing_history = _load(connection, history_key)
+    if existing_history is not None:
+        if canonical_json(existing_history) != canonical_json(document):
+            raise LedgerConflict()
+    elif not _insert_idempotency(connection, history_key, document):
+        stored = _load(connection, history_key)
+        if stored is None or canonical_json(stored) != canonical_json(document):
+            raise LedgerConflict()
+    existing_freeze = _load(connection, freeze_key)
+    if existing_freeze is None:
+        if not _insert_idempotency(connection, freeze_key, freeze):
+            stored_freeze = _load(connection, freeze_key)
+            if stored_freeze is None or canonical_json(stored_freeze) != canonical_json(freeze):
+                raise LedgerConflict()
+    elif canonical_json(existing_freeze) != canonical_json(freeze):
+        raise LedgerConflict()
+
+
+def _confirm_late_fill_durable(
+    engine: object,
+    history_key: str,
+    document: dict[str, Any],
+    freeze_key: str,
+    freeze: dict[str, Any],
+) -> None:
+    connect = getattr(engine, "connect", None)
+    if not callable(connect):
+        raise LedgerUnavailable()
+    with connect() as confirmation:
+        transaction = confirmation.begin()
+        try:
+            stored_history = _load(confirmation, history_key)
+            stored_freeze = _load(confirmation, freeze_key)
+            if stored_history is None or stored_freeze is None:
+                raise LedgerUnavailable()
+            if canonical_json(stored_history) != canonical_json(document):
+                raise LedgerConflict()
+            if canonical_json(stored_freeze) != canonical_json(freeze):
+                raise LedgerConflict()
+        finally:
+            rollback = getattr(transaction, "rollback", None)
+            if callable(rollback):
+                rollback()
+
+
+def _persist_late_fill_on_engine(
+    engine: object,
+    history_key: str,
+    document: dict[str, Any],
+    freeze_key: str,
+    freeze: dict[str, Any],
+) -> None:
+    connect = getattr(engine, "connect", None)
+    if not callable(connect):
+        raise LedgerUnavailable()
+    committed = False
+    try:
+        with connect() as durable:
+            transaction = durable.begin()
+            try:
+                _write_late_fill_rows(durable, history_key, document, freeze_key, freeze)
+                commit = getattr(transaction, "commit", None)
+                if not callable(commit):
+                    raise LedgerUnavailable()
+                commit()
+                committed = True
+            except (LedgerConflict, LedgerRejected, LedgerUnavailable, DomainValidationError):
+                rollback = getattr(transaction, "rollback", None)
+                if callable(rollback):
+                    rollback()
+                raise
+            except (psycopg.Error, SQLAlchemyError):
+                rollback = getattr(transaction, "rollback", None)
+                if callable(rollback):
+                    rollback()
+                raise LedgerUnavailable() from None
+    except (LedgerConflict, LedgerRejected, LedgerUnavailable):
+        if not committed:
+            try:
+                _confirm_late_fill_durable(engine, history_key, document, freeze_key, freeze)
+                return
+            except (LedgerConflict, LedgerRejected, LedgerUnavailable):
+                raise
+        raise
+    except (psycopg.Error, SQLAlchemyError):
+        try:
+            _confirm_late_fill_durable(engine, history_key, document, freeze_key, freeze)
+            return
+        except (LedgerConflict, LedgerRejected, LedgerUnavailable):
+            raise LedgerUnavailable() from None
+    _confirm_late_fill_durable(engine, history_key, document, freeze_key, freeze)
+
+
+def _persist_late_fill_in_memory(
+    connection: object,
+    history_key: str,
+    document: dict[str, Any],
+    freeze_key: str,
+    freeze: dict[str, Any],
+) -> bool:
+    published = getattr(connection, "published", None)
+    working = getattr(connection, "idempotency", None)
+    published_rows = getattr(published, "idempotency", None)
+    if not isinstance(published_rows, dict) or not isinstance(working, dict):
+        return False
+    _write_late_fill_rows(connection, history_key, document, freeze_key, freeze)
+    for key in (history_key, freeze_key):
+        if key in working:
+            published_rows[key] = copy.deepcopy(working[key])
+    return True
+
+
+def _persist_late_fill_durably(
+    connection: object,
+    history_key: str,
+    document: dict[str, Any],
+    parent_intent_id: str,
+    broker_order_id: str,
+) -> None:
+    freeze_key = _freeze_key(parent_intent_id)
+    freeze = _late_fill_freeze_document(parent_intent_id, broker_order_id)
+    engine = _durable_engine(connection)
+    if engine is not None:
+        _persist_late_fill_on_engine(engine, history_key, document, freeze_key, freeze)
+        return
+    if _persist_late_fill_in_memory(connection, history_key, document, freeze_key, freeze):
+        return
+    raise LedgerUnavailable()
 
 
 def _require_quantity(value: Decimal) -> str:

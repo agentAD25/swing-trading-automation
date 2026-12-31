@@ -70,6 +70,10 @@ def engine(monkeypatch: pytest.MonkeyPatch) -> Engine:
         "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT",
         True,
     )
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.close_capacity_authenticated_producer",
+        lambda: True,
+    )
     parsed = make_url(os.environ[URL_ENV])
     if parsed.host != "127.0.0.1" or parsed.port in {5432, 5433}:
         raise RuntimeError("DISPOSABLE_TARGET_REFUSED")
@@ -1160,3 +1164,368 @@ def test_populated_revision_0004_upgrade_preserves_canonical_rows() -> None:
         assert lane4a == "lane4a_fill_events"
     finally:
         created.dispose()
+
+
+def test_fabricated_operational_child_receipts_are_rejected(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT",
+        False,
+    )
+    monkeypatch.setattr(
+        "swingtrade.execution_ledger_paper_close.close_capacity_authenticated_producer",
+        lambda: False,
+    )
+    daily = _token("risk", "day1100")
+    campaign = _token("campaign", "fab01")
+    parent, digest = _admit_filled_parent(engine, 110, daily, campaign)
+    child = ChildBrokerObservation(
+        observation_id=_token("observe", "fab110a"),
+        parent_intent_id=parent.intent_id,
+        parent_digest=digest,
+        account_binding=ACCOUNT,
+        environment="alpaca_paper",
+        symbol="AAPL",
+        instrument_id="instrument_equity",
+        parent_broker_order_id="brk110xxxx",
+        broker_order_id="brkfake110a",
+        client_order_id=_token("client", "fab110a"),
+        side="SELL",
+        quantity=Decimal("1"),
+        fill_quantity=Decimal("0"),
+        broker_status="new",
+        observed_at="2026-12-30T16:01:00Z",
+        provenance="BROKER_OBSERVATION",
+    )
+    with engine.connect() as connection:
+        connection.begin()
+        with pytest.raises(LedgerRejected):
+            record_child_broker_observation(connection, child)
+        connection.rollback()
+        connection.begin()
+        stored = recover_close_capacity(connection, parent.intent_id, digest)
+        connection.rollback()
+    assert stored.reserved_quantity == "0"
+    with engine.connect() as connection:
+        connection.begin()
+        nested = NestedBrokerObservation(
+            observation_id=_token("observe", "fab110n"),
+            parent_intent_id=parent.intent_id,
+            parent_digest=digest,
+            account_binding=ACCOUNT,
+            environment="alpaca_paper",
+            symbol="AAPL",
+            instrument_id="instrument_equity",
+            parent_side="BUY",
+            child_side="SELL",
+            quantity=Decimal("1"),
+            parent_broker_order_id="brk110xxxx",
+            parent_broker_status="filled",
+            parent_observed_at="2026-12-30T16:00:00Z",
+            order_class="oco",
+            coverage_group="brk110xxxx",
+            child_broker_order_ids=("brkfake110a", "brkfake110b"),
+            child_client_order_ids=(_token("client", "fab110a"), _token("client", "fab110b")),
+            observed_at="2026-12-30T16:02:00Z",
+            provenance="BROKER_OBSERVATION",
+        )
+        with pytest.raises(LedgerRejected):
+            record_nested_broker_observation(connection, nested)
+        connection.rollback()
+
+
+def test_late_fill_freeze_survives_outer_rollback(engine: Engine) -> None:
+    daily = _token("risk", "day1200")
+    campaign = _token("campaign", "frz12")
+    parent, digest = _admit_filled_parent(engine, 120, daily, campaign)
+    canceled = ChildBrokerObservation(
+        observation_id=_token("observe", "can120"),
+        parent_intent_id=parent.intent_id,
+        parent_digest=digest,
+        account_binding=ACCOUNT,
+        environment="alpaca_paper",
+        symbol="AAPL",
+        instrument_id="instrument_equity",
+        parent_broker_order_id="brk120xxxx",
+        broker_order_id="brkchd120",
+        client_order_id=_token("client", "chd120"),
+        side="SELL",
+        quantity=Decimal("1"),
+        fill_quantity=Decimal("0"),
+        broker_status="canceled",
+        observed_at="2026-12-30T16:03:00Z",
+        provenance="DISPOSABLE_TEST_OBSERVATION",
+    )
+    late = ChildBrokerObservation(
+        observation_id=_token("observe", "late120"),
+        parent_intent_id=parent.intent_id,
+        parent_digest=digest,
+        account_binding=ACCOUNT,
+        environment="alpaca_paper",
+        symbol="AAPL",
+        instrument_id="instrument_equity",
+        parent_broker_order_id="brk120xxxx",
+        broker_order_id="brkchd120",
+        client_order_id=_token("client", "chd120"),
+        side="SELL",
+        quantity=Decimal("1"),
+        fill_quantity=Decimal("1"),
+        broker_status="filled",
+        observed_at="2026-12-30T16:06:00Z",
+        provenance="DISPOSABLE_TEST_OBSERVATION",
+    )
+    with engine.connect() as connection:
+        connection.begin()
+        record_child_broker_observation(connection, canceled)
+        connection.commit()
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        with pytest.raises(LedgerConflict):
+            record_child_broker_observation(connection, late)
+        transaction.rollback()
+    try:
+        with engine.begin() as connection:
+            record_child_broker_observation(connection, late)
+    except LedgerConflict:
+        pass
+    with engine.connect() as connection:
+        connection.begin()
+        freeze = connection.execute(
+            text(
+                "SELECT COUNT(*) FROM idempotency_records "
+                "WHERE key LIKE :prefix"
+            ),
+            {"prefix": f"v1:paper_cfrz:{parent.intent_id}:%"},
+        ).scalar()
+        late_rows = connection.execute(
+            text(
+                "SELECT COUNT(*) FROM idempotency_records "
+                "WHERE canonical_result->>'observation_id' = :observation_id"
+            ),
+            {"observation_id": late.observation_id},
+        ).scalar()
+        with pytest.raises(LedgerConflict):
+            record_verified_close_intent(
+                connection,
+                _request(
+                    parent,
+                    digest,
+                    paper(
+                        intent_id=_token("intentc", "120"),
+                        decision_id=_token("decisionc", "120"),
+                        client_order_id=_token("clientc", "120"),
+                        correlation_id=_token("corrc", "120"),
+                        campaign_id=campaign,
+                        account_namespace=_token("account", "0001"),
+                        daily_risk_id=daily,
+                        session_id=_token("session", "001"),
+                        side="SELL",
+                        quantity=Decimal("1"),
+                        campaign_binding=BINDING,
+                        account_binding=ACCOUNT,
+                        limit_price=None,
+                        order_type="market",
+                    ),
+                    parent_broker_order_id="brk120xxxx",
+                    broker_identity="brk120xxxx",
+                    filled_quantity=Decimal("1"),
+                ),
+                event_id=_token("eventc", "120"),
+            )
+        connection.rollback()
+    assert freeze == 1
+    assert late_rows == 1
+
+
+def test_late_fill_freeze_survives_fresh_process(engine: Engine) -> None:
+    import subprocess
+    import sys
+
+    daily = _token("risk", "day1300")
+    campaign = _token("campaign", "frz13")
+    parent, digest = _admit_filled_parent(engine, 130, daily, campaign)
+    canceled = ChildBrokerObservation(
+        observation_id=_token("observe", "can130"),
+        parent_intent_id=parent.intent_id,
+        parent_digest=digest,
+        account_binding=ACCOUNT,
+        environment="alpaca_paper",
+        symbol="AAPL",
+        instrument_id="instrument_equity",
+        parent_broker_order_id="brk130xxxx",
+        broker_order_id="brkchd130",
+        client_order_id=_token("client", "chd130"),
+        side="SELL",
+        quantity=Decimal("1"),
+        fill_quantity=Decimal("0"),
+        broker_status="canceled",
+        observed_at="2026-12-30T16:03:00Z",
+        provenance="DISPOSABLE_TEST_OBSERVATION",
+    )
+    late = ChildBrokerObservation(
+        observation_id=_token("observe", "late130"),
+        parent_intent_id=parent.intent_id,
+        parent_digest=digest,
+        account_binding=ACCOUNT,
+        environment="alpaca_paper",
+        symbol="AAPL",
+        instrument_id="instrument_equity",
+        parent_broker_order_id="brk130xxxx",
+        broker_order_id="brkchd130",
+        client_order_id=_token("client", "chd130"),
+        side="SELL",
+        quantity=Decimal("1"),
+        fill_quantity=Decimal("1"),
+        broker_status="filled",
+        observed_at="2026-12-30T16:06:00Z",
+        provenance="DISPOSABLE_TEST_OBSERVATION",
+    )
+    with engine.connect() as connection:
+        connection.begin()
+        record_child_broker_observation(connection, canceled)
+        connection.commit()
+    try:
+        with engine.begin() as connection:
+            record_child_broker_observation(connection, late)
+    except LedgerConflict:
+        pass
+    script = (
+        "import os\n"
+        "from sqlalchemy import create_engine, text\n"
+        "from sqlalchemy.pool import NullPool\n"
+        "engine = create_engine(os.environ['SWINGTRADE_CLOSE_CAPACITY_DISPOSABLE_URL'], "
+        "poolclass=NullPool, connect_args={'connect_timeout': 5})\n"
+        "with engine.connect() as connection:\n"
+        "    connection.begin()\n"
+        "    freeze = connection.execute(text("
+        f"\"SELECT COUNT(*) FROM idempotency_records WHERE key LIKE "
+        f"'v1:paper_cfrz:{parent.intent_id}:%'\")).scalar()\n"
+        "    print(freeze)\n"
+        "    connection.rollback()\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=os.environ.copy(),
+        timeout=20,
+    )
+    assert completed.stdout.strip() == "1"
+
+
+def test_concurrent_close_blocked_after_late_fill_freeze(engine: Engine) -> None:
+    import threading
+
+    from swingtrade.execution_ledger_paper import _campaign_lock
+
+    daily = _token("risk", "day1400")
+    campaign = _token("campaign", "frz14")
+    parent, digest = _admit_filled_parent(engine, 140, daily, campaign)
+    canceled = ChildBrokerObservation(
+        observation_id=_token("observe", "can140"),
+        parent_intent_id=parent.intent_id,
+        parent_digest=digest,
+        account_binding=ACCOUNT,
+        environment="alpaca_paper",
+        symbol="AAPL",
+        instrument_id="instrument_equity",
+        parent_broker_order_id="brk140xxxx",
+        broker_order_id="brkchd140",
+        client_order_id=_token("client", "chd140"),
+        side="SELL",
+        quantity=Decimal("1"),
+        fill_quantity=Decimal("0"),
+        broker_status="canceled",
+        observed_at="2026-12-30T16:03:00Z",
+        provenance="DISPOSABLE_TEST_OBSERVATION",
+    )
+    late = ChildBrokerObservation(
+        observation_id=_token("observe", "late140"),
+        parent_intent_id=parent.intent_id,
+        parent_digest=digest,
+        account_binding=ACCOUNT,
+        environment="alpaca_paper",
+        symbol="AAPL",
+        instrument_id="instrument_equity",
+        parent_broker_order_id="brk140xxxx",
+        broker_order_id="brkchd140",
+        client_order_id=_token("client", "chd140"),
+        side="SELL",
+        quantity=Decimal("1"),
+        fill_quantity=Decimal("1"),
+        broker_status="filled",
+        observed_at="2026-12-30T16:06:00Z",
+        provenance="DISPOSABLE_TEST_OBSERVATION",
+    )
+    with engine.connect() as connection:
+        connection.begin()
+        record_child_broker_observation(connection, canceled)
+        connection.commit()
+    lock_held = threading.Event()
+    proceed = threading.Event()
+    result: dict[str, str] = {}
+
+    def reconcile() -> None:
+        with engine.connect() as connection:
+            transaction = connection.begin()
+            _campaign_lock(connection, parent)
+            lock_held.set()
+            proceed.wait(5)
+            try:
+                record_child_broker_observation(connection, late)
+                result["late"] = "ACCEPTED"
+                transaction.commit()
+            except LedgerConflict:
+                result["late"] = "CONFLICT"
+                transaction.rollback()
+
+    def closer() -> None:
+        lock_held.wait(5)
+        with engine.connect() as connection:
+            connection.begin()
+            try:
+                record_verified_close_intent(
+                    connection,
+                    _request(
+                        parent,
+                        digest,
+                        paper(
+                            intent_id=_token("intentc", "140"),
+                            decision_id=_token("decisionc", "140"),
+                            client_order_id=_token("clientc", "140"),
+                            correlation_id=_token("corrc", "140"),
+                            campaign_id=campaign,
+                            account_namespace=_token("account", "0001"),
+                            daily_risk_id=daily,
+                            session_id=_token("session", "001"),
+                            side="SELL",
+                            quantity=Decimal("1"),
+                            campaign_binding=BINDING,
+                            account_binding=ACCOUNT,
+                            limit_price=None,
+                            order_type="market",
+                        ),
+                        parent_broker_order_id="brk140xxxx",
+                        broker_identity="brk140xxxx",
+                        filled_quantity=Decimal("1"),
+                    ),
+                    event_id=_token("eventc", "140"),
+                )
+                result["close"] = "ACCEPTED"
+                connection.commit()
+            except (LedgerConflict, LedgerRejected) as exc:
+                result["close"] = type(exc).__name__
+                connection.rollback()
+
+    worker = threading.Thread(target=reconcile)
+    closer_thread = threading.Thread(target=closer)
+    worker.start()
+    closer_thread.start()
+    lock_held.wait(5)
+    proceed.set()
+    worker.join(10)
+    closer_thread.join(10)
+    assert result["late"] == "CONFLICT"
+    assert result["close"] == "LedgerConflict"
