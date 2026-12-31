@@ -60,6 +60,8 @@ def build_lane3a_authorization_request(
             "code_challenge": code_challenge,
             "code_challenge_method": "S256",
             "state": state,
+            "access_type": "offline",
+            "prompt": "consent",
         },
     }
 
@@ -87,8 +89,11 @@ def prepare_lane3a_oauth(*, client_id: str, port: int) -> dict[str, str]:
 
 
 def accept_lane3a_callback(pairs: object, expected_state: str) -> str:
+    """Accept parse_qsl output. Shared StatsEdge validation still requires a tuple."""
+
+    normalized: object = tuple(pairs) if type(pairs) is list else pairs
     try:
-        return validate_callback(pairs, expected_state)
+        return validate_callback(normalized, expected_state)
     except Exception as error:
         code = getattr(error, "code", "GMAIL_OAUTH_CALLBACK_REJECTED")
         raise TradeCompletionRejected(str(code)) from None
@@ -143,7 +148,7 @@ def enroll_lane3a_refresh_token(
     refresh = payload.get("refresh_token")
     access = payload.get("access_token")
     if type(refresh) is not str or refresh.strip() == "":
-        raise TradeCompletionRejected("GMAIL_OAUTH_TOKEN_REJECTED")
+        raise TradeCompletionRejected("GMAIL_OAUTH_REFRESH_TOKEN_ABSENT")
     if type(access) is not str or access.strip() == "":
         raise TradeCompletionRejected("GMAIL_OAUTH_TOKEN_REJECTED")
     profile_status, profile_raw = https.exchange("GET", PROFILE_URL, b"", access)
@@ -163,6 +168,6 @@ def enroll_lane3a_refresh_token(
     return {
         "custody_target": custody.retrieve().target,
         "mailbox_hash": observed,
-        "granted_scopes": scopes,
+        "granted_scopes": list(scopes),
         "refresh_token_stored": True,
     }

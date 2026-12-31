@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse
@@ -42,6 +43,7 @@ from swingtrade.lane3a.gmail_native import open_windows_native_port
 from swingtrade.lane3a.gmail_oauth import (
     LANE3A_SCOPES,
     accept_lane3a_callback,
+    build_lane3a_authorization_request,
     enroll_lane3a_refresh_token,
     prepare_lane3a_oauth,
     require_oauth_authorization,
@@ -531,17 +533,16 @@ def run_desktop_oauth_consent() -> dict[str, str]:
     """Open the Google Desktop consent URL and wait for the loopback callback."""
 
     prepared = prepare_lane3a_oauth(client_id=_client_id(), port=_OAUTH_PORT)
-    authorization_url = str(prepared["endpoint"]) + "?" + urlencode(
-        {
-            "response_type": "code",
-            "client_id": _client_id(),
-            "redirect_uri": prepared["redirect_uri"],
-            "scope": prepared["scope"],
-            "code_challenge": prepared["code_challenge"],
-            "code_challenge_method": "S256",
-            "state": prepared["state"],
-        }
+    request = build_lane3a_authorization_request(
+        client_id=_client_id(),
+        redirect_uri=prepared["redirect_uri"],
+        state=prepared["state"],
+        code_challenge=prepared["code_challenge"],
     )
+    parameters = request["parameters"]
+    if type(parameters) is not dict:
+        raise TradeCompletionRejected("GMAIL_OAUTH_TOKEN_REJECTED")
+    authorization_url = str(prepared["endpoint"]) + "?" + urlencode(parameters)
     print("LANE3A_OAUTH_URL=" + authorization_url)
     code = _wait_for_loopback_code(prepared["state"], _OAUTH_PORT)
     return {
@@ -805,34 +806,72 @@ def _write_evidence(report: dict[str, object], evidence_path: Path | None = None
     path.write_text(json.dumps(existing, indent=2, sort_keys=True), encoding="utf-8")
 
 
-def _wait_for_loopback_code(expected_state: str, port: int) -> str:
+def _wait_for_loopback_code(
+    expected_state: str,
+    port: int,
+    timeout_seconds: float = 180,
+) -> str:
     captured: dict[str, str] = {}
 
     class _Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
-            pairs = parse_qsl(parsed.query, keep_blank_values=True)
-            captured["code"] = accept_lane3a_callback(pairs, expected_state)
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"Lane 3A OAuth callback received.")
+            if parsed.path not in {"/", ""}:
+                self._reply(404, b"Not found.")
+                return
+            if parsed.query == "":
+                self._reply(204, b"")
+                return
+            pairs = tuple(parse_qsl(parsed.query, keep_blank_values=True))
+            if captured.get("code"):
+                self._reply(409, b"Lane 3A OAuth callback already received.")
+                return
+            try:
+                captured["code"] = accept_lane3a_callback(pairs, expected_state)
+            except TradeCompletionRejected as error:
+                captured["error"] = error.code
+                self._reply(400, b"Lane 3A OAuth callback rejected.")
+                return
+            self._reply(200, b"Lane 3A OAuth callback received.")
+
+        def _reply(self, status: int, body: bytes) -> None:
+            try:
+                self.send_response(status)
+                self.end_headers()
+                if body:
+                    self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
 
         def log_message(self, format: str, *args: object) -> None:
             del format, args
 
-    server = HTTPServer(("127.0.0.1", port), _Handler)
-    server.timeout = 180
-    server.handle_request()
-    server.server_close()
+    try:
+        server = HTTPServer(("127.0.0.1", port), _Handler)
+    except OSError:
+        raise TradeCompletionRejected("OAUTH_PORT_UNAVAILABLE") from None
+    deadline = time.time() + timeout_seconds
+    try:
+        while time.time() < deadline:
+            remaining = deadline - time.time()
+            server.timeout = 1 if remaining > 1 else max(remaining, 0.1)
+            server.handle_request()
+            if captured.get("code") or captured.get("error"):
+                server.timeout = 0.3
+                server.handle_request()
+                break
+    finally:
+        server.server_close()
+    error = captured.get("error", "")
+    if error:
+        raise TradeCompletionRejected(error)
     code = captured.get("code", "")
     if code == "":
-        raise TradeCompletionRejected("GMAIL_OAUTH_CALLBACK_REJECTED")
+        raise TradeCompletionRejected("GMAIL_OAUTH_CALLBACK_TIMEOUT")
     return code
 
 
 def _now() -> int:
-    import time
-
     return int(time.time())
 
 

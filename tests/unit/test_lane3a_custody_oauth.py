@@ -241,6 +241,8 @@ def test_oauth_requests_both_scopes_and_rejects_partial_grants() -> None:
     assert parameters["scope"] == f"{READONLY_SCOPE} {SEND_SCOPE}"
     assert parameters["code_challenge_method"] == "S256"
     assert "include_granted_scopes" not in parameters
+    assert parameters["access_type"] == "offline"
+    assert parameters["prompt"] == "consent"
     require_granted_scopes(f"{SEND_SCOPE} {READONLY_SCOPE}")
     with pytest.raises(TradeCompletionRejected) as partial:
         require_granted_scopes(READONLY_SCOPE)
@@ -319,6 +321,22 @@ def test_enrollment_stores_only_lane3a_custody_and_checks_mailbox() -> None:
             expected_mailbox_hash=mailbox_hash(SENDER),
         )
     assert denied.value.code == "GMAIL_OAUTH_LIVE_UNAUTHORIZED"
+    https.scope = f"{READONLY_SCOPE} {SEND_SCOPE}"
+    https.refresh = ""
+    missing, _ = _adapter()
+    with pytest.raises(TradeCompletionRejected) as refresh:
+        enroll_lane3a_refresh_token(
+            authorized=True,
+            https=https,
+            custody=missing,
+            client_id="desktop-client",
+            code="auth-code",
+            code_verifier="v" * 64,
+            redirect_uri="http://127.0.0.1:8765/",
+            expected_mailbox_hash=mailbox_hash(SENDER),
+        )
+    assert refresh.value.code == "GMAIL_OAUTH_REFRESH_TOKEN_ABSENT"
+    assert missing.present() is False
 
 
 def test_activation_requires_grants_custody_scopes_and_paper_only(tmp_path: Path) -> None:
