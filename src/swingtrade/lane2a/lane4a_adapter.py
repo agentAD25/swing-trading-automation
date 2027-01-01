@@ -1,7 +1,7 @@
 """Read-only Lane 4A consumer mapping. Does not import unmerged Lane 4A runtime.
 
 Lane 4A owns schema, admission, and outbox leases. This module records the
-published v6 consumer interface. The isolated persistence adapter lives in
+published v7 consumer interface. The isolated persistence adapter lives in
 ``lane4a_consumer`` and is not production runtime wiring. Operational
 PostgreSQL is not opened here. Source compatibility is not operational
 authorization.
@@ -14,13 +14,15 @@ from decimal import Decimal
 
 from swingtrade.lane2a.errors import Lane2ARejected
 
-LANE4A_CONTRACT_VERSION = "lane4a.trade_completion.6"
+LANE4A_CONTRACT_VERSION = "lane4a.trade_completion.7"
 LANE4A_SCHEMA_VERSION = "lane3a.completion.1"
 LANE4A_CONSUMER_MODULE = "swingtrade.lane4a.consumer"
-LANE4A_OBSERVED_COMMIT = "72b0470b7801584492f475ca0b869bf4581ba436"
-LANE4A_OBSERVED_TREE = "069dbd521356871752e51069d0089b8397b8d3b8"
-LANE4A_HISTORICAL_V6_COMMIT = "e40a09eb7fc4d133173ca43126865e6e8060cc4e"
-LANE4A_HISTORICAL_V6_TREE = "09399ddd0a2b8af0ad4f56de147392cea8ba9469"
+LANE4A_OBSERVED_COMMIT = "b1785bfc851c13638013af5d8aac5573b48398d0"
+LANE4A_OBSERVED_TREE = "a2afbf4fc17d930f05028082a5253b474e59628d"
+LANE4A_HISTORICAL_V6_COMMIT = "72b0470b7801584492f475ca0b869bf4581ba436"
+LANE4A_HISTORICAL_V6_TREE = "069dbd521356871752e51069d0089b8397b8d3b8"
+LANE4A_HISTORICAL_V6_PUBLICATION_COMMIT = "e40a09eb7fc4d133173ca43126865e6e8060cc4e"
+LANE4A_HISTORICAL_V6_PUBLICATION_TREE = "09399ddd0a2b8af0ad4f56de147392cea8ba9469"
 LANE4A_HISTORICAL_V5_COMMIT = "d047a300a5b57b27b9e8938143351689a4d3ddb8"
 LANE4A_HISTORICAL_V5_TREE = "06c5d3589273dd74dc02645e480759ad34552528"
 LANE4A_HISTORICAL_V4_COMMIT = "db46b61add7ce10d4ba93defef5538335cdcc925"
@@ -32,9 +34,9 @@ LANE4A_HISTORICAL_V2_TREE = "fb592f4980b5aec561af0d1b571eba49c2ca7e61"
 LANE4A_AUTHORIZES_SUBMISSION = False
 LANE4A_TRUST_BOUNDARY = "LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT"
 LANE4A_INDEPENDENT_CERTIFICATION = "INDEPENDENT_EXACT_TREE_PASS"
-LANE4A_INDEPENDENT_VERIFIER = "52d8425a-9193-4142-ba02-c49d7a84705f"
+LANE4A_INDEPENDENT_VERIFIER = "82b3c1b9-9617-49af-a465-b3d7ec89b15b"
 LANE4A_REMAINING_DEPENDENCY = (
-    "Lane 1 integration of published Lane 4A v6 "
+    "Lane 1 integration of published Lane 4A v7 "
     f"{LANE4A_OBSERVED_COMMIT} / {LANE4A_OBSERVED_TREE}."
 )
 

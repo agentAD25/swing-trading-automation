@@ -107,7 +107,7 @@ def _enable_isolated_policy(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_dependency_identities_are_the_frozen_candidates() -> None:
-    assert LANE4A_OBSERVED_COMMIT == "72b0470b7801584492f475ca0b869bf4581ba436"
+    assert LANE4A_OBSERVED_COMMIT == "b1785bfc851c13638013af5d8aac5573b48398d0"
     assert LANE4_OBSERVED_COMMIT == SUPPORT_LANE4
     assert LANE2_PRODUCER_COMMIT == SUPPORT_LANE2
     assert LANE2_PRODUCER_COMMIT == "dc776a96eb5ea22fd259819e4d9abd606f89989b"
@@ -167,28 +167,37 @@ def test_policy_denied_reservation_and_release_fail_closed(pg_engine) -> None:
     assert released.value.reason == "CLOSE_CAPACITY_DENIED"
 
 
-def test_actual_combined_payload_is_rejected_by_lane2_parse(
+def test_actual_combined_payload_parse_succeeds_producer_identity_still_conflicts(
     pg_engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _enable_isolated_policy(monkeypatch)
     handoff, adapter, broker, _ = _run(pg_engine, "cc5prs01")
-    confirm = pytest.raises(Lane2ARejected)
-    with confirm as caught:
-        confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
-    assert caught.value.reason == "CLIENT_ORDER_ID_REJECTED"
     record = adapter.restart_view(handoff.source_instruction_id)
     assert record.client_order_id is not None
-    assert not str(record.client_order_id).startswith("lane2")
+    assert str(record.client_order_id).startswith("lane2")
     parent = broker.lookup(record.client_order_id)
     assert parent is not None
-    with pytest.raises(Lane2ARejected) as parsed:
+    from swingtrade.lane2a.close_capacity import authenticated_parent_observation
+
+    parsed = authenticated_parent_observation(
+        parent,
+        observed_at=NOW,
+        session_id=binding().session_id,
+        campaign_id=handoff.campaign_id,
+        account_id=handoff.account_id,
+    )
+    assert parsed.client_order_id == record.client_order_id
+    with pytest.raises(Lane2ARejected) as caught:
+        confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    assert caught.value.reason == "BROKER_IDENTITY_CONFLICT"
+    with pytest.raises(Lane2ARejected) as consumed:
         adapter.consume_close_capacity_after_parent_fill(
             handoff.source_instruction_id,
-            parent,
+            broker.lookup(record.client_order_id) or parent,
             account_id=handoff.account_id,
             campaign_id=handoff.campaign_id,
         )
-    assert parsed.value.reason == "CLIENT_ORDER_ID_REJECTED"
+    assert consumed.value.reason == "BROKER_IDENTITY_CONFLICT"
 
 
 def test_producer_identities_do_not_match_lane4a_admission(
@@ -231,15 +240,14 @@ def test_combined_identity_trace_keeps_lane4a_writer_ids(
     assert admission is not None
     record = adapter.restart_view(handoff.source_instruction_id)
     assert admission["intent_id"].startswith("intent_")
-    assert admission["client_order_id"].startswith("client_")
+    assert admission["client_order_id"].startswith("lane2")
     assert record.client_order_id == admission["client_order_id"]
     parent = broker.lookup(record.client_order_id or "")
     assert parent is not None
     assert parent["client_order_id"] == admission["client_order_id"]
-    assert not str(parent["client_order_id"]).startswith("lane2")
     with pytest.raises(Lane2ARejected) as caught:
         confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
-    assert caught.value.reason == "CLIENT_ORDER_ID_REJECTED"
+    assert caught.value.reason == "BROKER_IDENTITY_CONFLICT"
     recovered = adapter.restart_view(handoff.source_instruction_id)
     assert recovered.client_order_id == admission["client_order_id"]
     assert recovered.filled_qty == Decimal("1")
@@ -631,3 +639,214 @@ def test_certified_lane2_producer_still_rejects_lane4a_client_ids() -> None:
             account_id="account_synthetic",
         )
     assert caught.value.reason == "CLIENT_ORDER_ID_REJECTED"
+
+
+def test_fresh_process_reconstructs_instruction_and_admission_identities(pg_engine) -> None:
+    handoff, adapter, broker, _ = _run(pg_engine, "cc5rid01")
+    confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    admission = stored_admission(pg_engine, handoff.approval_request_id)
+    assert admission is not None
+    fresh = _adapter(pg_engine)
+    recovered = fresh.recover_durable(handoff.source_instruction_id)
+    reconstructed = fresh.reconstruct_after_restart(handoff.source_instruction_id)
+    assert recovered.handoff.source_instruction_id == handoff.source_instruction_id
+    assert recovered.client_order_id == admission["client_order_id"]
+    assert recovered.outbox_id == admission["intent_id"]
+    assert recovered.outbox_id != handoff.source_instruction_id
+    assert reconstructed["instruction_id"] == handoff.source_instruction_id
+    assert reconstructed["client_order_id"] == admission["client_order_id"]
+    assert reconstructed["may_resubmit"] is False
+    assert reconstructed["authorizes_submission"] is False
+
+
+def test_remaining_position_blocks_unsafe_additional_close(pg_engine) -> None:
+    handoff, adapter, broker, _ = _run(pg_engine, "cc5rem01")
+    confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    open_position = adapter.read_position(handoff.source_instruction_id)
+    assert open_position.open_position == Decimal("1")
+    with pytest.raises(Lane2ARejected) as missing_broker:
+        adapter.require_additional_close_admission(
+            handoff.source_instruction_id,
+            Decimal("1"),
+            broker_position_qty=None,
+        )
+    assert missing_broker.value.reason == "POSITION_RECONCILIATION_REQUIRED"
+    with pytest.raises(Lane2ARejected) as mismatch:
+        adapter.require_additional_close_admission(
+            handoff.source_instruction_id,
+            Decimal("1"),
+            broker_position_qty=Decimal("0"),
+        )
+    assert mismatch.value.reason == "POSITION_RECONCILIATION_REQUIRED"
+    broker.partial_fill_leg(
+        adapter.restart_view(handoff.source_instruction_id).client_order_id or "",
+        "take_profit",
+        Decimal("0.4"),
+    )
+    partial = reconcile_protective_exits(handoff, adapter, broker)
+    assert partial.reason in {"EXIT_PARTIALLY_FILLED", "PARTIAL_EXIT"}
+    remaining = adapter.read_position(handoff.source_instruction_id)
+    assert remaining.open_position == Decimal("0.6")
+    observed = broker.observe_position()
+    assert observed == Decimal("0.6")
+    with pytest.raises(Lane2ARejected) as oversell:
+        adapter.require_additional_close_admission(
+            handoff.source_instruction_id,
+            Decimal("1"),
+            broker_position_qty=observed,
+        )
+    assert oversell.value.reason in {"OVERFILL_DENIED", "OVERSELL_DENIED"}
+    if remaining.remaining_available_exit_qty >= Decimal("0.6"):
+        admitted = adapter.require_additional_close_admission(
+            handoff.source_instruction_id,
+            Decimal("0.6"),
+            broker_position_qty=observed,
+        )
+        assert admitted.open_position == Decimal("0.6")
+    else:
+        with pytest.raises(Lane2ARejected) as outstanding:
+            adapter.require_additional_close_admission(
+                handoff.source_instruction_id,
+                Decimal("0.6"),
+                broker_position_qty=observed,
+            )
+        assert outstanding.value.reason in {
+            "OVERFILL_DENIED",
+            "UNSAFE_ADDITIONAL_CLOSE",
+        }
+    broker.partial_fill_leg(
+        adapter.restart_view(handoff.source_instruction_id).client_order_id or "",
+        "take_profit",
+        Decimal("1"),
+    )
+    parent = broker.lookup(
+        adapter.restart_view(handoff.source_instruction_id).client_order_id or ""
+    )
+    assert parent is not None
+    stored = broker.orders[str(parent["id"])]
+    legs = stored.get("legs")
+    assert isinstance(legs, list)
+    for item in legs:
+        if isinstance(item, dict) and item.get("leg") == "stop_loss":
+            item["status"] = "canceled"
+    closed = reconcile_protective_exits(handoff, adapter, broker)
+    assert closed.reason == "CLOSED"
+    assert broker.observe_position() == Decimal("0")
+    with pytest.raises(Lane2ARejected) as flat:
+        adapter.require_additional_close_admission(
+            handoff.source_instruction_id,
+            Decimal("1"),
+            broker_position_qty=broker.observe_position(),
+        )
+    assert flat.value.reason == "POSITION_ALREADY_CLOSED"
+    fresh = _adapter(pg_engine)
+    restarted = fresh.read_position(handoff.source_instruction_id)
+    assert restarted.open_position == Decimal("0")
+    with pytest.raises(Lane2ARejected) as restart_flat:
+        fresh.require_additional_close_admission(
+            handoff.source_instruction_id,
+            Decimal("1"),
+            broker_position_qty=Decimal("0"),
+        )
+    assert restart_flat.value.reason == "POSITION_ALREADY_CLOSED"
+
+
+def test_unknown_freeze_blocks_additional_close_and_does_not_resubmit(pg_engine) -> None:
+    uncertain = bound_handoff(pg_engine, "cc5ufz01", protected=True, timed=True)
+    adapter = _adapter(pg_engine)
+    broker = SyntheticLane2ABroker(fault="cancel_uncertain")
+    run_autonomous_protected_lifecycle(
+        uncertain,
+        now=NOW,
+        durability=adapter,
+        broker=broker,
+        grant=_grant(allow_timed_exit=True),
+    )
+    confirm_entry_fill(uncertain, adapter, broker, filled_qty=Decimal("1"))
+    from swingtrade.lane2a.lifecycle import manage_time_exit
+
+    with pytest.raises(Lane2ARejected) as frozen:
+        manage_time_exit(
+            uncertain,
+            adapter,
+            broker,
+            now=NOW,
+            observation=None,
+            grant=_grant(allow_timed_exit=True),
+        )
+    assert frozen.value.reason == "CANCEL_UNCERTAIN_FREEZE"
+    with pytest.raises(Lane2ARejected) as blocked:
+        adapter.require_additional_close_admission(
+            uncertain.source_instruction_id,
+            Decimal("1"),
+            broker_position_qty=broker.observe_position(),
+        )
+    assert blocked.value.reason in {
+        "UNSAFE_ADDITIONAL_CLOSE",
+        "POSITION_RECONCILIATION_REQUIRED",
+        "OVERFILL_DENIED",
+    }
+    frozen_view = adapter.restart_view(uncertain.source_instruction_id)
+    assert frozen_view.blocked_reason in {
+        "CANCEL_UNCERTAIN_FREEZE",
+        "EXECUTION_FROZEN",
+    }
+    fresh = _adapter(pg_engine)
+    reconstructed = fresh.restart_view(uncertain.source_instruction_id)
+    assert reconstructed.protection_state in {
+        "FROZEN",
+        "CANCEL_UNCERTAIN",
+        "UNRESOLVED",
+        "UNKNOWN",
+    }
+    assert reconstructed.blocked_reason in {
+        "CANCEL_UNCERTAIN_FREEZE",
+        "EXECUTION_FROZEN",
+    }
+    with pytest.raises(Lane2ARejected) as restart_blocked:
+        fresh.require_additional_close_admission(
+            uncertain.source_instruction_id,
+            Decimal("1"),
+            broker_position_qty=broker.observe_position(),
+        )
+    assert restart_blocked.value.reason == "UNSAFE_ADDITIONAL_CLOSE"
+    recovered = recover_autonomous_lifecycle(
+        uncertain,
+        fresh,
+        broker,
+        now=NOW,
+        grant=_grant(),
+    )
+    assert recovered.resubmit_permitted is False
+    assert len(broker.calls) == 1
+
+
+def test_close_capacity_conflict_is_not_swallowed_on_release(
+    pg_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enable_isolated_policy(monkeypatch)
+    handoff, adapter, broker, _ = _run(pg_engine, "cc5cfl01")
+    with pytest.raises(Lane2ARejected):
+        confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    record = adapter.restart_view(handoff.source_instruction_id)
+    parent = broker.lookup(record.client_order_id or "")
+    assert parent is not None
+    legs = [item for item in parent.get("legs", []) if isinstance(item, dict)]
+    child_id = str(legs[0]["id"])
+    adapter.reserve_close_capacity(
+        handoff.source_instruction_id,
+        role=f"child_{child_id}",
+        quantity=Decimal("1"),
+        broker_order_id=child_id,
+    )
+    with pytest.raises(Lane2ARejected) as conflict:
+        adapter.release_close_capacity(
+            handoff.source_instruction_id,
+            role=f"child_{child_id}",
+            quantity=Decimal("1"),
+            broker_order_id=child_id,
+            broker_status="canceled",
+        )
+    assert conflict.value.reason == "CLOSE_CAPACITY_CONFLICT"
+    recovered = adapter.recover_close_capacity_view(handoff.source_instruction_id)
+    assert recovered.reserved_quantity == "1"

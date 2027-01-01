@@ -609,6 +609,14 @@ def trigger_protective_leg(
         cumulative_qty=qty,
         execution_event=bool(filled_leg.get("fill_event_id")),
     )
+    observe_close = getattr(durability, "observe_close_capacity_children", None)
+    if callable(observe_close):
+        observe_close(
+            handoff.source_instruction_id,
+            parent,
+            account_id=handoff.account_id,
+            campaign_id=handoff.campaign_id,
+        )
     persist_durable_broker_held_exit(
         durability,
         handoff.source_instruction_id,
@@ -809,11 +817,29 @@ def _manage_exits(
         raise Lane2ARejected("SYNTHETIC_BOUNDARY_REQUIRED")
     if record.blocked_reason:
         return _result_from_record(record, reason="AMBIGUOUS_RESULT_NO_RESUBMIT")
-    _resolve_resting_protection(broker, record)
+    try:
+        _resolve_resting_protection(broker, record)
+    except Lane2ARejected as error:
+        if error.reason == "CANCEL_UNCERTAIN_FREEZE":
+            durability.persist_state(
+                handoff.source_instruction_id,
+                entry_state=record.entry_state,
+                protection_state="UNRESOLVED",
+                blocked_reason="CANCEL_UNCERTAIN_FREEZE",
+                remaining_qty=record.accounting.open_position,
+            )
+        raise
     if decision.close_quantity > record.accounting.remaining_available_exit_qty:
         raise Lane2ARejected("OVERFILL_DENIED")
     if record.accounting.open_position <= 0:
         return _result_from_record(record, reason="POSITION_ALREADY_CLOSED")
+    require_close = getattr(durability, "require_additional_close_admission", None)
+    if callable(require_close):
+        require_close(
+            handoff.source_instruction_id,
+            decision.close_quantity,
+            broker_position_qty=None if broker is None else broker.observe_position(),
+        )
     durability.persist_state(
         handoff.source_instruction_id,
         entry_state=record.entry_state,
@@ -1417,6 +1443,14 @@ def _release_canceled_sibling_reservation(
         reason="CANCELLED",
         observation_id=observation_id,
     )
+    observe_close = getattr(durability, "observe_close_capacity_children", None)
+    if callable(observe_close):
+        observe_close(
+            instruction_id,
+            parent,
+            account_id=str(parent.get("account_id") or ""),
+            campaign_id=str(parent.get("campaign_id") or ""),
+        )
     release_close = getattr(durability, "release_close_capacity", None)
     if callable(release_close):
         try:
@@ -1428,7 +1462,7 @@ def _release_canceled_sibling_reservation(
                 broker_status="canceled",
             )
         except Lane2ARejected as error:
-            if error.reason not in {"CLOSE_CAPACITY_DENIED", "CLOSE_CAPACITY_CONFLICT"}:
+            if error.reason != "CLOSE_CAPACITY_DENIED":
                 raise
 
 
@@ -1544,5 +1578,5 @@ def persist_durable_broker_held_exit(
                 broker_status="filled",
             )
         except Lane2ARejected as error:
-            if error.reason not in {"CLOSE_CAPACITY_DENIED", "CLOSE_CAPACITY_CONFLICT"}:
+            if error.reason != "CLOSE_CAPACITY_DENIED":
                 raise

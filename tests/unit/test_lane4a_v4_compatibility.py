@@ -74,7 +74,7 @@ def test_observed_lane4a_published_identity_is_attested() -> None:
     assert tree == LANE4A_OBSERVED_TREE
     assert v4_tree == LANE4A_HISTORICAL_V4_TREE
     types_src = _published("src/swingtrade/lane4a/types.py")
-    assert 'CONTRACT_VERSION = "lane4a.trade_completion.6"' in types_src
+    assert 'CONTRACT_VERSION = "lane4a.trade_completion.7"' in types_src
     current = _published("docs/CURRENT_STATE.md").splitlines()[1]
     assert "Independent exact-tree verification of this descendant is not claimed" in current
     v5_types = _git(

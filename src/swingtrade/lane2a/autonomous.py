@@ -255,6 +255,14 @@ def reconcile_protective_exits(
                 )
         try:
             _apply_leg_observation(record, chosen)
+            observe_close = getattr(durability, "observe_close_capacity_children", None)
+            if callable(observe_close):
+                observe_close(
+                    handoff.source_instruction_id,
+                    parent,
+                    account_id=handoff.account_id,
+                    campaign_id=handoff.campaign_id,
+                )
             persist_durable_broker_held_exit(
                 durability,
                 handoff.source_instruction_id,

@@ -140,6 +140,7 @@ def authenticated_parent_observation(
 ) -> Any:
     """Parse one already-fetched nested parent document. Does not open a socket."""
 
+    producer_module()
     observations = importlib.import_module("swingtrade.alpaca_paper_observations")
     broker_read = importlib.import_module("swingtrade.alpaca_paper_broker_read")
     body = dict(payload)
@@ -241,6 +242,21 @@ def release_protective_reservation(
         raise Lane2ARejected("CLOSE_CAPACITY_CONFLICT") from error
     except ledger.LedgerUnavailable as error:
         raise Lane2ARejected("CLOSE_CAPACITY_UNAVAILABLE") from error
+
+
+def stored_terminal_observation_id(
+    connection: object, parent_intent_id: str, reservation_id: str
+) -> str:
+    """Return the producer-written terminal observation id. Do not mint one."""
+
+    close = close_capacity_module()
+    latest = close._latest_terminal(connection, parent_intent_id, reservation_id)
+    if latest is None:
+        raise Lane2ARejected("CLOSE_CAPACITY_CONFLICT")
+    observation_id = str(latest.get("observation_id") or "")
+    if observation_id == "":
+        raise Lane2ARejected("CLOSE_CAPACITY_CONFLICT")
+    return observation_id
 
 
 def recover_parent_close_capacity(

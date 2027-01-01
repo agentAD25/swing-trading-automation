@@ -24,7 +24,7 @@ from swingtrade.lane2a.lane4a_consumer import Lane4AConsumerBinding
 
 URL_ENV = "LANE4A_DISPOSABLE_POSTGRES_URL"
 LANE4A_ROOT_ENV = "LANE4A_SOURCE_ROOT"
-DEFAULT_LANE4A_ROOT = Path(r"D:\SwingTrade\lane4a-v6-72b0470-readonly")
+DEFAULT_LANE4A_ROOT = Path(r"D:\SwingTrade\lane4a-b1785bf-readonly")
 DEFAULT_LANE2_ROOT = Path(r"D:\SwingTrade\lane2-dc776a96-readonly")
 DEFAULT_LANE4_ROOT = Path(r"D:\SwingTrade\lane4-5719eb2-readonly")
 LANE2_ROOT_ENV = "LANE2_SOURCE_ROOT"

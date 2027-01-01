@@ -4,109 +4,123 @@ Status: specialist defect packet. Not a contract change. Not integration
 approval. Lane 2A does not rewrite, truncate, regenerate, or accept a
 second identity.
 
-## Exact signatures
+This packet supersedes the `1a125d84` reproduction that failed
+`CLIENT_ORDER_ID_REJECTED`. Parent FAIL does not transfer. This packet
+does not claim producer-to-consumer certification.
 
-Lane 4A admission (`src/swingtrade/lane4a/admission.py`):
+## Consumed identity binding
 
-```
-intent_id = canonical_token("intent", receipt)
-client_order_id = canonical_token("client", intent_id)
-```
+Independently certified Lane 4A v7:
 
-`canonical_token` returns `{prefix}_{sha256[:24]}`.
+- Commit: `b1785bfc851c13638013af5d8aac5573b48398d0`
+- Tree: `a2afbf4fc17d930f05028082a5253b474e59628d`
+- Verifier: `82b3c1b9-9617-49af-a465-b3d7ec89b15b`
+- Verdict: `INDEPENDENT_EXACT_TREE_PASS`
+- Contract: `lane4a.trade_completion.7`
+- Identity construction: `lane4a.broker_identity.1`
 
-Lane 4A fill accounting (`src/swingtrade/lane4a/accounting.py`):
-
-```
-if event.role == "ENTRY" and event.client_order_id != str(row["client_order_id"]):
-    raise TradeCompletionDurabilityRejected("BROKER_IDENTITY_CONFLICT")
-```
-
-Lane 2 broker parse (`alpaca_paper_broker_read._lane2_id` /
-`parse_individual_order`):
+New admissions persist:
 
 ```
-if not _lane2_id(client):
-    raise BrokerReadError("CLIENT_ORDER_ID_REJECTED")
+intent_id = intent_<24 hex>
+writer_client_order_id = client_<24 hex>
+broker client_order_id = lane2 + sha256(material)[:32]
 ```
 
-`_lane2_id` requires a `lane2` prefix.
+The writer token stays on the PAPER intent and is not submitted.
+Historical `client_<24 hex>` rows remain intact. Lane 2A consumes the
+stored broker identity. It does not mint a second submission identity.
 
-Lane 2 writer identities (`alpaca_paper_lifecycle.identities`):
+Certified Lane 2 producer remains:
+
+- Commit: `dc776a96eb5ea22fd259819e4d9abd606f89989b`
+- Tree: `f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e`
+- Verifier: `e42dd5b1-e36c-4c88-b154-c82b58098e84`
+
+Uncertified Lane 2 successor `6353007bc33b83a1cf33b473978641f196ef258b`
+is not consumed. That tree still contains the same producer bind.
+
+## What now succeeds
+
+Certified Lane 2 `parse_individual_order` accepts a new Lane 4A v7
+admission `client_order_id`. Historical `client_<24 hex>` values remain
+`CLIENT_ORDER_ID_REJECTED`. Lane 2 parse was not weakened.
+
+Synthetic child order ids on the Lane 2A fixture now use hyphenated
+tokens so certified `_order_token` accepts them. That is fixture
+evidence, not a second submission identity.
+
+## Remaining producer bind
+
+Certified Lane 2 `_require_authenticated_observation` still requires:
 
 ```
-intent_id = _token("intent", identity)      # i + sha256[:20]
-writer_client = _token("client", identity)  # c + sha256[:20]
-broker_id = broker_client_order_id(identity)  # lane2 + identity
-```
-
-Lane 2 producer (`_require_authenticated_observation`):
-
-```
+expected_intent, _identity, expected_broker = identities(order)
 if expected_intent.intent_id != intent.intent_id or expected_broker != broker_client_order_id:
     raise GrantError("BROKER_IDENTITY_CONFLICT")
 ```
 
-## Failing tests
+Lane 2A passes the stored Lane 4A PAPER intent and the stored broker
+`client_order_id`. Those stored values are not Lane 2 `identities(order)`
+outputs. The identities need not have identical textual values. The
+required relationship is:
 
-- `tests/integration/test_lane2a_close_capacity_v5_postgres.py::test_actual_combined_payload_is_rejected_by_lane2_parse`
-  raises `CLIENT_ORDER_ID_REJECTED` against certified producer
-  `dc776a96eb5ea22fd259819e4d9abd606f89989b` /
-  `f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e`.
-- `tests/integration/test_lane2a_close_capacity_v5_postgres.py::test_certified_lane2_producer_still_rejects_lane4a_client_ids`
-  reproduces the same parse rejection on a synthetic Lane 4A-shaped
-  `client_` id.
-- `tests/integration/test_lane2a_close_capacity_v5_postgres.py::test_producer_identities_do_not_match_lane4a_admission`
-  shows that forging a `lane2` client id is not authenticated evidence.
+1. Stored admission broker `client_order_id` is the single provider
+   submission identity.
+2. Authenticated parse of that stored identity succeeds.
+3. Producer receipts bind to the stored admission `intent_id` and stored
+   broker `client_order_id`.
+4. Restart reconstructs those stored values.
 
-These rejection tests are blocker evidence. They are not combined
-acceptance.
+Lane 2A cannot rewrite the stored admission to Lane 2 writer tokens.
+Lane 2A cannot pass a forged `identities(order)` alias.
 
-## Synthetic identity examples
+## Reproduction
 
-Lane 4A, receipt `synth_approval_receipt_01`:
+Exclusive disposable PostgreSQL `lane2a_p0_exclusive` on
+`127.0.0.1:55434`. Isolated policy enabled in-process only.
 
-- admission `intent_id`: `intent_3d9b791ae181b9db7afd53a5`
-- writer `client_order_id`: `client_8c298405a96f34981688d6a5`
+Test:
+`tests/integration/test_lane2a_close_capacity_v5_postgres.py::test_actual_combined_payload_parse_succeeds_producer_identity_still_conflicts`
 
-Lane 2, instruction identity `synthinstructionidentity01`:
+Observed diagnostic on suffix `cc5dbg02`:
 
-- writer `intent_id`: `ie510ab62dc5cabd2f062`
-- writer `client_order_id`: `cf1a7499957b75e242508`
-- broker `client_order_id`: `lane2synthinstructionidentity01`
-- Lane 4 storage token: `caef5d2f6cf63f4c39ec6`
+- Stored admission `intent_id`: `intent_6eaba3745d438859e5a635d6`
+- Stored broker / record / parent / parsed `client_order_id`:
+  `lane2c3dd0d81ff68f038babe766a77746937`
+- PAPER writer `client_order_id`: `client_59a4d24eec010eb299a6f6a7`
+- Parent broker order id: `synth-1`
+- Child ids: `synth-1-take-profit`, `synth-1-stop-loss`
+- Lane 2 `identities(order).intent_id`: `i49c81ad440ae3850ff61`
+- Lane 2 `identities(order)` broker id:
+  `lane2a16f4a8ef319de2b8fc5d400461d25c4c3da90567f76d636e7c1c9e099746e06`
+- `INTENT_MATCH`: false
+- `BROKER_MATCH`: false
+- `confirm_entry_fill`: `BROKER_IDENTITY_CONFLICT`
+- Durable fill after the conflict: `1`
 
-The Lane 4A writer client id does not start with `lane2`. The Lane 4A
-admission intent id is not the Lane 2 writer intent id.
+Parent FILL remains durable. Producer receipts are not persisted.
+Reservations from authenticated producer receipts are not created.
+`may_resubmit` remains false. No second identity is submitted.
 
-## Expected invariant
+## Owners
 
-One durable parent identity must survive approval, Lane 4A admission,
-broker acknowledgment, authenticated Lane 2 parse, receipt production,
-Lane 4 reservation/release, restart, and reconciliation.
+- Lane 4A owns admission identity generation. v7 is independently
+  certified for parseable `lane2` broker ids.
+- Lane 2 owns `persist_authenticated_broker_receipts` and
+  `_require_authenticated_observation`. The remaining bind is Lane 2
+  producer-owned.
+- Lane 2A owns consumer wiring only. No Lane 2A-owned identity rewrite
+  is contract-safe.
 
-Accepted Lane 2 production already separates writer tokens from the
-Alpaca `lane2` broker client id. Accepted Lane 4A v6 stores one
-`client_order_id` and requires ENTRY fills to reuse that stored value.
-No accepted contract authorizes Lane 2A to submit a second broker
-identity, rewrite the Lane 4A writer id, or treat a forged `lane2` id as
-proof.
-
-## Proposed owners
-
-- Lane 4A owns admission `intent_id` / `client_order_id` generation and
-  ENTRY fill identity binding.
-- Lane 2 owns `parse_individual_order`, `identities()`, and
-  `persist_authenticated_broker_receipts` identity checks.
-- Lane 1 owns cross-lane reconciliation if those accepted contracts
-  remain incompatible.
-- Lane 2A owns consumer wiring only. No Lane 2A-owned correction is
-  contract-safe.
+Direct Lane 2 handoff:
+`docs/lane2a/LANE2_PRODUCER_IDENTITY_HANDOFF.md`
 
 ## Why Lane 2A did not patch this
 
-Submitting `_client_id()` `lane2` values would accept a second identity
-and would still fail Lane 4A ENTRY binding. Rewriting the durable Lane 4A
-client id would transform an accepted admission identity. Weakening
-`parse_individual_order` would trust caller input. Dual-writing a Lane 2
-paper intent would create a second parent identity.
+Rewriting stored `intent_id` or broker `client_order_id` would transform
+an accepted admission. Passing Lane 2 `identities(order)` outputs as if
+they were the stored admission would create a second identity.
+Weakening parse would trust caller input. Entering the producer context
+would not change the bind. Dual-writing a Lane 2 paper intent would
+create a second parent identity.

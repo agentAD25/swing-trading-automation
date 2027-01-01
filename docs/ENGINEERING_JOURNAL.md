@@ -3,6 +3,55 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2027-01-01 — Lane 2A v7 identity consumption and remaining producer bind
+
+### Scope
+
+Finish remaining Lane 2A-owned close-capacity.5 consumer work, consume
+independently certified Lane 4A v7 identity binding, and reattest the
+combined producer-to-consumer path. Do not rewrite identities, weaken
+broker parsing, consume uncertified Lane 2 `6353007`, or edit another
+lane's typing errors. This entry does not submit a PAPER order, does not
+mutate operational PostgreSQL, does not activate a scheduler, and does
+not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A `1a125d84f95f3229dee44423a252177854c19445` /
+  `83b6716176b5c4b73763ff9e5226910530909bfe`. Independent verifier
+  `1cc53ae2-0b39-4d6b-b210-e646e56cc36f` failed that tree. The FAIL does
+  not transfer.
+- Certified Lane 2 producer `dc776a96eb5ea22fd259819e4d9abd606f89989b` /
+  `f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e`.
+- Lane 4 `5719eb27203596de4a026904acdaf847ab4a0768` /
+  `8ba86687b238fd239cb79fd939d244e339fa2787`.
+- Certified Lane 4A v7 `b1785bfc851c13638013af5d8aac5573b48398d0` /
+  `a2afbf4fc17d930f05028082a5253b474e59628d`, verifier
+  `82b3c1b9-9617-49af-a465-b3d7ec89b15b`. Origin remains v6 `72b0470`.
+- Canonical main `05a40c4e769464d89ac2b4b21f2641ec38328045` /
+  `509ee0ac6a40bec47c058cd01ebf5019baa84afb`. This branch was not rebased.
+- Lane 2A-owned corrections: conflict propagation, OCO coverage-group
+  binding, reservation ids on producer observations, stored terminal
+  observation release, remaining-position gate, UNKNOWN freeze
+  reconstruction, certified observation-class bind, and parseable
+  synthetic child ids.
+- Certified parse of a new Lane 4A v7 `lane2` admission identity now
+  succeeds. Historical `client_<24 hex>` remains
+  `CLIENT_ORDER_ID_REJECTED`.
+- Combined producer persist still raises `BROKER_IDENTITY_CONFLICT`.
+  Diagnostic suffix `cc5dbg02`: stored intent
+  `intent_6eaba3745d438859e5a635d6`, stored broker
+  `lane2c3dd0d81ff68f038babe766a77746937`, Lane 2 identities
+  `i49c81ad440ae3850ff61` /
+  `lane2a16f4a8ef319de2b8fc5d400461d25c4c3da90567f76d636e7c1c9e099746e06`.
+- Direct Lane 2 handoff:
+  `docs/lane2a/LANE2_PRODUCER_IDENTITY_HANDOFF.md`.
+- Required suites: 218 passed, 0 failed, 0 skipped. The 18 historical
+  mismatch reproductions passed. Ruff passed. Clean
+  `py -3 -m mypy src/swingtrade/lane2a --strict` still reports 34
+  inherited followed-import errors.
+- Combined producer-to-consumer certification is not claimed.
+
 ## 2027-01-01 — Lane 2A producer identity and clean-tree certification attempt
 
 ### Scope

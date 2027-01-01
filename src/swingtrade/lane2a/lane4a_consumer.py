@@ -27,7 +27,6 @@ from swingtrade.lane2a.close_capacity import (
     CLOSE_CAPACITY_CONTRACT,
     authenticated_parent_observation,
     close_capacity_module,
-    close_observation_id,
     close_reservation_id,
     paper_intent_from_parent,
     persist_producer_receipts,
@@ -36,6 +35,7 @@ from swingtrade.lane2a.close_capacity import (
     recover_parent_close_capacity,
     release_protective_reservation,
     require_parent_close_capacity_reconciled,
+    stored_terminal_observation_id,
 )
 from swingtrade.lane2a.contract import (
     ApprovedTradeHandoff,
@@ -439,6 +439,32 @@ class Lane4ADurabilityAdapter:
         if entry_state == "UNKNOWN":
             self.persist_unknown(instruction_id)
             handled = True
+        if blocked_reason == "CANCEL_UNCERTAIN_FREEZE":
+            self.persist_protection_event(
+                instruction_id,
+                kind="CANCEL_UNCERTAIN",
+                payload={"reason": "CANCEL_UNCERTAIN_FREEZE"},
+            )
+            self.persist_protection_event(
+                instruction_id,
+                kind="FROZEN",
+                payload={"reason": "CANCEL_UNCERTAIN_FREEZE"},
+            )
+            for reservation_id in (
+                f"{instruction_id}:stop",
+                f"{instruction_id}:target",
+            ):
+                try:
+                    self.hold_unknown_exit(instruction_id, reservation_id=reservation_id)
+                except Exception as error:
+                    code = getattr(error, "reason", None) or getattr(error, "code", None)
+                    if code not in {
+                        "EXIT_RESERVATION_ABSENT",
+                        "EXIT_INTENT_TERMINAL",
+                        "RESERVATION_ABSENT",
+                    }:
+                        raise
+            handled = True
         if isinstance(fill_id, str) and fill_id != "" and qty > 0:
             if broker_order_id == "":
                 raise Lane2ARejected("FILL_EVENT_IDENTITY_REQUIRED")
@@ -599,6 +625,12 @@ class Lane4ADurabilityAdapter:
         blocked = self._blocked_reasons.get(instruction_id)
         if position.execution_frozen:
             blocked = "EXECUTION_FROZEN"
+        if protected is not None and str(protected.protection_state) in {
+            "FROZEN",
+            "CANCEL_UNCERTAIN",
+            "UNKNOWN",
+        }:
+            blocked = blocked or "CANCEL_UNCERTAIN_FREEZE"
         protection_state = "UNPROTECTED"
         closed = False
         terminal = False
@@ -1330,17 +1362,102 @@ class Lane4ADurabilityAdapter:
         )
         if not receipts:
             raise Lane2ARejected("BROKER_EVIDENCE_REQUIRED")
+        coverage_group = ""
+        coverage_verified = False
+        if str(getattr(observation, "order_class", "") or "") == "oco":
+            coverage_group = str(observation.broker_order_id)
+            coverage_verified = True
         reserved: list[Any] = []
+        reservation_ids: dict[str, str] = {}
         for receipt in receipts:
+            role = f"child_{receipt.broker_order_id}"
             reserved.append(
                 self.reserve_close_capacity(
                     instruction_id,
-                    role=f"child_{receipt.broker_order_id}",
+                    role=role,
                     quantity=Decimal(str(receipt.quantity)),
                     broker_order_id=str(receipt.broker_order_id),
+                    coverage_group=coverage_group,
+                    coverage_verified=coverage_verified,
                 )
             )
+            reservation_ids[str(receipt.broker_order_id)] = close_reservation_id(
+                instruction_id, role
+            )
+
+        def _terminal_receipts(connection: Connection) -> tuple[Any, ...]:
+            return persist_producer_receipts(
+                connection,
+                order=order,
+                intent=intent,
+                digest=identity_holder["admission_digest"],
+                observation=observation,
+                broker_client_order_id=str(observation.client_order_id),
+                reservation_ids=reservation_ids,
+            )
+
+        self._transact(_terminal_receipts, handoff_id=self._require_handoff_id(instruction_id))
         return tuple(reserved)
+
+    def observe_close_capacity_children(
+        self,
+        instruction_id: str,
+        broker_payload: Mapping[str, object],
+        *,
+        account_id: str,
+        campaign_id: str,
+    ) -> tuple[Any, ...]:
+        """Re-observe authenticated children and persist producer terminal receipts."""
+
+        if not policy_accepted():
+            return ()
+        identity_holder: dict[str, str] = {}
+
+        def _parent(connection: Connection) -> dict[str, Any]:
+            identity = self._close_parent_identity(connection, instruction_id)
+            identity_holder.update(identity)
+            paper = importlib.import_module("swingtrade.execution_ledger_paper")
+            found = paper._find_intent(connection, identity["intent_id"])
+            if found is None:
+                raise Lane2ARejected("DURABLE_ADMISSION_REQUIRED")
+            return dict(found)
+
+        parent = self._transact(_parent, handoff_id=self._require_handoff_id(instruction_id))
+        bound_account = account_id or self._binding.account_namespace
+        bound_campaign = campaign_id or self._binding.campaign_id
+        observation = authenticated_parent_observation(
+            _nested_parse_body(broker_payload, observed_at=self._now()),
+            observed_at=self._now(),
+            session_id=self._binding.session_id,
+            campaign_id=bound_campaign,
+            account_id=bound_account,
+        )
+        intent = paper_intent_from_parent(parent)
+        order = _producer_order(
+            intent,
+            account_id=bound_account,
+            campaign_id=bound_campaign,
+            session_id=self._binding.session_id,
+        )
+        reservation_ids = {
+            str(leg.broker_order_id): close_reservation_id(
+                instruction_id, f"child_{leg.broker_order_id}"
+            )
+            for leg in getattr(observation, "nested_legs", ())
+        }
+
+        def _receipts(connection: Connection) -> tuple[Any, ...]:
+            return persist_producer_receipts(
+                connection,
+                order=order,
+                intent=intent,
+                digest=identity_holder["admission_digest"],
+                observation=observation,
+                broker_client_order_id=str(observation.client_order_id),
+                reservation_ids=reservation_ids,
+            )
+
+        return self._transact(_receipts, handoff_id=self._require_handoff_id(instruction_id))
 
     def reserve_close_capacity(
         self,
@@ -1379,20 +1496,28 @@ class Lane4ADurabilityAdapter:
         coverage_verified: bool = False,
     ) -> Any:
         close = close_capacity_module()
-        observation_id = close_observation_id(
-            instruction_id, broker_order_id, broker_status, "release"
-        )
 
         def _write(connection: Connection) -> Any:
             identity = self._close_parent_identity(connection, instruction_id)
+            reservation_id = close_reservation_id(instruction_id, role)
             reservation = close.CloseReservation(
-                reservation_id=close_reservation_id(instruction_id, role),
+                reservation_id=reservation_id,
                 parent_intent_id=identity["intent_id"],
                 quantity=quantity,
                 coverage_group=coverage_group,
                 coverage_verified=coverage_verified,
                 broker_order_id=broker_order_id,
                 account_binding=self._binding.account_binding,
+            )
+            if not policy_accepted():
+                return release_protective_reservation(
+                    connection,
+                    reservation,
+                    broker_status=broker_status,
+                    observation_id=reservation_id,
+                )
+            observation_id = stored_terminal_observation_id(
+                connection, identity["intent_id"], reservation_id
             )
             return release_protective_reservation(
                 connection,
@@ -1414,6 +1539,50 @@ class Lane4ADurabilityAdapter:
             )
 
         return self._transact(_read, handoff_id=self._require_handoff_id(instruction_id))
+
+    def require_additional_close_admission(
+        self,
+        instruction_id: str,
+        quantity: Decimal,
+        *,
+        broker_position_qty: Decimal | None,
+    ) -> Any:
+        """Refuse another close unless authenticated remaining position allows it."""
+
+        record = self.restart_view(instruction_id)
+        if record.blocked_reason in {
+            "EXECUTION_FROZEN",
+            "POSITION_RECONCILIATION_REQUIRED",
+            "CANCEL_UNCERTAIN_FREEZE",
+        }:
+            raise Lane2ARejected("UNSAFE_ADDITIONAL_CLOSE")
+        if record.protection_state in {"FROZEN", "CANCEL_UNCERTAIN", "UNKNOWN"}:
+            raise Lane2ARejected("UNSAFE_ADDITIONAL_CLOSE")
+        position = self.read_position(instruction_id)
+        if position.execution_frozen:
+            raise Lane2ARejected("UNSAFE_ADDITIONAL_CLOSE")
+        if position.open_position <= 0:
+            raise Lane2ARejected("POSITION_ALREADY_CLOSED")
+        if broker_position_qty is None:
+            raise Lane2ARejected("POSITION_RECONCILIATION_REQUIRED")
+        if broker_position_qty != position.open_position:
+            raise Lane2ARejected("POSITION_RECONCILIATION_REQUIRED")
+        if quantity <= 0 or quantity > position.remaining_available_exit_qty:
+            raise Lane2ARejected("OVERFILL_DENIED")
+        if quantity > position.open_position or quantity > broker_position_qty:
+            raise Lane2ARejected("OVERSELL_DENIED")
+        if policy_accepted():
+            view = self.recover_close_capacity_view(instruction_id)
+            remaining = Decimal(str(view.remaining_close_quantity))
+            reserved = Decimal(str(view.reserved_quantity))
+            unresolved = Decimal(str(view.unresolved_quantity))
+            if unresolved > 0:
+                raise Lane2ARejected("UNSAFE_ADDITIONAL_CLOSE")
+            if quantity > remaining + reserved:
+                raise Lane2ARejected("OVERSELL_DENIED")
+            if quantity > broker_position_qty:
+                raise Lane2ARejected("OVERSELL_DENIED")
+        return position
 
     def _close_parent_identity(
         self, connection: Connection, instruction_id: str

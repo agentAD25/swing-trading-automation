@@ -296,8 +296,8 @@ class SyntheticLane2ABroker:
                     "qty": qty,
                     "limit_price": take.get("limit_price"),
                     "filled_qty": "0",
-                    "id": f"{parent_id}:take_profit",
-                    "client_order_id": f"{parent_client}:take_profit",
+                    "id": f"{parent_id}-take-profit",
+                    "client_order_id": f"{parent_client}-take-profit",
                 }
             )
         if isinstance(stop, dict):
@@ -308,8 +308,8 @@ class SyntheticLane2ABroker:
                     "qty": qty,
                     "stop_price": stop.get("stop_price"),
                     "filled_qty": "0",
-                    "id": f"{parent_id}:stop_loss",
-                    "client_order_id": f"{parent_client}:stop_loss",
+                    "id": f"{parent_id}-stop-loss",
+                    "client_order_id": f"{parent_client}-stop-loss",
                 }
             )
         order["legs"] = legs
