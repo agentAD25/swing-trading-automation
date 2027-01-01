@@ -1,4 +1,4 @@
-"""Lane 2A consumption of Lane 4 close-capacity.5 and Lane 2 receipts.
+"""Lane 2A consumption of Lane 4 close-capacity.7 and Lane 2 receipts.
 
 This module calls the published typed APIs. It does not create a reservation
 ledger, enter the Lane 4 producer context, or treat caller-supplied child
@@ -10,21 +10,22 @@ from __future__ import annotations
 import hashlib
 import importlib
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 from swingtrade.lane2a.errors import Lane2ARejected
 
-CLOSE_CAPACITY_CONTRACT = "lane4.close_capacity.5"
+CLOSE_CAPACITY_CONTRACT = "lane4.close_capacity.7"
 PRODUCER_CONTRACT = "lane2.close_capacity.v5.producer.1"
-LANE4_OBSERVED_COMMIT = "5719eb27203596de4a026904acdaf847ab4a0768"
-LANE4_OBSERVED_TREE = "8ba86687b238fd239cb79fd939d244e339fa2787"
-LANE4_CLOSE_BLOB = "b1a53a43aaeacf90568c4ff12989f469573aec05"
-LANE2_PRODUCER_COMMIT = "50ee3356aab3a918215538584b3b172751827158"
-LANE2_PRODUCER_TREE = "d79fd7d6392375af7b5bb59b0ed4a8ef513ef9b9"
-LANE2_PRODUCER_CLOSE_BLOB = "b1a53a43aaeacf90568c4ff12989f469573aec05"
+LANE4_OBSERVED_COMMIT = "24b2b7fafe19b20f49a6dff450ab9236dfc3b87f"
+LANE4_OBSERVED_TREE = "9c9886a75f37a5f4498b3d0330a34f4d8da67ba3"
+LANE4_CLOSE_BLOB = "420c6b68af97f677d1a0c666c77aa9b59a9722e6"
+LANE2_PRODUCER_COMMIT = "63d0f19f49c4ec0162b9642cefa58944501da8ed"
+LANE2_PRODUCER_TREE = "64f8b83a1a00d212d6e0e520212e5dbf9f708f19"
+LANE2_PRODUCER_CLOSE_BLOB = "420c6b68af97f677d1a0c666c77aa9b59a9722e6"
 LANE4_PRODUCER_CERTIFIED_PARENT = "22ebe0859ad02b70e761a130b2130b9915c3cb01"
+_NATIVE_GROUP_CLASSES = frozenset({"oco", "bracket"})
 
 
 def close_capacity_module() -> Any:
@@ -79,7 +80,7 @@ def producer_module() -> Any:
     import os
 
     bind_lane2_producer_modules(
-        os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-50ee335-readonly")
+        os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-63d0f19-readonly")
     )
     try:
         producer = importlib.import_module("swingtrade.alpaca_paper_close_capacity_producer")
@@ -164,20 +165,29 @@ def durable_oco_coverage(
     parent_intent_id: str,
     parent_broker_order_id: str,
 ) -> tuple[str, bool]:
-    """Share close coverage only from persisted nested OCO receipts.
+    """Share close coverage only from authenticated nested OCO or bracket receipts.
 
-    Bracket and OTO nested observations keep an empty coverage group under
-    close-capacity.5. Caller groups and two independent SELL reservations
-    are not native OCO proof.
+    Close-capacity.7 looks up nested OCO by coverage group and nested bracket
+    receipts whose stored coverage group remains empty, using the parent
+    broker order id as the reservation coverage group. Caller groups, rewritten
+    order classes, and two independent SELL reservations are not native proof.
     """
 
     close = close_capacity_module()
-    nested = close._latest_nested(connection, parent_intent_id, parent_broker_order_id)
+    nested = close._latest_native_coverage(
+        connection, parent_intent_id, parent_broker_order_id
+    )
     if nested is None:
         return "", False
-    if str(nested.get("order_class") or "") != "oco":
+    order_class = str(nested.get("order_class") or "")
+    if order_class not in _NATIVE_GROUP_CLASSES:
         return "", False
-    if str(nested.get("coverage_group") or "") != parent_broker_order_id:
+    if str(nested.get("parent_broker_order_id") or "") != parent_broker_order_id:
+        return "", False
+    coverage_group = str(nested.get("coverage_group") or "")
+    if order_class == "oco" and coverage_group != parent_broker_order_id:
+        return "", False
+    if order_class == "bracket" and coverage_group != "":
         return "", False
     children = tuple(str(item) for item in nested.get("child_broker_order_ids", ()))
     if len(children) != 2 or len(set(children)) != 2:
@@ -270,6 +280,44 @@ def release_protective_reservation(
         raise Lane2ARejected("CLOSE_CAPACITY_CONFLICT") from error
     except ledger.LedgerUnavailable as error:
         raise Lane2ARejected("CLOSE_CAPACITY_UNAVAILABLE") from error
+
+
+def later_observation_time(
+    connection: object, parent_intent_id: str, proposed: datetime
+) -> datetime:
+    """Keep later receipts strictly after durable child and nested stamps."""
+
+    close = close_capacity_module()
+    latest = ""
+    for prefix in (
+        f"v1:paper_cchh:{parent_intent_id}:",
+        f"v1:paper_cnst:{parent_intent_id}:",
+    ):
+        for document in close._range_documents(connection, prefix):
+            stamp = str(document.get("observed_at") or "")
+            if stamp > latest:
+                latest = stamp
+    if latest == "":
+        return proposed
+    stored = datetime.strptime(latest, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=proposed.tzinfo)
+    if proposed <= stored:
+        return stored + timedelta(seconds=1)
+    return proposed
+
+
+def stored_release_document(
+    connection: object, parent_intent_id: str, reservation_id: str
+) -> dict[str, Any] | None:
+    close = close_capacity_module()
+    for document in close._range_documents(
+        connection, f"v1:paper_crrl:{parent_intent_id}:"
+    ):
+        if (
+            document.get("kind") == "CLOSE_RESERVATION_RELEASE"
+            and str(document.get("reservation_id") or "") == reservation_id
+        ):
+            return dict(document)
+    return None
 
 
 def stored_terminal_observation_id(

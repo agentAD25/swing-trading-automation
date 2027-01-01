@@ -25,14 +25,14 @@ from swingtrade.lane2a.lane4a_consumer import Lane4AConsumerBinding
 URL_ENV = "LANE4A_DISPOSABLE_POSTGRES_URL"
 LANE4A_ROOT_ENV = "LANE4A_SOURCE_ROOT"
 DEFAULT_LANE4A_ROOT = Path(r"D:\SwingTrade\lane4a-b63e698-readonly")
-DEFAULT_LANE2_ROOT = Path(r"D:\SwingTrade\lane2-50ee335-readonly")
-DEFAULT_LANE4_ROOT = Path(r"D:\SwingTrade\lane4-5719eb2-readonly")
+DEFAULT_LANE2_ROOT = Path(r"D:\SwingTrade\lane2-63d0f19-readonly")
+DEFAULT_LANE4_ROOT = Path(r"D:\SwingTrade\lane4-bracket-indep-24b2b7f")
 LANE2_ROOT_ENV = "LANE2_SOURCE_ROOT"
 LANE4_ROOT_ENV = "LANE4_SOURCE_ROOT"
-LANE2_OBSERVED_COMMIT = "50ee3356aab3a918215538584b3b172751827158"
-LANE2_OBSERVED_TREE = "d79fd7d6392375af7b5bb59b0ed4a8ef513ef9b9"
-LANE4_OBSERVED_COMMIT = "5719eb27203596de4a026904acdaf847ab4a0768"
-LANE4_OBSERVED_TREE = "8ba86687b238fd239cb79fd939d244e339fa2787"
+LANE2_OBSERVED_COMMIT = "63d0f19f49c4ec0162b9642cefa58944501da8ed"
+LANE2_OBSERVED_TREE = "64f8b83a1a00d212d6e0e520212e5dbf9f708f19"
+LANE4_OBSERVED_COMMIT = "24b2b7fafe19b20f49a6dff450ab9236dfc3b87f"
+LANE4_OBSERVED_TREE = "9c9886a75f37a5f4498b3d0330a34f4d8da67ba3"
 FORBIDDEN_PORTS = {5432, 5433, 55433}
 NOW = datetime(2026, 12, 24, 15, 0, tzinfo=UTC)
 EXPIRES = NOW + timedelta(hours=4)
@@ -78,7 +78,7 @@ def _insert_package_root(root: Path, *, after_lane2a: bool) -> None:
 
 
 def bind_lane4_close_capacity_v5(root: Path) -> None:
-    """Bind close-capacity.5 without shadowing the certified Lane 4A package."""
+    """Bind close-capacity.7 without shadowing the certified Lane 4A package."""
 
     import importlib.util
 
@@ -92,12 +92,12 @@ def bind_lane4_close_capacity_v5(root: Path) -> None:
     module = importlib.util.module_from_spec(spec)
     sys.modules["swingtrade.execution_ledger_paper_close"] = module
     spec.loader.exec_module(module)
-    if getattr(module, "CONTRACT_VERSION", None) != "lane4.close_capacity.5":
+    if getattr(module, "CONTRACT_VERSION", None) != "lane4.close_capacity.7":
         raise AssertionError("LANE4_CLOSE_CAPACITY_CONTRACT_MISMATCH")
 
 
 def extend_lane4_package_path() -> Path:
-    """Attest Lane 4 close-capacity.5 and bind that module only."""
+    """Attest Lane 4 close-capacity.7 and bind that module only."""
 
     root = Path(os.environ.get(LANE4_ROOT_ENV, str(DEFAULT_LANE4_ROOT)))
     close = root / "src" / "swingtrade" / "execution_ledger_paper_close.py"

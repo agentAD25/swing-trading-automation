@@ -3,6 +3,46 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2027-01-01 — Lane 2A consumes certified producer 63d0f19 and close-capacity.7
+
+### Scope
+
+Refresh PR #202, consume the latest independently certified Lane 2
+producer compatible with v8 identity, consume independently certified
+Lane 4 close-capacity.7 native bracket coverage, and preserve prior
+FAIL/PASS records without transferring them. This entry does not submit
+a PAPER order, does not mutate operational PostgreSQL, and does not
+authorize `LIVE`.
+
+### Evidence
+
+- Parent `90d36f2a04e36a4582394a3fdfbe99b621613c75` /
+  `f902c470c638750b6d043992bf7e78e02e6ee911`. Independent verifier
+  `10868c88-9a28-4865-820e-bfa1220345cf` returned
+  `INDEPENDENT_EXACT_TREE_FAIL`. That FAIL does not transfer.
+- PR #202 is `63d0f19f49c4ec0162b9642cefa58944501da8ed` /
+  `64f8b83a1a00d212d6e0e520212e5dbf9f708f19`. Independent verifier
+  `eab75e32-5017-4573-8880-a98cdd90b9ca` returned
+  `INDEPENDENT_EXACT_TREE_PASS`. Parent `50ee335` PASS does not
+  transfer.
+- `535386e7` persist still requires `.1` broker equality.
+  `50ee335` and `63d0f19` bind a stored admission after durable proof.
+  A `lane2` prefix is not proof. Historical IDs were not rewritten.
+- Independently certified Lane 4 `.7` is `24b2b7` /
+  `9c9886a7`, verifier `25d435fb-5bcd-4492-bde6-ec79f66084c8`.
+  Origin tip `70e010a` is docs-only and uncertified. Close blob remains
+  `420c6b68`.
+- Nested receipts remain `bracket` with empty coverage group. Isolated
+  consume shares authenticated coverage. Reserved quantity remains 1.
+  Independent SELL reservations still conflict.
+- Policy-denied and isolated-policy stop and target cases observed
+  synthetic exit fill, sibling cancellation, flat positions, and
+  durable terminal closure.
+- Required suites: 229 passed, 0 failed, 0 skipped. Ruff passed.
+  Clean strict mypy still reports two Lane 3 errors.
+- Protected PostgreSQL acceptance is not independently verified.
+  Production route remains closed.
+
 ## 2027-01-01 — Lane 2A v8 identity consumption and remaining bracket coverage
 
 ### Scope

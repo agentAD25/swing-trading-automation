@@ -13,7 +13,7 @@ from __future__ import annotations
 import importlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from types import ModuleType
 from typing import Any, TypeVar
@@ -29,6 +29,7 @@ from swingtrade.lane2a.close_capacity import (
     close_capacity_module,
     close_reservation_id,
     durable_oco_coverage,
+    later_observation_time,
     paper_intent_from_parent,
     persist_producer_receipts,
     policy_accepted,
@@ -36,6 +37,7 @@ from swingtrade.lane2a.close_capacity import (
     recover_parent_close_capacity,
     release_protective_reservation,
     require_parent_close_capacity_reconciled,
+    stored_release_document,
     stored_terminal_observation_id,
 )
 from swingtrade.lane2a.contract import (
@@ -150,6 +152,17 @@ class Lane4ADurabilityAdapter:
         self._exit_intents: dict[str, dict[str, str]] = {}
         self._oco_observations: dict[str, BrokerNativeOcoObservation] = {}
         self._blocked_reasons: dict[str, str] = {}
+        self._last_observation_time: datetime | None = None
+
+    def _observation_time(self) -> datetime:
+        """Stamp broker receipts so later child status cannot share a timestamp."""
+
+        current = self._now()
+        last = self._last_observation_time
+        if last is not None and current <= last:
+            current = last + timedelta(seconds=1)
+        self._last_observation_time = current
+        return current
 
     @property
     def account_binding(self) -> str:
@@ -1333,9 +1346,17 @@ class Lane4ADurabilityAdapter:
             return dict(found)
 
         parent = self._transact(_parent, handoff_id=self._require_handoff_id(instruction_id))
+        observed_at = self._transact(
+            lambda connection: later_observation_time(
+                connection,
+                identity_holder["intent_id"],
+                self._observation_time(),
+            ),
+            handoff_id=self._require_handoff_id(instruction_id),
+        )
         observation = authenticated_parent_observation(
-            _nested_parse_body(broker_payload, observed_at=self._now()),
-            observed_at=self._now(),
+            _nested_parse_body(broker_payload, observed_at=observed_at),
+            observed_at=observed_at,
             session_id=self._binding.session_id,
             campaign_id=campaign_id,
             account_id=account_id,
@@ -1433,9 +1454,17 @@ class Lane4ADurabilityAdapter:
         parent = self._transact(_parent, handoff_id=self._require_handoff_id(instruction_id))
         bound_account = account_id or self._binding.account_namespace
         bound_campaign = campaign_id or self._binding.campaign_id
+        observed_at = self._transact(
+            lambda connection: later_observation_time(
+                connection,
+                identity_holder["intent_id"],
+                self._observation_time(),
+            ),
+            handoff_id=self._require_handoff_id(instruction_id),
+        )
         observation = authenticated_parent_observation(
-            _nested_parse_body(broker_payload, observed_at=self._now()),
-            observed_at=self._now(),
+            _nested_parse_body(broker_payload, observed_at=observed_at),
+            observed_at=observed_at,
             session_id=self._binding.session_id,
             campaign_id=bound_campaign,
             account_id=bound_account,
@@ -1518,6 +1547,16 @@ class Lane4ADurabilityAdapter:
                 broker_order_id=broker_order_id,
                 account_binding=self._binding.account_binding,
             )
+            existing = stored_release_document(
+                connection, identity["intent_id"], reservation_id
+            )
+            if existing is not None:
+                if (
+                    str(existing.get("broker_status") or "") != broker_status
+                    or str(existing.get("broker_order_id") or "") != broker_order_id
+                ):
+                    raise Lane2ARejected("CLOSE_CAPACITY_CONFLICT")
+                return reservation
             if not policy_accepted():
                 return release_protective_reservation(
                     connection,
@@ -1903,13 +1942,15 @@ def _bind_lane4_close_capacity_v5() -> None:
     import sys
     from pathlib import Path
 
-    root = os.environ.get("LANE4_SOURCE_ROOT", r"D:\SwingTrade\lane4-5719eb2-readonly")
+    root = os.environ.get(
+        "LANE4_SOURCE_ROOT", r"D:\SwingTrade\lane4-bracket-indep-24b2b7f"
+    )
     close_path = Path(root) / "src" / "swingtrade" / "execution_ledger_paper_close.py"
     if not close_path.is_file():
         raise Lane2ARejected("CLOSE_CAPACITY_CONTRACT_MISMATCH")
     existing = sys.modules.get("swingtrade.execution_ledger_paper_close")
     if existing is not None and getattr(existing, "CONTRACT_VERSION", None) == (
-        "lane4.close_capacity.5"
+        "lane4.close_capacity.7"
     ):
         return
     spec = importlib.util.spec_from_file_location(
@@ -1924,13 +1965,13 @@ def _bind_lane4_close_capacity_v5() -> None:
 
 
 def _extend_combined_lane4a_path() -> None:
-    """Load Lane 4 .5, Lane 2 producer, and Lane 4A beside Lane 2A."""
+    """Load Lane 4 .7, Lane 2 producer, and Lane 4A beside Lane 2A."""
 
     import os
 
     _bind_lane4_close_capacity_v5()
     _extend_package_root(
-        os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-50ee335-readonly"),
+        os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-63d0f19-readonly"),
         marker="alpaca_paper_close_capacity_producer.py",
         prepend=False,
     )
