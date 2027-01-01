@@ -1,9 +1,9 @@
-"""Stored-admission producer bind on disposable PostgreSQL. No broker socket."""
+"""Stored Lane 4A admission bind on disposable PostgreSQL. No broker socket."""
 
 from __future__ import annotations
 
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -16,7 +16,15 @@ from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_lifecycle import ApprovedOrder, identities, instruction_identity
 from swingtrade.alpaca_paper_observations import parse_individual_order
 from swingtrade.execution_ledger_paper import PaperIntent, record_paper_intent, record_paper_outcome
-from swingtrade.execution_ledger_paper_close import _latest_child, _latest_nested
+from swingtrade.execution_ledger_paper_close import (
+    CloseReservation,
+    _latest_child,
+    _latest_nested,
+    _latest_terminal,
+    record_close_reservation,
+    recover_close_capacity,
+    release_close_reservation,
+)
 from tests.integration.test_alpaca_paper_close_capacity_producer_postgres import _engine, _legs
 from tests.integration.test_alpaca_paper_mixed_history_postgres import (
     DISPOSABLE_ENV,
@@ -108,8 +116,12 @@ def _parse(
     broker_order_id: str,
     account_id: str,
     campaign_id: str,
+    filled_qty: str = "1",
+    status: str = "filled",
     legs: list[dict[str, str]] | None = None,
+    observed_at: datetime = _NOW,
 ):
+    stamp = observed_at.strftime("%Y-%m-%dT%H:%M:%SZ")
     body: dict[str, object] = {
         "id": broker_order_id,
         "client_order_id": client_order_id,
@@ -118,12 +130,12 @@ def _parse(
         "type": "limit",
         "time_in_force": "day",
         "qty": "1",
-        "filled_qty": "1",
-        "status": "filled",
+        "filled_qty": filled_qty,
+        "status": status,
         "order_class": "bracket",
         "created_at": "2026-12-30T14:59:00Z",
-        "updated_at": _STAMP,
-        "filled_at": _STAMP,
+        "updated_at": stamp,
+        "filled_at": stamp,
         "filled_avg_price": "190.50",
         "legs": _legs() if legs is None else legs,
     }
@@ -131,7 +143,7 @@ def _parse(
         body,
         route="order_client",
         lookup_identity=client_order_id,
-        observed_at=_NOW,
+        observed_at=observed_at,
         session_id="sess-20261230",
         campaign_id=campaign_id,
         account_id=account_id,
@@ -196,8 +208,10 @@ def _persist(
     account_id: str,
     campaign_id: str,
     legs: list[dict[str, str]] | None = None,
+    reservation_ids: dict[str, str] | None = None,
     intent_override: PaperIntent | None = None,
     order_override: ApprovedOrder | None = None,
+    observed_at: datetime = _NOW,
 ):
     observation = _parse(
         broker_id,
@@ -205,6 +219,7 @@ def _persist(
         account_id=account_id,
         campaign_id=campaign_id,
         legs=legs,
+        observed_at=observed_at,
     )
     writer = _open(engine)
     try:
@@ -215,6 +230,7 @@ def _persist(
             digest=digest,
             observation=observation,
             broker_client_order_id=broker_id,
+            reservation_ids=reservation_ids,
         )
         writer.commit()  # type: ignore[attr-defined]
         return receipts
@@ -222,17 +238,9 @@ def _persist(
         writer.close()  # type: ignore[attr-defined]
 
 
-def _drop(engine: object, intent_id: str, created: list[str]) -> None:
-    with engine.begin() as connection:  # type: ignore[attr-defined]
-        connection.execute(
-            text("DELETE FROM lane4a_execution_handoffs WHERE intent_id = :id"),
-            {"id": intent_id},
-        )
-    _cleanup(engine, created, [])
-    engine.dispose()  # type: ignore[attr-defined]
-
-
-def test_stored_v7_prefix_identity_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_stored_v7_identities_persist_receipts_and_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         "swingtrade.execution_ledger_paper_close.CLOSE_CAPACITY_POLICY_ACCEPTED", True
     )
@@ -254,24 +262,102 @@ def test_stored_v7_prefix_identity_is_rejected(monkeypatch: pytest.MonkeyPatch) 
         digest = _admit_fill(
             engine, intent, broker_id=broker_id, broker_order_id=broker_order_id
         )
-        with pytest.raises(GrantError) as caught:
-            _persist(
-                engine,
-                intent,
-                digest,
-                broker_id=broker_id,
-                broker_order_id=broker_order_id,
-                account_id=account_id,
-                campaign_id=campaign_id,
-            )
-        assert caught.value.reason == "BROKER_IDENTITY_CONFLICT"
+        receipts = _persist(
+            engine,
+            intent,
+            digest,
+            broker_id=broker_id,
+            broker_order_id=broker_order_id,
+            account_id=account_id,
+            campaign_id=campaign_id,
+        )
+        assert len(receipts) == 2
         reader = _open(engine)
         try:
-            assert _latest_child(reader, intent.intent_id, "brkstop001") is None
+            nested = _latest_nested(reader, intent.intent_id, "")
+            stop = _latest_child(reader, intent.intent_id, "brkstop001")
+            target = _latest_child(reader, intent.intent_id, "brktgt0001")
         finally:
             reader.close()  # type: ignore[attr-defined]
+        assert nested is not None
+        assert stop is not None and target is not None
+        replay = _persist(
+            engine,
+            intent,
+            digest,
+            broker_id=broker_id,
+            broker_order_id=broker_order_id,
+            account_id=account_id,
+            campaign_id=campaign_id,
+        )
+        assert [item.observation_id for item in replay] == [
+            item.observation_id for item in receipts
+        ]
+        reservation = CloseReservation(
+            reservation_id="r" + _hex(20),
+            parent_intent_id=intent.intent_id,
+            quantity=Decimal("1"),
+            coverage_group="",
+            coverage_verified=False,
+            broker_order_id="brkstop001",
+            account_binding=intent.account_binding,
+        )
+        writer = _open(engine)
+        try:
+            record_close_reservation(writer, reservation)
+            writer.commit()  # type: ignore[attr-defined]
+        finally:
+            writer.close()  # type: ignore[attr-defined]
+        filled_legs = _legs(stop_status="filled", stop_fill="1", target_status="canceled")
+        _persist(
+            engine,
+            intent,
+            digest,
+            broker_id=broker_id,
+            broker_order_id=broker_order_id,
+            account_id=account_id,
+            campaign_id=campaign_id,
+            legs=filled_legs,
+            reservation_ids={"brkstop001": reservation.reservation_id},
+            observed_at=_NOW + timedelta(seconds=3),
+        )
+        reader = _open(engine)
+        try:
+            terminal = _latest_terminal(reader, intent.intent_id, reservation.reservation_id)
+            view = recover_close_capacity(reader, intent.intent_id, digest)
+        finally:
+            reader.close()  # type: ignore[attr-defined]
+        assert terminal is not None
+        writer = _open(engine)
+        try:
+            release_close_reservation(
+                writer,
+                reservation,
+                broker_status="filled",
+                observation_id=str(terminal["observation_id"]),
+            )
+            writer.commit()  # type: ignore[attr-defined]
+        finally:
+            writer.close()  # type: ignore[attr-defined]
+        reader = _open(engine)
+        try:
+            released = recover_close_capacity(reader, intent.intent_id, digest)
+            restarted = _latest_child(reader, intent.intent_id, "brkstop001")
+        finally:
+            reader.close()  # type: ignore[attr-defined]
+        assert view.reserved_quantity == "1"
+        assert released.reserved_quantity == "0"
+        assert restarted is not None
+        assert restarted["broker_status"] == "filled"
+        assert released.authorizes_submission is False
     finally:
-        _drop(engine, intent.intent_id, created)
+        with engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM lane4a_execution_handoffs WHERE intent_id = :id"),
+                {"id": intent.intent_id},
+            )
+        _cleanup(engine, created, [])
+        engine.dispose()
 
 
 def test_stored_admission_binds_authoritative_broker_identity(
@@ -330,7 +416,13 @@ def test_stored_admission_binds_authoritative_broker_identity(
             item.observation_id for item in receipts
         ]
     finally:
-        _drop(engine, intent.intent_id, created)
+        with engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM lane4a_execution_handoffs WHERE intent_id = :id"),
+                {"id": intent.intent_id},
+            )
+        _cleanup(engine, created, [])
+        engine.dispose()
 
 
 def test_stored_admission_negatives_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -343,7 +435,7 @@ def test_stored_admission_negatives_fail_closed(monkeypatch: pytest.MonkeyPatch)
     broker_order_id = "brk" + _hex(10)
     account_id = "acct" + _hex(8)
     campaign_id = "camp" + _hex(8)
-    broker_id = _authoritative_broker(intent, account_id=account_id, campaign_id=campaign_id)
+    broker_id = "lane2" + _hex(32)
     created = [intent.intent_id]
     try:
         digest = _admit_fill(
@@ -404,7 +496,13 @@ def test_stored_admission_negatives_fail_closed(monkeypatch: pytest.MonkeyPatch)
         finally:
             reader.close()  # type: ignore[attr-defined]
     finally:
-        _drop(engine, intent.intent_id, created)
+        with engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM lane4a_execution_handoffs WHERE intent_id = :id"),
+                {"id": intent.intent_id},
+            )
+        _cleanup(engine, created, [])
+        engine.dispose()
 
 
 def test_unknown_parent_does_not_persist_or_resubmit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -417,7 +515,7 @@ def test_unknown_parent_does_not_persist_or_resubmit(monkeypatch: pytest.MonkeyP
     broker_order_id = "brk" + _hex(10)
     account_id = "acct" + _hex(8)
     campaign_id = "camp" + _hex(8)
-    broker_id = _authoritative_broker(intent, account_id=account_id, campaign_id=campaign_id)
+    broker_id = "lane2" + _hex(32)
     created = [intent.intent_id]
     try:
         digest = _admit_fill(
@@ -440,7 +538,20 @@ def test_unknown_parent_does_not_persist_or_resubmit(monkeypatch: pytest.MonkeyP
         reader = _open(engine)
         try:
             assert _latest_child(reader, intent.intent_id, "brkstop001") is None
+            try:
+                view = recover_close_capacity(reader, intent.intent_id, digest)
+            except Exception:
+                view = None
         finally:
             reader.close()  # type: ignore[attr-defined]
+        if view is not None:
+            assert view.reserved_quantity == "0"
+            assert view.authorizes_submission is False
     finally:
-        _drop(engine, intent.intent_id, created)
+        with engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM lane4a_execution_handoffs WHERE intent_id = :id"),
+                {"id": intent.intent_id},
+            )
+        _cleanup(engine, created, [])
+        engine.dispose()

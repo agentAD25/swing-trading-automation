@@ -40,10 +40,12 @@ Complete durable terminal children skip GET. Failed child GET fail-closes.
 - Operator acceptance of Proposed ADR-0023 before any protective-route grant
 - `PRODUCTION_ACTIVATION` remains false
 - Lane 3A projection still drops protection
-- Lane 4A published identity `lane4a.broker_identity.1` conflicts with
-  `lane2.broker_client_order_id.1`
+- Lane 4A published identity `lane4a.broker_identity.1` is bound only
+  after durable admission proof; primary Track A/B persist still requires
+  `identities(order)`
 - Lane 2A PR #201 `dadd5fc25bbe3a5654cbf73ec538a43abc6e35a7` is uncertified
-- Combined producer bind remains `CROSS_WORKSTREAM_CONTRACT_CONFLICT`
+- Combined consume still returns `CLOSE_CAPACITY_CONFLICT` on the second
+  unverified native reservation after persist writes two child receipts
 - See `docs/lane2/LANE2A_PRODUCER_IDENTITY_HANDOFF.md`
 
 ## Safety

@@ -71,17 +71,15 @@ fail-closes without a second POST.
   `project_executable_instruction`; packet `stop_loss`/`targets` remain
 - Published Lane 4A v7 `b1785bfc851c13638013af5d8aac5573b48398d0` /
   `a2afbf4fc17d930f05028082a5253b474e59628d` mints
-  `lane4a.broker_identity.1` (`lane2` + sha256[:32]) rather than
-  `lane2.broker_client_order_id.1`. In-tree Lane 4A still mints
-  `client_<24 hex>`. Lane 2 did not accept a second broker identity.
+  `lane4a.broker_identity.1` (`lane2` + sha256[:32]). Combined persist
+  binds that stored broker id only after durable admission proof. Primary
+  Track A/B persist still requires `identities(order)`. Historical
+  `client_<24 hex>` remains rejected as a broker id.
 - Lane 2A PR #201 `dadd5fc25bbe3a5654cbf73ec538a43abc6e35a7` /
   `6dbff5aec2771c8abda241bd592bcf9826c2ca62` remains uncertified. Combined
-  persist `tests/integration/test_lane2a_close_capacity_v5_postgres.py::test_actual_combined_payload_parse_succeeds_producer_identity_still_conflicts`
-  remains `BROKER_IDENTITY_CONFLICT`. Stored Lane 4A broker ids are
-  `lane4a.broker_identity.1`, not `lane2.broker_client_order_id.1`. Lane 2A
-  reconstructs `instruction_id` as the stored admission intent. This is
-  `CROSS_WORKSTREAM_CONTRACT_CONFLICT`. See
-  `docs/lane2/LANE2A_PRODUCER_IDENTITY_HANDOFF.md`.
+  persist of stored v7 identities writes two child receipts. Consume then
+  returns `CLOSE_CAPACITY_CONFLICT` on the second unverified native
+  reservation. See `docs/lane2/LANE2A_PRODUCER_IDENTITY_HANDOFF.md`.
 - Independent exact-tree verification of the published successor
 
 ## Safety

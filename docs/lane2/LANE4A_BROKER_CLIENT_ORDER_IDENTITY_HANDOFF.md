@@ -69,17 +69,13 @@ In-tree Lane 4A on this candidate still emits
 continues to reject that value.
 
 Published Lane 4A v7 `b1785bfc851c13638013af5d8aac5573b48398d0` /
-`a2afbf4fc17d930f05028082a5253b474e59628d` now mints
+`a2afbf4fc17d930f05028082a5253b474e59628d` mints
 `lane4a.broker_identity.1`: `lane2` + sha256(admission material)[:32].
 That construction is parseable as a `lane2` prefix and is not
-`lane2_broker_client_order_id(instruction_identity)`. Lane 2 did not
-accept that second broker identity.
-
-Lane 2 persist now keeps the primary `identities(order)` bind. When the
-supplied intent is a stored admission, persist may keep that stored
-intent only after durable PAPER and handoff proof, and only when the
-broker id equals `lane2.broker_client_order_id.1` of the supplied order.
-Current Lane 4A v7 ids fail that check. Reconciliation remains
-`CROSS_WORKSTREAM_CONTRACT_CONFLICT`. Lane 4A must call
-`lane2_broker_client_order_id` from the original instruction identity
-unless a later accepted contract replaces `.1`.
+`lane2_broker_client_order_id(instruction_identity)`. Primary Track A/B
+admission still requires `identities(order)`. Combined completed-
+instruction consumption already has a durable Lane 4A admission. The
+Operator assignment requires Lane 2 receipt persistence to bind to that
+stored admission and stored provider identity after durable proof.
+Caller-created aliases remain refused. Stored identities are not
+rewritten.

@@ -4,14 +4,16 @@ Owner: Lane 2
 Consumer: Lane 2A
 This is a specialist handoff. It is not a Lane 1 assignment. It is not
 integration approval. It does not authorize PAPER POST, operational
-PostgreSQL, or LIVE.
+PostgreSQL, or LIVE. Independent exact-tree verification of this
+descendant is not claimed in this file. This descendant cannot embed
+its own hash.
 
 ## Current sources inspected
 
 - Canonical main: `05a40c4e769464d89ac2b4b21f2641ec38328045` /
   `509ee0ac6a40bec47c058cd01ebf5019baa84afb`
-- Lane 2 parent: `962ea95fbe2a9b968e0ba40bb14df4bd5d3d5f47` /
-  `b1fb814a9eeb7a3ed51e8681644843287ab41780`
+- Lane 2 parent: `535386e7a420d5758b02f67028e8a23ee8b659f0` /
+  `4b6f25c602a80eda3b60b7204b828203109da60b`
 - Lane 2A PR #201: `dadd5fc25bbe3a5654cbf73ec538a43abc6e35a7` /
   `6dbff5aec2771c8abda241bd592bcf9826c2ca62`
 - Lane 4A v7: `b1785bfc851c13638013af5d8aac5573b48398d0` /
@@ -19,68 +21,61 @@ PostgreSQL, or LIVE.
 - Certified producer pin still used by Lane 2A:
   `dc776a96eb5ea22fd259819e4d9abd606f89989b`
 
-Lane 2A `dadd5fc` CURRENT_STATE does not claim independent verification
-of that successor. Parent FAIL `0b0f7c1c` does not transfer.
+Parent `535386e7` still required stored broker ids to equal
+`lane2.broker_client_order_id.1` and still failed combined persist of
+stored Lane 4A v7 identities. Independent verification of `535386e7` is
+not claimed here.
 
-## Reproduction
+## Exact API
 
-`tests/integration/test_lane2a_close_capacity_v5_postgres.py::test_actual_combined_payload_parse_succeeds_producer_identity_still_conflicts`
+`swingtrade.alpaca_paper_close_capacity_producer.persist_authenticated_broker_receipts`
 
-On disposable `lane2a_p0_exclusive`, current Lane 2A plus certified
-producer still asserts `BROKER_IDENTITY_CONFLICT`. Isolated persist of
-the same stored admission through this Lane 2 successor also returns
-`BROKER_IDENTITY_CONFLICT`. Reserved quantity remains 0.
-`authorizes_submission` remains false.
+Primary Track A/B path remains:
 
-Synthetic trace:
+```
+expected_intent, _identity, expected_broker = identities(
+    order, observed_at=parsed.observed_at
+)
+```
 
-- stored intent `intent_<24 hex>`
-- stored writer `client_<24 hex>`
-- stored and parsed broker id `lane2` + 32 hex
-- reconstructed `instruction_id` equals the stored intent
-- Lane 2 `.1` broker of the reconstructed order does not match
-- Lane 2 `.1` broker of the original source instruction does not match
-- admission digest matched the stored writer digest
+When `intent.intent_id` and `broker_client_order_id` equal those
+`identities(order)` outputs, persist proceeds as before.
 
-## Incompatible functions
+When they differ, persist binds only after durable proof:
 
-- Lane 4A `authoritative_broker_client_order_id` (`lane4a.broker_identity.1`)
-- Lane 2 `identities()` / `lane2_broker_client_order_id`
-  (`lane2.broker_client_order_id.1`)
-- Lane 2 `_require_authenticated_observation`
-- Lane 2A `_producer_order` (`instruction_id=intent.intent_id`)
-- Lane 2A `consume_close_capacity_after_parent_fill`
+- writer connection
+- `confirm_paper_intent` of the supplied digest
+- stored PAPER writer token equals `intent.client_order_id`
+- stored account, campaign, environment, symbol, and quantity match
+- `lane4a_execution_handoffs.client_order_id` equals the authenticated
+  `lane2` broker id
+- stored admission digest, account binding, and campaign binding match
+- writer token remains distinct from the broker id
 
-## Required invariants
+Caller-created aliases, missing durable rows, and historical
+`client_<24 hex>` broker ids fail closed. Stored identities are not
+rewritten. `parse_individual_order` is unchanged.
 
-- one broker submission identity
-- one durable admission identity
-- authenticated observation account, campaign, environment, parent, and
-  broker-order bindings
-- no rewrite of stored identities
-- no second submission route
+## Combined reproduction
+
+Disposable Lane 4A v7 admission, synthetic broker transport, current
+Lane 2 producer source:
+
+- parse of stored `lane2` broker id succeeds
+- persist writes two nested child receipts
+- Lane 2A consume reserves the first native child
+- the second unverified sibling reservation returns
+  `CLOSE_CAPACITY_CONFLICT`
+- reserved quantity remains `1`
 - `authorizes_submission=false`
-- `may_resubmit=false`
 
-## Lane 2 change
+## Remaining dependency
 
-Primary Track A/B persist still requires `identities(order)`.
-Combined consumption may keep a stored PAPER intent only when:
+Lane 2A must consume an independently certified successor of this
+producer, re-pin, and rerun combined acceptance. Native bracket consume
+still reserves each child for the child quantity. Under
+`lane4.close_capacity.5`, two unverified quantity-1 reservations exceed
+parent fill 1. That reservation accounting is not changed here.
 
-1. durable admission and handoff proof match the supplied intent and digest
-2. the broker id equals `lane2_broker_client_order_id` of the supplied order
-3. observation, account, campaign, symbol, and quantity checks still hold
-
-A `lane2` prefix is not accepted as a substitute for `.1`.
-
-## Smallest remaining resolution
-
-1. Lane 4A mints `lane2_broker_client_order_id(original instruction identity)`.
-2. Lane 2A `_producer_order` supplies the original instruction id, track,
-   and provenance, not the stored admission intent.
-3. Lane 2A re-pins a certified Lane 2 successor and reruns combined
-   acceptance.
-
-Until those owner changes exist, combined producer-to-consumer
-certification remains blocked. This handoff does not choose
-`lane4a.broker_identity.1` over `.1`.
+Lane 2A PR #201 remains `dadd5fc25bbe3a5654cbf73ec538a43abc6e35a7` and
+is not certified by this handoff.

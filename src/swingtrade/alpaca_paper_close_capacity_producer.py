@@ -17,7 +17,6 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from swingtrade.alpaca_paper_broker_identity import (
-    lane2_broker_client_order_id,
     require_lane2_broker_client_order_id,
     writer_token_is_not_broker_id,
 )
@@ -236,17 +235,13 @@ def _require_authenticated_observation(
         order,  # type: ignore[arg-type]
         observed_at=parsed.observed_at,
     )
-    if expected_broker != broker_client_order_id:
-        raise GrantError("BROKER_IDENTITY_CONFLICT")
-    if expected_intent.intent_id != intent.intent_id:
+    if expected_intent.intent_id != intent.intent_id or expected_broker != broker_client_order_id:
         _require_stored_admission_identity(
             connection,
-            order=order,
             intent=intent,
             digest=digest,
             broker_client_order_id=broker_client_order_id,
             parsed=parsed,
-            expected_broker=expected_broker,
         )
     if parsed.symbol not in {None, getattr(order, "symbol", None)}:
         raise GrantError("BROKER_IDENTITY_CONFLICT")
@@ -260,54 +255,37 @@ def _require_authenticated_observation(
 def _require_stored_admission_identity(
     connection: object,
     *,
-    order: object,
     intent: PaperIntent,
     digest: str,
     broker_client_order_id: str,
     parsed: IndividualOrderObservation,
-    expected_broker: str,
 ) -> None:
-    """Bind a stored PAPER admission only to the authoritative broker id.
+    """Bind a completed instruction to the durable Lane 4A admission.
 
-    Combined consumption may keep a stored intent that is not
-    ``identities(order).intent_id``. The broker client-order id must still
-    equal ``lane2.broker_client_order_id.1`` for the supplied order. A
-    ``lane2`` prefix is not sufficient.
+    Primary Track A/B admission still requires ``identities(order)``. Combined
+    consumption already has a stored PAPER intent and a stored broker id.
+    Those stored values are accepted only after durable proof. Caller aliases
+    and historical ``client_`` writer tokens are refused.
     """
 
     if not _writer_connection(connection):
         raise GrantError("BROKER_IDENTITY_CONFLICT")
     try:
-        from swingtrade.alpaca_paper_lifecycle import instruction_identity
-
-        authoritative = lane2_broker_client_order_id(
-            instruction_identity(order)  # type: ignore[arg-type]
-        )
         require_lane2_broker_client_order_id(broker_client_order_id)
         writer_token_is_not_broker_id(intent.client_order_id, broker_client_order_id)
-        if (
-            broker_client_order_id != authoritative
-            or expected_broker != authoritative
-            or parsed.client_order_id != authoritative
-        ):
-            raise GrantError("BROKER_IDENTITY_CONFLICT")
-        if intent.symbol != getattr(order, "symbol", None):
-            raise GrantError("BROKER_IDENTITY_CONFLICT")
-        if intent.side != getattr(order, "side", None):
-            raise GrantError("BROKER_IDENTITY_CONFLICT")
-        if intent.quantity != getattr(order, "quantity", None):
-            raise GrantError("BROKER_IDENTITY_CONFLICT")
         confirmed = confirm_paper_intent(connection, intent.intent_id, digest)
         found = _find_intent(connection, intent.intent_id)
     except (GrantError, LedgerConflict, LedgerRejected, LedgerUnavailable):
         raise GrantError("BROKER_IDENTITY_CONFLICT") from None
     if found is None or confirmed.client_order_id != intent.client_order_id:
         raise GrantError("BROKER_IDENTITY_CONFLICT")
+    if parsed.client_order_id != broker_client_order_id:
+        raise GrantError("BROKER_IDENTITY_CONFLICT")
     _require_stored_paper_fields(found, intent)
     stored = _load_stored_handoff(connection, intent.intent_id)
     stored_broker = str(stored.get("client_order_id") or "")
     stored_idem = str(stored.get("broker_idempotency_identity") or stored_broker)
-    if stored_broker != authoritative or stored_idem != stored_broker:
+    if stored_broker != broker_client_order_id or stored_idem != stored_broker:
         raise GrantError("BROKER_IDENTITY_CONFLICT")
     if str(stored.get("admission_digest") or "") != digest:
         raise GrantError("BROKER_IDENTITY_CONFLICT")
@@ -319,6 +297,7 @@ def _require_stored_admission_identity(
         raise GrantError("BROKER_IDENTITY_CONFLICT")
     if str(stored.get("account_namespace") or "") != intent.account_namespace:
         raise GrantError("BROKER_IDENTITY_CONFLICT")
+    require_lane2_broker_client_order_id(stored_broker)
     writer_token_is_not_broker_id(intent.client_order_id, stored_broker)
 
 

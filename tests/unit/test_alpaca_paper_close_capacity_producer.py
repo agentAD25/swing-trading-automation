@@ -209,6 +209,7 @@ def test_lane4a_prefix_identity_is_not_the_authoritative_broker_id() -> None:
     lane4a_shaped = "lane2" + ("ab" * 16)
     assert broker_id == lane2_broker_client_order_id(identity)
     assert lane4a_shaped != broker_id
+    assert lane4a_shaped.startswith("lane2")
     observation = _parse(_parent_body(lane4a_shaped), lane4a_shaped)
     with pytest.raises(GrantError) as caught:
         persist_authenticated_broker_receipts(
