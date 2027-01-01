@@ -153,10 +153,16 @@ No automatic retry or resubmit follows uncertainty.
 
 ## Restart and replay
 
-Replay of an already-FILL parent re-observes nested children and persists
-identical receipts idempotently. It does not submit. Policy-denied writes
-remain skipped in production while `CLOSE_CAPACITY_POLICY_ACCEPTED` is
-false; parent FILL stays durable.
+Standalone terminal FILL replay of an unprotected order with no durable
+nested receipts does not look up the broker and does not submit. Replay of
+an already-FILL protected parent, or of a parent that already has durable
+nested receipts, re-observes nested children while that evidence is
+incomplete and persists identical receipts idempotently. Complete durable
+terminal children, meaning two terminal children whose exits equal the
+parent fill, may skip GET. Incomplete or failed child GET returns
+`RECONCILE_REQUIRED` with parent FILL durable and submit 0. Policy-denied
+writes remain skipped in production while `CLOSE_CAPACITY_POLICY_ACCEPTED`
+is false; parent FILL stays durable.
 
 ## Remaining Lane 2A work
 

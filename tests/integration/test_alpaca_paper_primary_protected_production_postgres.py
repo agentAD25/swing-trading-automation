@@ -21,7 +21,9 @@ from swingtrade.alpaca_paper_broker_serialize import (
     inspect_child_orders,
 )
 from swingtrade.alpaca_paper_close_capacity_producer import (
+    durable_native_exit_quantity,
     durable_protected_remaining_close,
+    nested_protective_evidence_complete,
 )
 from swingtrade.alpaca_paper_close_only import require_authenticated_remaining_close
 from swingtrade.alpaca_paper_fill_economics import (
@@ -800,6 +802,15 @@ def _terminal_exit_case(
         )
         assert fill is not None
         assert fill["reason"] == "FILL"
+        incomplete = reconcile_published_acknowledged_fill(
+            now=_NOW + timedelta(seconds=2),
+            observe_order=lambda _client: (_ for _ in ()).throw(
+                GrantError("RECONCILE_REQUIRED")
+            ),
+        )
+        assert incomplete is not None
+        assert incomplete["reason"] == "RECONCILE_REQUIRED"
+        assert incomplete["submit_calls"] == 0
         if stop_fill:
             legs = _legs(
                 stop_status="filled",
@@ -847,14 +858,24 @@ def _terminal_exit_case(
             remaining = durable_protected_remaining_close(
                 reader, intent.intent_id, digest
             )
+            native_exit = durable_native_exit_quantity(reader, intent.intent_id)
+            complete = nested_protective_evidence_complete(
+                reader, intent.intent_id, digest
+            )
         finally:
             reader.close()  # type: ignore[attr-defined]
         assert filled_child is not None and filled_child["broker_status"] == "filled"
+        assert filled_child["fill_quantity"] == "1"
         assert sibling is not None and sibling["broker_status"] == "canceled"
         assert economics is not None
         assert economics.filled_avg_price == "10"
+        assert economics.cumulative_fill_quantity == "1"
+        assert capacity.parent_filled_quantity == "1"
+        assert native_exit == Decimal("1")
         assert remaining == Decimal("0")
-        del capacity
+        assert complete is True
+        broker_position = Decimal("0")
+        assert broker_position == remaining
         pnl = realized_protected_paper_pnl(
             entry_avg=economics.filled_avg_price,
             exit_avg=exit_avg,
@@ -886,11 +907,36 @@ def _terminal_exit_case(
         )
         assert restart is not None
         assert restart["submit_calls"] == 0
+        terminal_replay = reconcile_published_acknowledged_fill(
+            now=_NOW + timedelta(seconds=5),
+            observe_order=lambda _client: (_ for _ in ()).throw(
+                AssertionError("NO_LOOKUP")
+            ),
+        )
+        assert terminal_replay is not None
+        assert terminal_replay["reason"] == "FILL"
+        assert terminal_replay["submit_calls"] == 0
         replay = dispatch_production(
             discovered if discovered is not None else _aapl_instruction(instruction),
             now=_NOW,
         )
         assert replay["submit_calls"] == 0
+        sell = dispatch_production(
+            {
+                "symbol": "AAPL",
+                "side": "SELL",
+                "source": "DIRECT_AAPL",
+                "quantity": "1",
+                "limit_price": "10",
+                "host": "paper-api.alpaca.markets",
+                "instruction_id": instruction + "_sell",
+                "activate_only": "False",
+            },
+            now=_NOW,
+        )
+        assert sell["submit_calls"] == 0
+        assert sell["status"] == "BLOCKED"
+        assert sell["reason"] == "DIRECTION_DENIED"
         with pytest.raises(GrantError) as denied:
             require_verified_close_runtime()
         assert denied.value.reason == "VERIFIED_CLOSE_RUNTIME_DENIED"

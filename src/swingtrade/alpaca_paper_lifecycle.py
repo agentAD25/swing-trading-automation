@@ -32,6 +32,8 @@ from swingtrade.alpaca_paper_campaign import (
     require_same_account,
 )
 from swingtrade.alpaca_paper_close_capacity_producer import (
+    nested_protective_evidence_complete,
+    nested_protective_receipts_present,
     persist_authenticated_broker_receipts,
 )
 from swingtrade.alpaca_paper_fill_economics import (
@@ -1838,13 +1840,27 @@ def reconcile_acknowledged_fill(
             recover_authenticated_terminal_economics(
                 reader, intent_id=intent.intent_id, digest=writer_digest
             )
-            try:
-                filled_observation = observe_order(broker_id)
-            except GrantError as error:
-                if error.reason not in {"ORDER_UNCONFIRMED", "RECONCILE_REQUIRED"}:
-                    raise
-                filled_observation = None
-            if filled_observation is not None:
+            refresh_children = not nested_protective_evidence_complete(
+                reader, intent.intent_id, writer_digest
+            ) and (
+                protection_complete(order)
+                or nested_protective_receipts_present(reader, intent.intent_id)
+            )
+            if refresh_children:
+                try:
+                    filled_observation = observe_order(broker_id)
+                except GrantError as error:
+                    if error.reason not in {"ORDER_UNCONFIRMED", "RECONCILE_REQUIRED"}:
+                        raise
+                    return LifecycleResult(
+                        "RECONCILE_REQUIRED",
+                        intent.intent_id,
+                        writer_digest,
+                        broker_id,
+                        "FILL",
+                        0,
+                        False,
+                    )
                 _persist_authenticated_broker_receipts(
                     order,
                     intent,

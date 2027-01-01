@@ -770,6 +770,78 @@ def test_terminal_reconciliation_replay_does_not_submit() -> None:
     )
     assert replay.reason == "FILL"
     assert replay.submit_calls == 0
+    assert len(ledger.rows) == 1
+    parent_intent, _identity, _broker = identities(recovered.order, observed_at=_DAY1)
+    assert ledger.rows[parent_intent.intent_id]["outcome"] == "FILL"
+
+
+def test_terminal_close_replay_does_not_submit() -> None:
+    ledger = MemoryLedger()
+    _admit_parent(ledger)
+    close = _sell()
+    context = recover_close_context(
+        ledger=ledger,
+        reader=object(),
+        parent_order=_buy(),
+        close_order=close,
+        prior_close_orders=(),
+        attended=True,
+        amendment_ok=True,
+        attended_grant_ok=True,
+    )
+    result, _links = _run(
+        ledger,
+        order=close,
+        now=_DAY2,
+        session=_session(started_at=_DAY2 - timedelta(minutes=10)),
+        observed=_observed(position=Decimal("1"), observed_at=_DAY2),
+        close_context=context,
+    )
+    assert result.reason == "ACKNOWLEDGED"
+    recovered = recover_historical_instruction(
+        ledger=ledger,
+        connection=object(),
+        instruction_id=_CLOSE,
+        campaign_id="camp",
+        account_id="acct",
+    )
+    links = Connections(ledger)
+    filled = SimpleNamespace(
+        client_order_id=recovered.broker_client_order_id,
+        broker_order_id="paper-unit-1",
+        status="filled",
+        symbol="AAPL",
+        side="sell",
+        qty=Decimal("1"),
+        filled_qty=Decimal("1"),
+        filled_avg_price=Decimal("342.41"),
+    )
+    persisted = reconcile_acknowledged_fill(
+        recovered.order,
+        ledger,
+        now=_DAY2,
+        open_writer=links.open,
+        open_reader=links.open,
+        commit=links.commit,
+        close=links.close,
+        observe_order=lambda _client: filled,
+        digest=recovered.digest,
+    )
+    assert persisted.reason == "FILL"
+    replay = reconcile_acknowledged_fill(
+        recovered.order,
+        ledger,
+        now=_DAY2 + timedelta(days=1),
+        open_writer=links.open,
+        open_reader=links.open,
+        commit=links.commit,
+        close=links.close,
+        observe_order=lambda _client: (_ for _ in ()).throw(AssertionError("NO_LOOKUP")),
+        digest=recovered.digest,
+    )
+    assert replay.reason == "FILL"
+    assert replay.submit_calls == 0
+    assert len(ledger.rows) == 2
 
 
 def test_unattended_sell_and_live_remain_denied() -> None:

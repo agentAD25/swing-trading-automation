@@ -64,6 +64,18 @@ order type, time in force, and authenticated stop/target when present.
 - Accepting a second broker submission identity
 - Protective-route or production activation
 
-Lane 4A `canonical_token("client", intent_id)` still emits
-`client_<24 hex>`. Lane 2 continues to reject that value. Lane 4A must
-call `lane2_broker_client_order_id`. This remains a Lane 4A-owned bind.
+In-tree Lane 4A on this candidate still emits
+`canonical_token("client", intent_id)` → `client_<24 hex>`. Lane 2
+continues to reject that value.
+
+Published Lane 4A v7 `b1785bfc851c13638013af5d8aac5573b48398d0` /
+`a2afbf4fc17d930f05028082a5253b474e59628d` now mints
+`lane4a.broker_identity.1`: `lane2` + sha256(admission material)[:32].
+That construction is parseable as a `lane2` prefix and is not
+`lane2_broker_client_order_id(instruction_identity)`. Lane 2 did not
+accept that second broker identity. Combined Lane 2A persist still
+requires stored admission ids to equal `identities(order)` and currently
+fails `BROKER_IDENTITY_CONFLICT`. Reconciliation of those two identity
+contracts is `CROSS_WORKSTREAM_CONTRACT_CONFLICT` and is not silently
+selected here. Lane 4A must call `lane2_broker_client_order_id` unless a
+later accepted contract replaces `.1`.

@@ -423,6 +423,55 @@ def durable_protected_remaining_close(
     return remaining
 
 
+def nested_protective_receipts_present(
+    connection: object,
+    parent_intent_id: str,
+) -> bool:
+    """True when durable nested child receipts already exist for the parent."""
+
+    if not _writer_connection(connection):
+        return False
+    try:
+        return _latest_nested(connection, parent_intent_id, "") is not None
+    except (LedgerConflict, LedgerRejected, LedgerUnavailable):
+        return True
+
+
+def nested_protective_evidence_complete(
+    connection: object,
+    parent_intent_id: str,
+    parent_digest: str,
+) -> bool:
+    """True only when durable children are terminal and exits equal the parent fill."""
+
+    if not _writer_connection(connection):
+        return False
+    try:
+        view = recover_close_capacity(connection, parent_intent_id, parent_digest)
+        nested = _latest_nested(connection, parent_intent_id, "")
+    except (LedgerConflict, LedgerRejected, LedgerUnavailable):
+        return False
+    if nested is None:
+        return False
+    child_ids = [
+        str(item) for item in nested.get("child_broker_order_ids", ()) if str(item) != ""
+    ]
+    if len(child_ids) != 2:
+        return False
+    filled_parent = Decimal(view.parent_filled_quantity)
+    if filled_parent <= 0:
+        return False
+    exited = Decimal("0")
+    for child_id in child_ids:
+        child = _latest_child(connection, parent_intent_id, child_id)
+        if child is None:
+            return False
+        if str(child.get("broker_status", "")) not in _TERMINAL:
+            return False
+        exited += Decimal(str(child.get("fill_quantity", "0")))
+    return exited == filled_parent
+
+
 def _child_status(status: str) -> str:
     if status == "replaced":
         raise GrantError("CLOSE_CAPACITY_REPLACEMENT_UNSUPPORTED")
