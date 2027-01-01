@@ -21,9 +21,9 @@ PRODUCER_CONTRACT = "lane2.close_capacity.v5.producer.1"
 LANE4_OBSERVED_COMMIT = "5719eb27203596de4a026904acdaf847ab4a0768"
 LANE4_OBSERVED_TREE = "8ba86687b238fd239cb79fd939d244e339fa2787"
 LANE4_CLOSE_BLOB = "b1a53a43aaeacf90568c4ff12989f469573aec05"
-LANE2_PRODUCER_COMMIT = "754d60e4ab1c3567f6d9c0d371e3612d0b3df533"
-LANE2_PRODUCER_TREE = "102fc8aa20540b80e2fc56bed687c649e8093c86"
-LANE2_PRODUCER_CLOSE_BLOB = "33c4a0533b8750ccd5a94aa75c1bb8bb823d241d"
+LANE2_PRODUCER_COMMIT = "dc776a96eb5ea22fd259819e4d9abd606f89989b"
+LANE2_PRODUCER_TREE = "f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e"
+LANE2_PRODUCER_CLOSE_BLOB = "b1a53a43aaeacf90568c4ff12989f469573aec05"
 LANE4_PRODUCER_CERTIFIED_PARENT = "22ebe0859ad02b70e761a130b2130b9915c3cb01"
 
 
@@ -79,7 +79,7 @@ def producer_module() -> Any:
     import os
 
     bind_lane2_producer_modules(
-        os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-754d60e-readonly")
+        os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-dc776a96-readonly")
     )
     try:
         producer = importlib.import_module("swingtrade.alpaca_paper_close_capacity_producer")

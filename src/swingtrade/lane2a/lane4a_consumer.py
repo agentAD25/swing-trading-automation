@@ -1723,7 +1723,7 @@ def _extend_combined_lane4a_path() -> None:
 
     _bind_lane4_close_capacity_v5()
     _extend_package_root(
-        os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-754d60e-readonly"),
+        os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-dc776a96-readonly"),
         marker="alpaca_paper_close_capacity_producer.py",
         prepend=False,
     )

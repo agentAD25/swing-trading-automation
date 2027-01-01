@@ -24,7 +24,9 @@ from swingtrade.lane2a.autonomous import (
 from swingtrade.lane2a.broker import SyntheticLane2ABroker
 from swingtrade.lane2a.close_capacity import (
     CLOSE_CAPACITY_CONTRACT,
+    LANE2_PRODUCER_CLOSE_BLOB,
     LANE2_PRODUCER_COMMIT,
+    LANE4_CLOSE_BLOB,
     LANE4_OBSERVED_COMMIT,
     close_capacity_module,
     producer_module,
@@ -108,8 +110,10 @@ def test_dependency_identities_are_the_frozen_candidates() -> None:
     assert LANE4A_OBSERVED_COMMIT == "72b0470b7801584492f475ca0b869bf4581ba436"
     assert LANE4_OBSERVED_COMMIT == SUPPORT_LANE4
     assert LANE2_PRODUCER_COMMIT == SUPPORT_LANE2
+    assert LANE2_PRODUCER_COMMIT == "dc776a96eb5ea22fd259819e4d9abd606f89989b"
     assert close_capacity_module().CONTRACT_VERSION == CLOSE_CAPACITY_CONTRACT
     assert producer_module().PRODUCER_CONTRACT == "lane2.close_capacity.v5.producer.1"
+    assert LANE2_PRODUCER_CLOSE_BLOB == LANE4_CLOSE_BLOB
     assert close_capacity_module().CLOSE_CAPACITY_POLICY_ACCEPTED is False
     assert production_autonomous_route_enabled() is False
     assert CURRENT_PRODUCTION_GRANT.allow_timed_exit is False
@@ -214,6 +218,31 @@ def test_producer_identities_do_not_match_lane4a_admission(
         "MALFORMED_BODY",
         "CLIENT_ORDER_ID_REJECTED",
     }
+
+
+def test_combined_identity_trace_keeps_lane4a_writer_ids(
+    pg_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Record the durable identity path. Rejection remains blocker evidence."""
+
+    _enable_isolated_policy(monkeypatch)
+    handoff, adapter, broker, _ = _run(pg_engine, "cc5trc01")
+    admission = stored_admission(pg_engine, handoff.approval_request_id)
+    assert admission is not None
+    record = adapter.restart_view(handoff.source_instruction_id)
+    assert admission["intent_id"].startswith("intent_")
+    assert admission["client_order_id"].startswith("client_")
+    assert record.client_order_id == admission["client_order_id"]
+    parent = broker.lookup(record.client_order_id or "")
+    assert parent is not None
+    assert parent["client_order_id"] == admission["client_order_id"]
+    assert not str(parent["client_order_id"]).startswith("lane2")
+    with pytest.raises(Lane2ARejected) as caught:
+        confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    assert caught.value.reason == "CLIENT_ORDER_ID_REJECTED"
+    recovered = adapter.restart_view(handoff.source_instruction_id)
+    assert recovered.client_order_id == admission["client_order_id"]
+    assert recovered.filled_qty == Decimal("1")
 
 
 def test_isolated_unverified_reservation_release_requires_terminal_proof(
@@ -551,7 +580,7 @@ def test_exhausted_campaign_capacity_still_blocks_new_exposure(pg_engine) -> Non
     assert capacity.daily_ceiling == 3
 
 
-def test_uncertified_lane2_successor_still_rejects_lane4a_client_ids() -> None:
+def test_certified_lane2_producer_still_rejects_lane4a_client_ids() -> None:
     import importlib.util
     import subprocess
     from pathlib import Path
@@ -575,7 +604,7 @@ def test_uncertified_lane2_successor_still_rejects_lane4a_client_ids() -> None:
     assert tree == "f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e"
     observations_path = root / "src" / "swingtrade" / "alpaca_paper_observations.py"
     spec = importlib.util.spec_from_file_location(
-        "lane2_successor_observations", observations_path
+        "lane2_certified_observations", observations_path
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

@@ -3,6 +3,56 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2027-01-01 — Lane 2A producer identity and clean-tree certification attempt
+
+### Scope
+
+Finish the close-capacity.5 consumer assignment against certified Lane 2
+producer `dc776a96`. Reproduce the producer-to-consumer identity failure,
+trace the durable identity path, and reproduce the required clean strict
+mypy command. Do not rewrite identities, weaken broker parsing, or edit
+another lane's typing errors. This entry does not submit a PAPER order,
+does not mutate operational PostgreSQL, does not activate a scheduler, and
+does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A `efe723994f7a940ca8164c628fb0298ad9f289a2` /
+  `fb4dc995b9ddbaaf2af73921f4a1eadc692e4d5d`. Independent verifier
+  `f3204671-f8b1-4200-8ecb-2493020cd887` failed that tree on clean strict
+  mypy.
+- Certified Lane 2 PR #199 producer
+  `dc776a96eb5ea22fd259819e4d9abd606f89989b` /
+  `f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e`. Reported independent
+  verifier `e42dd5b1-e36c-4c88-b154-c82b58098e84`. Close blob
+  `b1a53a43aaeacf90568c4ff12989f469573aec05`.
+- Lane 4 PR #198 `5719eb27203596de4a026904acdaf847ab4a0768` /
+  `8ba86687b238fd239cb79fd939d244e339fa2787`.
+- Lane 4A v6 `72b0470b7801584492f475ca0b869bf4581ba436` /
+  `069dbd521356871752e51069d0089b8397b8d3b8`.
+- Assignment-time canonical main `8d0f28497c15e58d19f916af42be22540e3e2772`
+  / `33228ecaf41386d382309e8d12d2e687c9c02871`. Current canonical main
+  `05a40c4e769464d89ac2b4b21f2641ec38328045` /
+  `509ee0ac6a40bec47c058cd01ebf5019baa84afb`. This branch was not rebased.
+- Certified `dc776a96` parse of Lane 4A `client_` ids still raises
+  `CLIENT_ORDER_ID_REJECTED`.
+- Synthetic Lane 4A identities: `intent_3d9b791ae181b9db7afd53a5` /
+  `client_8c298405a96f34981688d6a5`. Synthetic Lane 2 identities:
+  `ie510ab62dc5cabd2f062` / `cf1a7499957b75e242508` /
+  `lane2synthinstructionidentity01`.
+- No Lane 2A-owned identity correction is contract-safe. Defect packet:
+  `docs/lane2a/IDENTITY_DEFECT_PACKET.md`.
+- Clean `py -3 -m mypy src/swingtrade/lane2a --strict` still reports 34
+  inherited followed-import errors in Lane 3 `signal_eligibility.py` and
+  Lane 2 unit tests reached through m13 acceptance. Those files are
+  unchanged on current main and certified Lane 2 `dc776a96`.
+- Exclusive disposable database `lane2a_p0_exclusive` was created on
+  `127.0.0.1:55434`. Other databases on that instance were preserved.
+- Required suites: 214 passed, 0 failed, 0 skipped. The 18 historical
+  mismatch reproductions passed. Ruff passed. Clean strict mypy failed
+  with the inherited 34 errors.
+- Combined producer-to-consumer certification is not claimed.
+
 ## 2026-12-31 — Lane 2A close-capacity.5 consumer wiring
 
 ### Scope
