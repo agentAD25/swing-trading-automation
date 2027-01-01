@@ -357,3 +357,58 @@ def test_simplified_future_reply_binds_stored_correlation() -> None:
     assert parsed.request_id == REQUEST
     assert parsed.decision == "APPROVE"
     assert parsed.nonce == "nonce-reply"
+
+
+def test_simplified_reject_does_not_require_invented_economics() -> None:
+    parsed = parse_simplified_operator_reply(
+        "DECISION=REJECT\n",
+        from_header=f"Operator <{RECIPIENT}>",
+        authenticated_sender=RECIPIENT,
+        receiver_auth_ok=True,
+        authorized_senders=frozenset({SENDER, RECIPIENT}),
+        message_id="<reply@example.invalid>",
+        request_id=REQUEST,
+        source_instruction_id="lane3a_commissioning_test",
+        source_content_digest="c" * 64,
+        completion_revision=1,
+        symbol="COMMISSIONINGTEST",
+        side="BUY",
+        valid_until="2027-01-02T06:18:51+00:00",
+        nonce="nonce-reply",
+        approval_token="token-reply",
+        campaign_id="LANE3A_COMMISSIONING",
+        stored_entry_limit="1.00",
+        stored_stop_loss="0.50",
+        stored_target_1="2.00",
+        stored_quantity="1",
+    )
+    assert parsed.decision == "REJECT"
+    assert parsed.entry_limit == "1.00"
+    assert parsed.quantity == "1"
+
+
+def test_same_fetch_accepts_corrected_reply_after_placeholder() -> None:
+    port = MockGmailApiPort()
+    port.deliver(
+        ProviderMessage(
+            "in-1",
+            "thread-1",
+            ("INBOX",),
+            _reply(in_reply_to=REWRITTEN, body=_body(NONCE="<copy from email>"), multipart=True),
+        )
+    )
+    port.deliver(
+        ProviderMessage(
+            "in-2",
+            "thread-1",
+            ("INBOX",),
+            _reply(in_reply_to=REWRITTEN, body=_body(), multipart=True, quoted=True),
+        )
+    )
+    intake = _intake(port)
+    replies = intake.fetch(OUTGOING, REQUEST)
+    assert len(replies) == 1
+    assert intake.last_classifications["in-1"] == "PLACEHOLDER_VALUES"
+    assert "in-2" in intake.checkpoint.consumed_reply_ids
+    assert "in-1" not in intake.checkpoint.consumed_reply_ids
+    assert port.send_calls == 0

@@ -129,6 +129,8 @@ def complete_instruction(
     stop = parse_decimal(stop_loss_price.value, field="stop_loss_price")
     if not targets:
         raise TradeCompletionRejected("TARGET_REQUIRED")
+    if stop_trigger_type not in {"STOP", "STOP_LIMIT", "LAST", "CLOSE"}:
+        raise TradeCompletionRejected("STOP_TRIGGER_UNSUPPORTED")
     if side.value not in {"BUY", "SELL"}:
         raise TradeCompletionRejected("SIDE_REJECTED")
     if side.value == "BUY" and stop >= limit:
@@ -191,7 +193,7 @@ def complete_instruction(
         stop_trigger_type=stop_trigger_type,
         take_profit_targets=targets,
         maximum_position_risk=None,
-        maximum_holding_period=None,
+        maximum_holding_period=None if not time_rules else _holding_label(time_rules),
         time_rules=time_rules,
         environment="PAPER",
         host=PAPER_HOST,
@@ -252,6 +254,13 @@ def _validate_time_rules(rules: tuple[TimeRule, ...]) -> None:
             if rule.instant is None:
                 raise TradeCompletionRejected("TIME_RULE_INSTANT_REQUIRED")
             require_trading_instant(rule.instant)
+
+
+def _holding_label(rules: tuple[TimeRule, ...]) -> str | None:
+    for rule in rules:
+        if rule.kind is TimeRuleKind.EXIT_AFTER_MAX_HOLDING and rule.session_date:
+            return rule.session_date
+    return None
 
 
 def _require_digest(value: str) -> None:

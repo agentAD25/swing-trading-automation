@@ -135,7 +135,7 @@ class GmailReplyIntake:
                 self.checkpoint.seen_provider_ids.add(provider_id)
                 self.checkpoint.ignored_classifications[provider_id] = error.code
                 self.last_classifications[provider_id] = error.code
-                raise
+                continue
             self.last_classifications[provider_id] = classification
             if self.crash_before_checkpoint:
                 raise TradeCompletionRejected("CRASH_BEFORE_REPLY_CHECKPOINT")
@@ -149,6 +149,19 @@ class GmailReplyIntake:
             raise TradeCompletionRejected("PARALLEL_REPLY_CONFLICT")
         if not accepted and not self.last_classifications and not reprocess_seen:
             self.last_classifications["mailbox"] = "NO_MATCHING_PROVIDER_MESSAGES"
+        if not accepted:
+            for code in self.last_classifications.values():
+                if code in {
+                    "PLACEHOLDER_VALUES",
+                    "SENDER_SPOOFED",
+                    "WRONG_MAILBOX",
+                    "MIME_PARSING_REJECTION",
+                    "QUOTED_APPROVAL_IGNORED",
+                    "AMBIGUOUS_REPLY_BOUNDARY",
+                    "MISSING_REQUIRED_FIELDS",
+                    "MALFORMED_REPLY",
+                }:
+                    raise TradeCompletionRejected(code)
         return tuple(accepted)
 
     def _classify(

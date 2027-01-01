@@ -1,4 +1,4 @@
-# ADR-0022: Lane 3A simplified Operator reply
+# ADR-0024: Lane 3A simplified Operator reply
 
 - Status: Proposed
 - Date: 2027-01-01
@@ -9,16 +9,20 @@
 
 ## Context
 
+ADR-0022 is already reserved by Lane 4 for the Proposed new-exposure admission
+ceiling. This Lane 3A proposal therefore uses ADR-0024 and does not overwrite
+that Lane 4 document.
+
 The active commissioning contract requires a 15-field unquoted reply, including
 `REQUEST_ID`, `SOURCE_CONTENT_DIGEST`, `NONCE`, and `APPROVAL_TOKEN`. The first
 genuine commissioning reply left three of those fields as literal placeholders.
-Those placeholders were not reached because intake returned `reply_count=0`
-before parse.
 
 Ordinary future completion requests should let the Operator supply missing
-economic fields and an explicit decision. Transport correlation, source digest,
-campaign binding, revision, expiration, authorized sender evidence, replay
-prevention, and independent confirmation must remain mandatory.
+economic fields and an explicit decision. A REJECT must not require the
+Operator to invent economic parameters for a real incomplete trade. Transport
+correlation, source digest, campaign binding, revision, expiration, authorized
+sender evidence, replay prevention, and independent confirmation remain
+mandatory.
 
 ## Safety impact
 
@@ -38,7 +42,8 @@ Keep the 15-field Operator body for every request.
 
 Accept an economic-only body only after intake has already bound the message to
 the outstanding request through authenticated sender evidence and RFC
-correlation, then reconstruct the stored request fields locally.
+correlation, then reconstruct the stored request fields locally. A REJECT may
+reuse stored economics when the Operator supplies only `DECISION=REJECT`.
 
 ## Decision
 
