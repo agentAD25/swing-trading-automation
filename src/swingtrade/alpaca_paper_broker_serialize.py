@@ -461,8 +461,9 @@ def _require_common(
         raise GrantError("QUANTITY_REJECTED")
     if side not in {"BUY", "SELL"}:
         raise GrantError("SHORT_SALE_DENIED")
-    if client_order_id == "" or not client_order_id.startswith("lane2"):
-        raise GrantError("CLIENT_ORDER_ID_REJECTED")
+    from swingtrade.alpaca_paper_broker_identity import require_lane2_broker_client_order_id
+
+    require_lane2_broker_client_order_id(client_order_id)
 
 
 def _require_fields(

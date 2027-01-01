@@ -22,6 +22,7 @@ from swingtrade.execution_ledger_paper_close import (
     record_verified_close_intent,
     recover_close_capacity,
     release_close_reservation,
+    require_close_capacity_reconciled,
 )
 
 CLOSE_CAPACITY_CONTRACT = CONTRACT_VERSION
@@ -57,6 +58,26 @@ def admit_verified_close(
 
     require_verified_close_runtime()
     _refuse_untrusted_coverage(request, nested_broker_observation)
+    from swingtrade.alpaca_paper_close_only import require_authenticated_remaining_close
+
+    try:
+        view = require_close_capacity_reconciled(
+            connection, request.parent_intent_id, request.parent_digest
+        )
+    except LedgerRejected:
+        raise GrantError("VERIFIED_CLOSE_RUNTIME_DENIED") from None
+    except LedgerConflict:
+        raise GrantError("VERIFIED_CLOSE_CONFLICT") from None
+    except LedgerUnavailable:
+        raise GrantError("VERIFIED_CLOSE_UNAVAILABLE") from None
+    require_authenticated_remaining_close(
+        sale_quantity=request.intent.quantity,
+        observed_position=request.open_position_quantity,
+        cumulative_remaining=Decimal(view.remaining_close_quantity),
+        reservation_remaining=Decimal(view.remaining_close_quantity),
+        unresolved_quantity=Decimal(view.unresolved_quantity),
+        outstanding_unknown=Decimal(view.unresolved_quantity) > 0,
+    )
     try:
         admission = record_verified_close_intent(connection, request, event_id=event_id)
     except LedgerRejected:

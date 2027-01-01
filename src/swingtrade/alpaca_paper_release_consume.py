@@ -56,9 +56,11 @@ class ReleaseBinding:
     client_order_id: str
     attempt_id: str
     operation: str = AUTHORIZED_POST
+    stop_loss: str = ""
+    take_profit: str = ""
 
     def document(self) -> dict[str, str]:
-        return {
+        payload = {
             "kind": RELEASE_KIND,
             "release_id": self.release_id,
             "environment": self.environment,
@@ -71,6 +73,11 @@ class ReleaseBinding:
             "attempt_id": self.attempt_id,
             "operation": self.operation,
         }
+        if self.stop_loss:
+            payload["stop_loss"] = self.stop_loss
+        if self.take_profit:
+            payload["take_profit"] = self.take_profit
+        return payload
 
 
 @dataclass(frozen=True)
@@ -138,6 +145,10 @@ def classify_stored_binding(stored: Mapping[str, object], binding: ReleaseBindin
         return "ROUTE_DENIED"
     if stored.get("environment") != binding.environment:
         return "HOST_DENIED"
+    if str(stored.get("stop_loss") or "") != binding.stop_loss:
+        return "RELEASE_ECONOMICS_MISMATCH"
+    if str(stored.get("take_profit") or "") != binding.take_profit:
+        return "RELEASE_ECONOMICS_MISMATCH"
     return "OPERATIONAL_RELEASE_REPLAYED"
 
 

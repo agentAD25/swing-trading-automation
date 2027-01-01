@@ -235,6 +235,42 @@ def require_close_inventory(
     for outcome in context.prior_close_outcomes:
         if outcome in _UNRESOLVED:
             raise GrantError("PENDING_CLOSE")
+    require_authenticated_remaining_close(
+        sale_quantity=sale_quantity,
+        observed_position=observed_position,
+        cumulative_remaining=remaining,
+    )
+
+
+def require_authenticated_remaining_close(
+    *,
+    sale_quantity: Decimal,
+    observed_position: Decimal,
+    cumulative_remaining: Decimal,
+    reservation_remaining: Decimal | None = None,
+    unresolved_quantity: Decimal = Decimal("0"),
+    outstanding_unknown: bool = False,
+) -> Decimal:
+    """Authorize a close from broker position and cumulative fills only.
+
+    Remaining reservation capacity is not remaining broker position.
+    """
+
+    del reservation_remaining
+    if outstanding_unknown or unresolved_quantity > 0:
+        raise GrantError("PENDING_CLOSE")
+    if observed_position <= 0:
+        raise GrantError("ZERO_AVAILABLE_LONG")
+    if cumulative_remaining <= 0:
+        raise GrantError("ZERO_CAMPAIGN_LONG")
+    authoritative = (
+        observed_position
+        if observed_position < cumulative_remaining
+        else cumulative_remaining
+    )
+    if sale_quantity > authoritative:
+        raise GrantError("OVERSELL_DENIED")
+    return authoritative
 
 
 def remaining_campaign_long(context: CloseContext) -> Decimal:

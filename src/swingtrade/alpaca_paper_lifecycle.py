@@ -267,6 +267,9 @@ class ApprovedOrder:
     provenance_id: str = "direct_aapl"
     instruction_id: str = "direct_aapl_test_a"
     identity_algorithm: str = IDENTITY_ALGORITHM
+    stop_price: Decimal | None = None
+    take_profit_limit: Decimal | None = None
+    time_exit: str | None = None
 
 
 @dataclass(frozen=True)
@@ -287,6 +290,9 @@ class ExecutableStatsEdgeInstruction:
     time_in_force: str
     amendment_of: str | None
     campaign_eligible: bool
+    stop_price: Decimal | None = None
+    take_profit_limit: Decimal | None = None
+    time_exit: str | None = None
 
 
 @dataclass(frozen=True)
@@ -532,6 +538,9 @@ def consume_executable_statsedge(
         track="STATSEDGE",
         provenance_id=instruction.provenance_id,
         instruction_id=instruction.instruction_id,
+        stop_price=instruction.stop_price,
+        take_profit_limit=instruction.take_profit_limit,
+        time_exit=instruction.time_exit,
     )
     _require_terms(order)
     return order
@@ -601,6 +610,9 @@ def approved_test_order(
     host: str = PAPER_HOST,
     instruction_id: str = "direct_aapl_test_a",
     provenance_id: str = "direct_aapl",
+    stop_price: Decimal | None = None,
+    take_profit_limit: Decimal | None = None,
+    time_exit: str | None = None,
 ) -> ApprovedOrder:
     """Build the Monday AAPL fallback. The Operator must supply the price."""
 
@@ -624,6 +636,9 @@ def approved_test_order(
         host=host,
         instruction_id=instruction_id,
         provenance_id=provenance_id,
+        stop_price=stop_price,
+        take_profit_limit=take_profit_limit,
+        time_exit=time_exit,
     )
     _require_terms(order)
     return order
@@ -689,6 +704,16 @@ def economic_identity(order: ApprovedOrder) -> str:
             order.time_in_force,
         )
     )
+    if order.stop_price is not None or order.take_profit_limit is not None:
+        payload = "|".join(
+            (
+                payload,
+                "" if order.stop_price is None else canonical_decimal(order.stop_price),
+                ""
+                if order.take_profit_limit is None
+                else canonical_decimal(order.take_profit_limit),
+            )
+        )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -738,8 +763,9 @@ def identities(
             fingerprint = order.provenance_id
         fields["source_fingerprint"] = fingerprint
     intent = PaperIntent(**fields)  # type: ignore[arg-type]
-    if intent.client_order_id == broker_id or intent.client_order_id.startswith("lane2"):
-        raise GrantError("CLIENT_ORDER_ID_REJECTED")
+    from swingtrade.alpaca_paper_broker_identity import writer_token_is_not_broker_id
+
+    writer_token_is_not_broker_id(intent.client_order_id, broker_id)
     return intent, identity, broker_id
 
 
@@ -1443,6 +1469,12 @@ def _consume_bound_release(
         intent_id=intent.intent_id,
         client_order_id=intent.client_order_id,
         attempt_id=_token("claim", identity),
+        stop_loss="" if order.stop_price is None else canonical_decimal(order.stop_price),
+        take_profit=(
+            ""
+            if order.take_profit_limit is None
+            else canonical_decimal(order.take_profit_limit)
+        ),
     )
     writer = open_writer()
     try:
@@ -2419,6 +2451,36 @@ def _require_terms(order: ApprovedOrder) -> None:
         raise GrantError("ORDER_TYPE_REJECTED")
     if order.host != PAPER_HOST:
         raise GrantError("LIVE_HOST_DENIED" if order.host == LIVE_HOST else "HOST_DENIED")
+    _require_protection_terms(order)
+
+
+def protection_complete(order: ApprovedOrder) -> bool:
+    """Native protected execution requires both authenticated stop and target."""
+
+    return order.stop_price is not None and order.take_profit_limit is not None
+
+
+def _require_protection_terms(order: ApprovedOrder) -> None:
+    stop = order.stop_price
+    target = order.take_profit_limit
+    if stop is None and target is None:
+        return
+    if stop is None or target is None:
+        raise GrantError("PROTECTION_INCOMPLETE")
+    if stop <= 0 or target <= 0:
+        raise GrantError("PROTECTION_INCOMPLETE")
+    if order.limit_price is None:
+        raise GrantError("LIMIT_PRICE_REQUIRED")
+    if order.side == "BUY" and not (stop < order.limit_price < target):
+        raise GrantError("BRACKET_PRICE_REJECTED")
+    if order.side == "SELL" and not (target < order.limit_price < stop):
+        raise GrantError("BRACKET_PRICE_REJECTED")
+    if order.time_exit not in {None, ""}:
+        raise GrantError("TIME_EXIT_REQUIRES_SEPARATE_GRANT")
+    from swingtrade.alpaca_paper_broker_serialize import LANE2A_PROTECTIVE_ROUTES_ENABLED
+
+    if not LANE2A_PROTECTIVE_ROUTES_ENABLED:
+        raise GrantError("PROTECTIVE_ROUTES_DISABLED")
 
 
 def _token(prefix: str, material: str) -> str:

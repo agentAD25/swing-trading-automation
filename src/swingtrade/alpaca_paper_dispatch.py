@@ -139,14 +139,18 @@ def build_paper_order_request(
 
     if order.host != PAPER_HOST or order.symbol != SYMBOL:
         raise GrantError("HOST_DENIED" if order.host != PAPER_HOST else "UNSUPPORTED_SYMBOL")
-    if broker_client_order_id == "" or not broker_client_order_id.startswith("lane2"):
-        raise GrantError("CLIENT_ORDER_ID_REJECTED")
+    from swingtrade.alpaca_paper_broker_identity import require_lane2_broker_client_order_id
+
+    require_lane2_broker_client_order_id(broker_client_order_id)
     if order.side not in {"BUY", "SELL"}:
         raise GrantError("SHORT_SALE_DENIED")
     from swingtrade.alpaca_paper_broker_serialize import (
+        LANE2A_PROTECTIVE_ROUTES_ENABLED,
+        serialize_bracket,
         serialize_simple_limit_day,
         serialize_simple_market_sell,
     )
+    from swingtrade.alpaca_paper_lifecycle import protection_complete
 
     if order.order_type == "MARKET":
         if order.side != "SELL" or order.limit_price is not None:
@@ -159,6 +163,25 @@ def build_paper_order_request(
         )
     if order.order_type != "LIMIT" or order.limit_price is None:
         raise GrantError("ORDER_TYPE_REJECTED")
+    stop_price = order.stop_price
+    take_profit_limit = order.take_profit_limit
+    if protection_complete(order) and stop_price is not None and take_profit_limit is not None:
+        if not LANE2A_PROTECTIVE_ROUTES_ENABLED:
+            raise GrantError("PROTECTIVE_ROUTES_DISABLED")
+        return serialize_bracket(
+            symbol=order.symbol,
+            quantity=order.quantity,
+            side=order.side,
+            client_order_id=broker_client_order_id,
+            take_profit_limit=take_profit_limit,
+            stop_price=stop_price,
+            entry_type="limit",
+            limit_price=order.limit_price,
+            time_in_force="day",
+            host=order.host,
+        )
+    if order.stop_price is not None or order.take_profit_limit is not None:
+        raise GrantError("PROTECTION_INCOMPLETE")
     body = serialize_simple_limit_day(
         symbol=order.symbol,
         quantity=order.quantity,

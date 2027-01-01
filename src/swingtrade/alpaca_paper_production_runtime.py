@@ -368,6 +368,31 @@ def dispatch_production(
     }
 
 
+def _explicit_protection(
+    instruction: dict[str, str],
+) -> tuple[Decimal | None, Decimal | None]:
+    """Use only explicitly supplied AAPL protection. Never invent economics."""
+
+    stop_raw = instruction.get("stop_loss", instruction.get("stop_price", ""))
+    target_raw = instruction.get(
+        "take_profit", instruction.get("targets", instruction.get("take_profit_limit", ""))
+    )
+    stop_present = stop_raw not in {"", "NONE"}
+    target_present = target_raw not in {"", "NONE"}
+    if not stop_present and not target_present:
+        return None, None
+    if not stop_present or not target_present:
+        raise GrantError("PROTECTION_INCOMPLETE")
+    if "," in target_raw:
+        raise GrantError("MULTIPLE_TARGETS_UNSUPPORTED")
+    try:
+        stop_price = Decimal(stop_raw)
+        take_profit_limit = Decimal(target_raw)
+    except (InvalidOperation, ValueError):
+        raise GrantError("PROTECTION_INCOMPLETE") from None
+    return stop_price, take_profit_limit
+
+
 def classify_unattended_sitting(
     instruction: dict[str, str],
     *,
@@ -433,6 +458,7 @@ def classify_unattended_sitting(
         raise GrantError("RELEASE_INSTRUCTION_MISMATCH")
     if fields.get("commit") != identity["commit"] or fields.get("tree") != identity["tree"]:
         raise GrantError("SOURCE_INTEGRITY_MISMATCH")
+    stop_price, take_profit_limit = _explicit_protection(instruction)
     order = approved_test_order(
         limit_price=limit_price,
         campaign_id=grant.grant_id,
@@ -443,6 +469,9 @@ def classify_unattended_sitting(
         quantity=quantity,
         instruction_id=instruction_id,
         provenance_id="direct_aapl",
+        stop_price=stop_price,
+        take_profit_limit=take_profit_limit,
+        time_exit=instruction.get("time_exit") or None,
     )
     day_count, campaign_count = production_admission_counts(order, now)
     observed_live = collect_operational_observations(
@@ -757,6 +786,7 @@ def issue_unattended_operational_release(
             quantity = Decimal(instruction.get("quantity", ""))
         except (InvalidOperation, ValueError):
             raise GrantError("LIMIT_PRICE_REJECTED") from None
+        stop_price, take_profit_limit = _explicit_protection(instruction)
         order = approved_test_order(
             limit_price=price,
             campaign_id=grant.grant_id,
@@ -767,6 +797,9 @@ def issue_unattended_operational_release(
             quantity=quantity,
             instruction_id=instruction_id,
             provenance_id="direct_aapl",
+            stop_price=stop_price,
+            take_profit_limit=take_profit_limit,
+            time_exit=instruction.get("time_exit") or None,
         )
         track = "DIRECT_AAPL"
         symbol = instruction.get("symbol", "")

@@ -182,6 +182,8 @@ def instruction_from_forward_handoff(packet: str) -> ExecutableStatsEdgeInstruct
         raise GrantError("ECONOMIC_ADMISSION_DENIED")
     if fields["broker_submission"] != "True":
         raise GrantError("BROKER_SUBMISSION_DENIED")
+    stop_price, take_profit_limit = _authenticated_protection(fields)
+    time_exit = _authenticated_time_exit(fields)
     return ExecutableStatsEdgeInstruction(
         instruction_id=fields["candidate_id"],
         provenance_id=fields["content_digest"],
@@ -197,7 +199,43 @@ def instruction_from_forward_handoff(packet: str) -> ExecutableStatsEdgeInstruct
         time_in_force=fields["time_in_force"],
         amendment_of=None,
         campaign_eligible=True,
+        stop_price=stop_price,
+        take_profit_limit=take_profit_limit,
+        time_exit=time_exit,
     )
+
+
+def _authenticated_protection(
+    fields: dict[str, str],
+) -> tuple[Decimal | None, Decimal | None]:
+    """Retain authenticated stop and target. Missing values are never invented."""
+
+    stop_raw = fields.get("stop_loss", "")
+    targets_raw = fields.get("targets", "")
+    stop_present = stop_raw not in {"", "NONE", "UNAVAILABLE"}
+    targets_present = targets_raw not in {"", "NONE", "UNAVAILABLE"}
+    if not stop_present and not targets_present:
+        return None, None
+    if not stop_present or not targets_present:
+        raise GrantError("PROTECTION_INCOMPLETE")
+    targets = [item.strip() for item in targets_raw.split(",") if item.strip()]
+    if len(targets) != 1:
+        raise GrantError("MULTIPLE_TARGETS_UNSUPPORTED")
+    try:
+        stop_price = Decimal(stop_raw)
+        take_profit_limit = Decimal(targets[0])
+    except (InvalidOperation, ValueError):
+        raise GrantError("PROTECTION_INCOMPLETE") from None
+    if stop_price <= 0 or take_profit_limit <= 0:
+        raise GrantError("PROTECTION_INCOMPLETE")
+    return stop_price, take_profit_limit
+
+
+def _authenticated_time_exit(fields: dict[str, str]) -> str | None:
+    raw = fields.get("time_exit", fields.get("time_rules", ""))
+    if raw in {"", "NONE", "UNAVAILABLE"}:
+        return None
+    return raw
 
 
 def load_captured_handoff_file(path: str) -> str:

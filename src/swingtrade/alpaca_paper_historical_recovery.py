@@ -121,6 +121,8 @@ def recover_historical_instruction(
     intent = intent_from_admission(document)
     digest = verify_admission_digest(document, intent)
     _require_campaign_account(intent, campaign_id, account_id)
+    binding = find_consume_binding_by_intent(connection, intent.intent_id, ledger=ledger)
+    stop_price, take_profit_limit = _protection_from_binding(binding)
     order = order_from_admission(
         intent,
         instruction_id=instruction_id,
@@ -129,6 +131,8 @@ def recover_historical_instruction(
         track=track,
         provenance_id=provenance_id,
         session_id=session_id,
+        stop_price=stop_price,
+        take_profit_limit=take_profit_limit,
     )
     recomputed_id = identities(order)[0].intent_id
     if recomputed_id != intent.intent_id:
@@ -200,6 +204,8 @@ def recover_historical_admission(
             session_id=session_id,
         )
     recovered = recover_committed_lifecycle(ledger, connection, intent.intent_id, digest)  # type: ignore[arg-type]
+    binding = find_consume_binding_by_intent(connection, intent.intent_id, ledger=ledger)
+    stop_price, take_profit_limit = _protection_from_binding(binding)
     order = order_from_admission(
         intent,
         instruction_id=bound_instruction or intent.intent_id,
@@ -208,6 +214,8 @@ def recover_historical_admission(
         track=track,
         provenance_id=provenance_id if track == "STATSEDGE" else "direct_aapl",
         session_id=session_id,
+        stop_price=stop_price,
+        take_profit_limit=take_profit_limit,
     )
     return HistoricalRecovery(
         instruction_id=bound_instruction or intent.intent_id,
@@ -404,6 +412,8 @@ def order_from_admission(
     track: str,
     provenance_id: str,
     session_id: str,
+    stop_price: Decimal | None = None,
+    take_profit_limit: Decimal | None = None,
 ) -> ApprovedOrder:
     """Rebuild approved terms from stored economics. Current prices are unused."""
 
@@ -429,7 +439,23 @@ def order_from_admission(
         provenance_id=provenance_id,
         instruction_id=instruction_id,
         identity_algorithm=IDENTITY_ALGORITHM,
+        stop_price=stop_price,
+        take_profit_limit=take_profit_limit,
     )
+
+
+def _protection_from_binding(
+    binding: dict[str, object] | None,
+) -> tuple[Decimal | None, Decimal | None]:
+    if binding is None:
+        return None, None
+    stop_raw = str(binding.get("stop_loss") or "")
+    target_raw = str(binding.get("take_profit") or "")
+    if stop_raw == "" and target_raw == "":
+        return None, None
+    if stop_raw == "" or target_raw == "":
+        raise GrantError("PROTECTION_INCOMPLETE")
+    return Decimal(stop_raw), Decimal(target_raw)
 
 
 def admission_document_from_intent(intent: PaperIntent, digest: str) -> dict[str, Any]:
