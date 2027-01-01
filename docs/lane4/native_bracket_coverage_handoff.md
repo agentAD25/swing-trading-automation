@@ -9,7 +9,7 @@ submission authority.
 Refresh these after publication. Independent verification of a prior
 tree is not transferred.
 
-- Close contract: `lane4.close_capacity.6`
+- Close contract: `lane4.close_capacity.7`
 - Economics contract: `lane4.execution_economics.2`
 - Writer blob remains `fd70733ce925f45e12df45fb2daea26f14adff9a`
 - `CLOSE_CAPACITY_POLICY_ACCEPTED = False`
@@ -75,13 +75,42 @@ fills.
 
 ## Consumer action
 
-Lane 2A `durable_oco_coverage` currently returns shared coverage only
-for nested `oco`. After pinning `.6`, Lane 2A may request
-`coverage_group` equal to the parent broker order id and
-`coverage_verified=True` when persisted nested receipts prove
-`order_class == "bracket"`, two distinct children, and complete child
-receipts. Empty-group unverified sibling reservations remain additive
-and will still conflict on a quantity-one parent.
+Lane 2A at `90d36f2a04e36a4582394a3fdfbe99b621613c75` still pins
+`lane4.close_capacity.5` and `durable_oco_coverage` returns shared
+coverage only for nested `oco`. Overlaying this `.7` module currently
+raises `CLOSE_CAPACITY_CONTRACT_MISMATCH`. After a pin-only overlay,
+the same function still returns `("", False)` for authenticated
+producer bracket receipts.
+
+Required Lane 2A consumption of this contract:
+
+1. Pin `lane4.close_capacity.7`. Do not remain on `.5` or `.6`.
+2. Preserve `order_class=bracket`. Do not rewrite `bracket` to `oco`.
+3. Keep the producer nested receipt `coverage_group` empty.
+4. Look up nested bracket proof by `parent_broker_order_id`.
+   `_latest_nested(connection, parent_intent_id, parent_broker_order_id)`
+   misses that receipt because nested `coverage_group` is `""`.
+   `_latest_nested(..., "")` or `_latest_native_coverage(...,
+   parent_broker_order_id)` finds it.
+5. Request reservation `coverage_group` equal to the authenticated
+   parent broker order id and `coverage_verified=True` only when
+   nested `order_class == "bracket"`, two distinct children, complete
+   child receipts, matching account, and parent broker identity.
+6. Deny a separate verified close while those protective reservations
+   remain outstanding. Native protective fills are the exit evidence;
+   they are not a second verified-close admission.
+7. After authenticated terminal evidence and reservation release, a
+   remaining-position close of leftover quantity is allowed.
+8. Preserve dual-sibling fill observations. Reconciliation fails closed
+   when protective fills exceed the filled position. Do not invent a
+   compensating order or resubmission.
+9. Count a child receipt and a close-intent observation of the same
+   broker order identity once.
+
+Empty-group unverified sibling reservations remain additive and will
+still conflict on a quantity-one parent. Lane 2 and Lane 4A changes
+are not required unless a later compatibility test demonstrates a
+producer or admission defect.
 
 ## Unresolved provider question
 
