@@ -14,11 +14,13 @@ its own hash.
   `509ee0ac6a40bec47c058cd01ebf5019baa84afb`
 - Lane 2 parent: `50ee3356aab3a918215538584b3b172751827158` /
   `d79fd7d6392375af7b5bb59b0ed4a8ef513ef9b9`
-- Consumed Lane 4: `a60ccb23f250e2ce552cca9952a403ac07b95dbe` /
-  `2c3bb48d7443fa888004e8382f454d4a6b0a53e6`
-  (`lane4.close_capacity.6`, close blob
-  `495abbbf583954bc1319f640090ac3615e5eb19a`, verifier
-  `579f3b81-15bd-4625-ac4f-5814be8d23c6`)
+- Consumed Lane 4: `70e010a2ca2e1f8d01701b1ac2b9e372d9a53a77` /
+  `19dba9a4bea1ee8cacda9c989d2299544d259b10`
+  (`lane4.close_capacity.7`, close blob
+  `420c6b68af97f677d1a0c666c77aa9b59a9722e6`, verifier
+  `fc072e00-946c-414d-83cc-ad76766fed17`)
+- Prior certified `.6` `a60ccb23` is an ancestor and is no longer the
+  frozen coverage contract.
 
 Lane 2 did not edit the Lane 4 branch.
 
@@ -40,7 +42,7 @@ Authenticated `parse_individual_order` retains:
 - two distinct child broker ids
 
 The producer does not rewrite `bracket` to `oco`. Nested bracket
-receipts with a non-empty coverage group remain invalid under `.6`.
+receipts with a non-empty coverage group remain invalid under `.7`.
 
 Held child status is stored as `unknown` because Lane 4 child statuses
 do not include `held`. Quantity and fill remain the authenticated
@@ -58,10 +60,15 @@ Isolated policy enabled in-process only.
 - Independent full-size SELL reservations still add and conflict
 - Stop fill plus target cancel persist terminal evidence and release
   reserved quantity to `0`
+- A separate verified close is denied while those protective
+  reservations remain outstanding
 - Replay of identical receipts and reservations is idempotent
 - UNKNOWN parent persists no nested receipts
 
 ## Required Lane 4 action
 
-None for receipt shape. Certified `.6` already accepts these nested
-bracket receipts. Combined Lane 2A consumption remains Lane 2A-owned.
+None for receipt shape. Certified `.7` already accepts these nested
+bracket receipts. `.7` also denies a separate verified close while
+protective reservations remain outstanding, fail-closes when protective
+fills exceed the filled position, and counts one broker identity once.
+Combined Lane 2A consumption remains Lane 2A-owned.

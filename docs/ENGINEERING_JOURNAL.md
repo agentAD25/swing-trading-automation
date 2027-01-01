@@ -3,6 +3,9 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2027-01-01 — Lane 2 consume certified close-capacity.7
+Published `3cea832` consumed certified Lane 4 `.6`. Lane 4 then published independently certified `.7` `70e010a` because `.6` admitted a separate verified close while native protective reservations remained outstanding. This successor history-preserving-merges `.7`. Nested bracket receipt shape is unchanged. Disposable PostgreSQL producer receipts plus shared sibling reservations deny a separate verified close while reserved quantity remains 1. Affected unit and disposable PostgreSQL suites 244 passed, 1 skipped (`FINAL_WRITER_RECOVERY_PRESENT`). Consumed Lane 4 close-capacity suites 62 passed. Parent PASS `ad270da3` does not transfer.
+
 ## 2027-01-01 — Lane 2 clean-clone economic-admission test repair
 Independent verifier `090d5e4d-4ceb-4f9b-b6ec-ddb3fe11944c` failed unpublished `a039b1f` / `026e221e` because `test_protected_economics_change_signed_release_digest` required a locally effective economic-admission grant. Neighboring tests already monkeypatch `economic_admission_accepted` in-process. This successor adds that isolated monkeypatch. Production `economic_admission_accepted()` remains fail-closed on a clean clone. Parent FAIL does not transfer.
 

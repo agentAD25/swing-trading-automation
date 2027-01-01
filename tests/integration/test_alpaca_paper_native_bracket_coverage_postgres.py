@@ -7,6 +7,7 @@ This module does not submit a broker order.
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from uuid import uuid4
@@ -25,10 +26,12 @@ from swingtrade.execution_ledger_paper import _find_intent
 from swingtrade.execution_ledger_paper_close import (
     CONTRACT_VERSION,
     CloseReservation,
+    VerifiedCloseRequest,
     _latest_child,
     _latest_nested,
     _latest_terminal,
     record_close_reservation,
+    record_verified_close_intent,
     recover_close_capacity,
     release_close_reservation,
 )
@@ -129,7 +132,7 @@ def test_authenticated_bracket_receipts_share_one_covered_position(
             account_id=account_id,
             campaign_id=campaign_id,
         )
-        assert CONTRACT_VERSION == "lane4.close_capacity.6"
+        assert CONTRACT_VERSION == "lane4.close_capacity.7"
         assert len(receipts) == 2
         reader = _open(engine)
         try:
@@ -452,6 +455,102 @@ def test_primary_dispatch_bracket_fill_shares_authenticated_coverage(
         )
         assert replay["submit_calls"] == 0
     finally:
+        _cleanup(engine, created, [])
+        engine.dispose()
+
+
+def test_verified_close_denied_while_bracket_reservations_remain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable(monkeypatch)
+    engine = _engine()
+    _ensure_handoff_table(engine)
+    intent = _intent()
+    broker_order_id = "brk" + _hex(10)
+    account_id = "acct" + _hex(8)
+    campaign_id = "camp" + _hex(8)
+    broker_id = _authoritative_broker(intent, account_id=account_id, campaign_id=campaign_id)
+    created = [intent.intent_id]
+    try:
+        digest = _admit_fill(
+            engine, intent, broker_id=broker_id, broker_order_id=broker_order_id
+        )
+        _persist(
+            engine,
+            intent,
+            digest,
+            broker_id=broker_id,
+            broker_order_id=broker_order_id,
+            account_id=account_id,
+            campaign_id=campaign_id,
+        )
+        _reserve(
+            engine,
+            intent,
+            broker_order_id="brkstop001",
+            coverage_group=broker_order_id,
+            coverage_verified=True,
+        )
+        _reserve(
+            engine,
+            intent,
+            broker_order_id="brktgt0001",
+            coverage_group=broker_order_id,
+            coverage_verified=True,
+        )
+        token = _hex(24)
+        close = replace(
+            intent,
+            intent_id=f"intent_{token}",
+            decision_id=f"decision_{token}",
+            client_order_id=f"client_{token}",
+            correlation_id=f"corr_{token}",
+            side="SELL",
+            limit_price=None,
+            order_type="market",
+        )
+        created.append(close.intent_id)
+        writer = _open(engine)
+        try:
+            with pytest.raises(LedgerConflict):
+                record_verified_close_intent(
+                    writer,
+                    VerifiedCloseRequest(
+                        intent=close,
+                        parent_intent_id=intent.intent_id,
+                        parent_digest=digest,
+                        parent_broker_order_id=broker_order_id,
+                        filled_quantity=Decimal("1"),
+                        open_position_quantity=Decimal("1"),
+                        reserved_close_quantity=Decimal("1"),
+                        unresolved_exit_quantity=Decimal("0"),
+                        broker_identity=broker_order_id,
+                        source_authorization="DISPOSABLE_TEST_CLOSE_AUTHORIZATION",
+                        outstanding_broker_child_ids=("brkstop001", "brktgt0001"),
+                    ),
+                    event_id=f"evtclose{_hex(8)}",
+                )
+            writer.rollback()  # type: ignore[attr-defined]
+        finally:
+            writer.close()  # type: ignore[attr-defined]
+        reader = _open(engine)
+        try:
+            view = recover_close_capacity(reader, intent.intent_id, digest)
+        finally:
+            reader.close()  # type: ignore[attr-defined]
+        assert view.reserved_quantity == "1"
+        assert view.closed_quantity == "0"
+        assert view.remaining_close_quantity == "0"
+    finally:
+        writer = _open(engine)
+        try:
+            writer.execute(  # type: ignore[attr-defined]
+                text("DELETE FROM lane4a_execution_handoffs WHERE intent_id = :id"),
+                {"id": intent.intent_id},
+            )
+            writer.commit()  # type: ignore[attr-defined]
+        finally:
+            writer.close()  # type: ignore[attr-defined]
         _cleanup(engine, created, [])
         engine.dispose()
 

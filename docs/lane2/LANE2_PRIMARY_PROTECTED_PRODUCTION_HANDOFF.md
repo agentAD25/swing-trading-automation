@@ -74,6 +74,10 @@ fail-closes without a second POST.
   `lane2.broker_client_order_id.1`. Stored admission bind from `50ee335`
   is preserved. Historical `client_<24 hex>` remains rejected as a broker
   id.
+- This successor consumes independently certified Lane 4
+  `lane4.close_capacity.7` `70e010a2ca2e1f8d01701b1ac2b9e372d9a53a77` /
+  `19dba9a4bea1ee8cacda9c989d2299544d259b10`. Nested bracket receipts
+  remain `bracket` with empty coverage group.
 - Lane 2A PR #201 `90d36f2a04e36a4582394a3fdfbe99b621613c75` /
   `f902c470c638750b6d043992bf7e78e02e6ee911` still pins producer
   `50ee335` and close-capacity.5. Overlay consume of this producer still
