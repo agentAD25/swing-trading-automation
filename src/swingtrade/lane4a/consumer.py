@@ -70,7 +70,13 @@ from swingtrade.lane4a.store import (
     load_handoff_account,
     load_request,
 )
-from swingtrade.lane4a.types import AUTHORIZES_SUBMISSION, CONTRACT_VERSION, TRUST_BOUNDARY
+from swingtrade.lane4a.types import (
+    AUTHORIZES_SUBMISSION,
+    CONTRACT_VERSION,
+    PAPER_ENVIRONMENT,
+    PAPER_HOST,
+    TRUST_BOUNDARY,
+)
 
 
 @dataclass(frozen=True)
@@ -131,6 +137,8 @@ def require_existing_admission(
         raise TradeCompletionDurabilityRejected("ACCOUNT_BINDING_MISMATCH")
     if stored["campaign_id"] != grant.campaign_id:
         raise TradeCompletionDurabilityRejected("CAMPAIGN_BINDING_MISMATCH")
+    if grant.environment != PAPER_ENVIRONMENT or grant.host != PAPER_HOST:
+        raise TradeCompletionDurabilityRejected("HOST_DENIED")
     return AdmittedHandoffView(
         approval=approval,
         admission=admission,

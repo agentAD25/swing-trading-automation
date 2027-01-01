@@ -3,6 +3,43 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2027-01-01 — Lane 4A v7 authoritative admission-to-broker identity binding
+
+### Scope
+
+Bind new Lane 4A admissions to one restart-stable Lane 2 broker
+`client_order_id`. Preserve certified v6 lifecycle engineering. Do not
+rewrite historical `client_<24 hex>` rows, weaken Lane 2 parse, modify
+Lane 2/2A/4 source, migrate operational PostgreSQL, or authorize `LIVE`.
+
+### Repair
+
+- New admissions persist `lane2` plus a 32-character hex digest of durable
+  instruction, receipt, revision, economics, account, campaign, PAPER
+  environment, and intent material (`lane4a.broker_identity.1`).
+- PAPER writer token remains `client_<24 hex>` and is stored on the intent.
+- `AdmissionResult.client_order_id` is the stored broker identity.
+- Historical rows reconstruct as stored `client_` evidence and do not mint
+  a replacement `lane2` alias.
+- ENTRY fills continue to match the stored identity for that admission.
+- Contract successor: `lane4a.trade_completion.7`.
+
+### Evidence
+
+- Unit and disposable PostgreSQL Lane 4A suite: 128 passed.
+- Certified Lane 2 producer `dc776a96` / `f79e323c` accepted new admission
+  identities and rejected historical `client_` identities.
+- Ruff clean on affected Lane 4A files. Strict mypy clean on
+  `src/swingtrade/lane4a`.
+- Proposed 0005 needs no new identity column. Operational migration was
+  not applied.
+
+### Remaining
+
+Independent exact-tree verification of this descendant is required. Parent
+PASS `52d8425a` does not transfer. Lane 2A adapter pin remains Lane 2A-owned
+wiring.
+
 ## 2026-12-30 — Lane 4A v6 addendum: canonical reconcile and consumer reconstruction
 
 ### Scope

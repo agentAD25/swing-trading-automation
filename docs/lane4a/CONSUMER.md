@@ -1,6 +1,6 @@
-# Lane 4A v6 consumer interface
+# Lane 4A v7 consumer interface
 
-Contract: `lane4a.trade_completion.6`
+Contract: `lane4a.trade_completion.7`
 
 Module: `swingtrade.lane4a.consumer`
 
@@ -13,9 +13,14 @@ Lane 2A certified consumer inspected read-only:
 `765a347452a8cad6004fb8aff66ddf966f3c4922` /
 `65f3b4f3a7312ff302dbc4f70baee29bfd4d597f`.
 
-v5 remains a historical fixture. Lane 2A must consume v6 after Lane 1
-integrates this successor. Do not integrate a stale v2, v3, v4, or v5
+v6 remains a historical fixture. Lane 2A must consume v7 after Lane 1
+integrates this successor. Do not integrate a stale v2, v3, v4, v5, or v6
 consumer as the final accounting contract.
+
+v7 keeps the v6 lifecycle interfaces and binds new admissions to one
+authoritative Lane 2 broker `client_order_id`. Historical `client_<24 hex>`
+rows remain stored evidence. The PAPER writer token stays distinct and is
+not submitted to Alpaca.
 
 v6 adds isolated protected developmental admission, existing-admission
 retrieval, protected-lifecycle reconstruction, optional observed fill
@@ -51,9 +56,11 @@ then reservation rows.
 | `ProtectedPlanResult` | `plan_id`, `eligibility=PROTECTION_UNSUPPORTED`, `operationally_executable=false`, `authorizes_submission=false` |
 
 `account_binding` and `campaign_binding` must be 64 lowercase hex characters.
-The durable identity is the value stored on the execution handoff and PAPER
-intent. A later caller value is accepted only when it matches that stored
-binding.
+The durable broker identity is the value stored on the execution handoff.
+For new admissions that value starts with `lane2`. The PAPER intent keeps a
+distinct writer token. A later caller value is accepted only when it matches
+the stored broker identity. Historical rows keep their stored `client_`
+identity.
 
 ## Exact method signatures
 

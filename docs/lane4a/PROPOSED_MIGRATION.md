@@ -3,8 +3,11 @@
 Status: proposal only. Not an accepted Alembic revision. Not operational
 authority.
 
-This proposal is the v6 protected-lifecycle schema. A stale v2, v3, v4, or
-v5 0005 review artifact is not the final Lane 4A migration proposal.
+This proposal is the v6 protected-lifecycle schema, reused by
+`lane4a.trade_completion.7`. A stale v2, v3, v4, or v5 0005 review artifact
+is not the final Lane 4A migration proposal. Identity binding stores the
+broker `client_order_id` in the existing handoff column. No new column is
+required. Historical `client_<24 hex>` rows are not rewritten.
 
 ## Why a proposal is required
 

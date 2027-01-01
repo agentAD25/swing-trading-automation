@@ -14,9 +14,9 @@ from swingtrade.lane4a.types import CONTRACT_VERSION
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_successor_contract_is_v6_and_submission_denied() -> None:
+def test_successor_contract_is_v7_and_submission_denied() -> None:
     contract = consumer_contract()
-    assert CONTRACT_VERSION == "lane4a.trade_completion.6"
+    assert CONTRACT_VERSION == "lane4a.trade_completion.7"
     assert contract.contract_version == CONTRACT_VERSION
     assert contract.authorizes_submission is False
 
@@ -36,3 +36,8 @@ def test_certified_lane2a_adapter_still_pins_v5() -> None:
         encoding="utf-8"
     )
     assert 'LANE4A_CONTRACT_VERSION = "lane4a.trade_completion.5"' in in_tree
+    successor = Path(r"D:\SwingTrade\lane2a-approved-trade-lifecycle")
+    successor_adapter = (
+        successor / "src" / "swingtrade" / "lane2a" / "lane4a_adapter.py"
+    ).read_text(encoding="utf-8")
+    assert 'LANE4A_CONTRACT_VERSION = "lane4a.trade_completion.6"' in successor_adapter

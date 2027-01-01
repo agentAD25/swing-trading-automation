@@ -1,43 +1,37 @@
-# Lane 1 handoff — Lane 4A v6 protected lifecycle schema
+# Lane 1 handoff — Lane 4A v7 identity binding
 
 This packet is specialist evidence. It is not integration approval.
 
 ## Identities
 
-- Canonical main at this assignment: `ad6dbe21e2b662d0dd8abad447e434eeb7d752d4` /
-  `ef794d28922c0e1687999025f82d31b99466e616`
-- Preserved Lane 4A v6 predecessor: `e40a09eb7fc4d133173ca43126865e6e8060cc4e` /
-  `09399ddd0a2b8af0ad4f56de147392cea8ba9469`
-- Integrated Lane 4A v5: `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
-  `06c5d3589273dd74dc02645e480759ad34552528`
-- Certified Lane 2A inspected read-only:
-  `1291924b1f35b48b803bd5bc40527ba1f3a64fd6` /
-  `7dfcb44798bcec218d7ac4d87a432064ac8f9813`
-- Lane 2 PR #196: `d117144cf44e9b46cc2fd7bcfa3cc497367c3cd7` /
-  `d9d3c951afe83a8720d1c78af1169d4a3d075ef5`
+- Parent certified v6: `72b0470b7801584492f475ca0b869bf4581ba436` /
+  `069dbd521356871752e51069d0089b8397b8d3b8`
+- Parent verifier: `52d8425a-9193-4142-ba02-c49d7a84705f` (does not transfer)
+- Certified Lane 2 producer: `dc776a96eb5ea22fd259819e4d9abd606f89989b` /
+  `f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e`
+- Frozen Lane 4 inspected read-only:
+  `5719eb27203596de4a026904acdaf847ab4a0768`
 - Branch: `cursor/db-lane4a-trade-completion-durability`
 - Successor SHA/tree: attested after this commit
-- Shared `docs/CURRENT_STATE.md` and `docs/ENGINEERING_JOURNAL.md` conflicts
-  were isolated by keeping both unique records. Lane 1 owns later
-  coordinator reconciliation.
+- Shared `docs/CURRENT_STATE.md` and `docs/ENGINEERING_JOURNAL.md` records
+  were prepended. Lane 1 owns later coordinator reconciliation.
 
 ## Contract
 
-- `lane4a.trade_completion.6`
+- `lane4a.trade_completion.7`
+- Identity construction: `lane4a.broker_identity.1`
 - Consumer interface: `docs/lane4a/CONSUMER.md`
+- Lane 2A identity packet: `docs/lane4a/LANE2A_IDENTITY_BINDING_HANDOFF.md`
 - Guarded Alembic chain unchanged (`0001`–`0004`)
-- Proposed 0005 remains review-only
+- Proposed 0005 remains review-only and needs no new identity column
 
-## Changes relative to `d047a30`
+## Changes relative to `72b0470`
 
-- Isolated protected developmental admission
-- Existing-admission-only retrieval
-- Durable protected lifecycle reconstruction
-- Separate receipt digest, max notional, authorization reference, and
-  idempotency identity
-- Distinct EXPIRED, REJECTED, and CANCELLED observations
-- Optional observed fill prices and realized PAPER P&L
-- Closing-capacity inspection without changing 3/8 counters
+- New admissions persist one restart-stable `lane2…` broker identity
+- Distinct PAPER writer token remains on the intent
+- Historical `client_<24 hex>` rows stay intact
+- ENTRY fills match the stored identity
+- v6 lifecycle engineering is preserved
 
 ## Remaining integration decisions
 
@@ -45,14 +39,7 @@ This packet is specialist evidence. It is not integration approval.
 2. Coordinator reconciliation of shared current-state and journal records
 3. Guarded-allowlist change if 0005 is accepted
 4. Operator grant before operational migration
-5. Lane 2A adapter wiring to contract v6 after Lane 4A integration
+5. Lane 2A adapter wiring to contract v7 after Lane 4A integration
 6. `OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A` remains unissued
-
-## Recommended sequence
-
-1. Integrate Lane 3A PR #185 only after its own verification and Operator
-   decision
-2. Integrate this Lane 4A successor after independent verification
-3. Lane 2A replaces `SyntheticDurabilityPort` with
-   `swingtrade.lane4a.consumer` v6 for isolated protected lifecycle tests
-4. Operational schema application remains a separate attended grant
+7. In-tree `lane4.close_capacity.2` versus frozen Lane 4 `.5` remains a
+   Lane 1 reconcile item. Lane 4 files were not modified.

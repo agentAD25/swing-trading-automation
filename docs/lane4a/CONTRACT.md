@@ -1,7 +1,7 @@
 # Lane 4A trade-completion durability contract
 
-- Contract version: `lane4a.trade_completion.6`
-- Previous versions: `lane4a.trade_completion.1` through `.5` remain as
+- Contract version: `lane4a.trade_completion.7`
+- Previous versions: `lane4a.trade_completion.1` through `.6` remain as
   historical fixtures
 - Upstream schema consulted: `lane3a.completion.1` from unmerged PR #185
 - Lane 2A consumer inspected: PR #188 assignment identity
@@ -20,6 +20,27 @@ Lane 4A does not import `swingtrade.lane3a` or `swingtrade.lane2a`.
 - v2 claim, lease, submission-marker, UNKNOWN, and receipt-binding rules
   remain in force.
 - v5 native OCO, reservation overfill, and delayed-fill freeze rules remain.
+
+## Authoritative broker identity
+
+New eligible admissions bind one restart-stable broker `client_order_id`
+that certified Lane 2 can parse. Construction is
+`lane4a.broker_identity.1`: `lane2` plus a 32-character hex digest of the
+durable admission material, including original instruction identity,
+completion revision, approval receipt, economics digest, account, campaign,
+PAPER environment, and intent identity.
+
+The PAPER writer token remains `client_<24 hex>` on `order_intents`. That
+writer token is not submitted to Alpaca.
+
+`AdmissionResult.client_order_id` is the stored broker identity.
+`writer_client_order_id` is the persistence token. Historical
+`client_<24 hex>` rows stay intact. Reconstruction of a historical row
+returns the stored value and does not mint a `lane2` alias. ENTRY fills
+must match the stored identity for that admission.
+
+This identity binding is not submission authority.
+`authorizes_submission` remains false.
 
 ## Protected developmental admission
 
@@ -84,7 +105,7 @@ exist.
 ## Consumer interface
 
 Lane 2A consumes `swingtrade.lane4a.consumer` as specified in
-`docs/lane4a/CONSUMER.md` and `tests/fixtures/lane4a/contract_v6.json`.
+`docs/lane4a/CONSUMER.md` and `tests/fixtures/lane4a/contract_v7.json`.
 
 ## Fixtures
 
@@ -94,3 +115,4 @@ Lane 2A consumes `swingtrade.lane4a.consumer` as specified in
 - `tests/fixtures/lane4a/contract_v4.json`
 - `tests/fixtures/lane4a/contract_v5.json`
 - `tests/fixtures/lane4a/contract_v6.json`
+- `tests/fixtures/lane4a/contract_v7.json`

@@ -1,8 +1,8 @@
 # Lane 2A handoff — protected lifecycle durability
 
-Consume contract `lane4a.trade_completion.6`. Do not import this runtime
+Consume contract `lane4a.trade_completion.7`. Do not import this runtime
 until Lane 1 integrates the certified successor. Do not consume the
-historical v5 fixture as the final accounting contract.
+historical v5 or v6 fixture as the final accounting contract.
 
 ## Source identity
 
@@ -10,7 +10,7 @@ historical v5 fixture as the final accounting contract.
 - Contract: `docs/lane4a/CONTRACT.md`
 - Consumer API: `src/swingtrade/lane4a/consumer.py`
 - Mapping: `docs/lane4a/CONSUMER.md`
-- Fixture: `tests/fixtures/lane4a/contract_v6.json`
+- Fixture: `tests/fixtures/lane4a/contract_v7.json`
 - Predecessor: `e40a09eb7fc4d133173ca43126865e6e8060cc4e` /
   `09399ddd0a2b8af0ad4f56de147392cea8ba9469`
 - Canonical main: `ad6dbe21e2b662d0dd8abad447e434eeb7d752d4` /
@@ -35,9 +35,14 @@ historical v5 fixture as the final accounting contract.
    missing prices.
 5. Treat `EXPIRED`, `REJECTED`, and `CANCELLED` as distinct observations.
 6. Keep `authorizes_submission=false` and `may_resubmit=false`.
-7. Pin the adapter to `lane4a.trade_completion.6`. The certified
-   `1291924b` adapter still pins v5 and cannot invoke this successor until
-   that Lane 2A-owned wiring changes.
+7. Pin the adapter to `lane4a.trade_completion.7`. The certified
+   `1291924b` adapter still pins v5. The uncertified `1a125d84` successor
+   pins v6. Neither can invoke this identity-binding successor until that
+   Lane 2A-owned wiring changes.
+8. Use `AdmissionResult.client_order_id` as the broker submission identity.
+   For new admissions that value starts with `lane2`. Do not submit
+   `writer_client_order_id`. Do not rewrite historical `client_<24 hex>`
+   rows or mint a replacement identity.
 
 ## Recovery fields now stored
 
