@@ -17,9 +17,11 @@ This file is the durable owner-specific handoff.
 - Lane 4A v7: `b1785bfc851c13638013af5d8aac5573b48398d0` /
   `a2afbf4fc17d930f05028082a5253b474e59628d`
   verifier `82b3c1b9-9617-49af-a465-b3d7ec89b15b`
-- Uncertified Lane 2 `6353007bc33b83a1cf33b473978641f196ef258b` still
-  contains the same `_require_authenticated_observation` bind and is
-  not a consumable certified producer.
+- Uncertified Lane 2 PR #202 `35c3a284ad455d527c541a97297db534af53fbb6` /
+  `ec8a2a49c519eac66cc923b19d0b10681b5b55e9` still contains the same
+  `_require_authenticated_observation` bind and is not a consumable
+  certified producer. Independent verification of that successor is not
+  claimed.
 
 ## Exact API
 

@@ -11,12 +11,10 @@ This packet is evidence. It is not a new Lane 1 assignment.
 
 ## Identities
 
-- Parent Lane 2A: `1a125d84f95f3229dee44423a252177854c19445` /
-  `83b6716176b5c4b73763ff9e5226910530909bfe`
-- Parent independent verifier `1cc53ae2-0b39-4d6b-b210-e646e56cc36f`
+- Parent Lane 2A: `6818a3220c3e95db689286bd23372f2aaff08fcc` /
+  `13d5b6349e8cb55967a8089a187c30ef5b1e82e5`
+- Parent independent verifier `0b0f7c1c-0314-4d15-bea0-232f95670af4`
   returned `INDEPENDENT_EXACT_TREE_FAIL`. That FAIL does not transfer.
-- Earlier parent `efe723994f7a940ca8164c628fb0298ad9f289a2` FAIL
-  `f3204671-f8b1-4200-8ecb-2493020cd887` does not transfer.
 - Successor SHA/tree: attested after this commit
 - Independent verifier of this successor: pending exact-tree review
 - Canonical main: `05a40c4e769464d89ac2b4b21f2641ec38328045` /
@@ -30,8 +28,10 @@ This packet is evidence. It is not a new Lane 1 assignment.
   (`lane2.close_capacity.v5.producer.1`, close blob
   `b1a53a43aaeacf90568c4ff12989f469573aec05`, verifier
   `e42dd5b1-e36c-4c88-b154-c82b58098e84`)
-- Uncertified Lane 2 origin `6353007bc33b83a1cf33b473978641f196ef258b`
-  was not consumed.
+- Uncertified Lane 2 PR #202 `35c3a284ad455d527c541a97297db534af53fbb6` /
+  `ec8a2a49c519eac66cc923b19d0b10681b5b55e9` was inspected and not
+  consumed. Independent exact-tree verification of that successor is not
+  claimed. Its `_require_authenticated_observation` bind is unchanged.
 - Lane 4: `5719eb27203596de4a026904acdaf847ab4a0768` /
   `8ba86687b238fd239cb79fd939d244e339fa2787`
   (`lane4.close_capacity.5`, `lane4.execution_economics.2`)
@@ -42,8 +42,8 @@ This packet is evidence. It is not a new Lane 1 assignment.
 - Historical Lane 4A v6 remains `72b0470b7801584492f475ca0b869bf4581ba436`
   / `069dbd521356871752e51069d0089b8397b8d3b8`
 
-Lane 4A origin remains `72b0470`. Lane 2A consumes the exact certified
-v7 commit from the Lane 4A worktree, as that specialist packet required.
+Lane 4A origin now equals certified v7 `b1785bf` / `a2afbf4f`. Lane 2A
+consumes that exact commit.
 
 ## Authoritative identity relationship
 
@@ -117,10 +117,12 @@ UNKNOWN freeze blocks additional close and does not resubmit.
 Release without stored terminal proof remains `CLOSE_CAPACITY_CONFLICT`.
 
 Isolated policy-enabled producer consumption of the actual combined
-payload now parses, then fails `BROKER_IDENTITY_CONFLICT`. Combined
-receipt, reservation-from-producer, and terminal-release acceptance
-therefore remain blocked. Isolated reservation tests that continue
-after that conflict are not producer-receipt acceptance.
+payload now parses, then fails `BROKER_IDENTITY_CONFLICT`. Recovered
+reserved quantity remains 0. Combined receipt, reservation-from-producer,
+and terminal-release acceptance therefore remain blocked. Isolated
+reservation tests that continue after that conflict are not
+producer-receipt acceptance. The passing rejection test is not combined
+acceptance.
 
 ## Clean strict mypy
 

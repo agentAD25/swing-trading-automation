@@ -3,6 +3,38 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2027-01-01 — Lane 2A producer-successor reattestation
+
+### Scope
+
+Reattest PR #201 parent `6818a322`, inspect the newer uncertified Lane 2
+PR #202 successor, preserve certified Lane 4A v7 consumption, and record
+that combined producer persist remains blocked. Do not consume an
+uncertified producer, rewrite identities, or edit another lane's typing
+errors. This entry does not submit a PAPER order, does not mutate
+operational PostgreSQL, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A `6818a3220c3e95db689286bd23372f2aaff08fcc` /
+  `13d5b6349e8cb55967a8089a187c30ef5b1e82e5`. Independent verifier
+  `0b0f7c1c-0314-4d15-bea0-232f95670af4` failed that tree. The FAIL does
+  not transfer.
+- Certified Lane 2 producer remains `dc776a96eb5ea22fd259819e4d9abd606f89989b`
+  / `f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e`. PR #199 is unchanged.
+- Lane 2 PR #202 is now `35c3a284ad455d527c541a97297db534af53fbb6` /
+  `ec8a2a49c519eac66cc923b19d0b10681b5b55e9`. Independent verification of
+  that tree is not claimed. `_require_authenticated_observation` still
+  requires Lane 2 `identities(order)` equality. The certified-source gate
+  refuses to load that uncertified tree.
+- Lane 4A origin now equals certified v7 `b1785bf` / `a2afbf4f`.
+- Combined persist still raises `BROKER_IDENTITY_CONFLICT` and reserved
+  quantity remains 0.
+- Required suites: 218 passed, 0 failed, 0 skipped. The 18 historical
+  mismatch reproductions passed. Ruff passed. Clean strict mypy still
+  reports 34 inherited errors.
+- Combined producer-to-consumer certification is not claimed.
+
 ## 2027-01-01 — Lane 2A v7 identity consumption and remaining producer bind
 
 ### Scope

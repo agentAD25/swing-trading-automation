@@ -198,6 +198,9 @@ def test_actual_combined_payload_parse_succeeds_producer_identity_still_conflict
             campaign_id=handoff.campaign_id,
         )
     assert consumed.value.reason == "BROKER_IDENTITY_CONFLICT"
+    recovered = adapter.recover_close_capacity_view(handoff.source_instruction_id)
+    assert recovered.reserved_quantity == "0"
+    assert recovered.authorizes_submission is False
 
 
 def test_producer_identities_do_not_match_lane4a_admission(

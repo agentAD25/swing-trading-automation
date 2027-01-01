@@ -37,8 +37,10 @@ Certified Lane 2 producer remains:
 - Tree: `f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e`
 - Verifier: `e42dd5b1-e36c-4c88-b154-c82b58098e84`
 
-Uncertified Lane 2 successor `6353007bc33b83a1cf33b473978641f196ef258b`
-is not consumed. That tree still contains the same producer bind.
+Uncertified Lane 2 PR #202 `35c3a284ad455d527c541a97297db534af53fbb6` /
+`ec8a2a49c519eac66cc923b19d0b10681b5b55e9` is not consumed. That tree
+still contains the same producer bind. Parent `6353007` status is not
+transferred.
 
 ## What now succeeds
 
