@@ -1,20 +1,19 @@
 # Lane 1 handoff — Lane 2A close-capacity.5 consumer
 
 Status: specialist packet. Not integration approval.
-Classification: independent Lane 2A consumer work is complete on this
-successor. Combined producer-to-consumer certification remains blocked
-by the Lane 2 producer identity bind and inherited clean strict-mypy
-errors.
+Classification: Lane 2A consumed the certified Lane 2 stored-admission
+bind. Combined producer-to-consumer certification remains blocked by
+Lane 4 close-capacity.5 bracket coverage and two remaining Lane 3
+strict-mypy errors.
 `LANE2A_CLOSE_CAPACITY_V5_AUTONOMOUS_CONSUMER_CERTIFIED` is not claimed.
 
 This packet is evidence. It is not a new Lane 1 assignment.
 
 ## Identities
 
-- Parent Lane 2A: `6818a3220c3e95db689286bd23372f2aaff08fcc` /
-  `13d5b6349e8cb55967a8089a187c30ef5b1e82e5`
-- Parent independent verifier `0b0f7c1c-0314-4d15-bea0-232f95670af4`
-  returned `INDEPENDENT_EXACT_TREE_FAIL`. That FAIL does not transfer.
+- Parent Lane 2A: `dadd5fc25bbe3a5654cbf73ec538a43abc6e35a7` /
+  `6dbff5aec2771c8abda241bd592bcf9826c2ca62`
+- Parent independent exact-tree FAIL does not transfer.
 - Successor SHA/tree: attested after this commit
 - Independent verifier of this successor: pending exact-tree review
 - Canonical main: `05a40c4e769464d89ac2b4b21f2641ec38328045` /
@@ -23,15 +22,11 @@ This packet is evidence. It is not a new Lane 1 assignment.
 
 ## Dependency identities
 
-- Certified Lane 2 producer: `dc776a96eb5ea22fd259819e4d9abd606f89989b` /
-  `f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e`
+- Certified Lane 2 producer: `50ee3356aab3a918215538584b3b172751827158` /
+  `d79fd7d6392375af7b5bb59b0ed4a8ef513ef9b9`
   (`lane2.close_capacity.v5.producer.1`, close blob
   `b1a53a43aaeacf90568c4ff12989f469573aec05`, verifier
-  `e42dd5b1-e36c-4c88-b154-c82b58098e84`)
-- Uncertified Lane 2 PR #202 `35c3a284ad455d527c541a97297db534af53fbb6` /
-  `ec8a2a49c519eac66cc923b19d0b10681b5b55e9` was inspected and not
-  consumed. Independent exact-tree verification of that successor is not
-  claimed. Its `_require_authenticated_observation` bind is unchanged.
+  `e2b4d817-1aea-4f00-bec8-394c9101c3fb`)
 - Lane 4: `5719eb27203596de4a026904acdaf847ab4a0768` /
   `8ba86687b238fd239cb79fd939d244e339fa2787`
   (`lane4.close_capacity.5`, `lane4.execution_economics.2`)
@@ -39,13 +34,14 @@ This packet is evidence. It is not a new Lane 1 assignment.
   `a2afbf4fc17d930f05028082a5253b474e59628d`
   (`lane4a.trade_completion.7`, `lane4a.broker_identity.1`, verifier
   `82b3c1b9-9617-49af-a465-b3d7ec89b15b`)
-- Historical Lane 4A v6 remains `72b0470b7801584492f475ca0b869bf4581ba436`
-  / `069dbd521356871752e51069d0089b8397b8d3b8`
-
-Lane 4A origin now equals certified v7 `b1785bf` / `a2afbf4f`. Lane 2A
-consumes that exact commit.
+- Unpublished Lane 4A successor `b63e6981834bf96cbd8f38b5e9c8aff73ae3fb20`
+  / `bae54a0839b13f21490ebf4f4bdec9c87aaa22ae` was inspected and not
+  consumed. Independent PASS of v7 does not transfer.
 
 ## Authoritative identity relationship
+
+Valid path for this successor: certified Lane 4A v7 stored identities
+plus certified Lane 2 `50ee335` durable stored-admission bind.
 
 Lane 4A v7 stores:
 
@@ -53,93 +49,71 @@ Lane 4A v7 stores:
 - writer token = `client_<24 hex>` on the PAPER intent
 - broker `client_order_id` = `lane2` + sha256(material)[:32]
 
-Lane 2A submits and reconstructs the stored broker identity. It does
-not rewrite historical rows and does not mint a second submission
-identity.
+Lane 2A reconstructs the stored broker identity. Historical
+`client_<24 hex>` rows remain stored and fail Lane 2 parse. Historical
+v7 identities remain recoverable as stored. Lane 2A does not rewrite
+IDs, accept caller aliases, or mint a second submission identity.
 
-Certified Lane 2 parse now accepts that stored broker identity.
-Producer persist still requires Lane 2 `identities(order)` to equal the
-stored admission intent and broker ids. Those values differ. Combined
-confirm fails `BROKER_IDENTITY_CONFLICT`. See
-`docs/lane2a/IDENTITY_DEFECT_PACKET.md` and
-`docs/lane2a/LANE2_PRODUCER_IDENTITY_HANDOFF.md`.
+The earlier Lane 4A addendum proposal to derive new admission broker
+identities from Lane 2 original instruction identity is not required.
+Uncertified v8 is not the governing new-admission format.
 
 ## Actual production-path call sites
 
-- Admission reconstruction:
-  `require_existing_admission`, `reconstruct_fresh_process_lifecycle_view`,
-  `read_per_order_accounting`
 - Authenticated parse: `parse_individual_order` after certified producer
   module bind
 - Producer receipts: `persist_authenticated_broker_receipts`
-- Reservation: `record_close_reservation` with native OCO
-  `coverage_group` equal to the parent broker order id
+- Coverage decision: `durable_oco_coverage` from persisted nested
+  receipts
+- Reservation: `record_close_reservation`
 - Terminal observation: producer write with reservation ids, then
   `stored_terminal_observation_id`
 - Release: `release_close_reservation` using the stored terminal
   observation id when policy is accepted
-- Recovery: `recover_close_capacity`, `recover_terminal_economics`
-- Remaining-position gate: `require_additional_close_admission`
+- Recovery: `recover_close_capacity`
+- Lane 4A coverage: `persist_native_oco_evidence` and
+  `persist_coverage_evidence` for bracket accounting. Those Lane 4A
+  records do not make close-capacity.5 share unverified SELL
+  reservations.
 
 Lane 2A does not enter `authenticated_close_capacity_producer()`.
 
-## Independent engineering completed
-
-- Re-pinned Lane 4A consumption from v6 to certified v7
-- Stopped swallowing `CLOSE_CAPACITY_CONFLICT`
-- Bound native OCO coverage group from authenticated nested evidence
-- Passed reservation ids into producer observations
-- Released only with stored terminal observation ids when policy is
-  accepted
-- Reconstructed durable instruction and admission identities after
-  restart
-- Required authenticated remaining-position reconciliation before
-  additional close admission
-- Persisted UNKNOWN / cancel-uncertain freeze without resubmit
-- Bound certified observation classes before parse
-- Replaced unparseable synthetic child ids with hyphenated fixture ids
-
-## PostgreSQL and remaining-position evidence
+## PostgreSQL evidence
 
 Exclusive disposable database `lane2a_p0_exclusive` on
-`127.0.0.1:55434`. Other databases on that instance were preserved.
-Synthetic broker only.
+`127.0.0.1:55434`. Synthetic broker only.
 
-Required suites: 218 passed, 0 failed, 0 skipped.
-Historical 18 mismatch reproductions: 18 passed.
+Required suites: 225 passed, 0 failed, 0 skipped.
+Historical mismatch reproductions passed.
 Ruff passed.
 
-Policy-denied automatic stop and target exits still close without an
-Operator SELL. Remaining-position tests refuse a missing or mismatched
-broker position, refuse oversell after a 0.4 protective fill, refuse
-another SELL after a full close, and preserve flat state after restart.
-UNKNOWN freeze blocks additional close and does not resubmit.
-Release without stored terminal proof remains `CLOSE_CAPACITY_CONFLICT`.
+Parse of the stored v7 broker client id succeeds. Durable bind persists
+nested bracket receipts and two child receipts. Isolated consume then
+fails `CLOSE_CAPACITY_CONFLICT`. Reserved quantity remains 1. Restart
+reconstructs that reserved quantity and does not resubmit.
 
-Isolated policy-enabled producer consumption of the actual combined
-payload now parses, then fails `BROKER_IDENTITY_CONFLICT`. Recovered
-reserved quantity remains 0. Combined receipt, reservation-from-producer,
-and terminal-release acceptance therefore remain blocked. Isolated
-reservation tests that continue after that conflict are not
-producer-receipt acceptance. The passing rejection test is not combined
-acceptance.
+Policy-denied automatic stop and target exits still close without an
+Operator SELL. Isolated policy-enabled stop and target confirmation
+remain blocked by the bracket coverage conflict.
 
 ## Clean strict mypy
 
 Required command: `py -3 -m mypy src/swingtrade/lane2a --strict`
 
-Result: 34 inherited followed-import errors in 3 files. No Lane 2A file
-error. Direct owner handoffs:
-
-- `docs/lane2a/LANE2_MYPY_HANDOFF.md`
-- `docs/lane2a/LANE3_MYPY_HANDOFF.md`
+Result: two remaining Lane 3 errors in
+`src/swingtrade/group4_email/signal_eligibility.py` lines 475 and 502.
+Lane 2 followed-import errors from the certified `50ee335` test files
+are resolved on this tree. Direct owner handoff:
+`docs/lane2a/LANE3_MYPY_HANDOFF.md`.
 
 ## Remaining genuine dependencies
 
-- Lane 2 producer bind of stored Lane 4A admission intent and broker
-  identities, without rewriting those identities
-- Independently certified Lane 2 successor of that bind
-- Lane 2 / Lane 3 clean strict-mypy repair of the inherited 34 errors
+- Lane 4 close-capacity successor that can share coverage for
+  authenticated native bracket children, or an independently certified
+  equivalent safe operation. See
+  `docs/lane2a/LANE4_BRACKET_COVERAGE_HANDOFF.md`.
+- Independently certified Lane 3 correction of the two remaining
+  strict-mypy errors
 - Lane 1 integration of certified Lane 4A v7, Lane 4 `.5`, and the
   certified Lane 2 producer
 - Guarded revision 0005 remains `PROPOSED_REVISION_NOT_AUTHORIZED`

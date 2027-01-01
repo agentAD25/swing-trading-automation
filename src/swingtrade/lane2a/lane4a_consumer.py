@@ -28,6 +28,7 @@ from swingtrade.lane2a.close_capacity import (
     authenticated_parent_observation,
     close_capacity_module,
     close_reservation_id,
+    durable_oco_coverage,
     paper_intent_from_parent,
     persist_producer_receipts,
     policy_accepted,
@@ -1362,11 +1363,17 @@ class Lane4ADurabilityAdapter:
         )
         if not receipts:
             raise Lane2ARejected("BROKER_EVIDENCE_REQUIRED")
-        coverage_group = ""
-        coverage_verified = False
-        if str(getattr(observation, "order_class", "") or "") == "oco":
-            coverage_group = str(observation.broker_order_id)
-            coverage_verified = True
+
+        def _coverage(connection: Connection) -> tuple[str, bool]:
+            return durable_oco_coverage(
+                connection,
+                identity_holder["intent_id"],
+                str(observation.broker_order_id),
+            )
+
+        coverage_group, coverage_verified = self._transact(
+            _coverage, handoff_id=self._require_handoff_id(instruction_id)
+        )
         reserved: list[Any] = []
         reservation_ids: dict[str, str] = {}
         for receipt in receipts:
@@ -1892,7 +1899,7 @@ def _extend_combined_lane4a_path() -> None:
 
     _bind_lane4_close_capacity_v5()
     _extend_package_root(
-        os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-dc776a96-readonly"),
+        os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-50ee335-readonly"),
         marker="alpaca_paper_close_capacity_producer.py",
         prepend=False,
     )

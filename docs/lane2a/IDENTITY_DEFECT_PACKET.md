@@ -1,6 +1,10 @@
 # Lane 2A identity defect packet
 
-Status: specialist defect packet. Not a contract change. Not integration
+Status: historical specialist defect packet. Certified Lane 2
+`50ee3356aab3a918215538584b3b172751827158` /
+`d79fd7d6392375af7b5bb59b0ed4a8ef513ef9b9` now binds the stored Lane 4A
+v7 admission. The remaining combined blocker is Lane 4 bracket
+coverage. This packet is not a contract change. Not integration
 approval. Lane 2A does not rewrite, truncate, regenerate, or accept a
 second identity.
 

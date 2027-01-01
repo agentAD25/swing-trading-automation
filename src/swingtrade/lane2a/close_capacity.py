@@ -21,8 +21,8 @@ PRODUCER_CONTRACT = "lane2.close_capacity.v5.producer.1"
 LANE4_OBSERVED_COMMIT = "5719eb27203596de4a026904acdaf847ab4a0768"
 LANE4_OBSERVED_TREE = "8ba86687b238fd239cb79fd939d244e339fa2787"
 LANE4_CLOSE_BLOB = "b1a53a43aaeacf90568c4ff12989f469573aec05"
-LANE2_PRODUCER_COMMIT = "dc776a96eb5ea22fd259819e4d9abd606f89989b"
-LANE2_PRODUCER_TREE = "f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e"
+LANE2_PRODUCER_COMMIT = "50ee3356aab3a918215538584b3b172751827158"
+LANE2_PRODUCER_TREE = "d79fd7d6392375af7b5bb59b0ed4a8ef513ef9b9"
 LANE2_PRODUCER_CLOSE_BLOB = "b1a53a43aaeacf90568c4ff12989f469573aec05"
 LANE4_PRODUCER_CERTIFIED_PARENT = "22ebe0859ad02b70e761a130b2130b9915c3cb01"
 
@@ -79,7 +79,7 @@ def producer_module() -> Any:
     import os
 
     bind_lane2_producer_modules(
-        os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-dc776a96-readonly")
+        os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-50ee335-readonly")
     )
     try:
         producer = importlib.import_module("swingtrade.alpaca_paper_close_capacity_producer")
@@ -157,6 +157,34 @@ def authenticated_parent_observation(
         )
     except broker_read.BrokerReadError as error:
         raise Lane2ARejected(str(error.reason)) from error
+
+
+def durable_oco_coverage(
+    connection: object,
+    parent_intent_id: str,
+    parent_broker_order_id: str,
+) -> tuple[str, bool]:
+    """Share close coverage only from persisted nested OCO receipts.
+
+    Bracket and OTO nested observations keep an empty coverage group under
+    close-capacity.5. Caller groups and two independent SELL reservations
+    are not native OCO proof.
+    """
+
+    close = close_capacity_module()
+    nested = close._latest_nested(connection, parent_intent_id, parent_broker_order_id)
+    if nested is None:
+        return "", False
+    if str(nested.get("order_class") or "") != "oco":
+        return "", False
+    if str(nested.get("coverage_group") or "") != parent_broker_order_id:
+        return "", False
+    children = tuple(str(item) for item in nested.get("child_broker_order_ids", ()))
+    if len(children) != 2 or len(set(children)) != 2:
+        return "", False
+    if not close._child_receipts_complete(connection, parent_intent_id, children):
+        return "", False
+    return parent_broker_order_id, True
 
 
 def persist_producer_receipts(

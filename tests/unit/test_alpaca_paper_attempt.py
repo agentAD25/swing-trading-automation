@@ -10,7 +10,6 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import SQLAlchemyError
 
 from swingtrade.alpaca_paper_attempt import (
@@ -29,7 +28,7 @@ from swingtrade.alpaca_paper_attempt import (
 )
 from swingtrade.alpaca_paper_correlation_consumer import missing_execution_fields
 from swingtrade.alpaca_paper_grant import GrantError
-from swingtrade.alpaca_paper_observations import parse_individual_order
+from swingtrade.alpaca_paper_observations import IndividualOrderObservation, parse_individual_order
 from swingtrade.domain import ExecutionMode, OrderIntent, Side
 from swingtrade.execution_ledger_correlation import (
     RecoveryState,
@@ -41,7 +40,14 @@ from swingtrade.execution_ledger_correlation import (
     reconcile_correlation,
 )
 from swingtrade.persistence import canonical_dispatch_key
-from tests.unit.test_execution_ledger_correlation import Connection, Published, economy, seed
+from tests.unit.test_execution_ledger_correlation import (
+    Connection,
+    Published,
+    Result,
+    _compile,
+    economy,
+    seed,
+)
 
 NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)
 STARTED = datetime(2026, 12, 8, 14, 0, tzinfo=UTC)
@@ -134,7 +140,7 @@ def _body(**overrides: object) -> dict[str, object]:
     return body
 
 
-def _observation(**overrides: object) -> object:
+def _observation(**overrides: object) -> IndividualOrderObservation:
     body = _body(**overrides)
     return parse_individual_order(
         body,
@@ -278,14 +284,14 @@ def test_rollback_unavailable_and_lost_commit_ack_refuse_dispatch() -> None:
     assert _stage(writer).reason == "STAGED_UNSENT"
     writer.rollback()
     assert reconcile_correlation(Connection(published), "intent0001") is None
-    down = Connection()
+    class Down(Connection):
+        def execute(
+            self, statement: object, parameters: dict[str, object] | None = None
+        ) -> Result:
+            del statement, parameters
+            raise SQLAlchemyError("down")
 
-    def fail(statement: object, parameters: dict[str, object] | None = None) -> object:
-        del statement, parameters
-        raise SQLAlchemyError("down")
-
-    down.execute = fail  # type: ignore[method-assign]
-    unavailable = _stage(down)
+    unavailable = _stage(Down())
     assert unavailable.reason == "DATABASE_UNAVAILABLE"
     _closed(unavailable)
 
@@ -677,8 +683,10 @@ def test_refused_stage_rolls_back_before_a_later_commit() -> None:
             super().__init__()
             self.inserts = 0
 
-        def execute(self, statement: object, parameters: dict[str, object] | None = None) -> object:
-            compiled = statement.compile(dialect=postgresql.dialect())  # type: ignore[attr-defined]
+        def execute(
+            self, statement: object, parameters: dict[str, object] | None = None
+        ) -> Result:
+            compiled = _compile(statement)
             if str(compiled).startswith("INSERT INTO domain_events"):
                 self.inserts += 1
                 if self.inserts >= 2:
@@ -692,7 +700,7 @@ def test_refused_stage_rolls_back_before_a_later_commit() -> None:
     connection.commit()
     assert reconcile_correlation(Connection(connection.published), "intent0001") is None
     bare = Connection()
-    bare.begin_nested = None  # type: ignore[method-assign]
+    bare.__dict__["begin_nested"] = None
     blocked = _stage(bare)
     assert blocked.reason == "TRANSACTION_BOUNDARY_UNAVAILABLE"
     assert bare.events == []
@@ -738,7 +746,7 @@ class _ClosingReader(Connection):
         self.fail_read = fail_read
         self.fail_close = fail_close
 
-    def execute(self, statement: object, parameters: dict[str, object] | None = None) -> object:
+    def execute(self, statement: object, parameters: dict[str, object] | None = None) -> Result:
         if self.fail_read:
             raise SQLAlchemyError("reread")
         return super().execute(statement, parameters)
@@ -821,14 +829,14 @@ def test_failed_reread_closes_the_reader_and_does_not_confirm() -> None:
     assert decision.reason == "DATABASE_UNAVAILABLE"
     assert opened[0].closed is True
     assert decision.dispatch_permitted is False
-    opened = _ClosingReader(published)
+    opened = [_ClosingReader(published)]
 
     def explode() -> object:
         raise RuntimeError("reopen")
 
     lost = finish_unsent_attempt(Connection(published), explode, _expected())
     assert lost.reason == "COMMIT_ACK_UNKNOWN"
-    assert opened.closed is False
+    assert opened[0].closed is False
     _closed(lost)
 
 

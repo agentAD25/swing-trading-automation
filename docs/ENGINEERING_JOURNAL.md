@@ -3,6 +3,42 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2027-01-01 — Lane 2A certified producer consumption and bracket coverage
+
+### Scope
+
+Consume independently certified Lane 2 producer `50ee335`, prove the
+stored-admission bind, persist actual receipts, and determine whether
+close-capacity.5 can share coverage for the actual native bracket
+children. Do not rewrite identities, invent OCO semantics, or edit Lane 4
+source. This entry does not submit a PAPER order, does not mutate
+operational PostgreSQL, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A `dadd5fc25bbe3a5654cbf73ec538a43abc6e35a7` /
+  `6dbff5aec2771c8abda241bd592bcf9826c2ca62`. That FAIL does not transfer.
+- Certified Lane 2 producer `50ee3356aab3a918215538584b3b172751827158` /
+  `d79fd7d6392375af7b5bb59b0ed4a8ef513ef9b9`, verifier
+  `e2b4d817-1aea-4f00-bec8-394c9101c3fb`.
+- Lane 4 close-capacity.5 remains `5719eb27` / `8ba86687`.
+- Lane 4A origin remains certified v7 `b1785bf` / `a2afbf4f`. Unpublished
+  local successor `b63e698` was not consumed.
+- Combined parse of stored `lane2` + 32 hex succeeds. Durable bind
+  persists nested bracket receipts and two child receipts. Consume then
+  reserves the first quantity-one child and fails `CLOSE_CAPACITY_CONFLICT`
+  on the unverified sibling. Reserved quantity remains 1.
+- Nested receipt `order_class` is `bracket` and `coverage_group` is empty.
+  Shared coverage requested from that parent id is denied. Reserved
+  quantity stays 1.
+- Policy-denied automatic stop and target exits still close without an
+  Operator SELL. Isolated policy-enabled stop and target confirmation
+  remain blocked by the bracket coverage conflict.
+- Required suites: 225 passed, 0 failed, 0 skipped. Historical mismatch
+  reproductions passed. Ruff passed. Clean strict mypy reports two Lane 3
+  errors at `signal_eligibility.py` lines 475 and 502.
+- Combined producer-to-consumer certification is not claimed.
+
 ## 2027-01-01 — Lane 2A producer-successor reattestation
 
 ### Scope

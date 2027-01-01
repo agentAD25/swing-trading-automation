@@ -5,12 +5,14 @@ from __future__ import annotations
 import ast
 import copy
 import threading
+from collections.abc import Mapping
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
+from typing import Protocol, cast
 
 import pytest
-from sqlalchemy.dialects import postgresql
+from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from swingtrade.domain import ExecutionMode, OrderIntent, Side
@@ -27,6 +29,7 @@ from swingtrade.execution_ledger_correlation import (
     EXCLUSIVE_REPLAY,
     LIMIT_ENFORCEMENT,
     REAL_POSTGRESQL_EXECUTION,
+    CorrelationRecord,
     InventoryState,
     RecoveryState,
     RestartClass,
@@ -47,6 +50,7 @@ from swingtrade.persistence import canonical_decimal, canonical_dispatch_key
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src" / "swingtrade" / "execution_ledger_correlation.py"
+_PG_DIALECT = create_engine("postgresql+psycopg://").dialect
 
 
 class Row:
@@ -128,7 +132,7 @@ class Connection:
 
     def execute(self, statement: object, parameters: dict[str, object] | None = None) -> Result:
         self.calls += 1
-        compiled = statement.compile(dialect=postgresql.dialect())  # type: ignore[attr-defined]
+        compiled = _compile(statement)
         sql = str(compiled)
         params = dict(compiled.params)
         if parameters:
@@ -181,6 +185,26 @@ class Connection:
         return Result([Row(event) for event in self.events if event["aggregate_version"] == 1])
 
 
+class _CompiledStatement(Protocol):
+    params: Mapping[str, object]
+
+    def __str__(self) -> str: ...
+
+
+class _Compilable(Protocol):
+    def compile(self, *, dialect: object) -> _CompiledStatement: ...
+
+
+def _compile(statement: object) -> _CompiledStatement:
+    return cast(_Compilable, statement).compile(dialect=_PG_DIALECT)
+
+
+def _event_payload(event: dict[str, object]) -> dict[str, object]:
+    payload = event["canonical_event"]
+    assert isinstance(payload, dict)
+    return payload
+
+
 class Published:
     def __init__(self) -> None:
         self.idempotency: dict[str, object] = {}
@@ -226,7 +250,9 @@ def seed(connection: Connection, order: OrderIntent) -> None:
     }
 
 
-def admit(connection: Connection, order: OrderIntent | None = None, event_id: str = "evt_admit"):
+def admit(
+    connection: Connection, order: OrderIntent | None = None, event_id: str = "evt_admit"
+) -> CorrelationRecord:
     chosen = order or intent()
     seed(connection, chosen)
     return admit_correlation(
@@ -383,9 +409,9 @@ def test_unknown_acknowledgement_requires_reconciliation() -> None:
             RecoveryState.ELIGIBLE_UNCLAIMED,
             event_id="evt_back",
         )
-    assert reconcile_correlation(connection, admitted.intent_id).recovery_state == (
-        RecoveryState.SUBMISSION_UNKNOWN.value
-    )
+    restored = reconcile_correlation(connection, admitted.intent_id)
+    assert restored is not None
+    assert restored.recovery_state == RecoveryState.SUBMISSION_UNKNOWN.value
 
 
 def test_restart_sees_the_committed_state_and_campaign_count() -> None:
@@ -446,7 +472,7 @@ def test_unknown_and_stale_inventory_fail_closed() -> None:
 def test_conflicting_stored_identity_is_rejected() -> None:
     connection = Connection()
     admitted = admit(connection)
-    connection.events[0]["canonical_event"]["client_order_identity"] = "coi1:dry_run:acct_a:" + (
+    _event_payload(connection.events[0])["client_order_identity"] = "coi1:dry_run:acct_a:" + (
         "ab" * 32
     )
     with pytest.raises(LedgerConflict):
@@ -501,7 +527,7 @@ def test_campaign_count_takes_a_lock_and_does_not_encode_a_limit() -> None:
 def test_row_projection_disagreement_fails_closed() -> None:
     connection = Connection()
     admitted = admit(connection)
-    connection.events[0]["canonical_event"]["aggregate_version"] = 2
+    _event_payload(connection.events[0])["aggregate_version"] = 2
     with pytest.raises(LedgerConflict):
         reconcile_correlation(connection, admitted.intent_id)
     with pytest.raises(LedgerConflict):
@@ -576,7 +602,7 @@ def admit_bound(
     campaign: str = "campaign_a",
     account_namespace: str = "acct_a",
     environment: str = "dry_run",
-):
+) -> CorrelationRecord:
     chosen = order or intent()
     seed(connection, chosen)
     economy(connection, chosen)
@@ -592,7 +618,9 @@ def admit_bound(
     )
 
 
-def prepare_attempt(connection: Connection, order: OrderIntent | None = None):
+def prepare_attempt(
+    connection: Connection, order: OrderIntent | None = None
+) -> tuple[CorrelationRecord, CorrelationRecord, CorrelationRecord]:
     admitted = admit_bound(connection, order)
     advance_correlation(
         connection,
@@ -616,7 +644,7 @@ def test_legacy_admission_loads_without_fabricated_provider_fields() -> None:
     restored = reconcile_correlation(connection, admitted.intent_id)
     assert restored is not None
     assert restored.binding_sufficiency == BINDING_LEGACY
-    assert "broker_client_order_id" not in connection.events[0]["canonical_event"]
+    assert "broker_client_order_id" not in _event_payload(connection.events[0])
     with pytest.raises(LedgerConflict):
         claim_exclusive_attempt(connection, admitted.intent_id, event_id="evt_claim")
 
@@ -682,8 +710,8 @@ def test_explicit_bind_does_not_upgrade_a_legacy_event() -> None:
         event_id="evt_bind",
     )
     assert bound.binding_sufficiency == BINDING_COMPLETE
-    assert connection.events[0]["canonical_event"].get("broker_client_order_id") is None
-    assert connection.events[1]["canonical_event"]["broker_client_order_id"] == "lane2orderA"
+    assert _event_payload(connection.events[0]).get("broker_client_order_id") is None
+    assert _event_payload(connection.events[1])["broker_client_order_id"] == "lane2orderA"
     with pytest.raises(LedgerConflict):
         bind_broker_identity(
             connection,
@@ -849,7 +877,7 @@ def test_exclusive_attempt_is_not_fresh_for_a_competing_or_restarted_consumer() 
     claims = [
         event
         for event in connection.events
-        if event["canonical_event"]["recovery_state"] == RecoveryState.CLAIMED.value
+        if _event_payload(event)["recovery_state"] == RecoveryState.CLAIMED.value
     ]
     assert len(claims) == 1
     replay = claim_exclusive_attempt(
