@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from email.utils import parseaddr
 
+from swingtrade.lane3a.conditional import OPTIONAL_REPLY_KEYS, collect_conditional_fields
 from swingtrade.lane3a.errors import TradeCompletionRejected
+from swingtrade.lane3a.schema import TimeRule
 from swingtrade.lane3a.tokens import token_matches
 from swingtrade.lane3a.types import MAX_REPLY_BYTES
 
@@ -14,6 +17,7 @@ _QUOTE = re.compile(r"^>")
 _FORWARD = re.compile(r"(?i)(-+\s*forwarded message\s*-+|begin forwarded message)")
 _ORIGINAL = re.compile(r"(?i)^-+\s*original message\s*-+")
 _ON_WROTE = re.compile(r"(?i)^on .+ wrote:\s*$")
+_ON_WROTE_START = re.compile(r"(?i)^on .+")
 _REQUIRED = (
     "REQUEST_ID",
     "SOURCE_INSTRUCTION_ID",
@@ -31,17 +35,7 @@ _REQUIRED = (
     "APPROVAL_TOKEN",
     "CAMPAIGN_ID",
 )
-_ALLOWED_KEYS = frozenset(
-    (
-        *_REQUIRED,
-        "TARGET_2",
-        "TARGET_3",
-        "ORDER_TYPE",
-        "TIME_IN_FORCE",
-        "TIME_RULE",
-        "CONDITION",
-    )
-)
+_ALLOWED_KEYS = frozenset((*_REQUIRED, *OPTIONAL_REPLY_KEYS))
 
 
 @dataclass(frozen=True)
@@ -65,6 +59,12 @@ class OperatorReply:
     time_in_force: str
     sender: str
     message_id: str
+    stop_trigger_type: str = "LAST"
+    time_rules: tuple[TimeRule, ...] = ()
+    maximum_holding_period: str | None = None
+    unresolved_rules: tuple[str, ...] = ()
+    target_quantities: tuple[str, ...] = ()
+    executable_blocked: bool = False
 
 
 def parse_operator_reply(
@@ -76,8 +76,9 @@ def parse_operator_reply(
     authorized_senders: frozenset[str],
     message_id: str,
     attachments: tuple[str, ...] = (),
+    source_received_at: datetime | None = None,
 ) -> OperatorReply:
-    """Parse one unquoted reply. Display names and quoted history are ignored."""
+    """Parse one structured reply. Quoted history is never an approval source."""
 
     if type(raw_body) is not str:
         raise TradeCompletionRejected("MALFORMED_REPLY")
@@ -95,12 +96,12 @@ def parse_operator_reply(
         raise TradeCompletionRejected("SENDER_SPOOFED")
     if _FORWARD.search(raw_body):
         raise TradeCompletionRejected("FORWARDED_APPROVAL")
-    fields = _unquoted_fields(raw_body)
+    fields, quoted_fields = _split_authored_and_quoted(raw_body)
     missing = [key for key in _REQUIRED if key not in fields or fields[key] == ""]
     if missing:
+        if "DECISION" not in fields:
+            raise TradeCompletionRejected("QUOTED_APPROVAL_IGNORED")
         raise TradeCompletionRejected("MISSING_REQUIRED_FIELDS")
-    if "TIME_RULE" in fields or "CONDITION" in fields:
-        raise TradeCompletionRejected("UNAPPROVED_CONDITIONAL_EXIT")
     if fields["DECISION"] not in {"APPROVE", "REJECT"}:
         raise TradeCompletionRejected("DECISION_REJECTED")
     try:
@@ -112,6 +113,11 @@ def parse_operator_reply(
         targets.append(fields["TARGET_2"])
     if "TARGET_3" in fields:
         targets.append(fields["TARGET_3"])
+    collected = collect_conditional_fields(
+        fields,
+        received_at=_parse_valid_until(fields["VALID_UNTIL"]),
+        holding_start=source_received_at,
+    )
     return OperatorReply(
         request_id=fields["REQUEST_ID"],
         source_instruction_id=fields["SOURCE_INSTRUCTION_ID"],
@@ -132,7 +138,20 @@ def parse_operator_reply(
         time_in_force=fields.get("TIME_IN_FORCE", "DAY"),
         sender=sender,
         message_id=message_id,
+        stop_trigger_type=collected.stop_trigger_type,
+        time_rules=collected.time_rules,
+        maximum_holding_period=collected.maximum_holding_period,
+        unresolved_rules=collected.unresolved_rules,
+        target_quantities=collected.target_quantities,
+        executable_blocked=collected.executable_blocked,
     )
+
+
+def _parse_valid_until(value: str) -> datetime:
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError as error:
+        raise TradeCompletionRejected("NAIVE_TIMESTAMP_REJECTED") from error
 
 
 def verify_reply_binding(
@@ -174,21 +193,60 @@ def verify_reply_binding(
         raise TradeCompletionRejected("SIDE_MUTATED")
 
 
-def _unquoted_fields(raw_body: str) -> dict[str, str]:
-    fields: dict[str, str] = {}
-    decisions = 0
+def _split_authored_and_quoted(raw_body: str) -> tuple[dict[str, str], dict[str, str]]:
+    authored_lines: list[str] = []
+    quoted_lines: list[str] = []
+    in_quote = False
+    saw_authored_field = False
+    pending_on = False
     for raw in raw_body.splitlines():
         line = raw.strip()
         if line == "":
             continue
-        if _QUOTE.match(line) or _ORIGINAL.match(line) or _ON_WROTE.match(line):
-            raise TradeCompletionRejected("QUOTED_APPROVAL_IGNORED")
+        boundary = bool(
+            _QUOTE.match(line) or _ORIGINAL.match(line) or _ON_WROTE.match(line)
+        )
+        if pending_on and line.lower().endswith("wrote:"):
+            boundary = True
+            pending_on = False
+        elif _ON_WROTE_START.match(line) and "wrote:" not in line.lower():
+            pending_on = True
+            continue
+        if boundary:
+            if not saw_authored_field:
+                raise TradeCompletionRejected("AMBIGUOUS_REPLY_BOUNDARY")
+            in_quote = True
+        if in_quote:
+            quoted_lines.append(line[1:].strip() if line.startswith(">") else line)
+            continue
+        authored_lines.append(line)
+        if "=" in line:
+            saw_authored_field = True
+    if pending_on:
+        raise TradeCompletionRejected("AMBIGUOUS_REPLY_BOUNDARY")
+    fields = _parse_fields(authored_lines, allow_prose=True)
+    quoted_fields = _parse_fields(quoted_lines, allow_prose=True, quoted=True)
+    if "DECISION" not in fields:
+        raise TradeCompletionRejected("QUOTED_APPROVAL_IGNORED")
+    return fields, quoted_fields
+
+
+def _parse_fields(
+    lines: list[str], *, allow_prose: bool, quoted: bool = False
+) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    decisions = 0
+    for line in lines:
         if "=" not in line:
+            if allow_prose:
+                continue
             raise TradeCompletionRejected("MALFORMED_REPLY")
         key, value = line.split("=", 1)
         key = key.strip()
         value = value.strip()
         if key not in _ALLOWED_KEYS:
+            if quoted:
+                continue
             raise TradeCompletionRejected("MALFORMED_REPLY")
         if key in fields:
             raise TradeCompletionRejected("CONTRADICTORY_INSTRUCTIONS")
@@ -197,6 +255,4 @@ def _unquoted_fields(raw_body: str) -> dict[str, str]:
         fields[key] = value
     if decisions > 1:
         raise TradeCompletionRejected("CONTRADICTORY_INSTRUCTIONS")
-    if "DECISION" not in fields:
-        raise TradeCompletionRejected("QUOTED_APPROVAL_IGNORED")
     return fields

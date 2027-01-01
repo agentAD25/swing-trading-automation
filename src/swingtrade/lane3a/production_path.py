@@ -26,6 +26,7 @@ from swingtrade.lane3a.durability import (
     persist_completion_request,
     persist_reply_decision,
     persist_send_attempt,
+    persist_send_intent_before_dispatch,
     reconstruct_request,
 )
 from swingtrade.lane3a.errors import TradeCompletionRejected
@@ -169,6 +170,13 @@ def send_bounded_request(
 ) -> tuple[str, ApprovalSnapshot | None]:
     """Attempt one simulated send. UNKNOWN stays frozen and is not retried."""
 
+    if engine is not None:
+        persist_send_intent_before_dispatch(
+            engine,
+            approval_request_id=prepared.record.request_id,
+            outgoing_message_id=prepared.email.outgoing_message_id,
+            recorded_at=datetime.fromtimestamp(context.now, tz=UTC),
+        )
     record = send_approval(prepared, context)
     durable = None
     if engine is not None:

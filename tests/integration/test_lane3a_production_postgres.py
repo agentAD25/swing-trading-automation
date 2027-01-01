@@ -84,7 +84,11 @@ def test_uso_request_reply_restart_and_reject_are_durable(pg_engine) -> None:
     )
     assert intake.prepared is not None
     assert intake.durable is not None
+    after_request = reconstruct_request(pg_engine, intake.prepared.record.request_id)
+    assert after_request.source_instruction_id == "uso_pg"
     send_bounded_request(intake.prepared, ctx, engine=pg_engine)
+    after_send = reconstruct_request(pg_engine, intake.prepared.record.request_id)
+    assert after_send.source_instruction_id == "uso_pg"
     duplicate = intake_authenticated_instruction(
         raw,
         ctx,

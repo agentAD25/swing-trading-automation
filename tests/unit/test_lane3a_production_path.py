@@ -334,7 +334,10 @@ def test_quoted_replay_wrong_campaign_and_source_overwrite_are_denied() -> None:
             message_id="<quoted@example.invalid>",
             account_id="acct_offline",
         )
-    assert quoted_caught.value.code == "QUOTED_APPROVAL_IGNORED"
+    assert quoted_caught.value.code in {
+        "QUOTED_APPROVAL_IGNORED",
+        "AMBIGUOUS_REPLY_BOUNDARY",
+    }
 
     ctx_campaign = context()
     campaign_intake = intake_authenticated_instruction(

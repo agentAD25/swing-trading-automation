@@ -15,11 +15,12 @@ from sqlalchemy.engine import Connection, Engine
 from swingtrade.lane3a.errors import TradeCompletionRejected
 from swingtrade.lane3a.schema import CompletedInstruction
 from swingtrade.lane3a.types import SendOutcome
+from swingtrade.lane4a.admission import OperationalGrant, admit_handoff
 from swingtrade.lane4a.errors import (
     TradeCompletionDurabilityConflict,
     TradeCompletionDurabilityRejected,
 )
-from swingtrade.lane4a.schema import EconomicRevision, ProfitTarget, freeze_revision
+from swingtrade.lane4a.schema import EconomicRevision, ProfitTarget, TimeRule, freeze_revision
 from swingtrade.lane4a.store import (
     ApprovalSnapshot,
     accept_approval,
@@ -34,7 +35,7 @@ from swingtrade.lane4a.store import (
     record_send_outcome,
     reject_approval,
 )
-from swingtrade.lane4a.types import CONTRACT_VERSION, FieldProvenance
+from swingtrade.lane4a.types import CONTRACT_VERSION, FieldProvenance, TimeRuleKind
 
 LANE4A_CONSUMED_CONTRACT = CONTRACT_VERSION
 
@@ -72,6 +73,34 @@ def persist_completion_request(
                 campaign_id=campaign_id,
                 completion_revision=completion_revision,
                 expires_at=expires_at,
+            )
+    except TradeCompletionDurabilityConflict as error:
+        raise TradeCompletionRejected(error.code) from error
+    except TradeCompletionDurabilityRejected as error:
+        raise TradeCompletionRejected(error.code) from error
+
+
+def persist_send_intent_before_dispatch(
+    engine: Engine,
+    *,
+    approval_request_id: str,
+    outgoing_message_id: str,
+    recorded_at: datetime,
+) -> ApprovalSnapshot:
+    """Record the outbound identity before simulated provider dispatch."""
+
+    try:
+        with engine.begin() as connection:
+            current = load_request(connection, approval_request_id)
+            if current is None:
+                raise TradeCompletionRejected("REQUEST_ABSENT")
+            if current.email_state.value == "UNKNOWN":
+                raise TradeCompletionRejected("SEND_UNKNOWN_REQUIRES_RECONCILIATION")
+            return record_send_intent(
+                connection,
+                approval_request_id,
+                outgoing_message_id=outgoing_message_id,
+                recorded_at=recorded_at,
             )
     except TradeCompletionDurabilityConflict as error:
         raise TradeCompletionRejected(error.code) from error
@@ -177,6 +206,47 @@ def persist_expiration(
         raise TradeCompletionRejected(error.code) from error
 
 
+def admit_completed_instruction(
+    engine: Engine,
+    approval_request_id: str,
+    *,
+    grant: OperationalGrant,
+    recorded_at: datetime,
+    event_id: str,
+    max_notional: str | None = None,
+    authorization_ref: str | None = None,
+) -> object:
+    """Admit through the installed Lane 4A contract. Do not invent identities."""
+
+    _require_aware(recorded_at)
+    from swingtrade.lane4a import consumer
+
+    admit_protected = getattr(consumer, "admit_protected_developmental_handoff", None)
+    try:
+        with engine.begin() as connection:
+            if callable(admit_protected):
+                return admit_protected(
+                    connection,
+                    approval_request_id,
+                    grant=grant,
+                    recorded_at=recorded_at,
+                    event_id=event_id,
+                    max_notional=max_notional,
+                    authorization_ref=authorization_ref,
+                )
+            return admit_handoff(
+                connection,
+                approval_request_id,
+                grant=grant,
+                recorded_at=recorded_at,
+                event_id=event_id,
+            )
+    except TradeCompletionDurabilityConflict as error:
+        raise TradeCompletionRejected(error.code) from error
+    except TradeCompletionDurabilityRejected as error:
+        raise TradeCompletionRejected(error.code) from error
+
+
 def reconstruct_request(engine: Engine, approval_request_id: str) -> ApprovalSnapshot:
     """Fresh-connection reconstruction. Missing rows fail closed."""
 
@@ -228,7 +298,16 @@ def _revision_from_instruction(instruction: CompletedInstruction) -> EconomicRev
         stop_loss_price=instruction.stop_loss_price,
         stop_trigger_type=instruction.stop_trigger_type,
         targets=targets,
-        time_rules=(),
+        time_rules=tuple(
+            TimeRule(
+                kind=TimeRuleKind(rule.kind.value),
+                instant=rule.instant,
+                session_date=rule.session_date,
+                condition=rule.condition,
+                provenance=FieldProvenance(rule.provenance.value),
+            )
+            for rule in instruction.time_rules
+        ),
         campaign_id=instruction.campaign_id,
         approval_identity=instruction.approval_identity,
         approval_expiration=instruction.approval_expiration,

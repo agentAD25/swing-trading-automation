@@ -258,7 +258,26 @@ def test_reply_intake_rejects_self_quote_forge_wrong_mailbox_and_parallel() -> N
     port.deliver(ProviderMessage("q-1", "thread-1", ("INBOX",), _reply_mime(prepared, quoted=True)))
     with pytest.raises(TradeCompletionRejected) as quoted:
         _intake(port).fetch(prepared.email.outgoing_message_id, prepared.record.request_id)
-    assert quoted.value.code == "QUOTED_APPROVAL_IGNORED"
+    assert quoted.value.code in {"QUOTED_APPROVAL_IGNORED", "AMBIGUOUS_REPLY_BOUNDARY"}
+    authored = (
+        approval_body(prepared)
+        + "\nOn Mon, Dec 28, 2026 at 1:00 PM Desk wrote:\n"
+        + "> DECISION=REJECT\n"
+    )
+    reply = EmailMessage()
+    reply["From"] = SENDER
+    reply["To"] = REPLY_TO
+    reply["Subject"] = "Re: approval"
+    reply["Message-ID"] = "<reply-quoted-ok@example.invalid>"
+    reply["In-Reply-To"] = f"<{prepared.email.outgoing_message_id}@lane3a.invalid>"
+    reply.set_content(authored)
+    port = MockGmailApiPort()
+    port.deliver(ProviderMessage("q-ok", "thread-1", ("INBOX",), reply.as_bytes()))
+    accepted = _intake(port).fetch(
+        prepared.email.outgoing_message_id, prepared.record.request_id
+    )
+    assert len(accepted) == 1
+    assert "DECISION=APPROVE" in accepted[0].body
     port = MockGmailApiPort()
     port.deliver(
         ProviderMessage(

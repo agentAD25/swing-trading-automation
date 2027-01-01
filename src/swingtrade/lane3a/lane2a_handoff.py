@@ -14,6 +14,7 @@ from swingtrade.lane2a.contract import (
     LANE3A_SCHEMA_VERSION,
     ApprovedTradeHandoff,
     ProfitTarget,
+    TimeRule,
     validate_structure,
 )
 from swingtrade.lane2a.errors import Lane2ARejected
@@ -132,7 +133,15 @@ def _as_lane2a_handoff(
         stop_loss_price=instruction.stop_loss_price,
         stop_trigger_type=instruction.stop_trigger_type,
         take_profit_targets=targets,
-        time_rules=(),
+        time_rules=tuple(
+            TimeRule(
+                kind=rule.kind.value,
+                instant=rule.instant,
+                session_date=rule.session_date,
+                condition=rule.condition,
+            )
+            for rule in instruction.time_rules
+        ),
         host=instruction.host,
         economic_authorization_ref=instruction.economic_authorization_ref,
         broker_idempotency_identity=broker_idempotency_identity,

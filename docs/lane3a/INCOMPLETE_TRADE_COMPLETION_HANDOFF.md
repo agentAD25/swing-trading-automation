@@ -29,7 +29,8 @@ APIs: `record_idea`, `prepare_request`, `record_send_intent`,
 `bind_economics`, `accept_approval`, `reject_approval`, `load_request`.
 
 Certified v6 `72b0470` / `069dbd52` is not on canonical main and is not
-merged here. Uncertified v7 identity binding is not consumed.
+merged here. Independently certified v7 `b1785bf` / `a2afbf4f` was consumed
+only in an isolated overlay and is not merged here.
 
 Canonical v5 `admit_handoff` returns `PROTECTION_UNSUPPORTED` when stop,
 targets, or time rules are present. Lane 3A does not invent admission or
@@ -51,6 +52,9 @@ succeeds:
 
 `broker_authorization` remains false. `LIVE` remains denied. REJECT
 publishes no handoff.
+
+See `docs/lane3a/FINAL_COMPLETION_HANDOFF.md` for scheduled-acquisition,
+conditional-economics, and remaining downstream blockers.
 
 ## Safety
 

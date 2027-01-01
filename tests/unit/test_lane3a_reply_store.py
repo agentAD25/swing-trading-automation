@@ -135,7 +135,11 @@ def test_invalid_token_spoof_and_quoted_history_are_rejected() -> None:
             authorized_senders=frozenset({SENDER}),
             message_id="<quoted@example.invalid>",
         )
-    assert quoted_caught.value.code in {"QUOTED_APPROVAL_IGNORED", "MALFORMED_REPLY"}
+    assert quoted_caught.value.code in {
+        "QUOTED_APPROVAL_IGNORED",
+        "MALFORMED_REPLY",
+        "AMBIGUOUS_REPLY_BOUNDARY",
+    }
 
 
 def test_forwarded_expired_and_stale_campaign_fail_closed() -> None:

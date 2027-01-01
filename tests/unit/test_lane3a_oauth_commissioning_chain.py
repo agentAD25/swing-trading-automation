@@ -264,7 +264,10 @@ def test_real_callback_then_enrollment_grants_send_and_reject(
             authorized_senders=frozenset({RECIPIENT, SENDER}),
             message_id="<quoted@example.invalid>",
         )
-    assert quoted_error.value.code == "QUOTED_APPROVAL_IGNORED"
+    assert quoted_error.value.code in {
+        "QUOTED_APPROVAL_IGNORED",
+        "AMBIGUOUS_REPLY_BOUNDARY",
+    }
     assert report["send_outcome"] == "SENT"
     assert report["reply_count"] == 1
     assert report["executable_trade"] is False

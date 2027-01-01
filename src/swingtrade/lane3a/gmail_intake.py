@@ -121,8 +121,6 @@ class GmailReplyIntake:
         body = parsed.get_content()
         if not isinstance(body, str):
             raise TradeCompletionRejected("MALFORMED_REPLY")
-        if any(line.startswith(">") for line in body.splitlines()):
-            raise TradeCompletionRejected("QUOTED_APPROVAL_IGNORED")
         parse_operator_reply(
             body,
             from_header=from_header,

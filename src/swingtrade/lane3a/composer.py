@@ -40,38 +40,56 @@ def compose_approval_request(
     if recipient.strip() == "" or reply_to.strip() == "":
         raise TradeCompletionRejected("RECIPIENT_UNCONFIGURED")
     symbol = idea.instrument.value or "UNRESOLVED"
-    missing = ",".join(idea.missing_fields) if idea.missing_fields else "NONE"
+    missing = list(idea.missing_fields)
+    for extra in ("holding_period", "conditional_exit"):
+        if extra not in missing:
+            missing.append(extra)
+    missing_text = ",".join(missing) if missing else "NONE"
     lines = [
         "PAPER_ONLY=True",
         "LIVE=DENIED",
         f"REQUEST_ID={request_id}",
         f"SOURCE_INSTRUCTION_ID={idea.source_instruction_id}",
         f"SOURCE_CONTENT_DIGEST={idea.source_content_digest}",
+        f"SOURCE_FINGERPRINT={idea.source_fingerprint}",
         f"COMPLETION_REVISION={completion_revision}",
         f"CAMPAIGN_ID={campaign_id}",
+        "ACCOUNT_BINDING=UNBOUND",
         f"SYMBOL={symbol}",
         f"SIDE={idea.side.value or '[required]'}",
         f"SOURCE_TIMESTAMP={idea.source_received_at.isoformat()}",
         f"SOURCE_ENTRY={idea.entry.value or 'MISSING'}",
         f"SOURCE_STOP={idea.stop.value or 'MISSING'}",
         f"SOURCE_TARGET={idea.targets.value or 'MISSING'}",
-        f"MISSING_FIELDS={missing}",
+        f"SOURCE_QUANTITY={idea.quantity.value or 'MISSING'}",
+        f"MISSING_FIELDS={missing_text}",
+        "OPTIONAL_EXIT_FIELDS=STOP_TRIGGER,TARGET_2,TARGET_3,HOLDING_PERIOD,HOLDING_UNIT,CLOSE_BY_DATE,CLOSE_BY_TIME,TIMEZONE,TIME_RULE,CONDITION,CONDITIONAL_CLOSE_DATE,ENTRY_EXPIRES",
+        "SUPPORTED_STOP_TRIGGERS=LAST,STOP,STOP_LIMIT",
+        "SESSION_CLOSE_STOP=UNRESOLVED_UNTIL_DOWNSTREAM_SUPPORT",
+        "SUPPORTED_CONDITIONS=LAST_PRICE_AT_OR_BELOW_STOP,LAST_PRICE_AT_OR_ABOVE_TARGET,TARGET_NOT_REACHED,POSITION_STILL_OPEN",
+        "UNSUPPORTED_RULES=remain unresolved and block executable handoff",
         "ENTRY_LIMIT=[required]",
         "STOP_LOSS=[required]",
+        "STOP_TRIGGER=LAST",
         "TARGET_1=[required]",
         "QUANTITY=[required]",
         "ORDER_TYPE=[required]",
         "TIME_IN_FORCE=[required]",
         "VALID_UNTIL=[required]",
+        "HOLDING_PERIOD=[optional]",
+        "HOLDING_UNIT=CALENDAR_DAY|TRADING_SESSION",
         "DECISION=APPROVE|REJECT",
         f"NONCE={nonce}",
         f"APPROVAL_TOKEN={token}",
         f"EXPIRES_AT={expires_at}",
         "REJECT=DECISION=REJECT with the same REQUEST_ID and APPROVAL_TOKEN",
         "Reply must echo SOURCE_CONTENT_DIGEST, REQUEST_ID, and COMPLETION_REVISION.",
+        "Supply only missing or revisable fields.",
+        "Do not overwrite authenticated source economics.",
         "A shared nonce in email is not independent proof of Operator identity.",
         "Economic authorization requires attended confirmation of the approved fields.",
         "Quoted historical approval text is not a new approval.",
+        "Gmail reply history after the authored KEY=VALUE block is ignored.",
     ]
     body = "\n".join(lines) + "\n"
     digest = body_digest(body)

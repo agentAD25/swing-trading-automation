@@ -245,8 +245,22 @@ def ingest_reply(
             current.request_id, ApprovalState.AWAITING_OPERATOR_REPLY, received
         )
     elif current.state is ApprovalState.REPLY_REJECTED:
+        awaiting = replace(
+            current,
+            state=ApprovalState.AWAITING_OPERATOR_REPLY,
+            audit=(*current.audit, "AWAITING_OPERATOR_REPLY"),
+        )
         current = context.store.compare_and_set(
-            current.request_id, ApprovalState.REPLY_REJECTED, received
+            current.request_id, ApprovalState.REPLY_REJECTED, awaiting
+        )
+        received = replace(
+            current,
+            state=ApprovalState.REPLY_RECEIVED,
+            reply_id=message_id,
+            audit=(*current.audit, "REPLY_RECEIVED"),
+        )
+        current = context.store.compare_and_set(
+            current.request_id, ApprovalState.AWAITING_OPERATOR_REPLY, received
         )
     else:
         raise TradeCompletionRejected("ILLEGAL_TRANSITION")
@@ -258,6 +272,7 @@ def ingest_reply(
             receiver_auth_ok=receiver_auth_ok,
             authorized_senders=context.authorized_senders,
             message_id=message_id,
+            source_received_at=prepared.idea.source_received_at,
         )
         verify_reply_binding(
             reply,
@@ -481,10 +496,16 @@ def _complete_from_reply(
         if idea.instrument.present()
         else ProvenancedValue(reply.symbol, FieldProvenance.OPERATOR_SUPPLIED)
     )
+    allocated = reply.target_quantities
     targets = tuple(
         ProfitTarget(
             price=parse_decimal(price, field="target"),
-            quantity=parse_decimal(reply.quantity, field="quantity") / Decimal(len(reply.targets)),
+            quantity=(
+                parse_decimal(allocated[index], field="target_quantity")
+                if index < len(allocated)
+                else parse_decimal(reply.quantity, field="quantity")
+                / Decimal(len(reply.targets))
+            ),
             percent=None,
             provenance=(
                 FieldProvenance.STATSEDGE_SOURCE
@@ -517,9 +538,9 @@ def _complete_from_reply(
         entry_valid_until=valid_until,
         max_notional=Decimal("500"),
         stop_loss_price=stop,
-        stop_trigger_type="LAST",
+        stop_trigger_type=reply.stop_trigger_type,
         targets=targets,
-        time_rules=(),
+        time_rules=reply.time_rules,
         economic_authorization_ref="SYNTHETIC_OFFLINE_AUTHORIZATION",
         approval_identity=current.request_id,
         approval_expiration=valid_until,
