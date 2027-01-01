@@ -3,6 +3,51 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2027-01-01 — Lane 2A v8 identity consumption and remaining bracket coverage
+
+### Scope
+
+Consume published Lane 4A v8 original-instruction identity, keep certified
+Lane 2 `50ee335` as the compatible producer, supply original STATSEDGE
+instruction fields, and preserve the published Lane 4 close-capacity.5
+bracket-coverage blocker. Do not rewrite historical IDs, consume an
+unpublished Lane 4 candidate, invent OCO semantics, or edit Lane 4 source.
+This entry does not submit a PAPER order, does not mutate operational
+PostgreSQL, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A `9265eee2995c66cf80d021a8ad704e150f5ef56a` /
+  `b9a561fd1ca64e63f327696a07e6105785ca5efe`. That PASS does not transfer.
+- Certified Lane 2 producer `50ee3356aab3a918215538584b3b172751827158` /
+  `d79fd7d6392375af7b5bb59b0ed4a8ef513ef9b9`, verifier
+  `e2b4d817-1aea-4f00-bec8-394c9101c3fb`. PR #202 remains that head.
+- Published Lane 4A v8 `b63e6981834bf96cbd8f38b5e9c8aff73ae3fb20` /
+  `bae54a0839b13f21490ebf4f4bdec9c87aaa22ae`. Packet claims verifier
+  `4eb5b6e1-0e7e-456d-b46d-2fe046928aca`. Independent verification
+  markdown for that ID was not found on disk.
+- Published Lane 4 remains close-capacity.5 `5719eb27` / `8ba86687`.
+  Local unpublished `a60ccb23` / `2c3bb48d` was inspected and not consumed.
+- New v8 admissions store `lane2` plus 64 hex of the original STATSEDGE
+  instruction. Lane 2A `_producer_order` now supplies that original
+  instruction id, STATSEDGE track, and source content digest.
+- DIRECT_AAPL defaults plus stored `intent_id` produce a different broker
+  id from the stored v8 identity.
+- `535386e7` still requires `.1` equality. `50ee335` can bind stored
+  admissions after durable proof and remains the consumed producer.
+- Isolated consume still persists nested bracket receipts, reserves the
+  first quantity-one child, and fails `CLOSE_CAPACITY_CONFLICT` on the
+  unverified sibling. Reserved quantity remains 1.
+- Policy-denied stop and target: synthetic broker, exit fill observed,
+  sibling cancellation observed, positions flat, durable terminal closure
+  recorded.
+- Isolated-policy stop and target: synthetic broker, no exit fill, no
+  sibling cancellation, positions not flat, no durable terminal closure.
+- Required suites: 229 passed, 0 failed, 0 skipped. Historical mismatch
+  reproductions passed. Ruff passed. Clean strict mypy reports two Lane 3
+  errors at `signal_eligibility.py` lines 475 and 502.
+- Combined producer-to-consumer certification is not claimed.
+
 ## 2027-01-01 — Lane 2A certified producer consumption and bracket coverage
 
 ### Scope

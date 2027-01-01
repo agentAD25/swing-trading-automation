@@ -10,7 +10,7 @@ def pytest_configure() -> None:
     root = Path(
         os.environ.get(
             "LANE4A_SOURCE_ROOT",
-            r"D:\SwingTrade\lane4a-b1785bf-readonly",
+            r"D:\SwingTrade\lane4a-b63e698-readonly",
         )
     )
     if not (root / "src" / "swingtrade" / "lane4a").is_dir():

@@ -36,12 +36,7 @@ from swingtrade.lane2a.lane4a_adapter import LANE4A_OBSERVED_COMMIT
 from swingtrade.lane2a.lane4a_consumer import Lane4ADurabilityAdapter
 from swingtrade.lane2a.lifecycle import confirm_entry_fill, trigger_protective_leg
 from tests.integration.lane2a_v5_support import (
-    LANE2_OBSERVED_COMMIT as SUPPORT_LANE2,
-)
-from tests.integration.lane2a_v5_support import (
-    LANE4_OBSERVED_COMMIT as SUPPORT_LANE4,
-)
-from tests.integration.lane2a_v5_support import (
+    DIGEST_A,
     NOW,
     admit_fixture,
     binding,
@@ -51,6 +46,12 @@ from tests.integration.lane2a_v5_support import (
     seed_approved,
     stored_admission,
     truncate_lane4a,
+)
+from tests.integration.lane2a_v5_support import (
+    LANE2_OBSERVED_COMMIT as SUPPORT_LANE2,
+)
+from tests.integration.lane2a_v5_support import (
+    LANE4_OBSERVED_COMMIT as SUPPORT_LANE4,
 )
 from tests.unit.lane2a_support import engineering_grant
 
@@ -107,7 +108,7 @@ def _enable_isolated_policy(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_dependency_identities_are_the_frozen_candidates() -> None:
-    assert LANE4A_OBSERVED_COMMIT == "b1785bfc851c13638013af5d8aac5573b48398d0"
+    assert LANE4A_OBSERVED_COMMIT == "b63e6981834bf96cbd8f38b5e9c8aff73ae3fb20"
     assert LANE4_OBSERVED_COMMIT == SUPPORT_LANE4
     assert LANE2_PRODUCER_COMMIT == SUPPORT_LANE2
     assert LANE2_PRODUCER_COMMIT == "50ee3356aab3a918215538584b3b172751827158"
@@ -120,6 +121,47 @@ def test_dependency_identities_are_the_frozen_candidates() -> None:
     assert CURRENT_PRODUCTION_GRANT.allow_close_exit is False
 
 
+def _leg_status(parent: dict[str, object], leg: str) -> str:
+    legs = parent.get("legs")
+    assert isinstance(legs, list)
+    for item in legs:
+        if isinstance(item, dict) and item.get("leg") == leg:
+            return str(item.get("status") or "")
+    raise AssertionError("PROTECTIVE_LEG_ABSENT")
+
+
+def _assert_stop_target_evidence(
+    *,
+    policy: str,
+    synthetic_broker: bool,
+    exit_fill_observed: bool,
+    sibling_cancellation_observed: bool,
+    positions_flat: bool,
+    durable_terminal_closure: bool,
+    adapter,
+    broker,
+    handoff,
+    filled_leg: str,
+    sibling_leg: str,
+) -> None:
+    record = adapter.restart_view(handoff.source_instruction_id)
+    parent = broker.lookup(record.client_order_id or "")
+    assert parent is not None
+    observed_exit = _leg_status(parent, filled_leg) == "filled"
+    observed_sibling = _leg_status(parent, sibling_leg) in {"canceled", "cancelled"}
+    broker_qty = broker.observe_position()
+    ledger_qty = adapter.read_position(handoff.source_instruction_id).open_position
+    flat = broker_qty == Decimal("0") and ledger_qty == Decimal("0")
+    terminal = bool(record.closed and record.terminal_closure_confirmed)
+    assert policy in {"POLICY_DENIED", "ISOLATED_TEST_POLICY"}
+    assert synthetic_broker is True
+    assert getattr(broker, "synthetic_boundary", False) is True
+    assert observed_exit is exit_fill_observed
+    assert observed_sibling is sibling_cancellation_observed
+    assert flat is positions_flat
+    assert terminal is durable_terminal_closure
+
+
 def test_automatic_target_exit_without_operator_sell(pg_engine) -> None:
     target, target_adapter, target_broker, _ = _run(pg_engine, "cc5tgt01")
     confirm_entry_fill(target, target_adapter, target_broker, filled_qty=Decimal("1"))
@@ -128,6 +170,19 @@ def test_automatic_target_exit_without_operator_sell(pg_engine) -> None:
     assert closed.reason == "CLOSED"
     assert all(call.get("side") != "sell" for call in target_broker.calls)
     assert len(target_broker.calls) == 1
+    _assert_stop_target_evidence(
+        policy="POLICY_DENIED",
+        synthetic_broker=True,
+        exit_fill_observed=True,
+        sibling_cancellation_observed=True,
+        positions_flat=True,
+        durable_terminal_closure=True,
+        adapter=target_adapter,
+        broker=target_broker,
+        handoff=target,
+        filled_leg="take_profit",
+        sibling_leg="stop_loss",
+    )
 
 
 def test_automatic_stop_exit_without_operator_sell(pg_engine) -> None:
@@ -137,6 +192,19 @@ def test_automatic_stop_exit_without_operator_sell(pg_engine) -> None:
     stopped = reconcile_protective_exits(stop, stop_adapter, stop_broker)
     assert stopped.reason == "CLOSED"
     assert len(stop_broker.calls) == 1
+    _assert_stop_target_evidence(
+        policy="POLICY_DENIED",
+        synthetic_broker=True,
+        exit_fill_observed=True,
+        sibling_cancellation_observed=True,
+        positions_flat=True,
+        durable_terminal_closure=True,
+        adapter=stop_adapter,
+        broker=stop_broker,
+        handoff=stop,
+        filled_leg="stop_loss",
+        sibling_leg="take_profit",
+    )
 
 
 def test_policy_denied_reservation_and_release_fail_closed(pg_engine) -> None:
@@ -1069,6 +1137,19 @@ def test_isolated_policy_automatic_target_remains_blocked_by_bracket_coverage(
         == "1"
     )
     assert all(call.get("side") != "sell" for call in target_broker.calls)
+    _assert_stop_target_evidence(
+        policy="ISOLATED_TEST_POLICY",
+        synthetic_broker=True,
+        exit_fill_observed=False,
+        sibling_cancellation_observed=False,
+        positions_flat=False,
+        durable_terminal_closure=False,
+        adapter=target_adapter,
+        broker=target_broker,
+        handoff=target,
+        filled_leg="take_profit",
+        sibling_leg="stop_loss",
+    )
 
 
 def test_isolated_policy_automatic_stop_remains_blocked_by_bracket_coverage(
@@ -1084,3 +1165,179 @@ def test_isolated_policy_automatic_stop_remains_blocked_by_bracket_coverage(
         == "1"
     )
     assert all(call.get("side") != "sell" for call in stop_broker.calls)
+    _assert_stop_target_evidence(
+        policy="ISOLATED_TEST_POLICY",
+        synthetic_broker=True,
+        exit_fill_observed=False,
+        sibling_cancellation_observed=False,
+        positions_flat=False,
+        durable_terminal_closure=False,
+        adapter=stop_adapter,
+        broker=stop_broker,
+        handoff=stop,
+        filled_leg="stop_loss",
+        sibling_leg="take_profit",
+    )
+
+
+def test_v8_admission_matches_original_statsedge_instruction(pg_engine) -> None:
+    import hashlib
+    import importlib
+
+    handoff, adapter, _broker, _ = _run(pg_engine, "cc5v8id1")
+    admission = stored_admission(pg_engine, handoff.approval_request_id)
+    assert admission is not None
+    stored = admission["client_order_id"]
+    assert stored.startswith("lane2")
+    assert len(stored) == 69
+    material = "|".join(
+        (
+            "lane2.paper.instruction.v2",
+            "alpaca_paper",
+            "STATSEDGE",
+            handoff.source_instruction_id,
+            handoff.source_content_digest,
+            handoff.campaign_id,
+            handoff.account_id,
+        )
+    )
+    expected = "lane2" + hashlib.sha256(material.encode("utf-8")).hexdigest()
+    assert stored == expected
+    assert stored != admission["intent_id"]
+    record = adapter.restart_view(handoff.source_instruction_id)
+    assert record.client_order_id == stored
+    lifecycle = importlib.import_module("swingtrade.alpaca_paper_lifecycle")
+    statsedge = lifecycle.ApprovedOrder(
+        symbol="AAPL",
+        side="BUY",
+        quantity=Decimal("1"),
+        limit_price=Decimal("190.50"),
+        order_type="LIMIT",
+        time_in_force="DAY",
+        campaign_id=handoff.campaign_id,
+        account_id=handoff.account_id,
+        session_id=binding().session_id,
+        host="paper-api.alpaca.markets",
+        track="STATSEDGE",
+        provenance_id=handoff.source_content_digest,
+        instruction_id=handoff.source_instruction_id,
+    )
+    _intent, _identity, broker_id = lifecycle.identities(statsedge, observed_at=NOW)
+    assert broker_id == stored
+    replay = adapter.restart_view(handoff.source_instruction_id)
+    assert replay.client_order_id == stored
+    reconstructed = adapter.reconstruct_after_restart(handoff.source_instruction_id)
+    assert reconstructed["client_order_id"] == stored
+    assert reconstructed["may_resubmit"] is False
+
+
+def test_direct_aapl_defaults_do_not_match_v8_stored_identity(pg_engine) -> None:
+    import importlib
+
+    handoff, adapter, _broker, _ = _run(pg_engine, "cc5v8da1")
+    admission = stored_admission(pg_engine, handoff.approval_request_id)
+    assert admission is not None
+    lifecycle = importlib.import_module("swingtrade.alpaca_paper_lifecycle")
+    mismatched = lifecycle.ApprovedOrder(
+        symbol="AAPL",
+        side="BUY",
+        quantity=Decimal("1"),
+        limit_price=Decimal("190.50"),
+        order_type="LIMIT",
+        time_in_force="DAY",
+        campaign_id=handoff.campaign_id,
+        account_id=handoff.account_id,
+        session_id=binding().session_id,
+        host="paper-api.alpaca.markets",
+        instruction_id=admission["intent_id"],
+    )
+    assert mismatched.track == "DIRECT_AAPL"
+    assert mismatched.provenance_id == "direct_aapl"
+    _intent, _identity, broker_id = lifecycle.identities(mismatched, observed_at=NOW)
+    assert broker_id != admission["client_order_id"]
+    assert admission["client_order_id"].startswith("lane2")
+    record = adapter.restart_view(handoff.source_instruction_id)
+    assert record.client_order_id == admission["client_order_id"]
+
+
+def test_historical_v7_reconstruction_does_not_mint_v8_identity(pg_engine) -> None:
+    import importlib
+
+    identity = importlib.import_module("swingtrade.lane4a.identity")
+    writer = identity.writer_client_order_id("intent_hist01")
+    stored_v7 = identity.v7_broker_client_order_id(
+        source_instruction_id="idea_hist01",
+        completion_revision=1,
+        approval_receipt_id="receipt_hist01",
+        economics_digest="dd" * 32,
+        account_namespace="account_synthetic",
+        account_binding="cd" * 32,
+        campaign_id="campaign_paper_001",
+        campaign_binding="ab" * 32,
+        environment="alpaca_paper",
+        intent_id="intent_hist01",
+    )
+    assert identity.classify_stored_identity(stored_v7) == "HISTORICAL_V7_BROKER"
+    reconstructed, stored_writer, identity_class = identity.reconstruct_stored_identity(
+        stored_client_order_id=stored_v7,
+        stored_writer_client_order_id=writer,
+        source_instruction_id="idea_hist01",
+        source_content_digest=DIGEST_A,
+        completion_revision=1,
+        approval_receipt_id="receipt_hist01",
+        economics_digest="dd" * 32,
+        account_namespace="account_synthetic",
+        account_binding="cd" * 32,
+        campaign_id="campaign_paper_001",
+        campaign_binding="ab" * 32,
+        environment="alpaca_paper",
+        intent_id="intent_hist01",
+    )
+    assert reconstructed == stored_v7
+    assert stored_writer == writer
+    assert identity_class == "HISTORICAL_V7_BROKER"
+    v8 = identity.authoritative_broker_client_order_id(
+        source_instruction_id="idea_hist01",
+        source_content_digest=DIGEST_A,
+        campaign_id="campaign_paper_001",
+        account_id="account_synthetic",
+        intent_id="intent_hist01",
+        environment="alpaca_paper",
+    )
+    assert reconstructed != v8
+    stored_client = "client_0123456789abcdef01234567"
+    assert identity.classify_stored_identity(stored_client) == "HISTORICAL_WRITER_TOKEN"
+    with pytest.raises(Exception) as prefix_only:
+        identity.classify_stored_identity("lane2forgedparent01")
+    assert "IDENTITY_REJECTED" in str(prefix_only.value) or getattr(
+        prefix_only.value, "code", ""
+    ) in {"IDENTITY_REJECTED", "BROKER_IDENTITY_CONFLICT"}
+
+
+def test_535386_requires_identities_match_while_50ee335_binds_stored_admission() -> None:
+    import subprocess
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[2]
+    older = subprocess.run(
+        [
+            "git",
+            "show",
+            "535386e7a420d5758b02f67028e8a23ee8b659f0:"
+            "src/swingtrade/alpaca_paper_close_capacity_producer.py",
+        ],
+        cwd=str(repo),
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    current = Path(r"D:\SwingTrade\lane2-50ee335-readonly") / (
+        "src/swingtrade/alpaca_paper_close_capacity_producer.py"
+    )
+    current_src = current.read_text(encoding="utf-8")
+    assert "if expected_broker != broker_client_order_id:" in older
+    assert "lane2.broker_client_order_id.1" in older
+    assert "if expected_intent.intent_id != intent.intent_id or expected_broker" in current_src
+    assert "confirm_paper_intent" in current_src
+    assert "prefix is not sufficient." in older
+    assert "Caller aliases" in current_src

@@ -1,7 +1,7 @@
 """Read-only Lane 4A consumer mapping. Does not import unmerged Lane 4A runtime.
 
 Lane 4A owns schema, admission, and outbox leases. This module records the
-published v7 consumer interface. The isolated persistence adapter lives in
+published v8 consumer interface. The isolated persistence adapter lives in
 ``lane4a_consumer`` and is not production runtime wiring. Operational
 PostgreSQL is not opened here. Source compatibility is not operational
 authorization.
@@ -14,11 +14,13 @@ from decimal import Decimal
 
 from swingtrade.lane2a.errors import Lane2ARejected
 
-LANE4A_CONTRACT_VERSION = "lane4a.trade_completion.7"
+LANE4A_CONTRACT_VERSION = "lane4a.trade_completion.8"
 LANE4A_SCHEMA_VERSION = "lane3a.completion.1"
 LANE4A_CONSUMER_MODULE = "swingtrade.lane4a.consumer"
-LANE4A_OBSERVED_COMMIT = "b1785bfc851c13638013af5d8aac5573b48398d0"
-LANE4A_OBSERVED_TREE = "a2afbf4fc17d930f05028082a5253b474e59628d"
+LANE4A_OBSERVED_COMMIT = "b63e6981834bf96cbd8f38b5e9c8aff73ae3fb20"
+LANE4A_OBSERVED_TREE = "bae54a0839b13f21490ebf4f4bdec9c87aaa22ae"
+LANE4A_HISTORICAL_V7_COMMIT = "b1785bfc851c13638013af5d8aac5573b48398d0"
+LANE4A_HISTORICAL_V7_TREE = "a2afbf4fc17d930f05028082a5253b474e59628d"
 LANE4A_HISTORICAL_V6_COMMIT = "72b0470b7801584492f475ca0b869bf4581ba436"
 LANE4A_HISTORICAL_V6_TREE = "069dbd521356871752e51069d0089b8397b8d3b8"
 LANE4A_HISTORICAL_V6_PUBLICATION_COMMIT = "e40a09eb7fc4d133173ca43126865e6e8060cc4e"
@@ -34,9 +36,9 @@ LANE4A_HISTORICAL_V2_TREE = "fb592f4980b5aec561af0d1b571eba49c2ca7e61"
 LANE4A_AUTHORIZES_SUBMISSION = False
 LANE4A_TRUST_BOUNDARY = "LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT"
 LANE4A_INDEPENDENT_CERTIFICATION = "INDEPENDENT_EXACT_TREE_PASS"
-LANE4A_INDEPENDENT_VERIFIER = "82b3c1b9-9617-49af-a465-b3d7ec89b15b"
+LANE4A_INDEPENDENT_VERIFIER = "4eb5b6e1-0e7e-456d-b46d-2fe046928aca"
 LANE4A_REMAINING_DEPENDENCY = (
-    "Lane 1 integration of published Lane 4A v7 "
+    "Lane 1 integration of published Lane 4A v8 "
     f"{LANE4A_OBSERVED_COMMIT} / {LANE4A_OBSERVED_TREE}."
 )
 

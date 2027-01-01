@@ -1341,8 +1341,9 @@ class Lane4ADurabilityAdapter:
             account_id=account_id,
         )
         intent = paper_intent_from_parent(parent)
-        order = _producer_order(
+        order = self._original_instruction_order(
             intent,
+            instruction_id=instruction_id,
             account_id=account_id,
             campaign_id=campaign_id,
             session_id=self._binding.session_id,
@@ -1440,8 +1441,9 @@ class Lane4ADurabilityAdapter:
             account_id=bound_account,
         )
         intent = paper_intent_from_parent(parent)
-        order = _producer_order(
+        order = self._original_instruction_order(
             intent,
+            instruction_id=instruction_id,
             account_id=bound_account,
             campaign_id=bound_campaign,
             session_id=self._binding.session_id,
@@ -1606,6 +1608,35 @@ class Lane4ADurabilityAdapter:
             "admission_digest": str(digest),
             "client_order_id": str(recovered.get("client_order_id") or ""),
         }
+
+    def _original_instruction_order(
+        self,
+        intent: Any,
+        *,
+        instruction_id: str,
+        account_id: str,
+        campaign_id: str,
+        session_id: str,
+    ) -> Any:
+        """Supply original STATSEDGE instruction fields. Do not mint a new identity."""
+
+        if instruction_id not in self._handoffs:
+            self.recover_durable(instruction_id)
+        handoff = self._handoffs.get(instruction_id)
+        if handoff is None:
+            raise Lane2ARejected("ORIGINAL_INSTRUCTION_REQUIRED")
+        if handoff.source_instruction_id == "" or handoff.source_content_digest == "":
+            raise Lane2ARejected("ORIGINAL_INSTRUCTION_REQUIRED")
+        if handoff.source_content_digest == "direct_aapl":
+            raise Lane2ARejected("STATSEDGE_PROVENANCE_REQUIRED")
+        return _producer_order(
+            intent,
+            account_id=account_id,
+            campaign_id=campaign_id,
+            session_id=session_id,
+            source_instruction_id=handoff.source_instruction_id,
+            source_content_digest=handoff.source_content_digest,
+        )
 
     def persist_broker_position_observation(
         self,
@@ -1962,8 +1993,18 @@ def _nested_parse_body(
 
 
 def _producer_order(
-    intent: Any, *, account_id: str, campaign_id: str, session_id: str
+    intent: Any,
+    *,
+    account_id: str,
+    campaign_id: str,
+    session_id: str,
+    source_instruction_id: str,
+    source_content_digest: str,
 ) -> Any:
+    """Build the original STATSEDGE order. Stored broker identity is not minted here."""
+
+    if source_instruction_id == "" or source_content_digest == "":
+        raise Lane2ARejected("ORIGINAL_INSTRUCTION_REQUIRED")
     lifecycle = importlib.import_module("swingtrade.alpaca_paper_lifecycle")
     return lifecycle.ApprovedOrder(
         symbol=str(intent.symbol),
@@ -1976,7 +2017,9 @@ def _producer_order(
         account_id=account_id,
         session_id=session_id,
         host="paper-api.alpaca.markets",
-        instruction_id=str(intent.intent_id),
+        track="STATSEDGE",
+        provenance_id=source_content_digest,
+        instruction_id=source_instruction_id,
     )
 
 

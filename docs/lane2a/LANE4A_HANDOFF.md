@@ -2,37 +2,35 @@
 
 Lane 2A does not author migrations. Lane 4A owns schema.
 
-Certified published Lane 4A source inspected read-only:
+Published Lane 4A source inspected read-only:
 
 - Branch: `cursor/db-lane4a-trade-completion-durability`
-- Certified commit: `b1785bfc851c13638013af5d8aac5573b48398d0`
-- Certified tree: `a2afbf4fc17d930f05028082a5253b474e59628d`
-- Contract: `lane4a.trade_completion.7`
-- Identity construction: `lane4a.broker_identity.1`
+- Published commit: `b63e6981834bf96cbd8f38b5e9c8aff73ae3fb20`
+- Published tree: `bae54a0839b13f21490ebf4f4bdec9c87aaa22ae`
+- Contract: `lane4a.trade_completion.8`
+- Identity construction: `lane2.broker_client_order_id.1`
 - Consumer module: `swingtrade.lane4a.consumer`
-- Independent verifier: `82b3c1b9-9617-49af-a465-b3d7ec89b15b`
-- Independent verdict: `INDEPENDENT_EXACT_TREE_PASS`
+- Packet-claimed independent verifier: `4eb5b6e1-0e7e-456d-b46d-2fe046928aca`
+- Packet-claimed verdict: `INDEPENDENT_EXACT_TREE_PASS`
+- Independent verification markdown for that verifier ID was not found
+  on disk during this sitting
 - Remote publication: `origin/cursor/db-lane4a-trade-completion-durability`
   equals that commit and tree
-- Historical certified v6:
-  `72b0470b7801584492f475ca0b869bf4581ba436` /
-  `069dbd521356871752e51069d0089b8397b8d3b8`
-  verifier `52d8425a-9193-4142-ba02-c49d7a84705f` does not transfer
-- Historical v5 identity:
-  `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
-  `06c5d3589273dd74dc02645e480759ad34552528`
-  (`lane4a.trade_completion.5`)
+- Historical certified v7:
+  `b1785bfc851c13638013af5d8aac5573b48398d0` /
+  `a2afbf4fc17d930f05028082a5253b474e59628d`
+  verifier `82b3c1b9-9617-49af-a465-b3d7ec89b15b` does not transfer
 - Trust boundary: `LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT`
 
 New admissions persist a distinct writer token `client_<24 hex>` and a
-stored broker `client_order_id` of the form `lane2` plus 32 hex. Lane 2A
-consumes the stored broker identity. Historical `client_<24 hex>` rows
-remain intact.
+stored broker `client_order_id` of the form `lane2` plus the 64-character
+original STATSEDGE instruction identity. Lane 2A consumes the stored
+broker identity and supplies the original instruction id, STATSEDGE
+track, and source content digest. Historical `client_<24 hex>` and v7
+`lane2` plus 32-hex rows remain intact. A `lane2` prefix is not proof.
 
-Do not treat v2, v3, v4, v5, or v6 as the final accounting contract. Do not
-import Lane 4A into the installed runtime until Lane 1 integrates the
-certified successor. Isolated combined tests may load the certified Lane 4A
-source beside Lane 2A.
+Do not treat v2 through v7 as the current accounting contract. Isolated
+combined tests may load the published Lane 4A source beside Lane 2A.
 
 ## Compatible published interfaces
 
@@ -65,7 +63,7 @@ APIs.
 
 ## Remaining Lane 4A / Lane 1 work
 
-- Lane 1 integration of the certified v7 successor
+- Lane 1 integration of the published v8 successor
 - Guarded operational migration
 - Application-role grants
 - Option A remains unissued

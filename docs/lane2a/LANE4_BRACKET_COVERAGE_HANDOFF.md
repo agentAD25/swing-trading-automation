@@ -8,19 +8,27 @@ PostgreSQL, or LIVE.
 
 ## Certified sources
 
-- Lane 4 close-capacity.5: `5719eb27203596de4a026904acdaf847ab4a0768` /
+- Published Lane 4 close-capacity.5: `5719eb27203596de4a026904acdaf847ab4a0768` /
   `8ba86687b238fd239cb79fd939d244e339fa2787`
 - Lane 2 producer: `50ee3356aab3a918215538584b3b172751827158` /
   `d79fd7d6392375af7b5bb59b0ed4a8ef513ef9b9`
   verifier `e2b4d817-1aea-4f00-bec8-394c9101c3fb`
-- Lane 4A v7: `b1785bfc851c13638013af5d8aac5573b48398d0` /
-  `a2afbf4fc17d930f05028082a5253b474e59628d`
+- Lane 4A v8: `b63e6981834bf96cbd8f38b5e9c8aff73ae3fb20` /
+  `bae54a0839b13f21490ebf4f4bdec9c87aaa22ae`
 
 Lane 2A did not edit Lane 4 source.
 
+Local unpublished Lane 4 candidate
+`a60ccb23f250e2ce552cca9952a403ac07b95dbe` /
+`2c3bb48d7443fa888004e8382f454d4a6b0a53e6`
+(`lane4.close_capacity.6`) was inspected read-only. Origin
+`cursor/lane4-option-a-provenance` remains published `5719eb27`. No
+independent exact-tree PASS for `a60ccb23` was found. Lane 2A did not
+consume that unpublished candidate.
+
 ## Exact APIs
 
-Lane 4:
+Lane 4 close-capacity.5:
 
 - `record_nested_broker_observation`
 - `_require_reservation_coverage`
@@ -79,21 +87,28 @@ Observed:
 
 ## Required safe operation
 
-A Lane 4-owned close-capacity successor must decide whether native
-bracket children may share one remaining-position coverage group after
-authenticated nested bracket receipts are durable.
+A published independently certified Lane 4 close-capacity successor must
+decide whether native bracket children may share one remaining-position
+coverage group after authenticated nested bracket receipts are durable.
 
-Until that decision is published and independently certified, Lane 2A
+Required evidence for any later combined acceptance:
+
+- authenticated parent/child receipts
+- observed sibling adjustment or cancellation
+- durable terminal release
+
+Until that successor is published and independently certified, Lane 2A
 cannot reserve both protective children of a filled quantity-one bracket
 without oversell. Isolated automatic stop and target acceptance through
-close-capacity.5 therefore remains blocked.
+close-capacity.5 therefore remains blocked. Protected PostgreSQL
+acceptance is not passed.
 
 Do not require Lane 2A to rewrite `bracket` to `oco`. Do not treat two
 independent SELL reservations as native OCO.
 
 ## After the correction
 
-Lane 2A will consume an independently certified Lane 4 successor, re-pin,
-and rerun combined reservation, sibling resolution, release, and restart
-acceptance. This handoff does not transfer certification to a changed
-tree.
+Lane 2A will consume a published independently certified Lane 4 successor,
+re-pin, and rerun combined reservation, sibling resolution, release, and
+restart acceptance. This handoff does not transfer certification to a
+changed tree.
