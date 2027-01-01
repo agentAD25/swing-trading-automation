@@ -177,6 +177,61 @@ def test_producer_context_alone_cannot_persist_operational_receipt() -> None:
             record_child_broker_observation(object(), observation)
 
 
+def test_stored_lane4a_identity_without_durable_proof_is_rejected() -> None:
+    from dataclasses import replace
+
+    order = _order()
+    intent, _identity, _primary_broker = identities(order, observed_at=_NOW)
+    stored_intent = replace(
+        intent,
+        intent_id="intent_6eaba3745d438859e5a635d6",
+        client_order_id="client_50c3a714a14702b428e50201",
+    )
+    stored_broker = "lane2c3dd0d81ff68f038babe766a77746937"
+    observation = _parse(_parent_body(stored_broker), stored_broker)
+    with pytest.raises(GrantError) as caught:
+        persist_authenticated_broker_receipts(
+            object(),
+            order=order,
+            intent=stored_intent,
+            digest="a" * 64,
+            observation=observation,
+            broker_client_order_id=stored_broker,
+        )
+    assert caught.value.reason == "BROKER_IDENTITY_CONFLICT"
+
+
+def test_lane4a_prefix_identity_is_not_the_authoritative_broker_id() -> None:
+    from swingtrade.alpaca_paper_broker_identity import lane2_broker_client_order_id
+
+    order = _order()
+    intent, identity, broker_id = identities(order, observed_at=_NOW)
+    lane4a_shaped = "lane2" + ("ab" * 16)
+    assert broker_id == lane2_broker_client_order_id(identity)
+    assert lane4a_shaped != broker_id
+    observation = _parse(_parent_body(lane4a_shaped), lane4a_shaped)
+    with pytest.raises(GrantError) as caught:
+        persist_authenticated_broker_receipts(
+            object(),
+            order=order,
+            intent=intent,
+            digest="a" * 64,
+            observation=observation,
+            broker_client_order_id=lane4a_shaped,
+        )
+    assert caught.value.reason == "BROKER_IDENTITY_CONFLICT"
+
+
+def test_historical_writer_token_is_not_a_broker_identity() -> None:
+    order = _order()
+    intent, _identity, _broker_id = identities(order, observed_at=_NOW)
+    historical = "client_50c3a714a14702b428e50201"
+    with pytest.raises(Exception) as caught:
+        _parse(_parent_body(historical), historical)
+    assert getattr(caught.value, "reason", "") == "CLIENT_ORDER_ID_REJECTED"
+    assert intent.client_order_id != historical
+
+
 def test_cross_account_observation_is_rejected() -> None:
     order = _order()
     intent, _identity, broker_id = identities(order, observed_at=_NOW)

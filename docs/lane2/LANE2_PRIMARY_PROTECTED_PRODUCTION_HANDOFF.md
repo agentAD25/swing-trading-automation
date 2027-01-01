@@ -74,12 +74,14 @@ fail-closes without a second POST.
   `lane4a.broker_identity.1` (`lane2` + sha256[:32]) rather than
   `lane2.broker_client_order_id.1`. In-tree Lane 4A still mints
   `client_<24 hex>`. Lane 2 did not accept a second broker identity.
-- Lane 2A PR #201 `6818a3220c3e95db689286bd23372f2aaff08fcc` /
-  `13d5b6349e8cb55967a8089a187c30ef5b1e82e5` remains uncertified. Combined
+- Lane 2A PR #201 `dadd5fc25bbe3a5654cbf73ec538a43abc6e35a7` /
+  `6dbff5aec2771c8abda241bd592bcf9826c2ca62` remains uncertified. Combined
   persist `tests/integration/test_lane2a_close_capacity_v5_postgres.py::test_actual_combined_payload_parse_succeeds_producer_identity_still_conflicts`
-  remains `BROKER_IDENTITY_CONFLICT` because stored Lane 4A admission ids
-  are not Lane 2 `identities(order)` outputs. This is
-  `CROSS_WORKSTREAM_CONTRACT_CONFLICT`.
+  remains `BROKER_IDENTITY_CONFLICT`. Stored Lane 4A broker ids are
+  `lane4a.broker_identity.1`, not `lane2.broker_client_order_id.1`. Lane 2A
+  reconstructs `instruction_id` as the stored admission intent. This is
+  `CROSS_WORKSTREAM_CONTRACT_CONFLICT`. See
+  `docs/lane2/LANE2A_PRODUCER_IDENTITY_HANDOFF.md`.
 - Independent exact-tree verification of the published successor
 
 ## Safety

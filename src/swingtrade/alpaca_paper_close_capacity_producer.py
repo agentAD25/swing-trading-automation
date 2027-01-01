@@ -13,11 +13,24 @@ import re
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from swingtrade.alpaca_paper_broker_identity import (
+    lane2_broker_client_order_id,
+    require_lane2_broker_client_order_id,
+    writer_token_is_not_broker_id,
+)
 from swingtrade.alpaca_paper_broker_serialize import inspect_child_orders
 from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_observations import IndividualOrderObservation, nested_payload
 from swingtrade.execution_ledger import LedgerConflict, LedgerRejected, LedgerUnavailable
-from swingtrade.execution_ledger_paper import AUTHORIZED_ENVIRONMENT, PaperIntent
+from swingtrade.execution_ledger_paper import (
+    AUTHORIZED_ENVIRONMENT,
+    PaperIntent,
+    _find_intent,
+    confirm_paper_intent,
+)
 from swingtrade.execution_ledger_paper_close import (
     CONTRACT_VERSION,
     BrokerChildTerminalObservation,
@@ -83,6 +96,8 @@ def persist_authenticated_broker_receipts(
         order=order,
         intent=intent,
         broker_client_order_id=broker_client_order_id,
+        connection=connection,
+        digest=digest,
     )
     if not _writer_connection(connection):
         return ()
@@ -201,6 +216,8 @@ def _require_authenticated_observation(
     order: object,
     intent: PaperIntent,
     broker_client_order_id: str,
+    connection: object,
+    digest: str,
 ) -> IndividualOrderObservation:
     if type(observation) is not IndividualOrderObservation:
         raise GrantError("BROKER_EVIDENCE_REQUIRED")
@@ -219,8 +236,18 @@ def _require_authenticated_observation(
         order,  # type: ignore[arg-type]
         observed_at=parsed.observed_at,
     )
-    if expected_intent.intent_id != intent.intent_id or expected_broker != broker_client_order_id:
+    if expected_broker != broker_client_order_id:
         raise GrantError("BROKER_IDENTITY_CONFLICT")
+    if expected_intent.intent_id != intent.intent_id:
+        _require_stored_admission_identity(
+            connection,
+            order=order,
+            intent=intent,
+            digest=digest,
+            broker_client_order_id=broker_client_order_id,
+            parsed=parsed,
+            expected_broker=expected_broker,
+        )
     if parsed.symbol not in {None, getattr(order, "symbol", None)}:
         raise GrantError("BROKER_IDENTITY_CONFLICT")
     if parsed.qty != getattr(order, "quantity", None):
@@ -228,6 +255,123 @@ def _require_authenticated_observation(
     if intent.environment != AUTHORIZED_ENVIRONMENT:
         raise GrantError("BROKER_IDENTITY_CONFLICT")
     return parsed
+
+
+def _require_stored_admission_identity(
+    connection: object,
+    *,
+    order: object,
+    intent: PaperIntent,
+    digest: str,
+    broker_client_order_id: str,
+    parsed: IndividualOrderObservation,
+    expected_broker: str,
+) -> None:
+    """Bind a stored PAPER admission only to the authoritative broker id.
+
+    Combined consumption may keep a stored intent that is not
+    ``identities(order).intent_id``. The broker client-order id must still
+    equal ``lane2.broker_client_order_id.1`` for the supplied order. A
+    ``lane2`` prefix is not sufficient.
+    """
+
+    if not _writer_connection(connection):
+        raise GrantError("BROKER_IDENTITY_CONFLICT")
+    try:
+        from swingtrade.alpaca_paper_lifecycle import instruction_identity
+
+        authoritative = lane2_broker_client_order_id(
+            instruction_identity(order)  # type: ignore[arg-type]
+        )
+        require_lane2_broker_client_order_id(broker_client_order_id)
+        writer_token_is_not_broker_id(intent.client_order_id, broker_client_order_id)
+        if (
+            broker_client_order_id != authoritative
+            or expected_broker != authoritative
+            or parsed.client_order_id != authoritative
+        ):
+            raise GrantError("BROKER_IDENTITY_CONFLICT")
+        if intent.symbol != getattr(order, "symbol", None):
+            raise GrantError("BROKER_IDENTITY_CONFLICT")
+        if intent.side != getattr(order, "side", None):
+            raise GrantError("BROKER_IDENTITY_CONFLICT")
+        if intent.quantity != getattr(order, "quantity", None):
+            raise GrantError("BROKER_IDENTITY_CONFLICT")
+        confirmed = confirm_paper_intent(connection, intent.intent_id, digest)
+        found = _find_intent(connection, intent.intent_id)
+    except (GrantError, LedgerConflict, LedgerRejected, LedgerUnavailable):
+        raise GrantError("BROKER_IDENTITY_CONFLICT") from None
+    if found is None or confirmed.client_order_id != intent.client_order_id:
+        raise GrantError("BROKER_IDENTITY_CONFLICT")
+    _require_stored_paper_fields(found, intent)
+    stored = _load_stored_handoff(connection, intent.intent_id)
+    stored_broker = str(stored.get("client_order_id") or "")
+    stored_idem = str(stored.get("broker_idempotency_identity") or stored_broker)
+    if stored_broker != authoritative or stored_idem != stored_broker:
+        raise GrantError("BROKER_IDENTITY_CONFLICT")
+    if str(stored.get("admission_digest") or "") != digest:
+        raise GrantError("BROKER_IDENTITY_CONFLICT")
+    if str(stored.get("account_binding") or "") != intent.account_binding:
+        raise GrantError("BROKER_IDENTITY_CONFLICT")
+    if str(stored.get("campaign_binding") or "") != intent.campaign_binding:
+        raise GrantError("BROKER_IDENTITY_CONFLICT")
+    if str(stored.get("campaign_id") or "") != intent.campaign_id:
+        raise GrantError("BROKER_IDENTITY_CONFLICT")
+    if str(stored.get("account_namespace") or "") != intent.account_namespace:
+        raise GrantError("BROKER_IDENTITY_CONFLICT")
+    writer_token_is_not_broker_id(intent.client_order_id, stored_broker)
+
+
+def _require_stored_paper_fields(found: dict[str, object], intent: PaperIntent) -> None:
+    expected = {
+        "intent_id": intent.intent_id,
+        "client_order_id": intent.client_order_id,
+        "decision_id": intent.decision_id,
+        "instrument_id": intent.instrument_id,
+        "symbol": intent.symbol,
+        "side": intent.side,
+        "campaign_id": intent.campaign_id,
+        "campaign_binding": intent.campaign_binding,
+        "account_namespace": intent.account_namespace,
+        "account_binding": intent.account_binding,
+        "session_id": intent.session_id,
+        "daily_risk_id": intent.daily_risk_id,
+        "correlation_id": intent.correlation_id,
+        "environment": intent.environment,
+    }
+    for field, value in expected.items():
+        if str(found.get(field) or "") != str(value):
+            raise GrantError("BROKER_IDENTITY_CONFLICT")
+    if Decimal(str(found.get("quantity") or "0")) != intent.quantity:
+        raise GrantError("BROKER_IDENTITY_CONFLICT")
+    stored_limit = found.get("limit_price")
+    if intent.limit_price is None:
+        if stored_limit not in {None, ""}:
+            raise GrantError("BROKER_IDENTITY_CONFLICT")
+    elif Decimal(str(stored_limit or "0")) != intent.limit_price:
+        raise GrantError("BROKER_IDENTITY_CONFLICT")
+
+
+def _load_stored_handoff(connection: object, intent_id: str) -> dict[str, object]:
+    execute = getattr(connection, "execute", None)
+    if not callable(execute):
+        raise GrantError("BROKER_IDENTITY_CONFLICT")
+    try:
+        result = execute(
+            text(
+                "SELECT intent_id, client_order_id, campaign_id, admission_digest, "
+                "account_namespace, account_binding, campaign_binding, "
+                "broker_idempotency_identity FROM lane4a_execution_handoffs "
+                "WHERE intent_id = :intent_id"
+            ),
+            {"intent_id": intent_id},
+        )
+        row = result.mappings().first()
+    except (SQLAlchemyError, AttributeError):
+        raise GrantError("BROKER_IDENTITY_CONFLICT") from None
+    if row is None:
+        raise GrantError("BROKER_IDENTITY_CONFLICT")
+    return {str(key): row[key] for key in row.keys()}
 
 
 def _child_receipt(

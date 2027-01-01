@@ -8,8 +8,8 @@ This descendant cannot embed its own hash.
 - Lane identifier: `LANE-2`
 - Branch: `cursor/lane2-primary-protected-production`
 - Draft PR: https://github.com/agentAD25/swing-trading-automation/pull/202
-- Parent candidate: `35c3a284ad455d527c541a97297db534af53fbb6` /
-  `ec8a2a49c519eac66cc923b19d0b10681b5b55e9`
+- Parent candidate: `962ea95fbe2a9b968e0ba40bb14df4bd5d3d5f47` /
+  `b1fb814a9eeb7a3ed51e8681644843287ab41780`
 - Canonical main: `05a40c4e769464d89ac2b4b21f2641ec38328045` /
   `509ee0ac6a40bec47c058cd01ebf5019baa84afb`
 - Certified producer ancestor: `dc776a96eb5ea22fd259819e4d9abd606f89989b` /
@@ -42,8 +42,9 @@ Complete durable terminal children skip GET. Failed child GET fail-closes.
 - Lane 3A projection still drops protection
 - Lane 4A published identity `lane4a.broker_identity.1` conflicts with
   `lane2.broker_client_order_id.1`
-- Lane 2A PR #201 `6818a322` is uncertified
+- Lane 2A PR #201 `dadd5fc25bbe3a5654cbf73ec538a43abc6e35a7` is uncertified
 - Combined producer bind remains `CROSS_WORKSTREAM_CONTRACT_CONFLICT`
+- See `docs/lane2/LANE2A_PRODUCER_IDENTITY_HANDOFF.md`
 
 ## Safety
 

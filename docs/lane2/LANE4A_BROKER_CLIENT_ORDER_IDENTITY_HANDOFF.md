@@ -73,9 +73,13 @@ Published Lane 4A v7 `b1785bfc851c13638013af5d8aac5573b48398d0` /
 `lane4a.broker_identity.1`: `lane2` + sha256(admission material)[:32].
 That construction is parseable as a `lane2` prefix and is not
 `lane2_broker_client_order_id(instruction_identity)`. Lane 2 did not
-accept that second broker identity. Combined Lane 2A persist still
-requires stored admission ids to equal `identities(order)` and currently
-fails `BROKER_IDENTITY_CONFLICT`. Reconciliation of those two identity
-contracts is `CROSS_WORKSTREAM_CONTRACT_CONFLICT` and is not silently
-selected here. Lane 4A must call `lane2_broker_client_order_id` unless a
-later accepted contract replaces `.1`.
+accept that second broker identity.
+
+Lane 2 persist now keeps the primary `identities(order)` bind. When the
+supplied intent is a stored admission, persist may keep that stored
+intent only after durable PAPER and handoff proof, and only when the
+broker id equals `lane2.broker_client_order_id.1` of the supplied order.
+Current Lane 4A v7 ids fail that check. Reconciliation remains
+`CROSS_WORKSTREAM_CONTRACT_CONFLICT`. Lane 4A must call
+`lane2_broker_client_order_id` from the original instruction identity
+unless a later accepted contract replaces `.1`.
