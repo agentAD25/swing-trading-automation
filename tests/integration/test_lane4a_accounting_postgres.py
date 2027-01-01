@@ -175,7 +175,7 @@ def _bind(connection, claim, reservation_id: str, broker_order_id: str):
 
 def test_consumer_contract_is_v4_and_denies_submission() -> None:
     contract = consumer_contract()
-    assert contract.contract_version == CONTRACT_VERSION == "lane4a.trade_completion.5"
+    assert contract.contract_version == CONTRACT_VERSION == "lane4a.trade_completion.8"
     assert contract.authorizes_submission is False
     assert AUTHORIZES_SUBMISSION is False
     assert contract.operational_permission_required is True

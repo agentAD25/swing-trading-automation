@@ -3,8 +3,12 @@
 Status: proposal only. Not an accepted Alembic revision. Not operational
 authority.
 
-This proposal is the v5 accounting schema. A stale v2, v3, or v4 0005 review
-artifact is not the final Lane 4A migration proposal.
+This proposal is the v6 protected-lifecycle schema, reused by
+`lane4a.trade_completion.8`. A stale v2, v3, v4, v5, v6, or v7 0005 review
+artifact is not the final Lane 4A migration proposal. Identity binding
+stores the broker `client_order_id` in the existing handoff column. No new
+column is required. Historical `client_<24 hex>` and v7 `lane2` plus 32-hex
+rows are not rewritten.
 
 ## Why a proposal is required
 
@@ -30,14 +34,19 @@ the chain. Lane 4A therefore did not modify `migrations/env.py` or
 The review stub is `docs/lane4a/proposed/0005_trade_completion_approval.py`.
 Its `upgrade()` raises `PROPOSED_REVISION_NOT_AUTHORIZED`.
 
-## v5 schema contents
+## v6 schema contents
 
-Additive Lane 4A tables include the v4 set plus:
+Additive Lane 4A tables include the v5 set plus:
 
-- `lane4a_broker_order_accounting`
-- `lane4a_exit_observations`
-- `lane4a_native_oco_evidence`
-- `lane4a_accounting_discrepancies`
+- `lane4a_protected_lifecycles`
+- `lane4a_protection_events`
+- `lane4a_closing_economics`
+- `lane4a_fill_economics`
+- `lane4a_broker_position_observations`
+
+Additive columns include receipt digest, max notional, authorization
+reference, broker idempotency identity, last broker outcome, and optional
+fill price/value.
 
 Additive columns include `execution_frozen`, fill `account_binding` and
 `reservation_id`, reservation broker-order binding, and arbitration

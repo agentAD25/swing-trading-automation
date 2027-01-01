@@ -3,6 +3,9 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2027-01-01 — Lane 1 isolated Monday v8 combine onto certified PR #202 50ee335
+Lane 1 history-preserving merge of independently certified Lane 4A v8 `b63e698` / `bae54a08` (verifier `4eb5b6e1` PASS, contract `lane4a.trade_completion.8`, identity `lane2.broker_client_order_id.1`, schema blob `e0a87ff7`) onto independently certified Lane 2 PR #202 successor `50ee335` / `d79fd7d6` (verifier `e2b4d817` PASS). Parent identity producer `535386e7` / `4b6f25c6` (verifier `f7602991` PASS) remains an ancestor. Canonical `05a40c4` and Lane 4 `5719eb27` (`lane4.close_capacity.5`, `lane4.execution_economics.2`) remain ancestors. Lane 2A `9265eee` is not included. Conflicts were coordinator CURRENT_STATE and ENGINEERING_JOURNAL. This descendant is not canonical, is not pushed, and does not transfer parent PASSes. No provider, operational PostgreSQL, scheduler, policy, or LIVE. Independent verification of this descendant is not claimed in this paragraph.
+
 ## 2027-01-01 — Lane 2 durable admission identity bind and strict mypy
 Successor of PR #202 `535386e7a420d5758b02f67028e8a23ee8b659f0` / `4b6f25c602a80eda3b60b7204b828203109da60b`. Canonical main remains `05a40c4e769464d89ac2b4b21f2641ec38328045`. Combined Lane 2A v7 persist against certified producer `dc776a96`, `962ea95`, and parent `535386e7` failed `BROKER_IDENTITY_CONFLICT` after parse of the stored `lane2` broker id succeeded. Parent `535386e7` bound a stored admission intent only when the broker id equalled `lane2.broker_client_order_id.1` and recorded the remaining mismatch as `CROSS_WORKSTREAM_CONTRACT_CONFLICT`. The Operator assignment requires Lane 2 receipt persistence to bind to the authenticated durable Lane 4A admission and stored provider identity. Primary `identities(order)` matching is preserved. On mismatch, persist now requires a writer connection, confirmed PAPER digest, stored writer token, matching account/campaign/environment fields, and a durable `lane4a_execution_handoffs` broker id equal to the authenticated observation. Stored identities are not rewritten. Caller aliases and historical `client_` broker ids fail closed. Disposable PostgreSQL tests on 55433 persist stored v7-shaped identities, reserve and release one child, and cover wrong account, campaign, parent, forged identity, replay, restart, and UNKNOWN. Combined diagnostic persist writes two child receipts; Lane 2A consume then returns `CLOSE_CAPACITY_CONFLICT` on the second unverified native reservation. Lane 2-owned mypy errors in `test_execution_ledger_correlation.py` and `test_alpaca_paper_attempt.py` are corrected. Clean `py -3 -m mypy src/swingtrade/lane2a --strict` on this Lane 2 tree reports only Lane 3 `signal_eligibility.py` 475 and 502. The same command on current Lane 2A `dadd5fc` still reports 34 errors because that tree has not consumed this successor. Affected unit regression 187 passed, 2 skipped. Disposable PostgreSQL 27 passed. Combined diagnostic persist writes two child receipts; consume returns `CLOSE_CAPACITY_CONFLICT` with reserved quantity 1. No broker POST, operational PostgreSQL, scheduler change, policy activation, or LIVE.
 
@@ -35,7 +38,129 @@ Lane 1 history-preserving merge of independently certified Lane 2 PR #196 `d1171
 
 ## 2026-12-30 — Lane 2 autonomous broker runtime and terminal fill persistence
 Lane 2 candidate from canonical `fd568a2bd1b05aaa00cd7bece67442c2326747c0` / `200e1e78ee2522234e21b93e41b6d3809d0b2c87`. The attended MARKET close runner classified a submitted SELL as `ACKNOWLEDGED_FILL_PENDING` because the attended CLI persisted ACKNOWLEDGED from the POST response and did not call `reconcile_acknowledged_fill`. Durable close later became FILL through scheduled `reconcile_published_acknowledged_fill`. This candidate persists a correctly bound broker-observed terminal fill on the attended and unattended production paths without another submission. Native broker serialization covers simple LIMIT DAY, bracket, OTO, and OCO. Protective routes and the operational scheduler remain disabled. ADR-0020 remains Proposed. Historical MARKET close packet is unchanged. No broker POST, operational PostgreSQL mutation, or LIVE.
+## 2027-01-01 — Lane 4A v8 consume Lane 2 original-instruction identity
 
+### Scope
+
+Consume certified Lane 2 `535386e7` / `4b6f25c6` identity construction for
+new Lane 4A admissions. Preserve historical `client_` and v7 broker ids.
+Do not accept a prefix as proof, rewrite stored identities, create a second
+submission identity, modify Lane 2/2A/4 source, migrate operational
+PostgreSQL, or authorize `LIVE`.
+
+### Repair
+
+- New admissions persist `lane2` plus the original instruction identity
+  (`lane2.broker_client_order_id.1`).
+- Original instruction fields are STATSEDGE, `source_instruction_id`,
+  `source_content_digest`, campaign id, and account namespace.
+- PAPER writer token remains `client_<24 hex>` and is stored on the intent.
+- `AdmissionResult` exposes original instruction id and identity.
+- Historical v7 and `client_` rows reconstruct as stored evidence.
+- Contract successor: `lane4a.trade_completion.8`.
+
+### Evidence
+
+- Lane 4A unit plus disposable PostgreSQL suite: 132 passed.
+- Disposable PostgreSQL identity bind against Lane 2 `535386e7` persist.
+- Mismatch, restart, and duplicate-denial cases exercised.
+- Certified Lane 2 parse `dc776a96` still accepts new admission identities
+  and rejects historical `client_` identities.
+- Ruff clean on affected Lane 4A files. Strict mypy clean on
+  `src/swingtrade/lane4a`.
+- Proposed 0005 needs no new identity column. Operational migration was
+  not applied.
+
+### Remaining
+
+Independent exact-tree verification of this descendant is required. Parent
+PASS `82b3c1b9` does not transfer. Lane 2A adapter pin and `_producer_order`
+original-instruction supply remain Lane 2A-owned.
+
+## 2027-01-01 — Lane 4A v7 authoritative admission-to-broker identity binding
+
+### Scope
+
+Bind new Lane 4A admissions to one restart-stable Lane 2 broker
+`client_order_id`. Preserve certified v6 lifecycle engineering. Do not
+rewrite historical `client_<24 hex>` rows, weaken Lane 2 parse, modify
+Lane 2/2A/4 source, migrate operational PostgreSQL, or authorize `LIVE`.
+
+### Repair
+
+- New admissions persist `lane2` plus a 32-character hex digest of durable
+  instruction, receipt, revision, economics, account, campaign, PAPER
+  environment, and intent material (`lane4a.broker_identity.1`).
+- PAPER writer token remains `client_<24 hex>` and is stored on the intent.
+- `AdmissionResult.client_order_id` is the stored broker identity.
+- Historical rows reconstruct as stored `client_` evidence and do not mint
+  a replacement `lane2` alias.
+- ENTRY fills continue to match the stored identity for that admission.
+- Contract successor: `lane4a.trade_completion.7`.
+
+### Evidence
+
+- Unit and disposable PostgreSQL Lane 4A suite: 128 passed.
+- Certified Lane 2 producer `dc776a96` / `f79e323c` accepted new admission
+  identities and rejected historical `client_` identities.
+- Ruff clean on affected Lane 4A files. Strict mypy clean on
+  `src/swingtrade/lane4a`.
+- Proposed 0005 needs no new identity column. Operational migration was
+  not applied.
+
+### Remaining
+
+Independent exact-tree verification of this descendant is required. Parent
+PASS `52d8425a` does not transfer. Lane 2A adapter pin remains Lane 2A-owned
+wiring.
+
+## 2026-12-30 — Lane 4A v6 addendum: canonical reconcile and consumer reconstruction
+
+### Scope
+
+History-preserving merge of canonical main `ad6dbe21` / `ef794d28` onto
+Lane 4A v6 `e40a09e` / `09399ddd`. Reuse integrated Lane 4 close-capacity
+and execution-economics contracts. Add typed fresh-process reconstruction
+and broker-position evidence. Do not modify Lane 2A, canonical main,
+operational PostgreSQL, or Option A.
+
+### Repair
+
+- Count admissions with canonical writer ticks.
+- Keep `record_verified_close_intent` fail-closed while policy is denied.
+- Reconstruct instruction, receipt, economics, admission, per-order
+  cumulatives, reservations, OCO, freeze, and broker-position evidence
+  without restoring expired leases.
+- Shared coordinator docs kept both unique records.
+
+## 2026-12-30 — Lane 4A v6 protected lifecycle durability
+
+### Scope
+
+Implement isolated protected developmental admission and durable lifecycle
+persistence on `cursor/db-lane4a-trade-completion-durability` without
+rewriting `d047a300a5b57b27b9e8938143351689a4d3ddb8`. This entry does not
+merge PR #185 or PR #188, does not change `migrations/env.py`, does not
+migrate operational PostgreSQL, and does not submit a broker order.
+
+### Confirmed v5 dependency
+
+- Operational admission of a protected instruction remained
+  `PROTECTION_UNSUPPORTED`.
+- Lane 2A could not persist a durable protected autonomous lifecycle on v5.
+
+### Repair
+
+- Added `admit_protected_handoff` for isolated developmental admission.
+- Added `require_existing_admission` that never creates an admission.
+- Persisted reconstructable protected lifecycle, closing economics, and
+  optional observed fill prices.
+- Stored receipt digest, max notional, authorization reference, and
+  idempotency identity.
+- Distinguished EXPIRED, REJECTED, and CANCELLED observations.
+- Inspected closing capacity without changing 3/8 counters or activating
+  OPTION_A.
+- Contract bumped to `lane4a.trade_completion.6`.
 ## 2026-12-30 — Lane 1 P0 issuer-auth merge tests and commissioning overlay
 Coordinator focused pytest on merge `f65bcc8` / `32ddabc`: 61 passed covering unsigned/copied/modified/wrong-key authority, world-writable custody, missing OAuth/enrollment/sender, send budget 1, UNKNOWN no-retry, LIST 2, GET 5, StatsEdge isolation, LIVE denial, and MARKET-close tests. Ruff and strict mypy on named files passed. Overlay packet and unpublished exact-integration grant added under `docs/lane1/`. Recipient `RECIPIENT_UNCONFIGURED` is missing cwd `.lane3a.local.json`, not a schema defect. Operator signature is not fabricated. Independent verification of this descendant is not claimed in this paragraph. No Gmail, OAuth, Credential Manager, broker submission, or LIVE.
 

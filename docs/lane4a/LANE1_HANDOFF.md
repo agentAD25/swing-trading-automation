@@ -1,63 +1,51 @@
-# Lane 1 handoff — Lane 4A v5 accounting schema
+# Lane 1 handoff — Lane 4A v8 original-instruction identity
 
 This packet is specialist evidence. It is not integration approval.
 
 ## Identities
 
-- Canonical main at this assignment: `e95fe0c45b6ca0c50e298322372c4c835e277d49` /
-  `77f005fce92215c6b4ec2c9e1a7680f3f70dff0f`
-- Preserved Lane 4A predecessor: `db46b61add7ce10d4ba93defef5538335cdcc925` /
-  `421181c826295240199438d02c8a6ba14540b0e3`
-- Lane 2A certified consumer: PR #188
-  `765a347452a8cad6004fb8aff66ddf966f3c4922` /
-  `65f3b4f3a7312ff302dbc4f70baee29bfd4d597f`
+- Parent certified v7: `b1785bfc851c13638013af5d8aac5573b48398d0` /
+  `a2afbf4fc17d930f05028082a5253b474e59628d`
+- Parent verifier: `82b3c1b9-9617-49af-a465-b3d7ec89b15b` (does not transfer)
+- Certified Lane 2 identity producer:
+  `535386e7a420d5758b02f67028e8a23ee8b659f0` /
+  `4b6f25c602a80eda3b60b7204b828203109da60b`
+- Certified Lane 2 parse producer:
+  `dc776a96eb5ea22fd259819e4d9abd606f89989b` /
+  `f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e`
+- Frozen Lane 4 inspected read-only:
+  `5719eb27203596de4a026904acdaf847ab4a0768`
 - Branch: `cursor/db-lane4a-trade-completion-durability`
-- Existing draft PR: `#189`
 - Successor SHA/tree: attested after this commit
-- Lane 3A PR #185 remains unmerged
+- Shared `docs/CURRENT_STATE.md` and `docs/ENGINEERING_JOURNAL.md` records
+  were prepended. Lane 1 owns later coordinator reconciliation.
 
 ## Contract
 
-- `lane4a.trade_completion.5`
+- `lane4a.trade_completion.8`
+- Identity construction: `lane2.broker_client_order_id.1`
 - Consumer interface: `docs/lane4a/CONSUMER.md`
+- Lane 2A identity packet: `docs/lane4a/LANE2A_IDENTITY_BINDING_HANDOFF.md`
 - Guarded Alembic chain unchanged (`0001`–`0004`)
-- Proposed 0005 remains review-only
+- Proposed 0005 remains review-only and needs no new identity column
 
-## Changes relative to `db46b61`
+## Changes relative to `b1785bf`
 
-- Deny unverified coverage-group over-reservation
-- Require persisted native OCO evidence before coverage de-duplication
-- Freeze reservation-quantity overfill while preserving the observed fill
-- Preserve delayed fills after terminal reservation release
-- Add `lane4a_native_oco_evidence`
-
-## Final proposed 0005 schema
-
-The review stub `docs/lane4a/proposed/0005_trade_completion_approval.py`
-applies `src/swingtrade/lane4a/schema.sql` only after later authorization.
-That schema now includes:
-
-- `lane4a_broker_order_accounting`
-- `lane4a_exit_observations`
-- `lane4a_native_oco_evidence`
-- `lane4a_accounting_discrepancies`
-
-Do not integrate a stale v2, v3, or v4 proposed 0005 artifact as the final
-accounting schema.
+- New admissions mint `lane2` plus the original instruction identity
+- Original instruction id and identity are durably reconstructed
+- Distinct PAPER writer token remains on the intent
+- Historical `client_<24 hex>` and v7 `lane2` plus 32-hex rows stay intact
+- ENTRY fills match the stored identity
+- v7 lifecycle engineering is preserved
 
 ## Remaining integration decisions
 
 1. Independent exact-tree verification of the successor
-2. Reconcile this branch with current canonical main `e95fe0c`
+2. Coordinator reconciliation of shared current-state and journal records
 3. Guarded-allowlist change if 0005 is accepted
 4. Operator grant before operational migration
-5. Lane 2A adapter wiring to contract v5 after Lane 4A integration
-
-## Recommended sequence
-
-1. Integrate Lane 3A PR #185 only after its own verification and Operator
-   decision
-2. Integrate this Lane 4A successor after independent verification
-3. Lane 2A replaces `SyntheticDurabilityPort` with
-   `swingtrade.lane4a.consumer` v5
-4. Operational schema application remains a separate attended grant
+5. Lane 2A adapter wiring to contract v8 and original-instruction
+   `_producer_order` after Lane 4A integration
+6. `OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A` remains unissued
+7. In-tree `lane4.close_capacity.2` versus frozen Lane 4 `.5` remains a
+   Lane 1 reconcile item. Lane 4 files were not modified.

@@ -1,6 +1,6 @@
-# Lane 4A v5 consumer interface
+# Lane 4A v8 consumer interface
 
-Contract: `lane4a.trade_completion.5`
+Contract: `lane4a.trade_completion.8`
 
 Module: `swingtrade.lane4a.consumer`
 
@@ -13,13 +13,20 @@ Lane 2A certified consumer inspected read-only:
 `765a347452a8cad6004fb8aff66ddf966f3c4922` /
 `65f3b4f3a7312ff302dbc4f70baee29bfd4d597f`.
 
-v4 remains a historical fixture. Lane 2A must consume v5 after Lane 1
-integrates this successor. Do not integrate a stale v2, v3, or v4 consumer
-as the final accounting contract.
+v7 remains a historical fixture. Lane 2A must consume v8 after Lane 1
+integrates this successor. Do not integrate a stale v2, v3, v4, v5, v6, or
+v7 consumer as the final accounting contract.
 
-v5 adds `NativeOcoEvidence` and `persist_native_oco_evidence`. Existing v4
-method signatures are otherwise preserved. A caller-supplied coverage group
-no longer authorizes over-reservation or coverage de-duplication.
+v8 keeps the v6 lifecycle interfaces and binds new admissions to
+`lane2.broker_client_order_id.1` of the original instruction identity.
+Historical `client_<24 hex>` rows and historical v7 `lane2` plus 32-hex
+rows remain stored evidence. The PAPER writer token stays distinct and is
+not submitted to Alpaca. A `lane2` prefix alone is not proof.
+
+v6 adds isolated protected developmental admission, existing-admission
+retrieval, protected-lifecycle reconstruction, optional observed fill
+prices, and distinct `EXPIRED` / `REJECTED` / `CANCELLED` observations.
+v5 native OCO signatures remain.
 
 ## Transaction boundary
 
@@ -40,7 +47,7 @@ then reservation rows.
 | `ApprovalSnapshot` | durable approval identity, receipt, revision, campaign, states |
 | `AdmittedHandoffView` | `approval`, `admission`, `economics_digest`, stored `account_binding`, `campaign_id`, `authorizes_submission=false` |
 | `HandoffClaim` | `handoff_id`, `intent_id`, `client_order_id`, `lease_owner`, `claim_generation`, `broker_state`, `consumed`, `admission_digest`, `approval_request_id`, `authorizes_submission=false` |
-| `FillEvent` | `broker_fill_id`, `broker_order_id`, `client_order_id`, `role` (`ENTRY`/`EXIT`), `cumulative_qty`, `observed_at`, `account_binding`, `reservation_id` required for `EXIT` |
+| `FillEvent` | `broker_fill_id`, `broker_order_id`, `client_order_id`, `role` (`ENTRY`/`EXIT`), `cumulative_qty`, `observed_at`, `account_binding`, `reservation_id` required for `EXIT`, optional `fill_price` |
 | `FillApplyResult` | `fill_event_id`, `inserted`, `applied_delta`, `replay`, `frozen` |
 | `PositionSnapshot` | requested, filled, unfilled, reserved, open, remaining available, revision, stored account and campaign, `execution_frozen` |
 | `ExitReservation` | `reservation_id`, `handoff_id`, `exit_kind`, remaining `quantity`, `state`, `coverage_group`, `client_order_id`, `broker_order_id`, `original_quantity`, `filled_quantity` |
@@ -50,9 +57,14 @@ then reservation rows.
 | `ProtectedPlanResult` | `plan_id`, `eligibility=PROTECTION_UNSUPPORTED`, `operationally_executable=false`, `authorizes_submission=false` |
 
 `account_binding` and `campaign_binding` must be 64 lowercase hex characters.
-The durable identity is the value stored on the execution handoff and PAPER
-intent. A later caller value is accepted only when it matches that stored
-binding.
+The durable broker identity is the value stored on the execution handoff.
+For new admissions that value is `lane2` plus the 64-character original
+instruction identity. The PAPER intent keeps a distinct writer token. A
+later caller value is accepted only when it matches the stored broker
+identity. Historical rows keep their stored `client_` or v7 identity.
+Consumers retrieve `AdmissionResult.original_instruction_id` and
+`AdmissionResult.original_instruction_identity` with the stored broker
+identity. They do not independently mint a second submission identity.
 
 ## Exact method signatures
 
@@ -63,6 +75,15 @@ require_authenticated_approval(connection, approval_request_id) -> ApprovalSnaps
 
 require_admitted_handoff(
     connection, approval_request_id, *, grant, recorded_at, event_id
+) -> AdmittedHandoffView
+
+require_existing_admission(
+    connection, approval_request_id, *, grant
+) -> AdmittedHandoffView
+
+admit_protected_developmental_handoff(
+    connection, approval_request_id, *, grant, recorded_at, event_id,
+    max_notional=None, authorization_ref=None
 ) -> AdmittedHandoffView
 
 claim_exclusive_attempt(
@@ -142,11 +163,51 @@ consume_admitted_handoff(
 store_protected_plan(
     connection, approval_request_id, *, grant, recorded_at
 ) -> ProtectedPlanResult
+
+reconstruct_protected_lifecycle_view(connection, handoff_id) -> ProtectedLifecycleView
+
+persist_parent_broker_identity(
+    connection, handoff_id, *, broker_order_id, recorded_at
+) -> None
+
+persist_protection_event(
+    connection, handoff_id, *, kind, payload, recorded_at
+) -> str
+
+read_observed_fill_economics(connection, handoff_id) -> dict
+
+inspect_admission_capacity(
+    connection, *, campaign_id, account_namespace, daily_risk_id,
+    parent_intent_id=None, parent_digest=None
+) -> ClosingCapacityView
+
+reconstruct_fresh_process_lifecycle_view(
+    connection, handoff_id, *, now=None
+) -> FreshProcessLifecycleView
+
+read_per_order_accounting(
+    connection, handoff_id
+) -> tuple[BrokerOrderAccountingView, ...]
+
+persist_broker_position_observation(
+    connection, handoff_id, *, observation_id, account_binding,
+    evidence_kind, broker_position_qty, observed_at
+) -> FreshProcessLifecycleView
+
+confirm_broker_ledger_terminal_agreement(
+    connection, handoff_id, *, recorded_at
+) -> FreshProcessLifecycleView
 ```
+
+`FreshProcessLifecycleView` is the accepted typed reconstruction interface.
+Lane 2A must not read `lane4a_broker_order_accounting` through private SQL.
+Reconstruction never restores an expired lease. After restart the consumer
+must take a fresh `claim_reconciliation_attempt` where the broker state is
+reconciliation-only.
 
 ## Lane 2A field mapping
 
-| Lane 2A consumer need | Lane 4A v5 |
+| Lane 2A consumer need | Lane 4A v6 |
 | --- | --- |
 | `DurabilityPort.require_authenticated_approval` | `require_authenticated_approval(connection, approval_request_id)` |
 | `DurabilityPort.require_admitted_handoff` | `require_admitted_handoff(...)` then `read_position_accounting` |
@@ -155,7 +216,7 @@ store_protected_plan(
 | `DurabilityPort.persist_ack` | `reconcile_handoff_view`; broker ack is not a second identity |
 | `DurabilityPort.persist_state` / fill quantities | `persist_fill_event` then `read_position_accounting` |
 | `DurabilityPort.record_exit_intent` | `reserve_exit_quantity` then `bind_exit_order`; UNKNOWN uses `hold_unknown_exit`; release uses `persist_exit_observation` then `release_exit` |
-| `DurabilityPort.restart_view` | `reconcile_handoff_view` |
+| `DurabilityPort.restart_view` | `reconstruct_fresh_process_lifecycle_view` |
 | Lane 2A `fill_event_id` | `FillEvent.broker_fill_id` |
 | Lane 2A cumulative fill quantity | per-order `FillEvent.cumulative_qty` for that exact `broker_order_id` |
 | Lane 2A exit reservation identity | `FillEvent.reservation_id` bound to the same `client_order_id` and `broker_order_id` |
@@ -308,13 +369,18 @@ until confirmed broker evidence is persisted.
 8. Exit reservation, bind, or arbitration
 9. UNKNOWN exit holds the reservation
 10. Confirmed cancel/replace/fill evidence releases or consumes the reservation
-11. Protected plans may be stored; admission remains `PROTECTION_UNSUPPORTED`
+11. Protected plans may be stored. Operational `admit_handoff` remains
+    `PROTECTION_UNSUPPORTED`. Isolated developmental admission uses
+    `admit_protected_developmental_handoff` and still sets
+    `authorizes_submission=false`.
 
 ## Protected instructions
 
 `store_protected_plan` persists intended stop, targets, and time rules.
-`operationally_executable` is false. `admit_handoff` still returns or raises
-`PROTECTION_UNSUPPORTED` / `ADMISSION_NOT_ELIGIBLE`.
+`operationally_executable` is false. Operational `admit_handoff` still
+returns or raises `PROTECTION_UNSUPPORTED` / `ADMISSION_NOT_ELIGIBLE`.
+`admit_protected_developmental_handoff` persists a reconstructable
+lifecycle without granting submission authority.
 
 Distinguish stored intended protection from approved entry intent, economic
 authorization, broker submission, broker-accepted protection, actual

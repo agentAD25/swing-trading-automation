@@ -58,9 +58,13 @@ CREATE TABLE IF NOT EXISTS lane4a_approval_receipts (
     approval_receipt_id TEXT PRIMARY KEY,
     approval_request_id TEXT NOT NULL UNIQUE REFERENCES lane4a_approval_requests (approval_request_id),
     economics_digest CHAR(64) NOT NULL,
+    receipt_digest CHAR(64),
     completion_revision INTEGER NOT NULL,
     accepted_at TIMESTAMPTZ NOT NULL
 );
+
+ALTER TABLE lane4a_approval_receipts
+    ADD COLUMN IF NOT EXISTS receipt_digest CHAR(64);
 
 CREATE TABLE IF NOT EXISTS lane4a_execution_handoffs (
     handoff_id TEXT PRIMARY KEY,
@@ -127,6 +131,16 @@ ALTER TABLE lane4a_execution_handoffs
     ADD COLUMN IF NOT EXISTS requested_entry_qty TEXT;
 ALTER TABLE lane4a_execution_handoffs
     ADD COLUMN IF NOT EXISTS execution_frozen BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE lane4a_execution_handoffs
+    ADD COLUMN IF NOT EXISTS receipt_digest CHAR(64);
+ALTER TABLE lane4a_execution_handoffs
+    ADD COLUMN IF NOT EXISTS max_notional TEXT;
+ALTER TABLE lane4a_execution_handoffs
+    ADD COLUMN IF NOT EXISTS authorization_ref TEXT;
+ALTER TABLE lane4a_execution_handoffs
+    ADD COLUMN IF NOT EXISTS broker_idempotency_identity TEXT;
+ALTER TABLE lane4a_execution_handoffs
+    ADD COLUMN IF NOT EXISTS last_broker_outcome TEXT;
 
 CREATE TABLE IF NOT EXISTS lane4a_fill_events (
     fill_event_id TEXT PRIMARY KEY,
@@ -148,6 +162,10 @@ ALTER TABLE lane4a_fill_events
     ADD COLUMN IF NOT EXISTS account_binding CHAR(64);
 ALTER TABLE lane4a_fill_events
     ADD COLUMN IF NOT EXISTS reservation_id TEXT;
+ALTER TABLE lane4a_fill_events
+    ADD COLUMN IF NOT EXISTS fill_price TEXT;
+ALTER TABLE lane4a_fill_events
+    ADD COLUMN IF NOT EXISTS fill_value TEXT;
 
 CREATE TABLE IF NOT EXISTS lane4a_position_accounting (
     handoff_id TEXT PRIMARY KEY REFERENCES lane4a_execution_handoffs (handoff_id),
@@ -272,4 +290,55 @@ CREATE TABLE IF NOT EXISTS lane4a_protected_plans (
     operationally_executable BOOLEAN NOT NULL DEFAULT FALSE,
     authorizes_submission BOOLEAN NOT NULL DEFAULT FALSE,
     recorded_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_protected_lifecycles (
+    handoff_id TEXT PRIMARY KEY REFERENCES lane4a_execution_handoffs (handoff_id),
+    approval_receipt_id TEXT NOT NULL,
+    economics_digest CHAR(64) NOT NULL,
+    protection_model TEXT NOT NULL,
+    order_class TEXT NOT NULL,
+    parent_client_order_id TEXT NOT NULL,
+    parent_broker_order_id TEXT,
+    protection_state TEXT NOT NULL,
+    activation_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+    position_flat_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+    cancellation_uncertain BOOLEAN NOT NULL DEFAULT FALSE,
+    operationally_executable BOOLEAN NOT NULL DEFAULT FALSE,
+    authorizes_submission BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_protection_events (
+    event_id TEXT PRIMARY KEY,
+    handoff_id TEXT NOT NULL REFERENCES lane4a_execution_handoffs (handoff_id),
+    kind TEXT NOT NULL,
+    payload JSONB NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_closing_economics (
+    handoff_id TEXT PRIMARY KEY REFERENCES lane4a_execution_handoffs (handoff_id),
+    stop_loss_price TEXT,
+    take_profit_targets JSONB NOT NULL,
+    protection_model TEXT NOT NULL,
+    order_class TEXT NOT NULL,
+    authorization_ref TEXT NOT NULL,
+    economics_digest CHAR(64) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_fill_economics (
+    handoff_id TEXT PRIMARY KEY REFERENCES lane4a_execution_handoffs (handoff_id),
+    entry_average_price TEXT,
+    exit_average_price TEXT,
+    realized_paper_pnl TEXT,
+    prices_complete BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE TABLE IF NOT EXISTS lane4a_broker_position_observations (
+    observation_id TEXT PRIMARY KEY,
+    handoff_id TEXT NOT NULL REFERENCES lane4a_execution_handoffs (handoff_id),
+    account_binding CHAR(64) NOT NULL,
+    evidence_kind TEXT NOT NULL,
+    broker_position_qty TEXT,
+    observed_at TIMESTAMPTZ NOT NULL
 );

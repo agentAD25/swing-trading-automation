@@ -33,7 +33,7 @@ _EXIT_KINDS = frozenset(
 )
 _RELEASE_KINDS = frozenset({"CANCELLED", "REJECTED", "REPLACED", "FILLED"})
 _OBSERVATION_KINDS = _RELEASE_KINDS | frozenset(
-    {"CANCEL_PENDING", "OCO_GROUP", "ACKNOWLEDGED"}
+    {"CANCEL_PENDING", "OCO_GROUP", "ACKNOWLEDGED", "EXPIRED"}
 )
 _FILLABLE_RESERVATION = _ACTIVE_RESERVATION | _TERMINAL_RESERVATION
 
@@ -48,6 +48,7 @@ class FillEvent:
     observed_at: datetime
     account_binding: str
     reservation_id: str | None = None
+    fill_price: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -173,9 +174,12 @@ def record_fill_event(
                 event.account_binding,
                 event.reservation_id or "",
                 handoff_id,
+                "" if event.fill_price is None else format(event.fill_price, "f"),
             )
         )
     )
+    if event.fill_price is not None and event.fill_price <= 0:
+        raise TradeCompletionDurabilityRejected("FILL_PRICE_REJECTED")
     accounting = _lock_accounting(connection, handoff_id)
     existing = _one(
         connection,
@@ -1429,9 +1433,9 @@ def _insert_fill(
         "INSERT INTO lane4a_fill_events ("
         "fill_event_id, handoff_id, broker_order_id, client_order_id, role, "
         "cumulative_qty, incremental_qty, observed_at, payload_digest, applied, "
-        "account_binding, reservation_id) "
+        "account_binding, reservation_id, fill_price, fill_value) "
         "VALUES (:id, :handoff, :broker, :client, :role, :cum, :inc, :observed, "
-        ":digest, :applied, :account, :reservation)",
+        ":digest, :applied, :account, :reservation, :price, :value)",
         {
             "id": event_id,
             "handoff": handoff_id,
@@ -1445,6 +1449,12 @@ def _insert_fill(
             "applied": applied,
             "account": event.account_binding,
             "reservation": event.reservation_id,
+            "price": None if event.fill_price is None else format(event.fill_price, "f"),
+            "value": (
+                None
+                if event.fill_price is None
+                else format(delta * event.fill_price, "f")
+            ),
         },
     )
 

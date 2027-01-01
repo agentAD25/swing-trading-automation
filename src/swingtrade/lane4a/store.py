@@ -415,12 +415,13 @@ def accept_approval(
         connection,
         "INSERT INTO lane4a_approval_receipts ("
         "approval_receipt_id, approval_request_id, economics_digest, "
-        "completion_revision, accepted_at) VALUES ("
-        ":receipt, :request_id, :digest, :revision, :accepted_at)",
+        "receipt_digest, completion_revision, accepted_at) VALUES ("
+        ":receipt, :request_id, :digest, :receipt_digest, :revision, :accepted_at)",
         {
             "receipt": receipt_id,
             "request_id": approval_request_id,
             "digest": economics_digest,
+            "receipt_digest": economics_digest,
             "revision": current.completion_revision,
             "accepted_at": recorded_at,
         },
