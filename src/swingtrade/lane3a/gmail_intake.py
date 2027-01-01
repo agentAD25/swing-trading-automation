@@ -20,6 +20,7 @@ from swingtrade.lane3a.gmail_grant import (
     SourceIdentity,
     require_grant,
 )
+from swingtrade.lane3a.gmail_mime import extract_text_body, normalize_rfc_id, rfc_reference_ids
 from swingtrade.lane3a.reply import parse_operator_reply
 from swingtrade.lane3a.transport import InboundReply
 
@@ -30,6 +31,8 @@ class ReplyCheckpoint:
     consumed_reply_ids: set[str] = field(default_factory=set)
     gets_used: int = 0
     lists_used: int = 0
+    ignored_classifications: dict[str, str] = field(default_factory=dict)
+    delivered_rfc_message_id: str = ""
 
 
 @dataclass
@@ -46,20 +49,43 @@ class GmailReplyIntake:
     crash_before_checkpoint: bool = False
     activation: object = None
     network_calls: int = 0
+    delivered_rfc_message_id: str = ""
+    last_classifications: dict[str, str] = field(default_factory=dict)
     _busy: bool = False
 
-    def fetch(self, outgoing_message_id: str, request_id: str) -> tuple[InboundReply, ...]:
+    def fetch(
+        self,
+        outgoing_message_id: str,
+        request_id: str,
+        *,
+        reprocess_seen: bool = False,
+    ) -> tuple[InboundReply, ...]:
         if not workflow_enabled() and not commissioning_active(self.activation):
             raise TradeCompletionRejected("TRADE_COMPLETION_EMAIL_WORKFLOW_DISABLED")
         if self._busy:
             raise TradeCompletionRejected("CONCURRENT_REPLY_PROCESSING")
         self._busy = True
         try:
-            return self._fetch(outgoing_message_id, request_id)
+            return self._fetch(
+                outgoing_message_id,
+                request_id,
+                reprocess_seen=reprocess_seen,
+            )
         finally:
             self._busy = False
 
-    def _fetch(self, outgoing_message_id: str, request_id: str) -> tuple[InboundReply, ...]:
+    def reprocess_seen(self, outgoing_message_id: str, request_id: str) -> tuple[InboundReply, ...]:
+        """Reclassify already retrieved, unconsumed messages without a new LIST."""
+
+        return self.fetch(outgoing_message_id, request_id, reprocess_seen=True)
+
+    def _fetch(
+        self,
+        outgoing_message_id: str,
+        request_id: str,
+        *,
+        reprocess_seen: bool,
+    ) -> tuple[InboundReply, ...]:
         grant = require_grant(
             self.grant,
             capability="GMAIL_REPLY_INTAKE",
@@ -71,26 +97,58 @@ class GmailReplyIntake:
         )
         if self.grant is None or self.grant.selector not in ALLOWED_REPLY_SELECTORS:
             raise TradeCompletionRejected("SELECTOR_REJECTED")
-        if self.checkpoint.lists_used >= min(grant.budget_limit, INTAKE_LIST_BUDGET):
-            raise TradeCompletionRejected("BUDGET_EXHAUSTED")
-        self.checkpoint.lists_used += 1
-        provider_ids = self.port.list_messages(grant.selector)
-        accepted: list[InboundReply] = []
-        for provider_id in provider_ids:
-            if provider_id in self.checkpoint.seen_provider_ids:
-                continue
-            if self.checkpoint.gets_used >= INTAKE_GET_BUDGET:
+        if reprocess_seen:
+            provider_ids = tuple(
+                provider_id
+                for provider_id in sorted(self.checkpoint.seen_provider_ids)
+                if provider_id not in self.checkpoint.consumed_reply_ids
+            )
+        else:
+            if self.checkpoint.lists_used >= min(grant.budget_limit, INTAKE_LIST_BUDGET):
                 raise TradeCompletionRejected("BUDGET_EXHAUSTED")
-            self.checkpoint.gets_used += 1
+            self.checkpoint.lists_used += 1
+            provider_ids = self.port.list_messages(grant.selector)
+        accepted: list[InboundReply] = []
+        self.last_classifications = {}
+        for provider_id in provider_ids:
+            already_seen = provider_id in self.checkpoint.seen_provider_ids
+            if already_seen and not reprocess_seen:
+                prior = self.checkpoint.ignored_classifications.get(
+                    provider_id, "DUPLICATE_REPLY"
+                )
+                self.last_classifications[provider_id] = prior
+                continue
+            if provider_id in self.checkpoint.consumed_reply_ids:
+                raise TradeCompletionRejected("DUPLICATE_REPLY")
+            if not already_seen:
+                if self.checkpoint.gets_used >= INTAKE_GET_BUDGET:
+                    raise TradeCompletionRejected("BUDGET_EXHAUSTED")
+                self.checkpoint.gets_used += 1
+            elif reprocess_seen:
+                if self.checkpoint.gets_used >= INTAKE_GET_BUDGET:
+                    raise TradeCompletionRejected("BUDGET_EXHAUSTED")
+                self.checkpoint.gets_used += 1
             message = self.port.get_message(provider_id)
-            reply = self._classify(message, outgoing_message_id, request_id)
+            try:
+                classification, reply = self._classify(message, outgoing_message_id, request_id)
+            except TradeCompletionRejected as error:
+                self.checkpoint.seen_provider_ids.add(provider_id)
+                self.checkpoint.ignored_classifications[provider_id] = error.code
+                self.last_classifications[provider_id] = error.code
+                raise
+            self.last_classifications[provider_id] = classification
             if self.crash_before_checkpoint:
                 raise TradeCompletionRejected("CRASH_BEFORE_REPLY_CHECKPOINT")
             self.checkpoint.seen_provider_ids.add(provider_id)
-            if reply is not None:
-                accepted.append(reply)
+            if reply is None:
+                self.checkpoint.ignored_classifications[provider_id] = classification
+                continue
+            self.checkpoint.ignored_classifications.pop(provider_id, None)
+            accepted.append(reply)
         if len(accepted) > 1:
             raise TradeCompletionRejected("PARALLEL_REPLY_CONFLICT")
+        if not accepted and not self.last_classifications and not reprocess_seen:
+            self.last_classifications["mailbox"] = "NO_MATCHING_PROVIDER_MESSAGES"
         return tuple(accepted)
 
     def _classify(
@@ -98,31 +156,39 @@ class GmailReplyIntake:
         message: ProviderMessage,
         outgoing_message_id: str,
         request_id: str,
-    ) -> InboundReply | None:
+    ) -> tuple[str, InboundReply | None]:
         if "SENT" in message.label_ids and "INBOX" not in message.label_ids:
-            return None
+            return "ORIGINAL_OUTBOUND_IGNORED", None
         parsed = BytesParser(policy=policy.default).parsebytes(message.raw_rfc822)
         message_id = str(parsed.get("Message-ID", "")).strip()
         in_reply_to = str(parsed.get("In-Reply-To", "")).strip()
         references = str(parsed.get("References", "")).strip()
         from_header = str(parsed.get("From", ""))
         to_header = str(parsed.get("To", ""))
-        expected = f"<{outgoing_message_id}@lane3a.invalid>"
-        if message_id == expected or str(parsed.get("X-Lane3A-Request-ID", "")) == request_id:
+        expected = normalize_rfc_id(f"{outgoing_message_id}@lane3a.invalid")
+        delivered = normalize_rfc_id(
+            self.delivered_rfc_message_id or self.checkpoint.delivered_rfc_message_id
+        )
+        accepted_ids = {expected}
+        if delivered:
+            accepted_ids.add(delivered)
+        refs = rfc_reference_ids(in_reply_to, references)
+        if message_id in accepted_ids or str(parsed.get("X-Lane3A-Request-ID", "")) == request_id:
             if in_reply_to == "":
-                return None
-        if in_reply_to != expected and expected not in references:
-            return None
+                return "ORIGINAL_OUTBOUND_IGNORED", None
+        if not (accepted_ids & refs):
+            if in_reply_to == "" and not references:
+                return "UNRELATED_MESSAGE_IGNORED", None
+            return "WRONG_RFC_CORRELATION", None
         sender = parseaddr(from_header)[1].strip().lower()
         if sender not in {item.lower() for item in self.authorized_senders}:
             raise TradeCompletionRejected("SENDER_SPOOFED")
         if parseaddr(to_header)[1].strip() == "":
             raise TradeCompletionRejected("WRONG_MAILBOX")
-        body = parsed.get_content()
-        if not isinstance(body, str):
-            raise TradeCompletionRejected("MALFORMED_REPLY")
-        if any(line.startswith(">") for line in body.splitlines()):
-            raise TradeCompletionRejected("QUOTED_APPROVAL_IGNORED")
+        try:
+            body = extract_text_body(parsed)
+        except TradeCompletionRejected:
+            raise
         parse_operator_reply(
             body,
             from_header=from_header,
@@ -134,7 +200,7 @@ class GmailReplyIntake:
         if message.provider_id in self.checkpoint.consumed_reply_ids:
             raise TradeCompletionRejected("DUPLICATE_REPLY")
         self.checkpoint.consumed_reply_ids.add(message.provider_id)
-        return InboundReply(
+        return "ELIGIBLE_REPLY", InboundReply(
             message_id=message_id or message.provider_id,
             in_reply_to=outgoing_message_id,
             from_header=from_header,

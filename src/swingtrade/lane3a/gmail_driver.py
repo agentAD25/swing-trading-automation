@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import subprocess
 import time
+from email import policy
+from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse
@@ -39,6 +41,7 @@ from swingtrade.lane3a.gmail_https import (
 from swingtrade.lane3a.gmail_intake import GmailReplyIntake
 from swingtrade.lane3a.gmail_ledger import FileReplyCheckpoint, FileSendLedger
 from swingtrade.lane3a.gmail_live import LiveGmailPort, TokenProvider
+from swingtrade.lane3a.gmail_mime import normalize_rfc_id
 from swingtrade.lane3a.gmail_native import open_windows_native_port
 from swingtrade.lane3a.gmail_oauth import (
     LANE3A_SCOPES,
@@ -443,6 +446,17 @@ def execute_acceptance_chain(
     )
     checkpoint_file = checkpoint_path or (ROOT / ".lane3a-reply-checkpoint.json")
     checkpoint_store = FileReplyCheckpoint(checkpoint_file)
+    checkpoint = checkpoint_store.load()
+    if result.provider_ack_id and checkpoint.delivered_rfc_message_id == "":
+        constructed = normalize_rfc_id(f"{email.outgoing_message_id}@lane3a.invalid")
+        try:
+            sent = live.get_message(result.provider_ack_id)
+            parsed_sent = BytesParser(policy=policy.default).parsebytes(sent.raw_rfc822)
+            observed = normalize_rfc_id(str(parsed_sent.get("Message-ID", "")).strip())
+            checkpoint.delivered_rfc_message_id = observed or constructed
+            checkpoint.gets_used += 1
+        except TradeCompletionRejected:
+            checkpoint.delivered_rfc_message_id = constructed
     intake = GmailReplyIntake(
         port=live,
         grant=reply_grant,
@@ -451,7 +465,8 @@ def execute_acceptance_chain(
         authorized_senders=frozenset({sender, recipient}),
         now=now,
         activation=activation,
-        checkpoint=checkpoint_store.load(),
+        checkpoint=checkpoint,
+        delivered_rfc_message_id=checkpoint.delivered_rfc_message_id,
     )
     replies = intake.fetch(email.outgoing_message_id, email.request_id)
     checkpoint_store.save(intake.checkpoint)
@@ -459,8 +474,13 @@ def execute_acceptance_chain(
     report["gmail_network_calls"] = live.network_calls
     report["list_calls"] = live.list_calls
     report["get_calls"] = live.get_calls
+    report["intake_classifications"] = dict(intake.last_classifications)
+    report["delivered_rfc_matches_constructed"] = (
+        checkpoint.delivered_rfc_message_id
+        == normalize_rfc_id(f"{email.outgoing_message_id}@lane3a.invalid")
+    )
     if len(replies) == 0:
-        report["driver_status"] = "AWAITING_OPERATOR_REPLY"
+        report["driver_status"] = _zero_reply_status(intake.last_classifications)
         report["broker_submissions"] = 0
         report["executable_trade"] = False
         report["economic_approval_recorded"] = False
@@ -478,8 +498,7 @@ def execute_acceptance_chain(
     )
     report["acceptance_recorded"] = recorded == "NEW"
     report["approval_replay"] = recorded == "REPLAY"
-    replay = intake.fetch(email.outgoing_message_id, email.request_id)
-    report["replay_rejected"] = len(replay) == 0 or recorded == "REPLAY"
+    report["replay_rejected"] = bool(intake.checkpoint.consumed_reply_ids) or recorded == "REPLAY"
     report["driver_status"] = "ACCEPTANCE_EMAIL_ONLY"
     report["broker_submissions"] = 0
     report["executable_trade"] = False
@@ -728,6 +747,27 @@ def _commissioning_email(recipient: str, reply_to: str) -> ApprovalEmail:
     )
 
 
+def _zero_reply_status(classifications: dict[str, str]) -> str:
+    values = set(classifications.values())
+    if not values or values == {"NO_MATCHING_PROVIDER_MESSAGES"}:
+        return "NO_MATCHING_PROVIDER_MESSAGES"
+    if "WRONG_RFC_CORRELATION" in values:
+        return "WRONG_RFC_CORRELATION"
+    if "ORIGINAL_OUTBOUND_IGNORED" in values:
+        return "ORIGINAL_OUTBOUND_IGNORED"
+    if "UNRELATED_MESSAGE_IGNORED" in values:
+        return "UNRELATED_MESSAGE_IGNORED"
+    return "AWAITING_OPERATOR_REPLY"
+
+
+def _body_field(body: str, key: str) -> str:
+    prefix = key + "="
+    for line in body.splitlines():
+        if line.startswith(prefix):
+            return line.split("=", 1)[1].strip()
+    return ""
+
+
 def _correlate_reply(
     body: str,
     email: ApprovalEmail,
@@ -748,6 +788,12 @@ def _correlate_reply(
         raise TradeCompletionRejected("CHANGED_SOURCE_DIGEST")
     if parsed.completion_revision < 1:
         raise TradeCompletionRejected("REVISION_MISMATCH")
+    expected_nonce = _body_field(email.body, "NONCE")
+    expected_token = _body_field(email.body, "APPROVAL_TOKEN")
+    if expected_nonce and parsed.nonce != expected_nonce:
+        raise TradeCompletionRejected("NONCE_MISMATCH")
+    if expected_token and parsed.approval_token != expected_token:
+        raise TradeCompletionRejected("APPROVAL_TOKEN_INVALID")
     return {
         "request_id": parsed.request_id,
         "digest": parsed.source_content_digest,

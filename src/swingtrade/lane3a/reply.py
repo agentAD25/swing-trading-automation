@@ -42,6 +42,26 @@ _ALLOWED_KEYS = frozenset(
         "CONDITION",
     )
 )
+_ECONOMIC_REPLY_KEYS = frozenset(
+    {
+        "ENTRY_LIMIT",
+        "STOP_LOSS",
+        "TARGET_1",
+        "TARGET_2",
+        "TARGET_3",
+        "QUANTITY",
+        "DECISION",
+        "ORDER_TYPE",
+        "TIME_IN_FORCE",
+    }
+)
+_PLACEHOLDER_MARKERS = (
+    "<copy from email>",
+    "<copy from the email>",
+    "<copy from sent message>",
+    "[required]",
+    "[copy",
+)
 
 
 @dataclass(frozen=True)
@@ -95,7 +115,8 @@ def parse_operator_reply(
         raise TradeCompletionRejected("SENDER_SPOOFED")
     if _FORWARD.search(raw_body):
         raise TradeCompletionRejected("FORWARDED_APPROVAL")
-    fields = _unquoted_fields(raw_body)
+    fields = _unquoted_fields(trusted_unquoted_body(raw_body))
+    _reject_placeholders(fields)
     missing = [key for key in _REQUIRED if key not in fields or fields[key] == ""]
     if missing:
         raise TradeCompletionRejected("MISSING_REQUIRED_FIELDS")
@@ -172,6 +193,105 @@ def verify_reply_binding(
         raise TradeCompletionRejected("SYMBOL_MUTATED")
     if expected_side and reply.side != expected_side:
         raise TradeCompletionRejected("SIDE_MUTATED")
+
+
+def parse_simplified_operator_reply(
+    raw_body: str,
+    *,
+    from_header: str,
+    authenticated_sender: str,
+    receiver_auth_ok: bool,
+    authorized_senders: frozenset[str],
+    message_id: str,
+    request_id: str,
+    source_instruction_id: str,
+    source_content_digest: str,
+    completion_revision: int,
+    symbol: str,
+    side: str,
+    valid_until: str,
+    nonce: str,
+    approval_token: str,
+    campaign_id: str,
+) -> OperatorReply:
+    """Bind a future economic-only reply to stored request metadata.
+
+    Transport correlation remains mandatory in the intake path. This parser
+    never treats subject, display name, or thread membership as authorization.
+    """
+
+    if type(raw_body) is not str:
+        raise TradeCompletionRejected("MALFORMED_REPLY")
+    fields = _unquoted_fields(trusted_unquoted_body(raw_body))
+    _reject_placeholders(fields)
+    extra = [key for key in fields if key not in _ECONOMIC_REPLY_KEYS]
+    if extra:
+        return parse_operator_reply(
+            raw_body,
+            from_header=from_header,
+            authenticated_sender=authenticated_sender,
+            receiver_auth_ok=receiver_auth_ok,
+            authorized_senders=authorized_senders,
+            message_id=message_id,
+        )
+    reconstructed = "\n".join(
+        [
+            f"REQUEST_ID={request_id}",
+            f"SOURCE_INSTRUCTION_ID={source_instruction_id}",
+            f"SOURCE_CONTENT_DIGEST={source_content_digest}",
+            f"COMPLETION_REVISION={completion_revision}",
+            f"SYMBOL={symbol}",
+            f"SIDE={side}",
+            f"ENTRY_LIMIT={fields.get('ENTRY_LIMIT', '')}",
+            f"STOP_LOSS={fields.get('STOP_LOSS', '')}",
+            f"TARGET_1={fields.get('TARGET_1', '')}",
+            f"QUANTITY={fields.get('QUANTITY', '')}",
+            f"VALID_UNTIL={valid_until}",
+            f"DECISION={fields.get('DECISION', '')}",
+            f"NONCE={nonce}",
+            f"APPROVAL_TOKEN={approval_token}",
+            f"CAMPAIGN_ID={campaign_id}",
+        ]
+    )
+    if "TARGET_2" in fields:
+        reconstructed += f"\nTARGET_2={fields['TARGET_2']}"
+    if "TARGET_3" in fields:
+        reconstructed += f"\nTARGET_3={fields['TARGET_3']}"
+    if "ORDER_TYPE" in fields:
+        reconstructed += f"\nORDER_TYPE={fields['ORDER_TYPE']}"
+    if "TIME_IN_FORCE" in fields:
+        reconstructed += f"\nTIME_IN_FORCE={fields['TIME_IN_FORCE']}"
+    return parse_operator_reply(
+        reconstructed + "\n",
+        from_header=from_header,
+        authenticated_sender=authenticated_sender,
+        receiver_auth_ok=receiver_auth_ok,
+        authorized_senders=authorized_senders,
+        message_id=message_id,
+    )
+
+
+def trusted_unquoted_body(raw_body: str) -> str:
+    """Keep the Operator-authored prefix. Quoted history and signatures are ignored."""
+
+    kept: list[str] = []
+    for raw in raw_body.splitlines():
+        line = raw.strip()
+        if line in {"--", "-- "} or line.startswith("-- "):
+            break
+        if _QUOTE.match(line) or _ORIGINAL.match(line) or _ON_WROTE.match(line):
+            break
+        kept.append(raw)
+    return "\n".join(kept) + ("\n" if kept else "")
+
+
+def _reject_placeholders(fields: dict[str, str]) -> None:
+    for value in fields.values():
+        lowered = value.strip().lower()
+        if any(marker in lowered for marker in _PLACEHOLDER_MARKERS):
+            raise TradeCompletionRejected("PLACEHOLDER_VALUES")
+        if lowered.startswith("<") and lowered.endswith(">") and "copy" in lowered:
+            raise TradeCompletionRejected("PLACEHOLDER_VALUES")
 
 
 def _unquoted_fields(raw_body: str) -> dict[str, str]:

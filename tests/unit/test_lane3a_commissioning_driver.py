@@ -805,7 +805,7 @@ def test_missing_receipt_wrong_reply_and_self_sent(
         evidence_path=tmp_path / "acceptance-self.json",
     )
     assert self_sent["reply_count"] == 0
-    assert self_sent["driver_status"] == "AWAITING_OPERATOR_REPLY"
+    assert self_sent["driver_status"] == "ORIGINAL_OUTBOUND_IGNORED"
     wrong = EmailMessage()
     wrong["From"] = SENDER
     wrong["To"] = RECIPIENT
