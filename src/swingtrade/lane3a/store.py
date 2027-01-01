@@ -107,6 +107,13 @@ class InMemoryApprovalStore:
         with self._lock:
             return self.records.get(request_id)
 
+    def get_by_idea(self, idea_id: str) -> ApprovalRecord | None:
+        with self._lock:
+            request_id = self.idea_index.get(idea_id)
+            if request_id is None:
+                return None
+            return self.records.get(request_id)
+
     def compare_and_set(
         self, request_id: str, expected: ApprovalState, updated: ApprovalRecord
     ) -> ApprovalRecord:

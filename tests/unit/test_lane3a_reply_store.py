@@ -333,9 +333,8 @@ def test_unapproved_handoff_and_duplicate_idea_are_refused() -> None:
             prepared.record.request_id,
         )
     assert publish.value.code == "OPERATOR_APPROVAL_REQUIRED"
-    with pytest.raises(TradeCompletionRejected) as duplicate:
-        detect_and_prepare(observation(), ctx)
-    assert duplicate.value.code == "IDEA_ALREADY_OPEN"
+    duplicate = detect_and_prepare(observation(), ctx)
+    assert duplicate.record.request_id == prepared.record.request_id
     ctx = context()
     prepared = detect_and_prepare(observation(target_text="$12"), ctx)
     send_approval(prepared, ctx)

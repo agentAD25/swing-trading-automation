@@ -60,6 +60,8 @@ def compose_approval_request(
         "STOP_LOSS=[required]",
         "TARGET_1=[required]",
         "QUANTITY=[required]",
+        "ORDER_TYPE=[required]",
+        "TIME_IN_FORCE=[required]",
         "VALID_UNTIL=[required]",
         "DECISION=APPROVE|REJECT",
         f"NONCE={nonce}",

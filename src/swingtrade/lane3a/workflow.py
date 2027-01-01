@@ -75,6 +75,28 @@ def detect_and_prepare(
     idea = classify_trade_idea(observation)
     if idea.classification != IdeaClassification.TRADE_IDEA_NEEDS_COMPLETION.value:
         raise TradeCompletionRejected(idea.classification)
+    existing = context.store.get_by_idea(idea.source_instruction_id)
+    if existing is not None:
+        if existing.source_content_digest != idea.source_content_digest:
+            raise TradeCompletionRejected("IDEA_DIGEST_CONFLICT")
+        if existing.state not in {
+            ApprovalState.CANCELLED,
+            ApprovalState.EXPIRED,
+            ApprovalState.REVOKED,
+        }:
+            recipient, reply_to = load_mail_identities()
+            email = compose_approval_request(
+                idea,
+                request_id=existing.request_id,
+                nonce=existing.nonce,
+                token=existing.token,
+                expires_at=str(existing.expires_at),
+                campaign_id=existing.campaign_id,
+                completion_revision=existing.completion_revision,
+                recipient=recipient,
+                reply_to=reply_to,
+            )
+            return PreparedApproval(idea, existing, email, existing.nonce, existing.token)
     request_id = new_request_id()
     nonce = new_nonce()
     token = approval_token(
