@@ -120,6 +120,7 @@ def test_immediate_fill_persists_without_second_submit() -> None:
         open_reader=links.open,
         commit=links.commit,
         close=links.close,
+        synthetic=type("S", (), {"synthetic_boundary": True})(),
         observe_order=observe,
     )
     # Durable ACK replay stays closed to a second POST. Fill persist is GET-only.
