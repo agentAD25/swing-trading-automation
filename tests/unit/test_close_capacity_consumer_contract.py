@@ -33,7 +33,7 @@ from swingtrade.execution_ledger_paper_economics import (
 
 
 def test_frozen_contract_versions() -> None:
-    assert CONTRACT_VERSION == "lane4.close_capacity.5"
+    assert CONTRACT_VERSION == "lane4.close_capacity.6"
     assert ECONOMICS_CONTRACT == "lane4.execution_economics.2"
 
 
