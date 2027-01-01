@@ -56,7 +56,7 @@ from swingtrade.execution_ledger_paper import (
 from swingtrade.idempotency import canonical_json, idempotency_key
 from swingtrade.persistence import IdempotencyRow, canonical_decimal
 
-CONTRACT_VERSION = "lane4.close_capacity.6"
+CONTRACT_VERSION = "lane4.close_capacity.7"
 PROPOSED_DECISION = "OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A"
 CLOSE_CAPACITY_POLICY_ACCEPTED = False
 CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT = False
@@ -341,6 +341,8 @@ def record_verified_close_intent(
             _require_close_fill_consistency(connection, request.parent_intent_id)
             _require_open_position(connection, request)
             _require_broker_children(connection, request)
+            if _reserved_quantity(connection, request.parent_intent_id) > 0:
+                raise LedgerConflict()
             _require_capacity(
                 connection,
                 parent,
@@ -446,6 +448,11 @@ def require_close_capacity_reconciled(
     """
 
     view = recover_close_capacity(connection, parent_intent_id, parent_digest)
+    filled = Decimal(view.parent_filled_quantity)
+    closed = Decimal(view.closed_quantity)
+    protective = _protective_fill_quantity(connection, parent_intent_id)
+    if closed + protective > filled:
+        raise LedgerConflict()
     if _load(connection, _freeze_key(parent_intent_id)) is not None:
         return view
     latest_by_child: dict[str, dict[str, Any]] = {}
@@ -635,8 +642,19 @@ def _closed_quantity(connection: object, parent_intent_id: str) -> Decimal:
     return total
 
 
+def _close_intent_broker_ids(connection: object, parent_intent_id: str) -> set[str]:
+    found: set[str] = set()
+    for document in _close_documents(connection, parent_intent_id):
+        latest = _latest_observation(connection, str(document["intent_id"]))
+        broker_id = str(latest.get("broker_order_id", ""))
+        if broker_id != "":
+            found.add(broker_id)
+    return found
+
+
 def _protective_fill_quantity(connection: object, parent_intent_id: str) -> Decimal:
     seen: set[str] = set()
+    counted_elsewhere = _close_intent_broker_ids(connection, parent_intent_id)
     total = Decimal("0")
     for document in _range_documents(connection, f"v1:paper_cchh:{parent_intent_id}:"):
         broker_id = str(document.get("broker_order_id", ""))
@@ -646,6 +664,8 @@ def _protective_fill_quantity(connection: object, parent_intent_id: str) -> Deci
         if latest is None:
             continue
         seen.add(broker_id)
+        if broker_id in counted_elsewhere:
+            continue
         total += Decimal(str(latest.get("fill_quantity", "0")))
     return total
 

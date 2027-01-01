@@ -1,6 +1,6 @@
 # Lane 4 close-capacity and execution-economics contract
 
-- Contract version: `lane4.close_capacity.6` / `lane4.execution_economics.2`
+- Contract version: `lane4.close_capacity.7` / `lane4.execution_economics.2`
 - Status: proposed. Default denied.
 - Required Operator decision, not issued:
   `OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A`
@@ -36,7 +36,11 @@ those receipts. Nested `oco` stores `coverage_group` equal to the parent
 broker order id. Nested `bracket` stores an empty coverage group and is
 looked up by parent broker order id. Two independent full-size SELL
 reservations are not shared coverage. Open position and remaining close
-quantity subtract authenticated protective child fills. Caller
+quantity subtract authenticated protective child fills. A verified close
+is denied while any close reservation remains outstanding. Protective
+child fills and close-intent fills that share one broker order identity
+are counted once. Excess protective fills remain durable and fail closed
+on reconciliation. Caller
 `coverage_verified=True`, provenance labels, and newly constructed
 observation objects are not authentication. Reservation release requires a
 stored terminal observation that matches the durable child receipt and, when

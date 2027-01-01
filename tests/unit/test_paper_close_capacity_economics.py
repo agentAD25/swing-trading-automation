@@ -471,18 +471,20 @@ def test_oco_reservation_counts_once(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     view = recover_close_capacity(connection, parent.intent_id, digest)  # type: ignore[attr-defined]
     assert view.reserved_quantity == "2"
-    close = record_verified_close_intent(
-        connection,
-        _request(
-            parent,
-            digest,
-            _close_intent(),
-            reserved_close_quantity=Decimal("2"),
-            outstanding_broker_child_ids=("brkstop001", "brktarget01"),
-        ),
-        event_id="event_oco_close",
-    )
-    assert close.inserted is True
+    with pytest.raises(LedgerConflict):
+        record_verified_close_intent(
+            connection,
+            _request(
+                parent,
+                digest,
+                _close_intent(),
+                reserved_close_quantity=Decimal("2"),
+                outstanding_broker_child_ids=("brkstop001", "brktarget01"),
+            ),
+            event_id="event_oco_close",
+        )
+    held = recover_close_capacity(connection, parent.intent_id, digest)  # type: ignore[attr-defined]
+    assert held.reserved_quantity == "2"
 
 
 def test_fill_price_replay_conflict_and_pnl(monkeypatch: pytest.MonkeyPatch) -> None:

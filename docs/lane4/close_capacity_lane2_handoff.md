@@ -3,7 +3,7 @@
 Lane 2 and Lane 2A consume these interfaces after Lane 1 integration.
 This handoff is not submission authority.
 
-- Close contract: `lane4.close_capacity.6`
+- Close contract: `lane4.close_capacity.7`
 - Economics contract: `lane4.execution_economics.2`
 - Schema: revision `0004_instruction_receipts`; Lane 4A v6 remains a separate
   guarded 0005 proposal and is not required for these 0004 receipts
@@ -227,7 +227,7 @@ Lane 2 must pass broker-observed parent and child identities from
 `observe_client_order` / `inspect_child_orders`. Current canonical main
 `alpaca_paper_verified_close` still consumes `lane4.close_capacity.2`
 and `ChildOrderView` still omits quantity. That wiring remains Lane 2
-work. Combined-path execution against `.6` is incomplete until Lane 2
+work. Combined-path execution against `.7` is incomplete until Lane 2
 and Lane 2A pin this contract. Lane 2A must request shared coverage from
 durable nested `bracket` receipts; rewriting `bracket` to `oco` is not
 required. A caller coverage group is not native bracket or OCO proof.

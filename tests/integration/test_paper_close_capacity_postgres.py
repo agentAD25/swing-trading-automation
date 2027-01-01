@@ -453,17 +453,34 @@ def test_oco_partial_cancel_economics_restart_and_live(engine: Engine) -> None:
     )
     with engine.connect() as connection:
         connection.begin()
+        with pytest.raises(LedgerConflict):
+            record_verified_close_intent(
+                connection,
+                _request(
+                    parent,
+                    digest,
+                    close,
+                    parent_broker_order_id="brk030xxxx",
+                    broker_identity="brk030xxxx",
+                    filled_quantity=Decimal("1"),
+                    reserved_close_quantity=Decimal("1"),
+                    outstanding_broker_child_ids=("brkstop030", "brktgt0030"),
+                ),
+                event_id=_token("eventc", "030"),
+            )
+        connection.rollback()
+    close_parent, close_digest = _admit_filled_parent(engine, 31, daily, campaign)
+    with engine.connect() as connection:
+        connection.begin()
         admitted = record_verified_close_intent(
             connection,
             _request(
-                parent,
-                digest,
+                close_parent,
+                close_digest,
                 close,
-                parent_broker_order_id="brk030xxxx",
-                broker_identity="brk030xxxx",
+                parent_broker_order_id="brk031xxxx",
+                broker_identity="brk031xxxx",
                 filled_quantity=Decimal("1"),
-                reserved_close_quantity=Decimal("1"),
-                outstanding_broker_child_ids=("brkstop030", "brktgt0030"),
             ),
             event_id=_token("eventc", "030"),
         )
@@ -2636,3 +2653,242 @@ def test_bracket_sibling_cancel_requires_terminal_evidence(engine: Engine) -> No
         connection.commit()
     assert view.remaining_close_quantity == "0"
     assert view.reserved_quantity == "1"
+
+
+def test_exceptional_protective_execution_fail_closed(engine: Engine) -> None:
+    daily = _token("risk", "day2600")
+    campaign = _token("campaign", "brk26")
+    parent, digest = _admit_filled_parent(engine, 260, daily, campaign)
+    stop_id = "brkstp260"
+    target_id = "brktgt260"
+    stop_client = _token("client", "stp260")
+    target_client = _token("client", "tgt260")
+    close = paper(
+        intent_id=_token("intentc", "260"),
+        decision_id=_token("decisionc", "260"),
+        client_order_id=_token("clientc", "260"),
+        correlation_id=_token("corrc", "260"),
+        campaign_id=campaign,
+        account_namespace=_token("account", "0001"),
+        daily_risk_id=daily,
+        session_id=_token("session", "001"),
+        side="SELL",
+        quantity=Decimal("1"),
+        campaign_binding=BINDING,
+        account_binding=ACCOUNT,
+    )
+    with engine.connect() as connection:
+        connection.begin()
+        record_child_broker_observation(
+            connection,
+            _bracket_child(
+                parent,
+                digest,
+                serial=260,
+                broker_order_id=stop_id,
+                client_order_id=stop_client,
+                observation_id=_token("observe", "s260"),
+            ),
+        )
+        record_child_broker_observation(
+            connection,
+            _bracket_child(
+                parent,
+                digest,
+                serial=260,
+                broker_order_id=target_id,
+                client_order_id=target_client,
+                observation_id=_token("observe", "t260"),
+            ),
+        )
+        record_nested_broker_observation(
+            connection,
+            _bracket_nested(
+                parent,
+                digest,
+                serial=260,
+                children=(stop_id, target_id),
+                clients=(stop_client, target_client),
+                observation_id=_token("observe", "n260"),
+            ),
+        )
+        record_close_reservation(
+            connection,
+            CloseReservation(
+                reservation_id=_token("reserve", "s260"),
+                parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+                quantity=Decimal("1"),
+                coverage_group="brk260xxxx",
+                coverage_verified=True,
+                broker_order_id=stop_id,
+                account_binding=ACCOUNT,
+            ),
+        )
+        record_close_reservation(
+            connection,
+            CloseReservation(
+                reservation_id=_token("reserve", "t260"),
+                parent_intent_id=parent.intent_id,  # type: ignore[attr-defined]
+                quantity=Decimal("1"),
+                coverage_group="brk260xxxx",
+                coverage_verified=True,
+                broker_order_id=target_id,
+                account_binding=ACCOUNT,
+            ),
+        )
+        with pytest.raises(LedgerConflict):
+            record_verified_close_intent(
+                connection,
+                _request(
+                    parent,
+                    digest,
+                    close,
+                    parent_broker_order_id="brk260xxxx",
+                    broker_identity="brk260xxxx",
+                    filled_quantity=Decimal("1"),
+                    reserved_close_quantity=Decimal("1"),
+                    outstanding_broker_child_ids=(stop_id, target_id),
+                ),
+                event_id=_token("eventc", "260"),
+            )
+        record_child_broker_observation(
+            connection,
+            _bracket_child(
+                parent,
+                digest,
+                serial=260,
+                broker_order_id=target_id,
+                client_order_id=target_client,
+                observation_id=_token("observe", "tf260"),
+                fill="1",
+                status="filled",
+                observed_at="2026-12-30T16:03:00Z",
+            ),
+        )
+        record_child_broker_observation(
+            connection,
+            _bracket_child(
+                parent,
+                digest,
+                serial=260,
+                broker_order_id=stop_id,
+                client_order_id=stop_client,
+                observation_id=_token("observe", "sf260"),
+                fill="1",
+                status="filled",
+                observed_at="2026-12-30T16:03:30Z",
+            ),
+        )
+        view = recover_close_capacity(connection, parent.intent_id, digest)  # type: ignore[attr-defined]
+        with pytest.raises(LedgerConflict):
+            require_close_capacity_reconciled(
+                connection,
+                parent.intent_id,  # type: ignore[attr-defined]
+                digest,
+            )
+        connection.commit()
+    assert view.remaining_close_quantity == "0"
+    with engine.connect() as connection:
+        connection.begin()
+        restarted = recover_close_capacity(
+            connection,
+            parent.intent_id,  # type: ignore[attr-defined]
+            digest,
+        )
+        connection.rollback()
+    assert restarted.remaining_close_quantity == "0"
+
+
+def test_overlapping_child_and_close_fill_counted_once(engine: Engine) -> None:
+    daily = _token("risk", "day2700")
+    campaign = _token("campaign", "brk27")
+    parent, digest = _admit_filled_parent(engine, 270, daily, campaign)
+    stop_id = "brkstp270"
+    target_id = "brktgt270"
+    stop_client = _token("client", "stp270")
+    target_client = _token("client", "tgt270")
+    close = paper(
+        intent_id=_token("intentc", "270"),
+        decision_id=_token("decisionc", "270"),
+        client_order_id=_token("clientc", "270"),
+        correlation_id=_token("corrc", "270"),
+        campaign_id=campaign,
+        account_namespace=_token("account", "0001"),
+        daily_risk_id=daily,
+        session_id=_token("session", "001"),
+        side="SELL",
+        quantity=Decimal("1"),
+        campaign_binding=BINDING,
+        account_binding=ACCOUNT,
+    )
+    with engine.connect() as connection:
+        connection.begin()
+        record_child_broker_observation(
+            connection,
+            _bracket_child(
+                parent,
+                digest,
+                serial=270,
+                broker_order_id=stop_id,
+                client_order_id=stop_client,
+                observation_id=_token("observe", "s270"),
+            ),
+        )
+        record_child_broker_observation(
+            connection,
+            _bracket_child(
+                parent,
+                digest,
+                serial=270,
+                broker_order_id=target_id,
+                client_order_id=target_client,
+                observation_id=_token("observe", "t270"),
+            ),
+        )
+        admitted = record_verified_close_intent(
+            connection,
+            _request(
+                parent,
+                digest,
+                close,
+                parent_broker_order_id="brk270xxxx",
+                broker_identity="brk270xxxx",
+                filled_quantity=Decimal("1"),
+            ),
+            event_id=_token("eventc", "270"),
+        )
+        record_paper_outcome(
+            connection,
+            close.intent_id,
+            "FILL",
+            event_id=_token("eventx", "270"),
+            fill_quantity=Decimal("1"),
+            broker_order_id=target_id,
+            broker_status="filled",
+            observed_at="2026-12-30T16:04:00Z",
+        )
+        record_child_broker_observation(
+            connection,
+            _bracket_child(
+                parent,
+                digest,
+                serial=270,
+                broker_order_id=target_id,
+                client_order_id=target_client,
+                observation_id=_token("observe", "tf270"),
+                fill="1",
+                status="filled",
+                observed_at="2026-12-30T16:04:00Z",
+            ),
+        )
+        view = recover_close_capacity(connection, parent.intent_id, digest)  # type: ignore[attr-defined]
+        reconciled = require_close_capacity_reconciled(
+            connection,
+            parent.intent_id,  # type: ignore[attr-defined]
+            digest,
+        )
+        connection.commit()
+    assert admitted.inserted is True
+    assert view.closed_quantity == "1"
+    assert view.remaining_close_quantity == "0"
+    assert reconciled.remaining_close_quantity == "0"

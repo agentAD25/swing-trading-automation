@@ -9,7 +9,7 @@ submission authority.
 Refresh these after publication. Independent verification of a prior
 tree is not transferred.
 
-- Close contract: `lane4.close_capacity.6`
+- Close contract: `lane4.close_capacity.7`
 - Economics contract: `lane4.execution_economics.2`
 - Writer blob remains `fd70733ce925f45e12df45fb2daea26f14adff9a`
 - `CLOSE_CAPACITY_POLICY_ACCEPTED = False`
@@ -76,12 +76,15 @@ fills.
 ## Consumer action
 
 Lane 2A `durable_oco_coverage` currently returns shared coverage only
-for nested `oco`. After pinning `.6`, Lane 2A may request
+for nested `oco`. After pinning `.7`, Lane 2A may request
 `coverage_group` equal to the parent broker order id and
 `coverage_verified=True` when persisted nested receipts prove
 `order_class == "bracket"`, two distinct children, and complete child
 receipts. Empty-group unverified sibling reservations remain additive
-and will still conflict on a quantity-one parent.
+and will still conflict on a quantity-one parent. A separate verified
+close is denied while those protective reservations remain outstanding.
+Native protective fills are the exit evidence; they are not a second
+verified-close admission.
 
 ## Unresolved provider question
 
