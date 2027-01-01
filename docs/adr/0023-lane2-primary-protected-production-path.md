@@ -71,7 +71,9 @@ Acceptance requires production-path evidence through
 `invoke_operational_lifecycle` / `dispatch_paper_order`, disposable
 PostgreSQL, native bracket serialization, remaining-position safety, and
 independent exact-tree verification. Rollback is to leave protective
-routes disabled and refuse complete protection economics.
+routes disabled and refuse complete protection economics. This Proposed
+record does not accept ADR-0020 or ADR-0022 and does not treat source
+certification as economic authorization.
 
 ## Unresolved questions
 

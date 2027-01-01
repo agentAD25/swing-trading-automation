@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -18,10 +19,12 @@ from swingtrade.alpaca_paper_broker_identity import (
 from swingtrade.alpaca_paper_broker_serialize import LANE2A_PROTECTIVE_ROUTES_ENABLED
 from swingtrade.alpaca_paper_close_only import require_authenticated_remaining_close
 from swingtrade.alpaca_paper_dispatch import build_paper_order_request
+from swingtrade.alpaca_paper_fill_economics import realized_protected_paper_pnl
 from swingtrade.alpaca_paper_grant import GrantError
 from swingtrade.alpaca_paper_lifecycle import (
     approved_test_order,
     consume_executable_statsedge,
+    economic_identity,
     identities,
 )
 from swingtrade.alpaca_paper_production_runtime import (
@@ -34,6 +37,8 @@ from swingtrade.alpaca_paper_release_consume import MemoryReleaseStore
 from swingtrade.alpaca_paper_statsedge_consumer import instruction_from_forward_handoff
 from swingtrade.alpaca_paper_verified_close import VERIFIED_CLOSE_RUNTIME_ENABLED
 from swingtrade.execution_ledger_paper_close import CLOSE_CAPACITY_POLICY_ACCEPTED
+from swingtrade.lane3a.projection import lane2_supports_protection
+from swingtrade.lane4a.digest import canonical_token
 from tests.unit.test_alpaca_paper_lifecycle import _NOW, Connections, MemoryLedger
 from tests.unit.test_alpaca_paper_statsedge_unattended_production import (
     _NOW as _STATSEDGE_NOW,
@@ -45,6 +50,16 @@ from tests.unit.test_alpaca_paper_statsedge_unattended_production import (
 from tests.unit.test_alpaca_paper_unattended_runtime import _policy
 
 _SRC = Path(__file__).resolve().parents[2] / "src" / "swingtrade"
+
+
+@pytest.fixture(autouse=True)
+def _restore_unattended_runtime_flag() -> object:
+    previous = os.environ.get("LANE2_UNATTENDED_RUNTIME")
+    yield
+    if previous is None:
+        os.environ.pop("LANE2_UNATTENDED_RUNTIME", None)
+    else:
+        os.environ["LANE2_UNATTENDED_RUNTIME"] = previous
 
 
 def _enable_isolated_protection(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -528,3 +543,198 @@ def test_unattended_sitting_source_keeps_real_dispatcher() -> None:
     assert "dispatch_paper_order" not in source or "invoke_operational_lifecycle(" in source
     sitting = (_SRC / "alpaca_paper_lifecycle.py").read_text(encoding="utf-8")
     assert "dispatch_paper_order(" in sitting
+
+
+def test_protected_economics_change_signed_release_digest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable_isolated_protection(monkeypatch)
+    unprotected = approved_test_order(
+        limit_price=Decimal("10"),
+        campaign_id="camp",
+        account_id="acct",
+        session_id="sess",
+        instruction_id="direct_aapl_protected_01",
+    )
+    protected = _protected_order()
+    assert economic_identity(protected) != economic_identity(unprotected)
+    packet = instruction_from_forward_handoff(_packet(stop_loss="9", targets="12"))
+    consumed = consume_executable_statsedge(
+        packet,
+        campaign_id="camp",
+        account_id="acct",
+        session_id="sess",
+    )
+    assert consumed.stop_price == Decimal("9")
+    assert consumed.take_profit_limit == Decimal("12")
+    assert economic_identity(consumed) != economic_identity(
+        consume_executable_statsedge(
+            instruction_from_forward_handoff(_packet()),
+            campaign_id="camp",
+            account_id="acct",
+            session_id="sess",
+        )
+    )
+
+
+def test_unprotected_instruction_serializes_simple_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order = approved_test_order(
+        limit_price=Decimal("10"),
+        campaign_id="camp",
+        account_id="acct",
+        session_id="sess",
+        instruction_id="direct_aapl_unprotected_01",
+    )
+    _intent, _identity, broker_id = identities(order, observed_at=_STATSEDGE_NOW)
+    body = build_paper_order_request(order, broker_client_order_id=broker_id)
+    assert body.get("order_class") in {None, "simple", ""}
+    assert "stop_loss" not in body
+    assert "take_profit" not in body
+
+
+def test_time_exit_requires_separate_grant(monkeypatch: pytest.MonkeyPatch) -> None:
+    _enable_isolated_protection(monkeypatch)
+    with pytest.raises(GrantError) as caught:
+        approved_test_order(
+            limit_price=Decimal("10"),
+            campaign_id="camp",
+            account_id="acct",
+            session_id="sess",
+            instruction_id="direct_aapl_protected_01",
+            stop_price=Decimal("9"),
+            take_profit_limit=Decimal("12"),
+            time_exit="2026-12-28T20:00:00Z",
+        )
+    assert caught.value.reason == "TIME_EXIT_REQUIRES_SEPARATE_GRANT"
+
+
+def test_missing_exit_price_keeps_pnl_unknown() -> None:
+    assert realized_protected_paper_pnl(entry_avg="10", exit_avg="", exit_qty="1") == ""
+    assert realized_protected_paper_pnl(entry_avg="10", exit_avg="12", exit_qty="1") == "2"
+
+
+def test_emergency_disable_refuses_protected_sitting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable_isolated_protection(monkeypatch)
+    result = dispatch_production(
+        {
+            "symbol": "AAPL",
+            "side": "BUY",
+            "source": "DIRECT_AAPL",
+            "quantity": "1",
+            "limit_price": "10",
+            "stop_loss": "9",
+            "take_profit": "12",
+            "host": "paper-api.alpaca.markets",
+            "instruction_id": "direct_aapl_protected_01",
+        },
+        policy=_policy(emergency_disable=True),
+        now=_STATSEDGE_NOW,
+    )
+    assert result["status"] == "BLOCKED"
+    assert result["reason"] in {"EMERGENCY_DISABLE", "STANDING_AUTHORIZATION_REVOKED"}
+    assert result["submit_calls"] == 0
+
+
+def test_closed_policy_refuses_protected_sitting() -> None:
+    result = dispatch_production(
+        {
+            "symbol": "AAPL",
+            "side": "BUY",
+            "source": "DIRECT_AAPL",
+            "quantity": "1",
+            "limit_price": "10",
+            "stop_loss": "9",
+            "take_profit": "12",
+            "host": "paper-api.alpaca.markets",
+            "instruction_id": "direct_aapl_protected_01",
+        },
+        policy=_policy(revoked=True),
+        now=_STATSEDGE_NOW,
+    )
+    assert result["status"] == "BLOCKED"
+    assert result["reason"] == "STANDING_AUTHORIZATION_REVOKED"
+    assert result["submit_calls"] == 0
+
+
+def test_stale_source_refuses_protected_sitting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable_isolated_protection(monkeypatch)
+    ledger = MemoryLedger()
+    store = MemoryReleaseStore()
+    links = Connections(ledger)
+    _bind_aapl_production(monkeypatch, ledger=ledger, store=store, links=links)
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_m13_acceptance.checkout_identity",
+        lambda: {"commit": "a" * 40, "tree": "b" * 40, "status": "UNVERIFIED"},
+    )
+    result = dispatch_production(
+        {
+            "symbol": "AAPL",
+            "side": "BUY",
+            "source": "DIRECT_AAPL",
+            "quantity": "1",
+            "limit_price": "10",
+            "stop_loss": "9",
+            "take_profit": "12",
+            "host": "paper-api.alpaca.markets",
+            "instruction_id": "direct_aapl_protected_01",
+            "activate_only": "False",
+        },
+        now=_STATSEDGE_NOW,
+    )
+    assert result["status"] == "BLOCKED"
+    assert result["reason"] == "CHECKOUT_UNVERIFIED"
+    assert result["submit_calls"] == 0
+
+
+def test_missing_grant_refuses_protected_sitting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable_isolated_protection(monkeypatch)
+    ledger = MemoryLedger()
+    store = MemoryReleaseStore()
+    links = Connections(ledger)
+    _bind_aapl_production(monkeypatch, ledger=ledger, store=store, links=links)
+
+    def missing() -> object:
+        raise GrantError("CAMPAIGN_GRANT_ABSENT")
+
+    monkeypatch.setattr("swingtrade.alpaca_paper_campaign.authorize_campaign", missing)
+    result = dispatch_production(
+        {
+            "symbol": "AAPL",
+            "side": "BUY",
+            "source": "DIRECT_AAPL",
+            "quantity": "1",
+            "limit_price": "10",
+            "stop_loss": "9",
+            "take_profit": "12",
+            "host": "paper-api.alpaca.markets",
+            "instruction_id": "direct_aapl_protected_01",
+            "activate_only": "False",
+        },
+        now=_STATSEDGE_NOW,
+    )
+    assert result["status"] == "BLOCKED"
+    assert result["reason"] == "CAMPAIGN_GRANT_ABSENT"
+    assert result["submit_calls"] == 0
+
+
+def test_lane3a_projection_still_drops_protection() -> None:
+    source = (_SRC / "lane3a" / "projection.py").read_text(encoding="utf-8")
+    assert "stop_price=" not in source
+    assert "take_profit_limit=" not in source
+    assert lane2_supports_protection(None) is False  # type: ignore[arg-type]
+
+
+def test_lane4a_still_mints_client_token_not_lane2_broker_id() -> None:
+    minted = canonical_token("client", "intent_" + ("a" * 16))
+    assert minted.startswith("client_")
+    with pytest.raises(GrantError) as caught:
+        require_lane2_broker_client_order_id(minted)
+    assert caught.value.reason == "CLIENT_ORDER_ID_REJECTED"

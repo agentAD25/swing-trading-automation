@@ -63,3 +63,7 @@ order type, time in force, and authenticated stop/target when present.
 - Lane 2A identity rewrite
 - Accepting a second broker submission identity
 - Protective-route or production activation
+
+Lane 4A `canonical_token("client", intent_id)` still emits
+`client_<24 hex>`. Lane 2 continues to reject that value. Lane 4A must
+call `lane2_broker_client_order_id`. This remains a Lane 4A-owned bind.

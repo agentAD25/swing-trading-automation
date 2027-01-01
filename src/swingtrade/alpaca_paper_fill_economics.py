@@ -23,6 +23,7 @@ from swingtrade.execution_ledger_paper_economics import (
     record_fill_price_observation,
     recover_terminal_economics,
 )
+from swingtrade.persistence import canonical_decimal
 
 ECONOMICS_CONTRACT = CONTRACT_VERSION
 
@@ -57,6 +58,27 @@ def persist_authenticated_fill_economics(
         raise GrantError("FILL_ECONOMICS_CONFLICT") from None
     except (LedgerRejected, LedgerUnavailable):
         raise GrantError("FILL_ECONOMICS_UNAVAILABLE") from None
+
+
+def realized_protected_paper_pnl(
+    *,
+    entry_avg: object,
+    exit_avg: object,
+    exit_qty: object,
+) -> str:
+    """Compute PAPER P&L only from known authenticated prices. Never invents."""
+
+    if entry_avg in {None, ""} or exit_avg in {None, ""} or exit_qty in {None, ""}:
+        return ""
+    try:
+        entry = Decimal(str(entry_avg))
+        exit_price = Decimal(str(exit_avg))
+        quantity = Decimal(str(exit_qty))
+    except (InvalidOperation, ValueError):
+        raise GrantError("FILL_ECONOMICS_REJECTED") from None
+    if entry <= 0 or exit_price <= 0 or quantity <= 0:
+        return ""
+    return canonical_decimal((exit_price - entry) * quantity)
 
 
 def recover_authenticated_terminal_economics(

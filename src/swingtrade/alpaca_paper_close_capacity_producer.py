@@ -23,11 +23,14 @@ from swingtrade.execution_ledger_paper_close import (
     BrokerChildTerminalObservation,
     ChildBrokerObservation,
     NestedBrokerObservation,
+    _latest_child,
+    _latest_nested,
     authenticated_close_capacity_producer,
     close_capacity_policy_accepted,
     record_broker_child_terminal_observation,
     record_child_broker_observation,
     record_nested_broker_observation,
+    recover_close_capacity,
     require_close_capacity_reconciled,
 )
 
@@ -381,6 +384,43 @@ def _recover_parent(connection: object, intent_id: str, digest: str) -> object:
     if getattr(recovered, "authorizes_submission", False):
         raise GrantError("WRITER_AUTHORIZATION_REJECTED")
     return recovered
+
+
+def durable_native_exit_quantity(connection: object, parent_intent_id: str) -> Decimal:
+    """Sum authenticated native child fills. Reservation remainder is not a fill."""
+
+    nested = _latest_nested(connection, parent_intent_id, "")
+    if nested is None:
+        return Decimal("0")
+    total = Decimal("0")
+    seen: set[str] = set()
+    for child_id in nested.get("child_broker_order_ids", ()):
+        broker_id = str(child_id)
+        if broker_id == "" or broker_id in seen:
+            continue
+        seen.add(broker_id)
+        child = _latest_child(connection, parent_intent_id, broker_id)
+        if child is None:
+            continue
+        total += Decimal(str(child.get("fill_quantity", "0")))
+    return total
+
+
+def durable_protected_remaining_close(
+    connection: object,
+    parent_intent_id: str,
+    parent_digest: str,
+) -> Decimal:
+    """Remaining close quantity after native child fills and verified closes."""
+
+    view = recover_close_capacity(connection, parent_intent_id, parent_digest)
+    native = durable_native_exit_quantity(connection, parent_intent_id)
+    remaining = (
+        Decimal(view.parent_filled_quantity) - native - Decimal(view.closed_quantity)
+    )
+    if remaining < 0:
+        return Decimal("0")
+    return remaining
 
 
 def _child_status(status: str) -> str:

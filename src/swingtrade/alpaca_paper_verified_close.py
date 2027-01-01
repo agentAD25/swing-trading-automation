@@ -70,10 +70,17 @@ def admit_verified_close(
         raise GrantError("VERIFIED_CLOSE_CONFLICT") from None
     except LedgerUnavailable:
         raise GrantError("VERIFIED_CLOSE_UNAVAILABLE") from None
+    from swingtrade.alpaca_paper_close_capacity_producer import (
+        durable_protected_remaining_close,
+    )
+
+    remaining = durable_protected_remaining_close(
+        connection, request.parent_intent_id, request.parent_digest
+    )
     require_authenticated_remaining_close(
         sale_quantity=request.intent.quantity,
         observed_position=request.open_position_quantity,
-        cumulative_remaining=Decimal(view.remaining_close_quantity),
+        cumulative_remaining=remaining,
         reservation_remaining=Decimal(view.remaining_close_quantity),
         unresolved_quantity=Decimal(view.unresolved_quantity),
         outstanding_unknown=Decimal(view.unresolved_quantity) > 0,

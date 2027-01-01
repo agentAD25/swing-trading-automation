@@ -38,15 +38,30 @@ Complete protection with source gates disabled returns
 See `docs/lane2/LANE4A_BROKER_CLIENT_ORDER_IDENTITY_HANDOFF.md`.
 Broker ids remain `lane2…`. `client_<24 hex>` remains rejected.
 
+## Production-path evidence
+
+AAPL protected sitting is `dispatch_production` with explicit `stop_loss`
+and `take_profit`. Scheduled `run_scheduled_cycle` remains activate-only
+for AAPL and consumes a complete StatsEdge packet when present.
+Disposable PostgreSQL tests exercise `dispatch_production` then
+`reconcile_published_acknowledged_fill` for ACK, parent fill, stop fill,
+target fill, sibling cancel, partial exit, UNKNOWN, remaining close, and
+restart.
+
+Unprotected LIMIT DAY, when neither stop nor target is present, is
+unprotected execution.
+
 ## Remaining genuine blockers
 
 - Operator acceptance of Proposed ADR-0023 and later protective-route grant
-- ADR-0020 remains Proposed
+- ADR-0020 remains Proposed and is not reinterpreted
+- ADR-0022 remains Proposed; verified close stays default-denied
 - `PRODUCTION_ACTIVATION=False`
-- Timed exit requires a separate grant
+- Timed exit requires a separate grant (`TIME_EXIT_REQUIRES_SEPARATE_GRANT`)
 - Multiple targets unsupported on native single-target bracket
 - Lane 3A `project_executable_instruction` still drops protection
 - Lane 4A must call the Lane 2 identity helper; Lane 2 did not change Lane 4A
+- Lane 2A PR #201 `6818a322` is uncertified and was not merged
 - Independent exact-tree verification of the published successor
 
 ## Safety
