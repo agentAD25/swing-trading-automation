@@ -20,7 +20,9 @@ from swingtrade.lane4a.errors import (
     TradeCompletionDurabilityUnavailable,
 )
 from swingtrade.lane4a.identity import (
+    IDENTITY_CONTRACT,
     authoritative_broker_client_order_id,
+    original_instruction_identity,
     reconstruct_stored_identity,
     writer_client_order_id,
 )
@@ -74,6 +76,9 @@ class AdmissionResult:
     trust_boundary: str
     writer_client_order_id: str = ""
     identity_class: str = ""
+    original_instruction_id: str = ""
+    original_instruction_identity: str = ""
+    broker_identity_contract: str = ""
 
 
 def evaluate_eligibility(
@@ -640,15 +645,11 @@ def _new_broker_identity(
         raise TradeCompletionDurabilityRejected("IDENTITY_REJECTED")
     return authoritative_broker_client_order_id(
         source_instruction_id=current.source_instruction_id,
-        completion_revision=current.completion_revision,
-        approval_receipt_id=current.approval_receipt_id,
-        economics_digest=current.current_economics_digest,
-        account_namespace=grant.account_namespace,
-        account_binding=grant.account_binding,
+        source_content_digest=current.source_content_digest,
         campaign_id=grant.campaign_id,
-        campaign_binding=grant.campaign_binding,
-        environment=grant.environment,
+        account_id=grant.account_namespace,
         intent_id=intent_id,
+        environment=grant.environment,
     )
 
 
@@ -691,6 +692,7 @@ def _reconstructed_admission(
         stored_client_order_id=stored_broker,
         stored_writer_client_order_id=stored_writer,
         source_instruction_id=current.source_instruction_id,
+        source_content_digest=current.source_content_digest,
         completion_revision=current.completion_revision,
         approval_receipt_id=current.approval_receipt_id,
         economics_digest=str(row["economics_digest"]),
@@ -700,6 +702,13 @@ def _reconstructed_admission(
         campaign_binding=str(row["campaign_binding"] or payload.get("campaign_binding") or ""),
         environment=str(payload.get("environment") or ""),
         intent_id=str(row["intent_id"]),
+    )
+    instruction_identity = original_instruction_identity(
+        source_instruction_id=current.source_instruction_id,
+        source_content_digest=current.source_content_digest,
+        campaign_id=str(row["campaign_id"]),
+        account_id=str(row["account_namespace"] or payload.get("account_namespace") or ""),
+        environment=str(payload.get("environment") or ""),
     )
     if str(row["economics_digest"]) != current.current_economics_digest:
         raise TradeCompletionDurabilityRejected("ECONOMICS_DIGEST_MISMATCH")
@@ -720,4 +729,7 @@ def _reconstructed_admission(
         trust_boundary=TRUST_BOUNDARY,
         writer_client_order_id=writer_id,
         identity_class=identity_class,
+        original_instruction_id=current.source_instruction_id,
+        original_instruction_identity=instruction_identity,
+        broker_identity_contract=IDENTITY_CONTRACT,
     )

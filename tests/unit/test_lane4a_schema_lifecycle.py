@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_contract_version_and_submission_flag() -> None:
-    assert CONTRACT_VERSION == "lane4a.trade_completion.7"
+    assert CONTRACT_VERSION == "lane4a.trade_completion.8"
     assert AUTHORIZES_SUBMISSION is False
 
 

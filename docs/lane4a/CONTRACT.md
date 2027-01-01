@@ -1,7 +1,7 @@
 # Lane 4A trade-completion durability contract
 
-- Contract version: `lane4a.trade_completion.7`
-- Previous versions: `lane4a.trade_completion.1` through `.6` remain as
+- Contract version: `lane4a.trade_completion.8`
+- Previous versions: `lane4a.trade_completion.1` through `.7` remain as
   historical fixtures
 - Upstream schema consulted: `lane3a.completion.1` from unmerged PR #185
 - Lane 2A consumer inspected: PR #188 assignment identity
@@ -24,20 +24,26 @@ Lane 4A does not import `swingtrade.lane3a` or `swingtrade.lane2a`.
 ## Authoritative broker identity
 
 New eligible admissions bind one restart-stable broker `client_order_id`
-that certified Lane 2 can parse. Construction is
-`lane4a.broker_identity.1`: `lane2` plus a 32-character hex digest of the
-durable admission material, including original instruction identity,
-completion revision, approval receipt, economics digest, account, campaign,
-PAPER environment, and intent identity.
+that Lane 2 persist requires. Construction is
+`lane2.broker_client_order_id.1`: `lane2` plus the 64-character original
+instruction identity.
+
+The original instruction identity is SHA-256 of
+`lane2.paper.instruction.v2|alpaca_paper|STATSEDGE|source_instruction_id|source_content_digest|campaign_id|account_namespace`.
+Provenance is the original source content digest. Account is the grant
+account namespace. A `lane2` prefix alone is not proof.
 
 The PAPER writer token remains `client_<24 hex>` on `order_intents`. That
 writer token is not submitted to Alpaca.
 
 `AdmissionResult.client_order_id` is the stored broker identity.
-`writer_client_order_id` is the persistence token. Historical
-`client_<24 hex>` rows stay intact. Reconstruction of a historical row
-returns the stored value and does not mint a `lane2` alias. ENTRY fills
-must match the stored identity for that admission.
+`writer_client_order_id` is the persistence token.
+`original_instruction_id` and `original_instruction_identity` are the
+durable original-instruction fields used to mint that broker identity.
+Historical `client_<24 hex>` rows and historical v7 `lane2` plus 32-hex
+rows stay intact. Reconstruction of a historical row returns the stored
+value and does not mint a replacement identity. ENTRY fills must match
+the stored identity for that admission.
 
 This identity binding is not submission authority.
 `authorizes_submission` remains false.
@@ -105,7 +111,7 @@ exist.
 ## Consumer interface
 
 Lane 2A consumes `swingtrade.lane4a.consumer` as specified in
-`docs/lane4a/CONSUMER.md` and `tests/fixtures/lane4a/contract_v7.json`.
+`docs/lane4a/CONSUMER.md` and `tests/fixtures/lane4a/contract_v8.json`.
 
 ## Fixtures
 
@@ -116,3 +122,4 @@ Lane 2A consumes `swingtrade.lane4a.consumer` as specified in
 - `tests/fixtures/lane4a/contract_v5.json`
 - `tests/fixtures/lane4a/contract_v6.json`
 - `tests/fixtures/lane4a/contract_v7.json`
+- `tests/fixtures/lane4a/contract_v8.json`

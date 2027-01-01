@@ -1,6 +1,6 @@
-# Lane 4A v7 consumer interface
+# Lane 4A v8 consumer interface
 
-Contract: `lane4a.trade_completion.7`
+Contract: `lane4a.trade_completion.8`
 
 Module: `swingtrade.lane4a.consumer`
 
@@ -13,14 +13,15 @@ Lane 2A certified consumer inspected read-only:
 `765a347452a8cad6004fb8aff66ddf966f3c4922` /
 `65f3b4f3a7312ff302dbc4f70baee29bfd4d597f`.
 
-v6 remains a historical fixture. Lane 2A must consume v7 after Lane 1
-integrates this successor. Do not integrate a stale v2, v3, v4, v5, or v6
-consumer as the final accounting contract.
+v7 remains a historical fixture. Lane 2A must consume v8 after Lane 1
+integrates this successor. Do not integrate a stale v2, v3, v4, v5, v6, or
+v7 consumer as the final accounting contract.
 
-v7 keeps the v6 lifecycle interfaces and binds new admissions to one
-authoritative Lane 2 broker `client_order_id`. Historical `client_<24 hex>`
+v8 keeps the v6 lifecycle interfaces and binds new admissions to
+`lane2.broker_client_order_id.1` of the original instruction identity.
+Historical `client_<24 hex>` rows and historical v7 `lane2` plus 32-hex
 rows remain stored evidence. The PAPER writer token stays distinct and is
-not submitted to Alpaca.
+not submitted to Alpaca. A `lane2` prefix alone is not proof.
 
 v6 adds isolated protected developmental admission, existing-admission
 retrieval, protected-lifecycle reconstruction, optional observed fill
@@ -57,10 +58,13 @@ then reservation rows.
 
 `account_binding` and `campaign_binding` must be 64 lowercase hex characters.
 The durable broker identity is the value stored on the execution handoff.
-For new admissions that value starts with `lane2`. The PAPER intent keeps a
-distinct writer token. A later caller value is accepted only when it matches
-the stored broker identity. Historical rows keep their stored `client_`
-identity.
+For new admissions that value is `lane2` plus the 64-character original
+instruction identity. The PAPER intent keeps a distinct writer token. A
+later caller value is accepted only when it matches the stored broker
+identity. Historical rows keep their stored `client_` or v7 identity.
+Consumers retrieve `AdmissionResult.original_instruction_id` and
+`AdmissionResult.original_instruction_identity` with the stored broker
+identity. They do not independently mint a second submission identity.
 
 ## Exact method signatures
 
