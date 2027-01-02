@@ -470,7 +470,7 @@ def campaign_extension_code(records: object) -> str:
 def render_two_order_handoff(records: object) -> str:
     """Emit one machine-testable Lane 3 packet. It is not a broker fill."""
 
-    rows = ()
+    rows: tuple[SignalEligibility, ...] = ()
     if type(records) is tuple:
         rows = tuple(evaluate_research_record(item) for item in records)
     executable = inventory_executable_aapl(records)

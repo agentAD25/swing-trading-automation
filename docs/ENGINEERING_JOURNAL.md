@@ -9040,3 +9040,20 @@ and observation requirements are unchanged.
 This successor is not independently verified, not canonical, and not
 installed on `D:\SwingTrade\lane2-paper-runtime`. `LIVE` remains
 unauthorized. This entry does not embed its own hash.
+
+## 2027-01-01 — Lane 3 strict-mypy eligibility tuple correction
+
+Lane 2A PR #201 `6864f7064097f7b820dd1fe6a2aa546505c5996f` reproduced
+`py -3 -m mypy src/swingtrade/lane2a --strict` with PYTHONPATH unset:
+two errors in `signal_eligibility.py` blob
+`f6200ba620fec969f3a26a371f916c777fa8e0d8` (line 475 `[assignment]`,
+line 502 `[var-annotated]`). Empty `rows = ()` inferred `tuple[()]`.
+
+The smallest behavior-preserving correction annotates
+`rows: tuple[SignalEligibility, ...] = ()`. No `Any`, no
+`type: ignore`, no mypy config change. Rendered two-order handoff
+packets for empty, malformed, valid, and rejected records are byte-
+identical to the parent. Isolated activation fixtures still fail closed
+on blob mismatch. Public inspection JSON still names S `70e20d19`.
+Protected Gmail checkout was not modified. No Gmail, Alpaca, scheduler,
+or LIVE activity. This entry does not embed its own hash.
