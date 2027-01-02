@@ -1,6 +1,12 @@
 # Current State
 - Last updated: 2027-01-01
   Source: Lane 1 coordinator
+  Change: Independent verifier `fb3f23c3-7522-4752-9ca0-22f6d9195a7c` FAIL of `8913cd3` is not transferred. This successor pins `[tool.mypy] mypy_path = src` so `py -3 -m mypy src/swingtrade/lane2a --strict` uses this tree instead of the freeze editable install, and stubs `custody_available` false in `test_missing_activation_refuses_protected_sitting`. Production flags remain false. This descendant is not canonical and is not pushed. Parent PASSes do not transfer. No Gmail, credentials, operational PostgreSQL, broker POST, scheduler, policy activation, or LIVE. This descendant cannot embed its own hash.
+  Evidence: mypy 16 files clean without PYTHONPATH/MYPYPATH; protected production unit 25 passed; Ruff passed.
+  Remaining risks: independent exact-tree verification of this successor; Dual S+A source-binding for eligibility blob `1666b033`; Lane 3 scheduled MIME retention before checkpoint; ADR-0024 remains Proposed.
+  Next action: freeze this successor and obtain a fresh independent exact-tree verification. Do not fast-forward.
+- Last updated: 2027-01-01
+  Source: Lane 1 coordinator
   Change: Combined-tree close-capacity consumption now prefers in-tree certified Lane 2 `63d0f19` and Lane 4 `70e010a2` ancestry instead of replacing `sys.modules` from overlay checkouts. Isolated Lane 2A overlay binding remains for specialist trees that lack those ancestors. Combined unit and disposable PostgreSQL production-path tests now exercise the in-tree dispatcher. Production flags remain false. This descendant is not canonical and is not pushed. Parent PASSes do not transfer. No Gmail, credentials, operational PostgreSQL, broker POST, scheduler, policy activation, or LIVE. This descendant cannot embed its own hash.
   Evidence: focused combined unit 215 passed; remaining Lane 3A unit 163 passed; disposable 55434 75 passed / 20 skipped; Lane 2 disposable 55433 production dispatcher 19 passed after explicit `SWINGTRADE_LANE2_DISPOSABLE_POSTGRES=1`; strict mypy lane2a 16 files clean with PYTHONPATH of this tree; Ruff passed.
   Remaining risks: independent exact-tree verification of this descendant; Dual S+A source-binding for eligibility blob `1666b033`; Lane 3 scheduled MIME retention before checkpoint; ADR-0024 remains Proposed.

@@ -3,6 +3,9 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2027-01-01 — Lane 1 independent-verifier inputs for combined mypy and custody
+Independent verifier `fb3f23c3-7522-4752-9ca0-22f6d9195a7c` returned `INDEPENDENT_EXACT_TREE_FAIL` for `8913cd3` because `py -3 -m mypy src/swingtrade/lane2a --strict` followed the freeze editable install, and `test_missing_activation_refuses_protected_sitting` reached `custody_available`. This successor sets `[tool.mypy] mypy_path = src` and stubs custody as unavailable in that test so Credential Manager is not read. Production flags remain false. No provider, operational PostgreSQL, scheduler, policy, or LIVE.
+
 ## 2027-01-01 — Lane 1 combined-tree in-tree close-capacity binding
 Combined candidate tests showed that Lane 2A overlay `_bind_module` replaced in-tree `alpaca_paper_broker_serialize` when overlay checkouts existed, so later isolated-protection monkeypatches did not reach `_require_protection_terms`. Combined trees that contain certified Lane 2 `63d0f19` and Lane 4 `70e010a2` as ancestors now bind those modules in-tree. Isolated Lane 2A overlay behavior is unchanged. `test_production_entrypoint_not_wired` now ignores the Lane 3A fail-closed `lane2a_handoff` adapter. Production flags remain false. No provider, operational PostgreSQL, scheduler, policy, or LIVE.
 

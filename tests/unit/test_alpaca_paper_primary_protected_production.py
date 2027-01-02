@@ -514,7 +514,17 @@ def test_live_host_remains_denied(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result["live"] == "DENIED"
 
 
-def test_missing_activation_refuses_protected_sitting() -> None:
+def test_missing_activation_refuses_protected_sitting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_runtime_custody.custody_available",
+        lambda _target: False,
+    )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_premarket_readiness.custody_available",
+        lambda _target: False,
+    )
     result = dispatch_production(
         {
             "symbol": "AAPL",
