@@ -1,10 +1,10 @@
 """Read-only Lane 4A consumer mapping. Does not import unmerged Lane 4A runtime.
 
 Lane 4A owns schema, admission, and outbox leases. This module records the
-certified published v5 consumer interface. The isolated persistence adapter
-lives in ``lane4a_consumer`` and is not production runtime wiring.
-Operational PostgreSQL is not opened here. Source compatibility is not
-operational authorization.
+published v8 consumer interface. The isolated persistence adapter lives in
+``lane4a_consumer`` and is not production runtime wiring. Operational
+PostgreSQL is not opened here. Source compatibility is not operational
+authorization.
 """
 
 from __future__ import annotations
@@ -14,11 +14,19 @@ from decimal import Decimal
 
 from swingtrade.lane2a.errors import Lane2ARejected
 
-LANE4A_CONTRACT_VERSION = "lane4a.trade_completion.5"
+LANE4A_CONTRACT_VERSION = "lane4a.trade_completion.8"
 LANE4A_SCHEMA_VERSION = "lane3a.completion.1"
 LANE4A_CONSUMER_MODULE = "swingtrade.lane4a.consumer"
-LANE4A_OBSERVED_COMMIT = "d047a300a5b57b27b9e8938143351689a4d3ddb8"
-LANE4A_OBSERVED_TREE = "06c5d3589273dd74dc02645e480759ad34552528"
+LANE4A_OBSERVED_COMMIT = "b63e6981834bf96cbd8f38b5e9c8aff73ae3fb20"
+LANE4A_OBSERVED_TREE = "bae54a0839b13f21490ebf4f4bdec9c87aaa22ae"
+LANE4A_HISTORICAL_V7_COMMIT = "b1785bfc851c13638013af5d8aac5573b48398d0"
+LANE4A_HISTORICAL_V7_TREE = "a2afbf4fc17d930f05028082a5253b474e59628d"
+LANE4A_HISTORICAL_V6_COMMIT = "72b0470b7801584492f475ca0b869bf4581ba436"
+LANE4A_HISTORICAL_V6_TREE = "069dbd521356871752e51069d0089b8397b8d3b8"
+LANE4A_HISTORICAL_V6_PUBLICATION_COMMIT = "e40a09eb7fc4d133173ca43126865e6e8060cc4e"
+LANE4A_HISTORICAL_V6_PUBLICATION_TREE = "09399ddd0a2b8af0ad4f56de147392cea8ba9469"
+LANE4A_HISTORICAL_V5_COMMIT = "d047a300a5b57b27b9e8938143351689a4d3ddb8"
+LANE4A_HISTORICAL_V5_TREE = "06c5d3589273dd74dc02645e480759ad34552528"
 LANE4A_HISTORICAL_V4_COMMIT = "db46b61add7ce10d4ba93defef5538335cdcc925"
 LANE4A_HISTORICAL_V4_TREE = "421181c826295240199438d02c8a6ba14540b0e3"
 LANE4A_CERTIFIED_V3_COMMIT = "c38601e14101dc4c23cdbec6c80c214c2a3c591d"
@@ -28,9 +36,9 @@ LANE4A_HISTORICAL_V2_TREE = "fb592f4980b5aec561af0d1b571eba49c2ca7e61"
 LANE4A_AUTHORIZES_SUBMISSION = False
 LANE4A_TRUST_BOUNDARY = "LANE4A_CALLER_BINDINGS_NOT_OPERATIONAL_GRANT"
 LANE4A_INDEPENDENT_CERTIFICATION = "INDEPENDENT_EXACT_TREE_PASS"
-LANE4A_INDEPENDENT_VERIFIER = "9e881e90-d400-4190-adf3-473030a61003"
+LANE4A_INDEPENDENT_VERIFIER = "4eb5b6e1-0e7e-456d-b46d-2fe046928aca"
 LANE4A_REMAINING_DEPENDENCY = (
-    "Lane 1 integration of certified Lane 4A v5 "
+    "Lane 1 integration of published Lane 4A v8 "
     f"{LANE4A_OBSERVED_COMMIT} / {LANE4A_OBSERVED_TREE}."
 )
 
@@ -42,7 +50,7 @@ LANE4A_PUBLISHED_TREE = LANE4A_OBSERVED_TREE
 REQUIRED_LANE4A_APIS = (
     "consumer_contract",
     "require_authenticated_approval",
-    "require_admitted_handoff",
+    "require_existing_admission",
     "claim_exclusive_attempt",
     "claim_reconciliation_attempt",
     "persist_pre_dispatch",
@@ -61,11 +69,35 @@ REQUIRED_LANE4A_APIS = (
     "reconcile_handoff_view",
     "consume_admitted_handoff",
     "store_protected_plan",
+    "reconstruct_protected_lifecycle_view",
+    "persist_parent_broker_identity",
+    "persist_protection_event",
+    "read_observed_fill_economics",
+    "inspect_admission_capacity",
+    "reconstruct_fresh_process_lifecycle_view",
+    "read_per_order_accounting",
+    "persist_broker_position_observation",
+    "confirm_broker_ledger_terminal_agreement",
 )
 
 REQUIRED_CONSUMER_SIGNATURE_TOKENS: dict[str, tuple[str, ...]] = {
     "require_authenticated_approval": ("connection", "approval_request_id"),
-    "require_admitted_handoff": ("grant", "recorded_at", "event_id"),
+    "require_existing_admission": ("grant",),
+    "reconstruct_protected_lifecycle_view": ("connection", "handoff_id"),
+    "persist_parent_broker_identity": ("broker_order_id", "recorded_at"),
+    "persist_protection_event": ("kind", "payload", "recorded_at"),
+    "read_observed_fill_economics": ("connection", "handoff_id"),
+    "inspect_admission_capacity": ("campaign_id", "account_namespace", "daily_risk_id"),
+    "reconstruct_fresh_process_lifecycle_view": ("connection", "handoff_id"),
+    "read_per_order_accounting": ("connection", "handoff_id"),
+    "persist_broker_position_observation": (
+        "observation_id",
+        "account_binding",
+        "evidence_kind",
+        "broker_position_qty",
+        "observed_at",
+    ),
+    "confirm_broker_ledger_terminal_agreement": ("recorded_at",),
     "claim_exclusive_attempt": ("lease_owner", "now"),
     "claim_reconciliation_attempt": ("lease_owner", "now"),
     "persist_pre_dispatch": ("lease_owner", "claim_generation", "now"),
@@ -84,7 +116,11 @@ REQUIRED_CONSUMER_SIGNATURE_TOKENS: dict[str, tuple[str, ...]] = {
 
 DURABILITY_PORT_MAPPING: dict[str, tuple[str, ...]] = {
     "require_authenticated_approval": ("require_authenticated_approval",),
-    "require_admitted_handoff": ("reconcile_handoff_view", "read_position_accounting"),
+    "require_admitted_handoff": (
+        "require_existing_admission",
+        "reconcile_handoff_view",
+        "read_position_accounting",
+    ),
     "claim_outbox": ("claim_exclusive_attempt", "claim_reconciliation_attempt"),
     "persist_pre_dispatch": ("persist_pre_dispatch",),
     "persist_ack": ("record_broker_observation", "persist_unknown"),
@@ -97,7 +133,10 @@ DURABILITY_PORT_MAPPING: dict[str, tuple[str, ...]] = {
         "persist_native_oco_evidence",
         "release_exit",
     ),
-    "restart_view": ("reconcile_handoff_view",),
+    "restart_view": (
+        "reconstruct_fresh_process_lifecycle_view",
+        "read_per_order_accounting",
+    ),
 }
 
 REQUIRED_LANE4A_FIELDS = (
@@ -153,7 +192,7 @@ class Lane4ACompatibility:
 
 @dataclass(frozen=True)
 class Lane4AFillEventMapping:
-    """Typed Lane 2A fill mapped onto Lane 4A v5 FillEvent identity."""
+    """Typed Lane 2A fill mapped onto Lane 4A v6 FillEvent identity."""
 
     broker_fill_id: str
     broker_order_id: str
@@ -162,6 +201,7 @@ class Lane4AFillEventMapping:
     cumulative_qty: Decimal
     account_binding: str
     reservation_id: str | None
+    fill_price: Decimal | None = None
 
     @property
     def identity(self) -> str:
@@ -205,8 +245,9 @@ def map_fill_event(
     reservation_id: str | None = None,
     bound_client_order_id: str | None = None,
     bound_broker_order_id: str | None = None,
+    fill_price: Decimal | None = None,
 ) -> Lane4AFillEventMapping:
-    """Map a Lane 2A fill onto the v5 consumer FillEvent. Fail closed on gaps."""
+    """Map a Lane 2A fill onto the v6 consumer FillEvent. Fail closed on gaps."""
 
     if role == "EXIT":
         require_exit_fill_binding(
@@ -222,6 +263,8 @@ def map_fill_event(
         raise Lane2ARejected("ACCOUNT_BINDING_REQUIRED")
     if not cumulative_qty.is_finite() or cumulative_qty < 0:
         raise Lane2ARejected("QUANTITY_REJECTED")
+    if fill_price is not None and (not fill_price.is_finite() or fill_price <= 0):
+        raise Lane2ARejected("FILL_PRICE_REJECTED")
     fill_event_identity(broker_order_id, fill_event_id, role)
     return Lane4AFillEventMapping(
         broker_fill_id=fill_event_id,
@@ -231,6 +274,7 @@ def map_fill_event(
         cumulative_qty=cumulative_qty,
         account_binding=account_binding,
         reservation_id=reservation_id,
+        fill_price=fill_price,
     )
 
 
@@ -266,7 +310,7 @@ def require_native_oco_evidence(
     broker_order_id_a: str,
     broker_order_id_b: str,
 ) -> None:
-    """v5 native OCO de-duplication requires distinct bound broker identities."""
+    """v6 native OCO de-duplication requires distinct bound broker identities."""
 
     identities = (
         client_order_id_a,

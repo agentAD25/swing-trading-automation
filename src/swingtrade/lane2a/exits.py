@@ -108,10 +108,16 @@ def protection_status(
     target_accepted: bool,
     stop_rejected: bool,
     target_rejected: bool,
+    require_stop: bool = True,
+    require_target: bool = True,
 ) -> str:
     if not parent_filled:
         return "PROTECTION_PENDING"
-    if stop_rejected or target_rejected or not stop_accepted or not target_accepted:
+    if require_stop and (stop_rejected or not stop_accepted):
+        return "PROTECTION_GAP"
+    if require_target and (target_rejected or not target_accepted):
+        return "PROTECTION_GAP"
+    if not require_stop and not require_target:
         return "PROTECTION_GAP"
     return "PROTECTED"
 

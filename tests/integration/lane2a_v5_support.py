@@ -1,14 +1,14 @@
-"""Lane 2A v5 consumer helpers.
+"""Combined-tree helpers for Lane 2A v6 consumer tests.
 
-On a combined tree, Lane 4A is loaded in-tree. Isolated Lane 2A checkouts
-still load the certified sibling source. These helpers never target
-operational PostgreSQL ports or databases.
+On a history-preserving combined tree, certified Lane 2, Lane 4, and Lane 4A
+sources are loaded in-tree when those commits are ancestors. Isolated Lane 2A
+checkouts still load the published sibling overlays. These helpers never
+target operational PostgreSQL ports or databases.
 """
 
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -26,7 +26,15 @@ from swingtrade.lane2a.lane4a_consumer import Lane4AConsumerBinding
 
 URL_ENV = "LANE4A_DISPOSABLE_POSTGRES_URL"
 LANE4A_ROOT_ENV = "LANE4A_SOURCE_ROOT"
-DEFAULT_LANE4A_ROOT = Path(r"D:\SwingTrade\lane4a-trade-completion-durability")
+DEFAULT_LANE4A_ROOT = Path(r"D:\SwingTrade\lane4a-b63e698-readonly")
+DEFAULT_LANE2_ROOT = Path(r"D:\SwingTrade\lane2-63d0f19-readonly")
+DEFAULT_LANE4_ROOT = Path(r"D:\SwingTrade\lane4-70e010a-readonly")
+LANE2_ROOT_ENV = "LANE2_SOURCE_ROOT"
+LANE4_ROOT_ENV = "LANE4_SOURCE_ROOT"
+LANE2_OBSERVED_COMMIT = "63d0f19f49c4ec0162b9642cefa58944501da8ed"
+LANE2_OBSERVED_TREE = "64f8b83a1a00d212d6e0e520212e5dbf9f708f19"
+LANE4_OBSERVED_COMMIT = "70e010a2ca2e1f8d01701b1ac2b9e372d9a53a77"
+LANE4_OBSERVED_TREE = "19dba9a4bea1ee8cacda9c989d2299544d259b10"
 FORBIDDEN_PORTS = {5432, 5433, 55433}
 NOW = datetime(2026, 12, 24, 15, 0, tzinfo=UTC)
 EXPIRES = NOW + timedelta(hours=4)
@@ -38,6 +46,8 @@ PAPER_HOST = "paper-api.alpaca.markets"
 
 
 def _git(root: Path, *args: str) -> str:
+    import subprocess
+
     completed = subprocess.run(
         ["git", *args],
         cwd=str(root),
@@ -54,15 +64,99 @@ def _in_tree_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def _is_ancestor(sha: str) -> bool:
+    import subprocess
+
+    completed = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", sha, "HEAD"],
+        cwd=str(_in_tree_root()),
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return completed.returncode == 0
+
+
+def _combined_tree() -> Path | None:
+    root = _in_tree_root()
+    required = (
+        root / "src" / "swingtrade" / "lane4a",
+        root / "src" / "swingtrade" / "execution_ledger_paper_close.py",
+        root / "src" / "swingtrade" / "alpaca_paper_broker_serialize.py",
+        root / "src" / "swingtrade" / "alpaca_paper_close_capacity_producer.py",
+        root / "src" / "swingtrade" / "lane2a",
+    )
+    if not all(path.exists() for path in required):
+        return None
+    if not all(
+        _is_ancestor(sha)
+        for sha in (LANE2_OBSERVED_COMMIT, LANE4_OBSERVED_COMMIT, LANE4A_OBSERVED_COMMIT)
+    ):
+        return None
+    src = root / "src"
+    if str(src) not in sys.path:
+        sys.path.insert(0, str(src))
+    return root
+
+
+def _insert_package_root(root: Path, *, after_lane2a: bool) -> None:
+    src = root / "src"
+    if str(src) not in sys.path:
+        sys.path.append(str(src))
+    import swingtrade
+
+    package_root = str(src / "swingtrade")
+    paths = [str(item) for item in swingtrade.__path__]
+    if package_root in paths:
+        if after_lane2a:
+            swingtrade.__path__.remove(package_root)
+            swingtrade.__path__.insert(1 if swingtrade.__path__ else 0, package_root)
+        return
+    if after_lane2a:
+        swingtrade.__path__.insert(1 if swingtrade.__path__ else 0, package_root)
+    else:
+        swingtrade.__path__.append(package_root)
+
+
+def bind_lane4_close_capacity_v5(root: Path) -> None:
+    """Bind certified writer, economics, and close-capacity.7 from Lane 4."""
+
+    os.environ.setdefault(LANE4_ROOT_ENV, str(root))
+    from swingtrade.lane2a.close_capacity import close_capacity_module
+
+    module = close_capacity_module()
+    if getattr(module, "CONTRACT_VERSION", None) != "lane4.close_capacity.7":
+        raise AssertionError("LANE4_CLOSE_CAPACITY_CONTRACT_MISMATCH")
+
+
+def extend_lane4_package_path() -> Path:
+    """Attest Lane 4 close-capacity.7 and bind that module only."""
+
+    combined = _combined_tree()
+    if combined is not None:
+        bind_lane4_close_capacity_v5(combined)
+        return combined
+    root = Path(os.environ.get(LANE4_ROOT_ENV, str(DEFAULT_LANE4_ROOT)))
+    close = root / "src" / "swingtrade" / "execution_ledger_paper_close.py"
+    if not close.is_file():
+        raise AssertionError("LANE4_CERTIFIED_SOURCE_UNAVAILABLE")
+    head = _git(root, "rev-parse", "HEAD")
+    tree = _git(root, "rev-parse", "HEAD^{tree}")
+    if head != LANE4_OBSERVED_COMMIT or tree != LANE4_OBSERVED_TREE:
+        raise AssertionError("LANE4_CERTIFIED_SOURCE_MISMATCH")
+    dirty = _git(root, "status", "--porcelain")
+    if dirty:
+        raise AssertionError("LANE4_CERTIFIED_SOURCE_DIRTY")
+    bind_lane4_close_capacity_v5(root)
+    return root
+
+
 def extend_lane4a_package_path() -> Path:
     """Load Lane 4A beside Lane 2A without replacing the Lane 2A package."""
 
-    in_tree = _in_tree_root()
-    if (in_tree / "src" / "swingtrade" / "lane4a").is_dir():
-        src = in_tree / "src"
-        if str(src) not in sys.path:
-            sys.path.insert(0, str(src))
-        return in_tree
+    combined = _combined_tree()
+    if combined is not None:
+        return combined
     root = Path(os.environ.get(LANE4A_ROOT_ENV, str(DEFAULT_LANE4A_ROOT)))
     src = root / "src"
     package = src / "swingtrade" / "lane4a"
@@ -80,25 +174,21 @@ def extend_lane4a_package_path() -> Path:
 
 
 def ensure_certified_lane4a_source() -> Path:
-    """Attest certified Lane 4A v5 identity. Combined trees use in-tree ancestry."""
+    """Attest the certified Lane 4A commit and tree after extending the package path."""
 
+    combined = _combined_tree()
+    if combined is not None:
+        extend_lane4_package_path()
+        return combined
+    extend_lane4_package_path()
     root = extend_lane4a_package_path()
-    in_tree = _in_tree_root()
-    if root == in_tree:
-        completed = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", LANE4A_OBSERVED_COMMIT, "HEAD"],
-            cwd=str(in_tree),
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        if completed.returncode != 0:
-            raise AssertionError("LANE4A_CERTIFIED_SOURCE_MISMATCH")
-        return root
     head = _git(root, "rev-parse", "HEAD")
     tree = _git(root, "rev-parse", "HEAD^{tree}")
     if head != LANE4A_OBSERVED_COMMIT or tree != LANE4A_OBSERVED_TREE:
         raise AssertionError("LANE4A_CERTIFIED_SOURCE_MISMATCH")
+    dirty = _git(root, "status", "--porcelain")
+    if dirty:
+        raise AssertionError("LANE4A_CERTIFIED_SOURCE_DIRTY")
     return root
 
 
@@ -118,6 +208,7 @@ def disposable_url() -> str:
 
 def engine() -> Engine:
     ensure_certified_lane4a_source()
+    extend_lane2_package_path()
     return create_engine(disposable_url(), poolclass=NullPool, future=True)
 
 
@@ -141,7 +232,10 @@ def truncate_lane4a(engine: Engine) -> None:
     with engine.begin() as connection:
         connection.execute(
             text(
-                "TRUNCATE lane4a_accounting_discrepancies, lane4a_native_oco_evidence, "
+                "TRUNCATE lane4a_broker_position_observations, "
+                "lane4a_fill_economics, lane4a_closing_economics, "
+                "lane4a_protection_events, lane4a_protected_lifecycles, "
+                "lane4a_accounting_discrepancies, lane4a_native_oco_evidence, "
                 "lane4a_exit_observations, lane4a_broker_order_accounting, "
                 "lane4a_exit_arbitrations, "
                 "lane4a_exit_reservations, lane4a_fill_events, lane4a_position_accounting, "
@@ -168,7 +262,9 @@ def binding() -> Lane4AConsumerBinding:
     )
 
 
-def seed_approved(connection: object, suffix: str, *, protected: bool = False) -> str:
+def seed_approved(
+    connection: object, suffix: str, *, protected: bool = False, timed: bool = False
+) -> str:
     from swingtrade.lane4a.schema import freeze_revision
     from swingtrade.lane4a.store import (
         accept_approval,
@@ -255,7 +351,23 @@ def seed_approved(connection: object, suffix: str, *, protected: bool = False) -
             if protected
             else ()
         ),
-        time_rules=(),
+        time_rules=(
+            (
+                __import__("swingtrade.lane4a.schema", fromlist=["TimeRule"]).TimeRule(
+                    kind=__import__(
+                        "swingtrade.lane4a.types", fromlist=["TimeRuleKind"]
+                    ).TimeRuleKind.CLOSE_BY_INSTANT,
+                    instant=NOW - timedelta(minutes=1),
+                    session_date=None,
+                    condition=None,
+                    provenance=__import__(
+                        "swingtrade.lane4a.types", fromlist=["FieldProvenance"]
+                    ).FieldProvenance.OPERATOR_SUPPLIED,
+                ),
+            )
+            if timed
+            else ()
+        ),
         campaign_id="campaign_paper_001",
         approval_identity="attended_confirm_0001",
         approval_expiration=EXPIRES,
@@ -317,10 +429,19 @@ def stored_admission(engine: Engine, request_id: str) -> dict[str, str] | None:
     return {key: str(row[key]) for key in row.keys()}
 
 
-def admit_fixture(engine: Engine, request_id: str, suffix: str) -> dict[str, str]:
+def admit_fixture(
+    engine: Engine,
+    request_id: str,
+    suffix: str,
+    *,
+    protected: bool = False,
+    daily_risk_id: str | None = None,
+    session_id: str | None = None,
+) -> dict[str, str]:
     """Seed a Lane 4A admission for isolated tests. Not lifecycle authority."""
 
     from swingtrade.lane4a.admission import OperationalGrant, admit_handoff
+    from swingtrade.lane4a.consumer import admit_protected_developmental_handoff
 
     grant = OperationalGrant(
         campaign_id=binding().campaign_id,
@@ -329,20 +450,31 @@ def admit_fixture(engine: Engine, request_id: str, suffix: str) -> dict[str, str
         account_binding=binding().account_binding,
         environment=binding().environment,
         host=binding().host,
-        session_id=binding().session_id,
-        daily_risk_id=binding().daily_risk_id,
+        session_id=binding().session_id if session_id is None else session_id,
+        daily_risk_id=binding().daily_risk_id if daily_risk_id is None else daily_risk_id,
     )
     event_id = "lane2a_admit_idea_" + "".join(
         char if char.isalnum() or char == "_" else "_" for char in suffix.lower()
     )
     with engine.begin() as connection:
-        admit_handoff(
-            connection,
-            request_id,
-            grant=grant,
-            recorded_at=NOW,
-            event_id=event_id[:64],
-        )
+        if protected:
+            admit_protected_developmental_handoff(
+                connection,
+                request_id,
+                grant=grant,
+                recorded_at=NOW,
+                event_id=event_id[:64],
+                max_notional="190.50",
+                authorization_ref="attended_confirm_0001",
+            )
+        else:
+            admit_handoff(
+                connection,
+                request_id,
+                grant=grant,
+                recorded_at=NOW,
+                event_id=event_id[:64],
+            )
     stored = stored_admission(engine, request_id)
     if stored is None:
         raise AssertionError("FIXTURE_ADMISSION_ABSENT")
@@ -354,6 +486,7 @@ def lane2a_handoff(
     request_id: str,
     *,
     protected: bool = False,
+    timed: bool = False,
     approval_receipt_digest: str | None = None,
     durable_admission_id: str | None = None,
     outbox_delivery_id: str | None = None,
@@ -395,7 +528,20 @@ def lane2a_handoff(
             if protected
             else ()
         ),
-        time_rules=(),
+        time_rules=(
+            (
+                __import__(
+                    "swingtrade.lane2a.contract", fromlist=["TimeRule"]
+                ).TimeRule(
+                    kind="CLOSE_BY_INSTANT",
+                    instant=NOW - timedelta(minutes=1),
+                    session_date=None,
+                    condition=None,
+                ),
+            )
+            if timed
+            else ()
+        ),
         host=PAPER_HOST,
         economic_authorization_ref="CURRENT_AAPL_BUY_1_LIMIT_DAY",
         broker_idempotency_identity=f"idem-{suffix}",
@@ -413,18 +559,59 @@ def lane2a_handoff(
 
 
 def bound_handoff(
-    engine: Engine, suffix: str, *, protected: bool = False, admit: bool = True
+    engine: Engine,
+    suffix: str,
+    *,
+    protected: bool = False,
+    admit: bool = True,
+    timed: bool = False,
 ) -> ApprovedTradeHandoff:
     with engine.begin() as connection:
-        request = seed_approved(connection, suffix, protected=protected)
+        request = seed_approved(connection, suffix, protected=protected, timed=timed)
     digest = stored_receipt_digest(engine, request)
-    admission = admit_fixture(engine, request, suffix) if admit and not protected else None
+    admission = (
+        admit_fixture(engine, request, suffix, protected=protected) if admit else None
+    )
     return lane2a_handoff(
         suffix,
         request,
         protected=protected,
+        timed=timed,
         approval_receipt_digest=digest,
         durable_admission_id=None if admission is None else admission["handoff_id"],
         outbox_delivery_id=None if admission is None else admission["intent_id"],
         account_id="account_synthetic",
     )
+
+
+def extend_lane2_package_path() -> Path:
+    """Load the certified Lane 2 serializer beside Lane 2A."""
+
+    combined = _combined_tree()
+    if combined is not None:
+        return combined
+    root = Path(os.environ.get(LANE2_ROOT_ENV, str(DEFAULT_LANE2_ROOT)))
+    src = root / "src"
+    package = src / "swingtrade" / "alpaca_paper_broker_serialize.py"
+    producer = src / "swingtrade" / "alpaca_paper_close_capacity_producer.py"
+    if not package.is_file() or not producer.is_file():
+        raise AssertionError("LANE2_CERTIFIED_SOURCE_UNAVAILABLE")
+    head = _git(root, "rev-parse", "HEAD")
+    tree = _git(root, "rev-parse", "HEAD^{tree}")
+    if head != LANE2_OBSERVED_COMMIT or tree != LANE2_OBSERVED_TREE:
+        raise AssertionError("LANE2_CERTIFIED_SOURCE_MISMATCH")
+    dirty = _git(root, "status", "--porcelain")
+    if dirty:
+        raise AssertionError("LANE2_CERTIFIED_SOURCE_DIRTY")
+    if str(src) not in sys.path:
+        sys.path.append(str(src))
+    import swingtrade
+
+    lane2_swingtrade = str(src / "swingtrade")
+    package_paths = [str(item) for item in swingtrade.__path__]
+    if lane2_swingtrade not in package_paths:
+        swingtrade.__path__.append(lane2_swingtrade)
+    return root
+
+
+extend_lane2_package_path()

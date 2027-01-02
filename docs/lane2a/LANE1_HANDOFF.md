@@ -1,77 +1,137 @@
-# Lane 1 handoff — Lane 2A approved-trade lifecycle
+# Lane 1 handoff — Lane 2A combined v7/v8 protected lifecycle
 
 Status: specialist packet. Not integration approval.
+Classification: SOURCE_READY for the unpublished successor of `5324988`.
+`INDEPENDENTLY_CERTIFIED` is not claimed for this successor.
+`COMBINED_INTEGRATION_CERTIFIED` is not claimed.
+`CANONICAL_INTEGRATED` is not claimed.
+`OPERATIONALLY_DEPLOYED` is not claimed.
+`ACTUAL_OPERATIONAL_PROOF` is not claimed.
+`LANE2A_V7_V8_AUTONOMOUS_PROTECTED_LIFECYCLE_EXACT_TREE_PASS` is not claimed.
+Clean strict mypy passed after consuming certified Lane 3 blob `1666b033`.
 
-## Implementation scope
+This packet is evidence. It is not a new Lane 1 assignment.
 
-Lane 2A adds `src/swingtrade/lane2a/` and offline tests. It reuses the
-certified Lane 2 entry lifecycle for currently authorized unprotected
-AAPL BUY 1 LIMIT DAY instructions. Protective, multi-target, and timed
-exits are implemented as fail-closed engineering support. The isolated
-lifecycle consumes `DurabilityPort`. The v5 adapter persists native OCO
-evidence only from a nested broker observation. Isolated DRY_RUN cannot
-originate genuine Alpaca native OCO.
+## Identities
 
-This branch does not change Lane 3A, Lane 4A, Lane 1, PR #187, or the
-installed Lane 2 runtime. PR #185 is not merged or imported. The isolated
-v5 consumer requires an existing durable admission and cannot create one.
+- Parent Lane 2A: `532498871673226419ef4c8c812ea84d956ef189` /
+  `df1a9622fa7a09f36ff45628b2369399232b1ad1`
+- Earlier parent `6864f7064097f7b820dd1fe6a2aa546505c5996f` remains an
+  ancestor. Neither parent packet transfers to this successor.
+- Successor SHA/tree: attested after this commit
+- Independent verifier of this successor: pending exact-tree review
+- Canonical main: `05a40c4e769464d89ac2b4b21f2641ec38328045` /
+  `509ee0ac6a40bec47c058cd01ebf5019baa84afb`
+- This branch was not rebased.
 
-## Economic authorization still required
+## Dependency identities
 
-Current grant remains PAPER AAPL BUY 1 LIMIT DAY, max notional 500.
-Required later Operator decisions before operational use:
+- Certified Lane 2 producer: `63d0f19f49c4ec0162b9642cefa58944501da8ed` /
+  `64f8b83a1a00d212d6e0e520212e5dbf9f708f19`
+  (`lane2.close_capacity.v5.producer.1`, close blob
+  `420c6b68af97f677d1a0c666c77aa9b59a9722e6`, verifier
+  `eab75e32-5017-4573-8880-a98cdd90b9ca`)
+- Independently certified Lane 4 close-capacity.7:
+  `70e010a2ca2e1f8d01701b1ac2b9e372d9a53a77` /
+  `19dba9a4bea1ee8cacda9c989d2299544d259b10`
+  close blob `420c6b68af97f677d1a0c666c77aa9b59a9722e6`
+  writer blob `fd70733ce925f45e12df45fb2daea26f14adff9a`
+  economics `lane4.execution_economics.2`
+  verifier `fc072e00-946c-414d-83cc-ad76766fed17`
+  `INDEPENDENT_EXACT_TREE_PASS`
+- Earlier certified executable parent:
+  `24b2b7fafe19b20f49a6dff450ab9236dfc3b87f` /
+  `9c9886a75f37a5f4498b3d0330a34f4d8da67ba3`
+  verifier `25d435fb-5bcd-4492-bde6-ec79f66084c8`
+  `24b2b7..70e010a` changes only
+  `docs/lane4/native_bracket_coverage_handoff.md`. Close and writer
+  blobs are identical. The `24b2b7` PASS does not transfer. The
+  `70e010a` PASS is the consumed certification.
+- Lane 4A v8: `b63e6981834bf96cbd8f38b5e9c8aff73ae3fb20` /
+  `bae54a0839b13f21490ebf4f4bdec9c87aaa22ae`
+  (`lane4a.trade_completion.8`, `lane2.broker_client_order_id.1`)
+  verifier `4eb5b6e1-0e7e-456d-b46d-2fe046928aca`
+- Independently certified Lane 3 mypy correction: PR #204
+  `857064dc4e2deafa3c54ae690d98e257fe058cde` /
+  `c0eaa3b255bfd01f6bcf843d8bfe94e44af40fed`, verifier
+  `19c1f515-4ddb-4ff1-9f7c-ad5584a643d3`, eligibility blob
+  `1666b03377a8b9e89ef34062b09cd1ac50a6adf2`.
 
-- Protective stop authorization
-- Take-profit / bracket / OCO authorization
-- Close-exit / SELL authorization for protection and timed liquidation
-- Multi-target authorization
-- Any quantity, instrument, or MARKET expansion
+## Actual production-path call sites
 
-## Runtime dependencies
+Lane 2A does not enter `authenticated_close_capacity_producer()`.
+The intended production consumer already uses
+`persist_authenticated_broker_receipts`.
 
-- Independently certified Lane 4A durable approval, admission, outbox,
-  fill, reservation, and position-accounting storage listed in
-  `LANE4A_HANDOFF.md`. Certified published head
-  `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
-  `06c5d3589273dd74dc02645e480759ad34552528`
-  (`lane4a.trade_completion.5`) received
-  `INDEPENDENT_EXACT_TREE_PASS` from verifier
-  `9e881e90-d400-4190-adf3-473030a61003`.
-  Assignment-time v4 `db46b61add7ce10d4ba93defef5538335cdcc925` /
-  `421181c826295240199438d02c8a6ba14540b0e3` is historical.
-  Lane 1 integration, guarded operational migration, and production
-  runtime wiring remain outstanding.
-- Existing operational release, writer, and campaign gates
-- Production CLI/runtime wiring. Current classification:
-  `PRODUCTION_ENTRYPOINT_NOT_WIRED`
-- No scheduled task is installed by this branch
+Combined isolated path exercised:
 
-## PR #187 compatibility
+1. Authenticated completed StatsEdge instruction and durable admission
+2. Original instruction identity reconstruction
+3. Certified Lane 2 `build_paper_order_request` / `serialize_bracket`
+4. Isolated synthetic transport only
+5. Authenticated observation producer
+6. Lane 4 receipt persistence
+7. close-capacity.7 reservation and release
+8. Lane 4A v8 protected lifecycle durability
+9. Automatic protective exit reconciliation
+10. Fresh-process recovery
 
-Lane 2A does not modify:
+Production `dispatch_paper_order` remains default-denied.
+`LANE2A_PROTECTIVE_ROUTES_ENABLED` remains False.
+Isolated authorized-path execution is distinct from default-denied tests.
 
-- `src/swingtrade/alpaca_paper_historical_recovery.py`
-- `src/swingtrade/alpaca_paper_production_runtime.py`
-- mixed DRY_RUN/PAPER history classification
-- cross-day reconciliation
-- unattended StatsEdge dispatch
-- durable campaign admission
-- production release authorization
+## PostgreSQL evidence
 
-Assignment-time canonical main was `e95fe0c45b6ca0c50e298322372c4c835e277d49` /
-`77f005fce92215c6b4ec2c9e1a7680f3f70dff0f`. Current `origin/main` is
-`1505d594f5f69aeca5740378d5a149ab40cb089d` /
-`c9d179769a94fe021a553632ed3461e218a28db2`. Lane 2A remains based on
-`f081791705498fff14bf064e9ef2357307f83ad4` and was not rebased. Lane 1 must
-reconcile shared current-state and journal records before integration.
-Lane 2A remains a consumer of the certified Lane 2 entry path. Combined
-sessions that already imported Lane 3A must not use a process-global
-`sys.modules` assertion as the Lane 2A isolation proof.
+Exclusive disposable database `lane2a_p0_exclusive` on
+`127.0.0.1:55434`. Synthetic broker only.
 
-## Integration sequencing
+Required suites after Lane 3 consumption: 236 passed, 0 failed, 0 skipped.
+Historical 18-case autonomous regressions passed.
+Eligibility and StatsEdge regressions: 71 passed, 0 failed, 0 skipped.
+Ruff passed.
 
-1. Independent exact-tree verification of this Lane 2A candidate
-2. Lane 1 review against PR #185, PR #187, and Lane 4A contracts
-3. Do not integrate before Lane 4A durability exists for production use
-4. Economic grants remain a separate Operator decision
-5. Do not promote Proposed ADR-0020
+Isolated native bracket dispatch consumed the certified serializer.
+Nested receipts remained `bracket` with empty coverage group.
+Two quantity-one siblings reserved total exposure of one.
+Automatic target close required no Operator SELL.
+Restart reconstructed stored identity and did not resubmit.
+
+## Stop and target evidence
+
+Isolated automatic target and stop cases observed a synthetic exit fill,
+sibling cancellation, flat broker and ledger positions, and durable
+terminal closure. Policy denial alone is not treated as proof that an
+exit occurred.
+
+## Failure and recovery evidence
+
+Covered on the combined disposable path: dual-sibling fill freeze,
+late-fill durability, UNKNOWN no-resubmit, remaining-position refusal,
+separate verified close refused while protective reservations remain,
+overlapping child and close observations counted once, unsupported
+historical identity fail-closed, LIVE denied before transport.
+
+## Clean strict mypy
+
+Required command: `py -3 -m mypy src/swingtrade/lane2a --strict`
+
+Result: Success: no issues found in 16 source files.
+Consumed certified Lane 3 blob `1666b033`. Direct owner record:
+`docs/lane2a/LANE3_MYPY_HANDOFF.md`.
+
+## Windows PowerShell 5.1 rehearsal
+
+`scripts/lane2a_windows_runtime_rehearsal.ps1` attested checkout pins,
+production imports, default-denied flags, and no mutation.
+This rehearsal is not operational deployment.
+
+## Remaining genuine dependencies
+
+- Independent exact-tree verification of this Lane 2A successor
+- Lane 1 integration of published Lane 4A v8, certified Lane 4 `.7`, and
+  certified Lane 2 `63d0f19`
+- Guarded revision 0005 remains `PROPOSED_REVISION_NOT_AUTHORIZED`
+- Production route remains closed
+- Economic grants for stops, targets, brackets, and timed exits remain
+  unauthorized
+- Zero real broker operations

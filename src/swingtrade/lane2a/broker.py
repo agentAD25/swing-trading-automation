@@ -23,6 +23,7 @@ ALLOWED_REQUEST_FIELDS = frozenset(
         "order_class",
         "take_profit",
         "stop_loss",
+        "extended_hours",
     }
 )
 ACTIVE_LEG_STATUSES = frozenset({"accepted", "new", "partially_filled"})
@@ -40,8 +41,14 @@ class SyntheticLane2ABroker:
         self.by_client: dict[str, str] = {}
         self.calls: list[dict[str, object]] = []
         self.position = Decimal("0")
+        self.position_observed = True
         self._seq = 0
         self._fill_seq = 0
+
+    def observe_position(self) -> Decimal | None:
+        if self.fault == "position_missing" or not self.position_observed:
+            return None
+        return self.position
 
     def submit(self, request: Mapping[str, object], *, host: str = PAPER_HOST) -> dict[str, object]:
         if host == LIVE_HOST:
@@ -76,12 +83,33 @@ class SyntheticLane2ABroker:
             qty = Decimal(str(payload.get("qty", "1")))
             filled = canonical_decimal(qty / Decimal("2"))
         order = self._store(payload, status=status, filled=filled)
-        if payload.get("order_class") == "bracket":
-            self._attach_bracket_children(order, payload, accepted=self.fault != "stop_reject")
+        if payload.get("order_class") in {"bracket", "oto"}:
+            self._attach_bracket_children(
+                order,
+                payload,
+                accepted=self.fault not in {"stop_reject", "missing_stop"},
+                omit_stop=self.fault == "missing_stop",
+                omit_target=self.fault == "missing_target",
+            )
             if self.fault == "target_reject":
                 self._reject_child(order, "take_profit")
             if self.fault == "stop_reject":
                 self._reject_child(order, "stop_loss")
+        if payload.get("order_class") == "oco":
+            self._attach_bracket_children(
+                order,
+                payload,
+                accepted=self.fault not in {"stop_reject", "missing_stop"},
+                omit_stop=self.fault == "missing_stop",
+                omit_target=self.fault == "missing_target",
+                held=False,
+            )
+            if self.fault == "target_reject":
+                self._reject_child(order, "take_profit")
+            if self.fault == "stop_reject":
+                self._reject_child(order, "stop_loss")
+            else:
+                self._activate_children(order)
         return dict(order)
 
     def lookup(self, client_order_id: str) -> dict[str, object] | None:
@@ -106,7 +134,9 @@ class SyntheticLane2ABroker:
         order["filled_qty"] = canonical_decimal(quantity)
         order["status"] = "filled" if quantity == qty else "partially_filled"
         self._fill_seq += 1
-        order["fill_event_id"] = f"{order['id']}:fill:{canonical_decimal(quantity)}"
+        order["fill_event_id"] = f"{order['id']}:fill:{self._fill_seq}"
+        if order.get("limit_price") not in {None, ""}:
+            order["filled_avg_price"] = str(order["limit_price"])
         side = str(order["side"])
         if side == "buy":
             self.position += delta
@@ -114,7 +144,7 @@ class SyntheticLane2ABroker:
             if delta > self.position:
                 raise Lane2ARejected("OVERFILL_DENIED")
             self.position -= delta
-        if order.get("order_class") == "bracket" and order["status"] == "filled":
+        if order.get("order_class") in {"bracket", "oto"} and order["status"] == "filled":
             self._activate_children(order)
         return dict(order)
 
@@ -137,7 +167,10 @@ class SyntheticLane2ABroker:
         chosen["status"] = "filled"
         chosen["filled_qty"] = canonical_decimal(qty)
         self._fill_seq += 1
-        chosen["fill_event_id"] = f"{parent['id']}:{leg}:fill:{canonical_decimal(qty)}"
+        chosen["fill_event_id"] = f"{parent['id']}:{leg}:fill:{self._fill_seq}"
+        observed_price = chosen.get("limit_price") or chosen.get("stop_price")
+        if observed_price not in {None, ""}:
+            chosen["filled_avg_price"] = str(observed_price)
         self.position -= qty
         for item in legs:
             if isinstance(item, dict) and item is not chosen:
@@ -147,12 +180,62 @@ class SyntheticLane2ABroker:
         parent["status"] = "filled"
         return dict(parent)
 
+    def partial_fill_leg(
+        self, parent_client_id: str, leg: str, quantity: Decimal
+    ) -> dict[str, object]:
+        parent = self._require(parent_client_id)
+        legs = parent.get("legs")
+        if not isinstance(legs, list):
+            raise Lane2ARejected("PROTECTION_GAP")
+        chosen: dict[str, object] | None = None
+        for item in legs:
+            if isinstance(item, dict) and item.get("leg") == leg:
+                chosen = item
+        if chosen is None:
+            raise Lane2ARejected("PROTECTION_GAP")
+        if str(chosen.get("status")) not in ACTIVE_LEG_STATUSES | {"partially_filled"}:
+            raise Lane2ARejected("PROTECTION_GAP")
+        qty = Decimal(str(chosen["qty"]))
+        prior = Decimal(str(chosen.get("filled_qty", "0")))
+        if quantity <= prior or quantity > qty:
+            raise Lane2ARejected("OVERFILL_DENIED")
+        delta = quantity - prior
+        if delta > self.position:
+            raise Lane2ARejected("OVERFILL_DENIED")
+        chosen["filled_qty"] = canonical_decimal(quantity)
+        chosen["status"] = "filled" if quantity == qty else "partially_filled"
+        self._fill_seq += 1
+        chosen["fill_event_id"] = f"{parent['id']}:{leg}:fill:{self._fill_seq}"
+        self.position -= delta
+        return dict(parent)
+
+    def observe_simultaneous_leg_fills(self, parent_client_id: str) -> dict[str, object]:
+        """Record a contradictory observation. Sibling cancellation is not inferred."""
+
+        parent = self._require(parent_client_id)
+        legs = parent.get("legs")
+        if not isinstance(legs, list) or len(legs) < 2:
+            raise Lane2ARejected("PROTECTION_GAP")
+        for item in legs:
+            if isinstance(item, dict):
+                item["status"] = "filled"
+                item["filled_qty"] = str(item.get("qty", "1"))
+        parent["status"] = "filled"
+        return dict(parent)
+
     def cancel(self, client_order_id: str) -> dict[str, object]:
         order = self._require(client_order_id)
+        if self.fault == "cancel_uncertain":
+            raise TimeoutError
+        legs = order.get("legs")
+        if order["status"] == "filled" and isinstance(legs, list):
+            for item in legs:
+                if isinstance(item, dict) and item.get("status") not in {"filled"}:
+                    item["status"] = "canceled"
+            return dict(order)
         if order["status"] in {"filled", "canceled", "expired", "rejected"}:
             return dict(order)
         order["status"] = "canceled"
-        legs = order.get("legs")
         if isinstance(legs, list):
             for item in legs:
                 if isinstance(item, dict) and item.get("status") not in {"filled"}:
@@ -167,9 +250,7 @@ class SyntheticLane2ABroker:
         order["status"] = "accepted"
         return dict(order)
 
-    def _store(
-        self, payload: dict[str, object], *, status: str, filled: str
-    ) -> dict[str, object]:
+    def _store(self, payload: dict[str, object], *, status: str, filled: str) -> dict[str, object]:
         self._seq += 1
         order_id = f"synth-{self._seq}"
         order = {
@@ -192,10 +273,17 @@ class SyntheticLane2ABroker:
         return order
 
     def _attach_bracket_children(
-        self, order: dict[str, object], payload: Mapping[str, object], *, accepted: bool
+        self,
+        order: dict[str, object],
+        payload: Mapping[str, object],
+        *,
+        accepted: bool,
+        omit_stop: bool = False,
+        omit_target: bool = False,
+        held: bool = True,
     ) -> None:
-        take = payload.get("take_profit")
-        stop = payload.get("stop_loss")
+        take = None if omit_target else payload.get("take_profit")
+        stop = None if omit_stop else payload.get("stop_loss")
         qty = str(payload.get("qty", "1"))
         legs: list[dict[str, object]] = []
         parent_client = str(order.get("client_order_id") or "")
@@ -204,24 +292,24 @@ class SyntheticLane2ABroker:
             legs.append(
                 {
                     "leg": "take_profit",
-                    "status": "held",
+                    "status": "held" if held else "accepted",
                     "qty": qty,
                     "limit_price": take.get("limit_price"),
                     "filled_qty": "0",
-                    "id": f"{parent_id}:take_profit",
-                    "client_order_id": f"{parent_client}:take_profit",
+                    "id": f"{parent_id}-take-profit",
+                    "client_order_id": f"{parent_client}-take-profit",
                 }
             )
         if isinstance(stop, dict):
             legs.append(
                 {
                     "leg": "stop_loss",
-                    "status": "held" if accepted else "rejected",
+                    "status": ("held" if held else "accepted") if accepted else "rejected",
                     "qty": qty,
                     "stop_price": stop.get("stop_price"),
                     "filled_qty": "0",
-                    "id": f"{parent_id}:stop_loss",
-                    "client_order_id": f"{parent_client}:stop_loss",
+                    "id": f"{parent_id}-stop-loss",
+                    "client_order_id": f"{parent_client}-stop-loss",
                 }
             )
         order["legs"] = legs

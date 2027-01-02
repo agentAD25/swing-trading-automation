@@ -111,9 +111,7 @@ def observation_from_broker_payload(
     order_class = str(payload.get("order_class") or "").lower()
     if order_class not in NATIVE_ORDER_CLASSES:
         raise Lane2ARejected("BROKER_NATIVE_OCO_UNSUPPORTED")
-    legs = payload.get("legs")
-    if not isinstance(legs, list):
-        raise Lane2ARejected("BROKER_NATIVE_OCO_UNSUPPORTED")
+    legs = normalize_protection_legs(payload)
     stop = _leg(legs, STOP_LEGS)
     target = _leg(legs, TARGET_LEGS)
     if stop is None or target is None:
@@ -138,8 +136,48 @@ def observation_from_broker_payload(
     )
 
 
-def _leg(legs: list[object], names: frozenset[str]) -> Mapping[str, object] | None:
+def normalize_protection_legs(payload: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """Normalize bracket legs or Alpaca nested OCO parent/child representation."""
+
+    raw_legs = payload.get("legs")
+    legs: list[Mapping[str, object]] = []
+    if isinstance(raw_legs, list):
+        for item in raw_legs:
+            if isinstance(item, dict):
+                legs.append(item)
+    named_stop = _leg(legs, STOP_LEGS)
+    named_target = _leg(legs, TARGET_LEGS)
+    if named_stop is not None and named_target is not None:
+        return legs
+    order_class = str(payload.get("order_class") or "").lower()
+    role = str(payload.get("order_group_role") or payload.get("leg") or "").lower()
+    parent_is_target = order_class == "oco" and (
+        role in {"", "take_profit"} or str(payload.get("type") or "").lower() == "limit"
+    )
+    if parent_is_target and named_stop is not None and named_target is None:
+        parent_target = {
+            "leg": "take_profit",
+            "id": payload.get("id"),
+            "client_order_id": payload.get("client_order_id"),
+            "status": payload.get("status"),
+            "filled_qty": payload.get("filled_qty", "0"),
+            "qty": payload.get("qty"),
+            "limit_price": payload.get("limit_price"),
+        }
+        return [parent_target, named_stop]
+    return legs
+
+
+def _leg(
+    legs: list[object] | list[Mapping[str, object]], names: frozenset[str]
+) -> Mapping[str, object] | None:
     for item in legs:
-        if isinstance(item, dict) and str(item.get("leg") or "") in names:
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("leg") or item.get("order_group_role") or "")
+        if role in names:
+            return item
+        order_type = str(item.get("type") or "").lower()
+        if role == "" and names is STOP_LEGS and order_type in {"stop", "stop_limit"}:
             return item
     return None

@@ -58,3 +58,16 @@ admission-capable Lane 4A API. Missing admission is rejected with
 `intent_id`. After admission exists, caller admission and outbox identities
 must match the stored values. Isolated tests may seed admission as fixture
 setup. Fixture seeding is not lifecycle admission authority.
+
+## Protected autonomous lifecycle
+
+Lane 4A admission of a protected instruction remains
+`PROTECTION_UNSUPPORTED`. Durable v5 persistence of bracket, OTO, or OCO
+protection is therefore unavailable. Lane 2A exercises the protected
+state machine on `SyntheticDurabilityPort` with a synthetic broker.
+That is not operational certification. Combined unprotected v5 tests use
+the certified Lane 4A accounting contract, including per-broker-order
+`accepted_cumulative_qty`. A local uncommitted Lane 4A v6 working tree is
+not an independently certified successor. The published Lane 2 and Lane 4
+interfaces are `LANE2_BROKER_INTERFACE.md` and
+`LANE4_DURABILITY_INTERFACE.md`.

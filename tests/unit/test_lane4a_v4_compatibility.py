@@ -74,9 +74,14 @@ def test_observed_lane4a_published_identity_is_attested() -> None:
     assert tree == LANE4A_OBSERVED_TREE
     assert v4_tree == LANE4A_HISTORICAL_V4_TREE
     types_src = _published("src/swingtrade/lane4a/types.py")
-    assert 'CONTRACT_VERSION = "lane4a.trade_completion.5"' in types_src
+    assert 'CONTRACT_VERSION = "lane4a.trade_completion.8"' in types_src
     current = _published("docs/CURRENT_STATE.md").splitlines()[1]
     assert "Independent exact-tree verification of this descendant is not claimed" in current
+    v5_types = _git(
+        "show",
+        "d047a300a5b57b27b9e8938143351689a4d3ddb8:src/swingtrade/lane4a/types.py",
+    )
+    assert 'CONTRACT_VERSION = "lane4a.trade_completion.5"' in v5_types
     v4_types = _git("show", f"{LANE4A_HISTORICAL_V4_COMMIT}:src/swingtrade/lane4a/types.py")
     assert 'CONTRACT_VERSION = "lane4a.trade_completion.4"' in v4_types
     assert current_head != ""
@@ -100,7 +105,11 @@ def test_published_consumer_signatures_match_adapter() -> None:
     assert snapshot.missing_accounting_fields == ()
     assert all("v4 successor" not in item for item in snapshot.remaining_dependencies)
     assert "persist_native_oco_evidence" in snapshot.required_apis
-    assert map_durability_port_method("restart_view") == ("reconcile_handoff_view",)
+    assert map_durability_port_method("restart_view") == (
+        "reconstruct_fresh_process_lifecycle_view",
+        "read_per_order_accounting",
+    )
+    assert "require_existing_admission" in snapshot.required_apis
     assert "persist_native_oco_evidence" in map_durability_port_method("record_exit_intent")
 
 

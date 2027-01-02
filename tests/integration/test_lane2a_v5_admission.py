@@ -207,7 +207,7 @@ def test_concurrent_existing_admission_does_not_duplicate(pg_engine) -> None:
 
 
 def test_protected_lane4a_admission_remains_unsupported(pg_engine) -> None:
-    handoff = bound_handoff(pg_engine, "admiss10", protected=True)
+    handoff = bound_handoff(pg_engine, "admiss10", protected=True, admit=False)
     with pytest.raises(TradeCompletionDurabilityRejected) as caught:
         admit_fixture(pg_engine, handoff.approval_request_id, "admiss10")
     assert caught.value.code == "PROTECTION_UNSUPPORTED"

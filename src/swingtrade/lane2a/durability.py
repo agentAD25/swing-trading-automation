@@ -63,6 +63,9 @@ class DurableTradeRecord:
         default_factory=lambda: PositionAccounting(requested_entry_qty=Decimal("0"))
     )
     blocked_reason: str | None = None
+    known_child_ids: dict[str, str] = field(default_factory=dict)
+    known_parent_id: str | None = None
+    terminal_closure_confirmed: bool = False
 
 
 class DurabilityPort(Protocol):
@@ -254,6 +257,7 @@ class SyntheticDurabilityPort:
         broker_entry_id: str | None = None,
         closed: bool | None = None,
         blocked_reason: str | None = None,
+        terminal_closure_confirmed: bool | None = None,
         fill_event_id: str | None = None,
         broker_order_id: str | None = None,
         role: str | None = None,
@@ -261,6 +265,7 @@ class SyntheticDurabilityPort:
         bound_client_order_id: str | None = None,
         bound_broker_order_id: str | None = None,
         cumulative_qty: Decimal | None = None,
+        fill_price: object | None = None,
     ) -> DurableTradeRecord:
         del (
             fill_event_id,
@@ -270,6 +275,7 @@ class SyntheticDurabilityPort:
             bound_client_order_id,
             bound_broker_order_id,
             cumulative_qty,
+            fill_price,
         )
         record = self.records[instruction_id]
         record.entry_state = entry_state
@@ -293,6 +299,8 @@ class SyntheticDurabilityPort:
             record.closed = closed
         if blocked_reason is not None:
             record.blocked_reason = blocked_reason
+        if terminal_closure_confirmed is not None:
+            record.terminal_closure_confirmed = terminal_closure_confirmed
         record.accounting.requested_entry_qty = record.handoff.quantity
         return record
 

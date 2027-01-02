@@ -113,7 +113,15 @@ def test_entry_fill_replay_and_restart_reconstruction(pg_engine) -> None:
 
 
 def test_exit_reservation_bind_fill_and_release(pg_engine) -> None:
-    adapter, handoff = _ready(pg_engine, "v5c0001")
+    adapter = _adapter(pg_engine)
+    handoff = bound_handoff(pg_engine, "v5c0001", protected=True)
+    adapter.require_authenticated_approval(handoff)
+    adapter.require_admitted_handoff(handoff)
+    adapter.claim_outbox(handoff, lease_owner="lane2a-consumer")
+    record = adapter.restart_view(handoff.source_instruction_id)
+    adapter.persist_pre_dispatch(
+        handoff.source_instruction_id, client_order_id=record.client_order_id or ""
+    )
     client = adapter.restart_view(handoff.source_instruction_id).client_order_id or ""
     adapter.persist_fill(
         handoff.source_instruction_id,
@@ -150,6 +158,16 @@ def test_exit_reservation_bind_fill_and_release(pg_engine) -> None:
     position = adapter.read_position(handoff.source_instruction_id)
     assert position.open_position == Decimal("0")
     assert position.cumulative_exit_fills == Decimal("1")
+    restarted = adapter.restart_view(handoff.source_instruction_id)
+    assert restarted.accounting.order_exit_fills["broker-stop-1"] == Decimal("1")
+    replay = restarted.accounting.apply_exit_order_observation(
+        broker_order_id="broker-stop-1",
+        observation_id="fill-exit-1-replay",
+        cumulative_qty=Decimal("1"),
+        execution_event=True,
+    )
+    assert replay == Decimal("0")
+    assert restarted.accounting.cumulative_exit_fills == Decimal("1")
 
 
 def test_unknown_exit_does_not_release_and_release_requires_observation(pg_engine) -> None:
@@ -772,5 +790,5 @@ def test_v5_contract_cannot_silently_downgrade(pg_engine) -> None:
     adapter, _handoff = _ready(pg_engine, "v5p0001")
     contract = adapter._consumer.consumer_contract()
     assert contract.contract_version == LANE4A_CONTRACT_VERSION
-    assert contract.contract_version == "lane4a.trade_completion.5"
+    assert contract.contract_version == "lane4a.trade_completion.8"
     assert contract.authorizes_submission is False

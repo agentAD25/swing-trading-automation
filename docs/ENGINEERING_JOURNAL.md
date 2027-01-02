@@ -3,6 +3,537 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2027-01-01 — Lane 1 isolated merge of certified Lane 2A e55fd6e
+Lane 1 history-preserving merge of independently certified Lane 2A PR #201 `e55fd6eb` / `69adc10e` (verifier `f61562d7` PASS) onto the isolated Monday candidate that already contains certified Lane 2 `63d0f19`, Lane 4 close-capacity.7 `70e010a2`, Lane 4A v8 `b63e698`, canonical `05a40c4`, and the guarded 0005 overlay. Combined-tree helpers prefer in-tree certified ancestry instead of requiring overlay HEAD equality. Conflicts were CURRENT_STATE, ENGINEERING_JOURNAL, and `tests/integration/lane2a_v5_support.py`. Unique records were kept. This descendant is not canonical, is not pushed, and does not transfer parent PASSes. No provider, operational PostgreSQL, scheduler, policy, or LIVE. Independent verification of this descendant is not claimed in this paragraph.
+
+## 2027-01-01 — Lane 2A consumes certified Lane 3 strict-mypy correction
+
+### Scope
+
+Consume independently certified Lane 3 eligibility blob `1666b033` from
+PR #204 `857064d` / `c0eaa3b2`, verifier
+`19c1f515-4ddb-4ff1-9f7c-ad5584a643d3`. Do not invent a typing
+correction. Do not edit Lane 3-owned source beyond the certified blobs.
+This entry does not submit a PAPER order, does not mutate operational
+PostgreSQL, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent `532498871673226419ef4c8c812ea84d956ef189` /
+  `df1a9622fa7a09f36ff45628b2369399232b1ad1`. That packet does not
+  transfer.
+- Lane 3 verifier artifact `19c1f515-4ddb-4ff1-9f7c-ad5584a643d3`
+  returned `INDEPENDENT_EXACT_TREE_PASS` for `857064d` / `c0eaa3b2`.
+- Consumed eligibility blob `1666b033`, test blob `9b265728`, and
+  `docs/lane3/LANE2A_STRICT_MYPY_DEPENDENCY.md`.
+- `py -3 -m mypy src/swingtrade/lane2a --strict` with `PYTHONPATH`
+  unset: Success, 16 source files.
+- Required suites: 236 passed, 0 failed, 0 skipped.
+- Eligibility and StatsEdge regressions: 71 passed.
+- Combined certification is not claimed.
+
+## 2027-01-01 — Lane 2A combined v7/v8 protected-lifecycle successor
+
+### Scope
+
+Reconcile certified Lane 4 `70e010a`, complete combined production-path
+acceptance on disposable PostgreSQL, correct Lane 2A-owned bind defects,
+and rehearse the Windows 5.1 source-bound path. Do not reopen Lane 2,
+Lane 4, or Lane 4A. Do not edit Lane 3 source. This entry does not submit
+a PAPER order, does not mutate operational PostgreSQL, and does not
+authorize `LIVE`.
+
+### Evidence
+
+- Parent `6864f7064097f7b820dd1fe6a2aa546505c5996f` /
+  `37432ae9f07170d9c9202c80bbeafbc614a7e41e`. That packet does not
+  transfer.
+- Lane 4 `70e010a` / `19dba9a4` independent verifier
+  `fc072e00-946c-414d-83cc-ad76766fed17` returned
+  `INDEPENDENT_EXACT_TREE_PASS`. `24b2b7` PASS does not transfer.
+  Diff `24b2b7..70e010a` is docs-only. Close blob `420c6b68` and writer
+  blob `fd70733c` are unchanged.
+- Lane 4A v8 verifier `4eb5b6e1-0e7e-456d-b46d-2fe046928aca` remains
+  the inspected certification artifact.
+- Combined path used certified Lane 2 serializer/dispatcher under
+  isolated policy. Production dispatch remained default-denied.
+- Producer reload now rebinds against the current close-capacity module.
+  Certified Lane 4 writer is bound before close-capacity.7 load.
+- Required suites: 236 passed, 0 failed, 0 skipped. Ruff passed.
+  Windows PowerShell 5.1 rehearsal passed as attest-only.
+- Clean strict mypy still reports two Lane 3 errors.
+- Combined certification is not claimed.
+
+## 2027-01-01 — Lane 2A consumes certified producer 63d0f19 and close-capacity.7
+
+### Scope
+
+Refresh PR #202, consume the latest independently certified Lane 2
+producer compatible with v8 identity, consume independently certified
+Lane 4 close-capacity.7 native bracket coverage, and preserve prior
+FAIL/PASS records without transferring them. This entry does not submit
+a PAPER order, does not mutate operational PostgreSQL, and does not
+authorize `LIVE`.
+
+### Evidence
+
+- Parent `90d36f2a04e36a4582394a3fdfbe99b621613c75` /
+  `f902c470c638750b6d043992bf7e78e02e6ee911`. Independent verifier
+  `10868c88-9a28-4865-820e-bfa1220345cf` returned
+  `INDEPENDENT_EXACT_TREE_FAIL`. That FAIL does not transfer.
+- PR #202 is `63d0f19f49c4ec0162b9642cefa58944501da8ed` /
+  `64f8b83a1a00d212d6e0e520212e5dbf9f708f19`. Independent verifier
+  `eab75e32-5017-4573-8880-a98cdd90b9ca` returned
+  `INDEPENDENT_EXACT_TREE_PASS`. Parent `50ee335` PASS does not
+  transfer.
+- `535386e7` persist still requires `.1` broker equality.
+  `50ee335` and `63d0f19` bind a stored admission after durable proof.
+  A `lane2` prefix is not proof. Historical IDs were not rewritten.
+- Independently certified Lane 4 `.7` is `24b2b7` /
+  `9c9886a7`, verifier `25d435fb-5bcd-4492-bde6-ec79f66084c8`.
+  Origin tip `70e010a` is docs-only and uncertified. Close blob remains
+  `420c6b68`.
+- Nested receipts remain `bracket` with empty coverage group. Isolated
+  consume shares authenticated coverage. Reserved quantity remains 1.
+  Independent SELL reservations still conflict.
+- Policy-denied and isolated-policy stop and target cases observed
+  synthetic exit fill, sibling cancellation, flat positions, and
+  durable terminal closure.
+- Required suites: 229 passed, 0 failed, 0 skipped. Ruff passed.
+  Clean strict mypy still reports two Lane 3 errors.
+- Protected PostgreSQL acceptance is not independently verified.
+  Production route remains closed.
+
+## 2027-01-01 — Lane 2A v8 identity consumption and remaining bracket coverage
+
+### Scope
+
+Consume published Lane 4A v8 original-instruction identity, keep certified
+Lane 2 `50ee335` as the compatible producer, supply original STATSEDGE
+instruction fields, and preserve the published Lane 4 close-capacity.5
+bracket-coverage blocker. Do not rewrite historical IDs, consume an
+unpublished Lane 4 candidate, invent OCO semantics, or edit Lane 4 source.
+This entry does not submit a PAPER order, does not mutate operational
+PostgreSQL, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A `9265eee2995c66cf80d021a8ad704e150f5ef56a` /
+  `b9a561fd1ca64e63f327696a07e6105785ca5efe`. That PASS does not transfer.
+- Certified Lane 2 producer `50ee3356aab3a918215538584b3b172751827158` /
+  `d79fd7d6392375af7b5bb59b0ed4a8ef513ef9b9`, verifier
+  `e2b4d817-1aea-4f00-bec8-394c9101c3fb`. PR #202 remains that head.
+- Published Lane 4A v8 `b63e6981834bf96cbd8f38b5e9c8aff73ae3fb20` /
+  `bae54a0839b13f21490ebf4f4bdec9c87aaa22ae`. Packet claims verifier
+  `4eb5b6e1-0e7e-456d-b46d-2fe046928aca`. Independent verification
+  markdown for that ID was not found on disk.
+- Published Lane 4 remains close-capacity.5 `5719eb27` / `8ba86687`.
+  Local unpublished `a60ccb23` / `2c3bb48d` was inspected and not consumed.
+- New v8 admissions store `lane2` plus 64 hex of the original STATSEDGE
+  instruction. Lane 2A `_producer_order` now supplies that original
+  instruction id, STATSEDGE track, and source content digest.
+- DIRECT_AAPL defaults plus stored `intent_id` produce a different broker
+  id from the stored v8 identity.
+- `535386e7` still requires `.1` equality. `50ee335` can bind stored
+  admissions after durable proof and remains the consumed producer.
+- Isolated consume still persists nested bracket receipts, reserves the
+  first quantity-one child, and fails `CLOSE_CAPACITY_CONFLICT` on the
+  unverified sibling. Reserved quantity remains 1.
+- Policy-denied stop and target: synthetic broker, exit fill observed,
+  sibling cancellation observed, positions flat, durable terminal closure
+  recorded.
+- Isolated-policy stop and target: synthetic broker, no exit fill, no
+  sibling cancellation, positions not flat, no durable terminal closure.
+- Required suites: 229 passed, 0 failed, 0 skipped. Historical mismatch
+  reproductions passed. Ruff passed. Clean strict mypy reports two Lane 3
+  errors at `signal_eligibility.py` lines 475 and 502.
+- Combined producer-to-consumer certification is not claimed.
+
+## 2027-01-01 — Lane 2A certified producer consumption and bracket coverage
+
+### Scope
+
+Consume independently certified Lane 2 producer `50ee335`, prove the
+stored-admission bind, persist actual receipts, and determine whether
+close-capacity.5 can share coverage for the actual native bracket
+children. Do not rewrite identities, invent OCO semantics, or edit Lane 4
+source. This entry does not submit a PAPER order, does not mutate
+operational PostgreSQL, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A `dadd5fc25bbe3a5654cbf73ec538a43abc6e35a7` /
+  `6dbff5aec2771c8abda241bd592bcf9826c2ca62`. That FAIL does not transfer.
+- Certified Lane 2 producer `50ee3356aab3a918215538584b3b172751827158` /
+  `d79fd7d6392375af7b5bb59b0ed4a8ef513ef9b9`, verifier
+  `e2b4d817-1aea-4f00-bec8-394c9101c3fb`.
+- Lane 4 close-capacity.5 remains `5719eb27` / `8ba86687`.
+- Lane 4A origin remains certified v7 `b1785bf` / `a2afbf4f`. Unpublished
+  local successor `b63e698` was not consumed.
+- Combined parse of stored `lane2` + 32 hex succeeds. Durable bind
+  persists nested bracket receipts and two child receipts. Consume then
+  reserves the first quantity-one child and fails `CLOSE_CAPACITY_CONFLICT`
+  on the unverified sibling. Reserved quantity remains 1.
+- Nested receipt `order_class` is `bracket` and `coverage_group` is empty.
+  Shared coverage requested from that parent id is denied. Reserved
+  quantity stays 1.
+- Policy-denied automatic stop and target exits still close without an
+  Operator SELL. Isolated policy-enabled stop and target confirmation
+  remain blocked by the bracket coverage conflict.
+- Required suites: 225 passed, 0 failed, 0 skipped. Historical mismatch
+  reproductions passed. Ruff passed. Clean strict mypy reports two Lane 3
+  errors at `signal_eligibility.py` lines 475 and 502.
+- Combined producer-to-consumer certification is not claimed.
+
+## 2027-01-01 — Lane 2A producer-successor reattestation
+
+### Scope
+
+Reattest PR #201 parent `6818a322`, inspect the newer uncertified Lane 2
+PR #202 successor, preserve certified Lane 4A v7 consumption, and record
+that combined producer persist remains blocked. Do not consume an
+uncertified producer, rewrite identities, or edit another lane's typing
+errors. This entry does not submit a PAPER order, does not mutate
+operational PostgreSQL, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A `6818a3220c3e95db689286bd23372f2aaff08fcc` /
+  `13d5b6349e8cb55967a8089a187c30ef5b1e82e5`. Independent verifier
+  `0b0f7c1c-0314-4d15-bea0-232f95670af4` failed that tree. The FAIL does
+  not transfer.
+- Certified Lane 2 producer remains `dc776a96eb5ea22fd259819e4d9abd606f89989b`
+  / `f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e`. PR #199 is unchanged.
+- Lane 2 PR #202 is now `35c3a284ad455d527c541a97297db534af53fbb6` /
+  `ec8a2a49c519eac66cc923b19d0b10681b5b55e9`. Independent verification of
+  that tree is not claimed. `_require_authenticated_observation` still
+  requires Lane 2 `identities(order)` equality. The certified-source gate
+  refuses to load that uncertified tree.
+- Lane 4A origin now equals certified v7 `b1785bf` / `a2afbf4f`.
+- Combined persist still raises `BROKER_IDENTITY_CONFLICT` and reserved
+  quantity remains 0.
+- Required suites: 218 passed, 0 failed, 0 skipped. The 18 historical
+  mismatch reproductions passed. Ruff passed. Clean strict mypy still
+  reports 34 inherited errors.
+- Combined producer-to-consumer certification is not claimed.
+
+## 2027-01-01 — Lane 2A v7 identity consumption and remaining producer bind
+
+### Scope
+
+Finish remaining Lane 2A-owned close-capacity.5 consumer work, consume
+independently certified Lane 4A v7 identity binding, and reattest the
+combined producer-to-consumer path. Do not rewrite identities, weaken
+broker parsing, consume uncertified Lane 2 `6353007`, or edit another
+lane's typing errors. This entry does not submit a PAPER order, does not
+mutate operational PostgreSQL, does not activate a scheduler, and does
+not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A `1a125d84f95f3229dee44423a252177854c19445` /
+  `83b6716176b5c4b73763ff9e5226910530909bfe`. Independent verifier
+  `1cc53ae2-0b39-4d6b-b210-e646e56cc36f` failed that tree. The FAIL does
+  not transfer.
+- Certified Lane 2 producer `dc776a96eb5ea22fd259819e4d9abd606f89989b` /
+  `f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e`.
+- Lane 4 `5719eb27203596de4a026904acdaf847ab4a0768` /
+  `8ba86687b238fd239cb79fd939d244e339fa2787`.
+- Certified Lane 4A v7 `b1785bfc851c13638013af5d8aac5573b48398d0` /
+  `a2afbf4fc17d930f05028082a5253b474e59628d`, verifier
+  `82b3c1b9-9617-49af-a465-b3d7ec89b15b`. Origin remains v6 `72b0470`.
+- Canonical main `05a40c4e769464d89ac2b4b21f2641ec38328045` /
+  `509ee0ac6a40bec47c058cd01ebf5019baa84afb`. This branch was not rebased.
+- Lane 2A-owned corrections: conflict propagation, OCO coverage-group
+  binding, reservation ids on producer observations, stored terminal
+  observation release, remaining-position gate, UNKNOWN freeze
+  reconstruction, certified observation-class bind, and parseable
+  synthetic child ids.
+- Certified parse of a new Lane 4A v7 `lane2` admission identity now
+  succeeds. Historical `client_<24 hex>` remains
+  `CLIENT_ORDER_ID_REJECTED`.
+- Combined producer persist still raises `BROKER_IDENTITY_CONFLICT`.
+  Diagnostic suffix `cc5dbg02`: stored intent
+  `intent_6eaba3745d438859e5a635d6`, stored broker
+  `lane2c3dd0d81ff68f038babe766a77746937`, Lane 2 identities
+  `i49c81ad440ae3850ff61` /
+  `lane2a16f4a8ef319de2b8fc5d400461d25c4c3da90567f76d636e7c1c9e099746e06`.
+- Direct Lane 2 handoff:
+  `docs/lane2a/LANE2_PRODUCER_IDENTITY_HANDOFF.md`.
+- Required suites: 218 passed, 0 failed, 0 skipped. The 18 historical
+  mismatch reproductions passed. Ruff passed. Clean
+  `py -3 -m mypy src/swingtrade/lane2a --strict` still reports 34
+  inherited followed-import errors.
+- Combined producer-to-consumer certification is not claimed.
+
+## 2027-01-01 — Lane 2A producer identity and clean-tree certification attempt
+
+### Scope
+
+Finish the close-capacity.5 consumer assignment against certified Lane 2
+producer `dc776a96`. Reproduce the producer-to-consumer identity failure,
+trace the durable identity path, and reproduce the required clean strict
+mypy command. Do not rewrite identities, weaken broker parsing, or edit
+another lane's typing errors. This entry does not submit a PAPER order,
+does not mutate operational PostgreSQL, does not activate a scheduler, and
+does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A `efe723994f7a940ca8164c628fb0298ad9f289a2` /
+  `fb4dc995b9ddbaaf2af73921f4a1eadc692e4d5d`. Independent verifier
+  `f3204671-f8b1-4200-8ecb-2493020cd887` failed that tree on clean strict
+  mypy.
+- Certified Lane 2 PR #199 producer
+  `dc776a96eb5ea22fd259819e4d9abd606f89989b` /
+  `f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e`. Reported independent
+  verifier `e42dd5b1-e36c-4c88-b154-c82b58098e84`. Close blob
+  `b1a53a43aaeacf90568c4ff12989f469573aec05`.
+- Lane 4 PR #198 `5719eb27203596de4a026904acdaf847ab4a0768` /
+  `8ba86687b238fd239cb79fd939d244e339fa2787`.
+- Lane 4A v6 `72b0470b7801584492f475ca0b869bf4581ba436` /
+  `069dbd521356871752e51069d0089b8397b8d3b8`.
+- Assignment-time canonical main `8d0f28497c15e58d19f916af42be22540e3e2772`
+  / `33228ecaf41386d382309e8d12d2e687c9c02871`. Current canonical main
+  `05a40c4e769464d89ac2b4b21f2641ec38328045` /
+  `509ee0ac6a40bec47c058cd01ebf5019baa84afb`. This branch was not rebased.
+- Certified `dc776a96` parse of Lane 4A `client_` ids still raises
+  `CLIENT_ORDER_ID_REJECTED`.
+- Synthetic Lane 4A identities: `intent_3d9b791ae181b9db7afd53a5` /
+  `client_8c298405a96f34981688d6a5`. Synthetic Lane 2 identities:
+  `ie510ab62dc5cabd2f062` / `cf1a7499957b75e242508` /
+  `lane2synthinstructionidentity01`.
+- No Lane 2A-owned identity correction is contract-safe. Defect packet:
+  `docs/lane2a/IDENTITY_DEFECT_PACKET.md`.
+- Clean `py -3 -m mypy src/swingtrade/lane2a --strict` still reports 34
+  inherited followed-import errors in Lane 3 `signal_eligibility.py` and
+  Lane 2 unit tests reached through m13 acceptance. Those files are
+  unchanged on current main and certified Lane 2 `dc776a96`.
+- Exclusive disposable database `lane2a_p0_exclusive` was created on
+  `127.0.0.1:55434`. Other databases on that instance were preserved.
+- Required suites: 214 passed, 0 failed, 0 skipped. The 18 historical
+  mismatch reproductions passed. Ruff passed. Clean strict mypy failed
+  with the inherited 34 errors.
+- Combined producer-to-consumer certification is not claimed.
+
+## 2026-12-31 — Lane 2A close-capacity.5 consumer wiring
+
+### Scope
+
+Consume Lane 4 `lane4.close_capacity.5` reservation, release, and recovery
+APIs from the existing Lane 2A autonomous lifecycle. Attempt actual Lane 2
+authenticated receipt production against the combined Lane 4A admission
+chain. Do not create another reservation ledger. Do not enter the Lane 4
+producer context from Lane 2A. This entry does not submit a PAPER order,
+does not mutate operational PostgreSQL, does not activate a scheduler, and
+does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A `c9d06521a926f354cc08753e9ebe26f0a6bac532` /
+  `6674c9d88a3415c617b6a7c4270682b77d3744b9`.
+- Canonical main `8d0f28497c15e58d19f916af42be22540e3e2772` /
+  `33228ecaf41386d382309e8d12d2e687c9c02871`.
+- Lane 4 PR #198 head `5719eb27203596de4a026904acdaf847ab4a0768` /
+  `8ba86687b238fd239cb79fd939d244e339fa2787`, close blob
+  `b1a53a43aaeacf90568c4ff12989f469573aec05`.
+- Certified Lane 2 PR #199 producer `754d60e4ab1c3567f6d9c0d371e3612d0b3df533` /
+  `102fc8aa20540b80e2fc56bed687c649e8093c86`. Independent verifier
+  `e1cbbf28-ce95-4dd7-8647-dc653b4ba7b9` certifies that tree only. Producer
+  still consumes Lane 4 parent `22ebe0859ad02b70e761a130b2130b9915c3cb01`
+  close blob `33c4a0533b8750ccd5a94aa75c1bb8bb823d241d`.
+- Rechecked PR #199 head `dc776a96eb5ea22fd259819e4d9abd606f89989b` /
+  `f79e323cbd9c8ac7a9d41cd3b87fe4830b5f0b0e`. That successor consumes Lane 4
+  `5719eb27` close blob `b1a53a43` and is not independently certified.
+  `parse_individual_order` still raises `CLIENT_ORDER_ID_REJECTED` for
+  Lane 4A `client_` identities.
+- Lane 4A v6 `72b0470b7801584492f475ca0b869bf4581ba436` /
+  `069dbd521356871752e51069d0089b8397b8d3b8`.
+- Combined tests used disposable PostgreSQL on `127.0.0.1:55434`.
+- Required suites: 213 passed, 0 failed, 0 skipped. Ruff passed. Strict
+  mypy on `swingtrade.lane2a` passed.
+- Actual combined broker payload parse fails `CLIENT_ORDER_ID_REJECTED`.
+  Producer-to-consumer certification is not claimed.
+
+## 2026-12-31 — Lane 2A v6 typed reconstruction and remaining acceptance
+
+### Scope
+
+Continue the Lane 2A protected-admission-to-terminal-exit call chain on the
+certified Lane 4A v6 interface. Remove private SQL dependence for fresh-process
+and per-order accounting views. Consume canonical Lane 4 close-capacity and
+execution-economics contracts. Preserve existing accounting corrections. This
+entry does not submit a PAPER order, does not mutate operational PostgreSQL,
+does not activate a scheduler, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `10baa81f81f0ea67a0d6420fca8c937c11ad2c84` /
+  `2cf959614489803279d72b1dceb33adfe41e72b5`.
+- Certified Lane 2A starting candidate
+  `1291924b1f35b48b803bd5bc40527ba1f3a64fd6` /
+  `7dfcb44798bcec218d7ac4d87a432064ac8f9813` remains an ancestor.
+- Assignment-time canonical main
+  `ad6dbe21e2b662d0dd8abad447e434eeb7d752d4` /
+  `ef794d28922c0e1687999025f82d31b99466e616`.
+- Current `origin/main` `17bd431c0de1c9ae1cc785cb41e19118c87c3167` /
+  `5934cdcd674264283674bfa40a8bab95b08246cc`. This branch was not rebased.
+- Certified Lane 4A successor
+  `72b0470b7801584492f475ca0b869bf4581ba436` /
+  `069dbd521356871752e51069d0089b8397b8d3b8`. Independent verifier
+  `52d8425a-9193-4142-ba02-c49d7a84705f`. Assignment-time v6 `e40a09e` is
+  superseded.
+- Lane 2 PR #196 `d117144cf44e9b46cc2fd7bcfa3cc497367c3cd7` /
+  `d9d3c951afe83a8720d1c78af1169d4a3d075ef5`.
+- Combined tests loaded Lane 4A from
+  `D:\SwingTrade\lane4a-v6-72b0470-readonly` and Lane 2 from
+  `D:\SwingTrade\lane2-pr196-readonly`.
+- Relevant suites: 105 unit, 67 v5 PostgreSQL, 24 v6 PostgreSQL; 196 passed,
+  0 failed, 0 skipped. Ruff passed. Strict mypy on `swingtrade.lane2a`
+  passed.
+- Lane 2 `serialize_bracket` still rejects fractional quantity with
+  `BRACKET_FRACTIONAL_UNSUPPORTED`. PostgreSQL accounting accepted a 0.25
+  partial fill. The required lifecycle payload remains whole-share quantity
+  1, so no Lane 2 source change was required.
+- Proposed `0005_trade_completion_approval.py` still raises
+  `PROPOSED_REVISION_NOT_AUTHORIZED`. Revision 0004 compatibility does not
+  install the protected v6 schema.
+
+## 2026-12-30 — Lane 2A v6 PostgreSQL-backed autonomous protected lifecycle
+
+### Scope
+
+Consume the independently verified Lane 4A v6 durability contract and the
+Lane 2 native serializer in isolated combined tests. Replace the final
+protected synthetic-persistence dependency with actual v6 PostgreSQL
+persistence. This entry does not submit a PAPER order, does not mutate
+operational PostgreSQL, does not activate a scheduler, and does not
+authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `1291924b1f35b48b803bd5bc40527ba1f3a64fd6` /
+  `7dfcb44798bcec218d7ac4d87a432064ac8f9813`.
+- Assignment-time canonical main `ad6dbe21e2b662d0dd8abad447e434eeb7d752d4` /
+  `ef794d28922c0e1687999025f82d31b99466e616` remains an ancestor of current
+  `origin/main` `17bd431c0de1c9ae1cc785cb41e19118c87c3167` /
+  `5934cdcd674264283674bfa40a8bab95b08246cc`. This branch was not rebased.
+- Assignment-time Lane 4A v6 publication
+  `e40a09eb7fc4d133173ca43126865e6e8060cc4e` /
+  `09399ddd0a2b8af0ad4f56de147392cea8ba9469`.
+- Newer certified Lane 4A successor
+  `72b0470b7801584492f475ca0b869bf4581ba436` /
+  `069dbd521356871752e51069d0089b8397b8d3b8`. Independent verifier
+  `52d8425a-9193-4142-ba02-c49d7a84705f` returned
+  `INDEPENDENT_EXACT_TREE_PASS` for that tree. Combined tests load a clean
+  detached checkout of that tree.
+- Lane 2 PR #196 `d117144cf44e9b46cc2fd7bcfa3cc497367c3cd7` /
+  `d9d3c951afe83a8720d1c78af1169d4a3d075ef5`. Independent verifier
+  `d642999d-2db8-4532-a5c0-6e3b4650dee0`. Canonical main now contains that
+  certified serializer.
+- Close-capacity on current main remains `lane4.close_capacity.2` with
+  `CLOSE_CAPACITY_POLICY_ACCEPTED=False`. Ceilings remain 3/day and
+  8/campaign. Option A remains unissued.
+- `py -3 -m pytest` retained focused suite: 96 passed.
+- `py -3 -m pytest tests/unit/test_lane2a_exit_accounting.py`: 18 passed.
+- Combined v5 durability suite against certified Lane 4A v6 and disposable
+  PostgreSQL on `127.0.0.1:55434`: 67 passed.
+- Combined v6 lifecycle suite: 18 passed, 0 failed, 0 skipped.
+- `py -3 -m ruff check` on Lane 2A source and corrected tests: passed.
+- `py -3 -m mypy --strict src/swingtrade/lane2a`: passed.
+- Failed cases: none in the recorded exclusive runs.
+- Skipped cases: none.
+- NOT_RUN: operational PAPER campaign, operational PostgreSQL, production
+  scheduler, LIVE.
+
+### Change
+
+The adapter pins `lane4a.trade_completion.6` and retrieves existing
+admission only. Isolated fixtures may call
+`admit_protected_developmental_handoff`. Restart reconstruction uses
+`reconstruct_fresh_process_lifecycle_view` and `read_per_order_accounting`.
+Observed fill prices, distinct EXPIRED/REJECTED/CANCELLED outcomes, stored
+recovery fields, parent/child identities, sibling cancellation, and
+broker/ledger terminal agreement are persisted. Production wiring remains
+closed.
+
+## 2026-12-30 — Lane 2A autonomous exit accounting and provider-semantics correction
+
+### Scope
+
+Correct remaining Lane 2A-owned autonomous exit accounting, terminal
+closure, sibling verification, serializer quantity, timed-close price, and
+premarket documentation defects. Preserve the closed production route.
+This entry does not submit a PAPER order, does not mutate operational
+PostgreSQL, does not activate a scheduler, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `d580dd71d0081977b1c9f0082d843ac1ba60ec45` /
+  `49d4dcc06ab5b8e97db2d01a29f0e70e3f34ef08`.
+- Assignment-time canonical main `fd568a2bd1b05aaa00cd7bece67442c2326747c0` /
+  `200e1e78ee2522234e21b93e41b6d3809d0b2c87` remains an ancestor of current
+  `origin/main` `6120472969dde17c161b148927d5038d29c9a6f2` /
+  `1c87390c89827d9e58fe6f889901942a8649c9ce`. This branch was not rebased.
+- Published Lane 4A remains `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528`. Combined tests load a clean
+  detached checkout of that certified tree. A local dirty Lane 4A v6
+  working tree is uncertified and is not consumed.
+- First-party Alpaca order documentation accessed 2026-12-30:
+  https://docs.alpaca.markets/docs/orders-at-alpaca and
+  https://docs.alpaca.markets/reference/postorder.
+- `py -3 -m pytest` retained focused suite: 96 passed.
+- `py -3 -m pytest tests/unit/test_lane2a_exit_accounting.py`: 18 passed.
+- Combined v5 suite against clean certified Lane 4A and disposable
+  PostgreSQL on `127.0.0.1:55434`: 67 passed.
+- `py -3 -m ruff check` on Lane 2A source and corrected tests: passed.
+- `py -3 -m mypy --strict src/swingtrade/lane2a`: passed.
+- Independent verifier `75933fcf-25f3-4205-b27d-dafe42a92314` returned
+  `INDEPENDENT_EXACT_TREE_PASS` for `70ad5602fc426daa9e861f88f5cc580c44a27f03` /
+  `e9be449d7ab7cdd698123a66c92259df5e65dc78` and noted that adapter restart
+  did not restore per-order exit maps. This successor restores Lane 4A
+  `accepted_cumulative_qty` EXIT rows on `restart_view`.
+
+## 2026-12-30 — Lane 2A autonomous protected PAPER lifecycle source
+
+### Scope
+
+Implement the Lane 2A-owned autonomous PAPER entry-to-exit state machine on
+top of certified Lane 2A v5 and Lane 4A v5. This entry does not submit a
+PAPER order, does not mutate operational PostgreSQL, does not activate the
+protected route, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent Lane 2A identity `54315e420dbc9f5acd95323f8dc5bc3a0cfa1853` /
+  `8874c66ae2443cbbce8cdec82bd2cf42fb8ba0a6`.
+- Canonical main `fd568a2bd1b05aaa00cd7bece67442c2326747c0` /
+  `200e1e78ee2522234e21b93e41b6d3809d0b2c87`.
+- Certified Lane 4A v5 `d047a300a5b57b27b9e8938143351689a4d3ddb8` /
+  `06c5d3589273dd74dc02645e480759ad34552528`.
+- Lane 1 contract consumed from local coordinator checkout
+  `cursor/lane1-p0-adr0021-autonomous-release` at
+  `44c63b5be5066e54e8b2d16ed41faf45d6b0501f` /
+  `5a092737b9106a1da2eb98952d8ecc4b9e79de83`. The unpublished GitHub ref
+  was not fetchable.
+- Native bracket, OTO, and OCO serialization uses admitted handoff
+  economics only. Premarket bracket/OTO/OCO fails closed. A queued simple
+  entry is not treated as active protection.
+- Automatic exit reconciliation observes broker-held legs and does not
+  submit a new SELL as proof. Sibling cancellation is not inferred.
+- Timed close resolves resting protection first. Cancellation uncertainty
+  freezes new exit submissions.
+- UNKNOWN recovery does not resubmit.
+- Production route flag remains closed. Protected production grant remains
+  denied.
+- Lane 4A protected admission remains `PROTECTION_UNSUPPORTED`.
+
+### Remaining dependency
+
+Durable v5 persistence of the protected autonomous lifecycle requires Lane
+4A protected admission. That admission is currently
+`PROTECTION_UNSUPPORTED`. Lane 2A does not modify Lane 4A production
+modules.
 ## 2027-01-01 — Lane 2 consume certified close-capacity.7
 Published `3cea832` consumed certified Lane 4 `.6`. Lane 4 then published independently certified `.7` `70e010a` because `.6` admitted a separate verified close while native protective reservations remained outstanding. This successor history-preserving-merges `.7`. Nested bracket receipt shape is unchanged. Disposable PostgreSQL producer receipts plus shared sibling reservations deny a separate verified close while reserved quantity remains 1. Affected unit and disposable PostgreSQL suites 244 passed, 1 skipped (`FINAL_WRITER_RECOVERY_PRESENT`). Consumed Lane 4 close-capacity suites 62 passed. Parent PASS `ad270da3` does not transfer.
 
