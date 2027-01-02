@@ -48,5 +48,4 @@ close-capacity.7 so market SELL close intents use writer blob
 ## Remaining genuine dependencies
 
 - Independent exact-tree verification of the Lane 2A successor
-- Lane 3 strict-mypy correction remains a separate owner dependency
 - Production close-capacity policy remains denied

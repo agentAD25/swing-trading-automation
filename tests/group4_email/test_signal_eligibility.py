@@ -358,6 +358,19 @@ def test_existing_inventory_has_no_executable_aapl() -> None:
     )
 
 
+def test_two_order_handoff_empty_and_malformed_records_remain_non_executable() -> None:
+    empty = render_two_order_handoff(())
+    malformed = render_two_order_handoff("not-a-tuple")
+    assert empty == malformed
+    assert empty.splitlines()[0] == HANDOFF_BANNER
+    assert "historical_replay_count=0" in empty
+    assert "current_test_b_count=0" in empty
+    assert "statsedge_readiness=" + EXECUTABLE_AAPL_NONE in empty
+    assert "paper_orders_sent=0" in empty
+    assert "executable=True" not in empty
+    assert "order_intent=BUY" not in empty
+
+
 def test_complete_non_aapl_record_names_campaign_extension_only() -> None:
     complete = _record(
         operator_research_class="COMPLETE_FOR_HUMAN_REVIEW",

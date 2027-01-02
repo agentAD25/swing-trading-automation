@@ -3,6 +3,32 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2027-01-01 — Lane 2A consumes certified Lane 3 strict-mypy correction
+
+### Scope
+
+Consume independently certified Lane 3 eligibility blob `1666b033` from
+PR #204 `857064d` / `c0eaa3b2`, verifier
+`19c1f515-4ddb-4ff1-9f7c-ad5584a643d3`. Do not invent a typing
+correction. Do not edit Lane 3-owned source beyond the certified blobs.
+This entry does not submit a PAPER order, does not mutate operational
+PostgreSQL, and does not authorize `LIVE`.
+
+### Evidence
+
+- Parent `532498871673226419ef4c8c812ea84d956ef189` /
+  `df1a9622fa7a09f36ff45628b2369399232b1ad1`. That packet does not
+  transfer.
+- Lane 3 verifier artifact `19c1f515-4ddb-4ff1-9f7c-ad5584a643d3`
+  returned `INDEPENDENT_EXACT_TREE_PASS` for `857064d` / `c0eaa3b2`.
+- Consumed eligibility blob `1666b033`, test blob `9b265728`, and
+  `docs/lane3/LANE2A_STRICT_MYPY_DEPENDENCY.md`.
+- `py -3 -m mypy src/swingtrade/lane2a --strict` with `PYTHONPATH`
+  unset: Success, 16 source files.
+- Required suites: 236 passed, 0 failed, 0 skipped.
+- Eligibility and StatsEdge regressions: 71 passed.
+- Combined certification is not claimed.
+
 ## 2027-01-01 — Lane 2A combined v7/v8 protected-lifecycle successor
 
 ### Scope
