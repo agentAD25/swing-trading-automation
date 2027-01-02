@@ -18,37 +18,26 @@ PostgreSQL, or LIVE.
   verifier `e2b4d817-1aea-4f00-bec8-394c9101c3fb`
 - Lane 4A v8: `b63e6981834bf96cbd8f38b5e9c8aff73ae3fb20` /
   `bae54a0839b13f21490ebf4f4bdec9c87aaa22ae`
+- Lane 4 close-capacity.7: `70e010a2ca2e1f8d01701b1ac2b9e372d9a53a77` /
+  `19dba9a4bea1ee8cacda9c989d2299544d259b10`
+  verifier `fc072e00-946c-414d-83cc-ad76766fed17`
 
-Lane 2 identity producer named by the v8 packet:
-`535386e7a420d5758b02f67028e8a23ee8b659f0` /
-`4b6f25c602a80eda3b60b7204b828203109da60b`
+Lane 2A did not edit Lane 2 source. Older producers were not consumed.
 
-## Identity reconciliation
+## Combined consumer result
 
-v8 new admissions mint `lane2` plus the original STATSEDGE instruction
-identity. Lane 2A supplies that original instruction id, STATSEDGE
-track, and source content digest. The stored v8 broker id matches
-`identities(order)` for that original instruction.
+Authenticated stored-admission identity binding remains the producer
+contract. Original STATSEDGE instruction id, source digest, and track
+are preserved. Authoritative broker client identity matches the durable
+admission. DIRECT_AAPL defaults plus stored `intent_id` still produce a
+different broker id and are reproduced as a mismatch.
 
-`535386e7` persist still requires the stored broker id to equal
-`lane2.broker_client_order_id.1` of the supplied order. That path can
-accept a v8 new admission after the Lane 2A field wiring. It cannot
-recover a historical v7 `lane2` plus 32-hex row.
+The consumer calls `persist_authenticated_broker_receipts`. It does not
+enter `authenticated_close_capacity_producer()`. Combined isolated
+acceptance used certified `serialize_bracket` and default-denied
+`dispatch_paper_order`.
 
-`50ee335` persist accepts `identities(order)` equality when it holds, and
-otherwise binds a stored admission only after durable writer proof. A
-`lane2` prefix is not sufficient. Historical `client_` writer tokens are
-refused.
+## Remaining genuine dependencies
 
-`63d0f19` preserves that stored-admission bind. Producer source differs
-from `50ee335` only in the module docstring. Close blob is now
-`420c6b68af97f677d1a0c666c77aa9b59a9722e6`, matching certified
-close-capacity.7. `63d0f19` is the latest independently certified
-producer compatible with both v8 new admissions and historical stored
-rows.
-
-Lane 2A did not rewrite stored identities, create a second admission, or
-mint a replacement submission identity.
-
-DIRECT_AAPL defaults plus stored `intent_id` still produce a different
-broker id from the stored v8 identity. That mismatch is reproduced.
+- Independent exact-tree verification of the Lane 2A successor
+- Production protective routes remain disabled

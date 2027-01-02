@@ -26,13 +26,13 @@ URL_ENV = "LANE4A_DISPOSABLE_POSTGRES_URL"
 LANE4A_ROOT_ENV = "LANE4A_SOURCE_ROOT"
 DEFAULT_LANE4A_ROOT = Path(r"D:\SwingTrade\lane4a-b63e698-readonly")
 DEFAULT_LANE2_ROOT = Path(r"D:\SwingTrade\lane2-63d0f19-readonly")
-DEFAULT_LANE4_ROOT = Path(r"D:\SwingTrade\lane4-bracket-indep-24b2b7f")
+DEFAULT_LANE4_ROOT = Path(r"D:\SwingTrade\lane4-70e010a-readonly")
 LANE2_ROOT_ENV = "LANE2_SOURCE_ROOT"
 LANE4_ROOT_ENV = "LANE4_SOURCE_ROOT"
 LANE2_OBSERVED_COMMIT = "63d0f19f49c4ec0162b9642cefa58944501da8ed"
 LANE2_OBSERVED_TREE = "64f8b83a1a00d212d6e0e520212e5dbf9f708f19"
-LANE4_OBSERVED_COMMIT = "24b2b7fafe19b20f49a6dff450ab9236dfc3b87f"
-LANE4_OBSERVED_TREE = "9c9886a75f37a5f4498b3d0330a34f4d8da67ba3"
+LANE4_OBSERVED_COMMIT = "70e010a2ca2e1f8d01701b1ac2b9e372d9a53a77"
+LANE4_OBSERVED_TREE = "19dba9a4bea1ee8cacda9c989d2299544d259b10"
 FORBIDDEN_PORTS = {5432, 5433, 55433}
 NOW = datetime(2026, 12, 24, 15, 0, tzinfo=UTC)
 EXPIRES = NOW + timedelta(hours=4)
@@ -78,20 +78,12 @@ def _insert_package_root(root: Path, *, after_lane2a: bool) -> None:
 
 
 def bind_lane4_close_capacity_v5(root: Path) -> None:
-    """Bind close-capacity.7 without shadowing the certified Lane 4A package."""
+    """Bind certified writer, economics, and close-capacity.7 from Lane 4."""
 
-    import importlib.util
+    os.environ.setdefault(LANE4_ROOT_ENV, str(root))
+    from swingtrade.lane2a.close_capacity import close_capacity_module
 
-    close_path = root / "src" / "swingtrade" / "execution_ledger_paper_close.py"
-    spec = importlib.util.spec_from_file_location(
-        "swingtrade.execution_ledger_paper_close",
-        close_path,
-    )
-    if spec is None or spec.loader is None:
-        raise AssertionError("LANE4_CERTIFIED_SOURCE_UNAVAILABLE")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["swingtrade.execution_ledger_paper_close"] = module
-    spec.loader.exec_module(module)
+    module = close_capacity_module()
     if getattr(module, "CONTRACT_VERSION", None) != "lane4.close_capacity.7":
         raise AssertionError("LANE4_CLOSE_CAPACITY_CONTRACT_MISMATCH")
 

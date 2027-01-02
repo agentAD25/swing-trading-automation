@@ -1937,31 +1937,9 @@ def _extend_package_root(root: str, *, marker: str, prepend: bool) -> None:
 
 
 def _bind_lane4_close_capacity_v5() -> None:
-    import importlib.util
-    import os
-    import sys
-    from pathlib import Path
+    from swingtrade.lane2a.close_capacity import close_capacity_module
 
-    root = os.environ.get(
-        "LANE4_SOURCE_ROOT", r"D:\SwingTrade\lane4-bracket-indep-24b2b7f"
-    )
-    close_path = Path(root) / "src" / "swingtrade" / "execution_ledger_paper_close.py"
-    if not close_path.is_file():
-        raise Lane2ARejected("CLOSE_CAPACITY_CONTRACT_MISMATCH")
-    existing = sys.modules.get("swingtrade.execution_ledger_paper_close")
-    if existing is not None and getattr(existing, "CONTRACT_VERSION", None) == (
-        "lane4.close_capacity.7"
-    ):
-        return
-    spec = importlib.util.spec_from_file_location(
-        "swingtrade.execution_ledger_paper_close",
-        close_path,
-    )
-    if spec is None or spec.loader is None:
-        raise Lane2ARejected("CLOSE_CAPACITY_CONTRACT_MISMATCH")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["swingtrade.execution_ledger_paper_close"] = module
-    spec.loader.exec_module(module)
+    close_capacity_module()
 
 
 def _extend_combined_lane4a_path() -> None:

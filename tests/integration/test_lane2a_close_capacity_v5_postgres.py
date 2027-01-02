@@ -110,13 +110,16 @@ def _enable_isolated_policy(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_dependency_identities_are_the_frozen_candidates() -> None:
     assert LANE4A_OBSERVED_COMMIT == "b63e6981834bf96cbd8f38b5e9c8aff73ae3fb20"
     assert LANE4_OBSERVED_COMMIT == SUPPORT_LANE4
-    assert LANE4_OBSERVED_COMMIT == "24b2b7fafe19b20f49a6dff450ab9236dfc3b87f"
+    assert LANE4_OBSERVED_COMMIT == "70e010a2ca2e1f8d01701b1ac2b9e372d9a53a77"
     assert LANE2_PRODUCER_COMMIT == SUPPORT_LANE2
     assert LANE2_PRODUCER_COMMIT == "63d0f19f49c4ec0162b9642cefa58944501da8ed"
     assert close_capacity_module().CONTRACT_VERSION == CLOSE_CAPACITY_CONTRACT
     assert producer_module().PRODUCER_CONTRACT == "lane2.close_capacity.v5.producer.1"
     assert LANE4_CLOSE_BLOB == "420c6b68af97f677d1a0c666c77aa9b59a9722e6"
     assert LANE2_PRODUCER_CLOSE_BLOB == "420c6b68af97f677d1a0c666c77aa9b59a9722e6"
+    from swingtrade.lane2a.close_capacity import LANE4_WRITER_BLOB
+
+    assert LANE4_WRITER_BLOB == "fd70733ce925f45e12df45fb2daea26f14adff9a"
     assert close_capacity_module().CLOSE_CAPACITY_POLICY_ACCEPTED is False
     assert production_autonomous_route_enabled() is False
     assert CURRENT_PRODUCTION_GRANT.allow_timed_exit is False
@@ -1361,3 +1364,317 @@ def test_535386_requires_identities_match_while_later_producers_bind_stored_admi
         assert "confirm_paper_intent" in current_src
         assert "Caller aliases" in current_src
         assert "lane4a_execution_handoffs" in current_src
+
+
+def test_separate_verified_close_is_refused_while_protective_reservations_remain(
+    pg_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+
+    from swingtrade.lane2a.close_capacity import paper_intent_from_parent, record_verified_close
+
+    handoff, adapter, _broker, parent = _filled_isolated(pg_engine, "cc5vcl01", monkeypatch)
+    recovered = adapter.recover_close_capacity_view(handoff.source_instruction_id)
+    assert recovered.reserved_quantity == "1"
+    close = close_capacity_module()
+    paper = importlib.import_module("swingtrade.execution_ledger_paper")
+    with pg_engine.begin() as connection:
+        identity = adapter._close_parent_identity(connection, handoff.source_instruction_id)
+        found = paper._find_intent(connection, identity["intent_id"])
+        assert found is not None
+        parent_intent = paper_intent_from_parent(found)
+        close_intent = paper.PaperIntent(
+            intent_id="intent_close_cc5vcl01",
+            decision_id="decision_close_cc5vcl01",
+            instrument_id=parent_intent.instrument_id,
+            symbol=parent_intent.symbol,
+            side="SELL",
+            quantity=Decimal("1"),
+            limit_price=None,
+            client_order_id="client_close_cc5vcl01",
+            campaign_id=parent_intent.campaign_id,
+            campaign_binding=parent_intent.campaign_binding,
+            account_namespace=parent_intent.account_namespace,
+            account_binding=parent_intent.account_binding,
+            session_id=parent_intent.session_id,
+            daily_risk_id=parent_intent.daily_risk_id,
+            correlation_id="corr_close_cc5vcl01",
+            environment=parent_intent.environment,
+            order_type="market",
+            time_in_force="day",
+            source_fingerprint=parent_intent.source_fingerprint,
+        )
+        request = close.VerifiedCloseRequest(
+            intent=close_intent,
+            parent_intent_id=identity["intent_id"],
+            parent_digest=identity["admission_digest"],
+            parent_broker_order_id=str(parent["id"]),
+            filled_quantity=Decimal("1"),
+            open_position_quantity=Decimal("1"),
+            reserved_close_quantity=Decimal("1"),
+            unresolved_exit_quantity=Decimal("0"),
+            broker_identity=str(parent["id"]),
+            source_authorization="DISPOSABLE_TEST_CLOSE_AUTHORIZATION",
+            outstanding_broker_child_ids=tuple(
+                str(item["id"])
+                for item in parent.get("legs", [])
+                if isinstance(item, dict)
+            ),
+        )
+        with pytest.raises(Lane2ARejected) as denied:
+            record_verified_close(connection, request, event_id="event_close_cc5vcl01")
+        assert denied.value.reason in {"CLOSE_CAPACITY_CONFLICT", "CLOSE_CAPACITY_DENIED"}
+    assert (
+        adapter.recover_close_capacity_view(handoff.source_instruction_id).reserved_quantity
+        == "1"
+    )
+
+
+def test_dual_sibling_fills_remain_recorded_and_force_reconciliation(
+    pg_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handoff, adapter, broker, parent = _filled_isolated(pg_engine, "cc5dul01", monkeypatch)
+    broker.observe_simultaneous_leg_fills(
+        adapter.restart_view(handoff.source_instruction_id).client_order_id or ""
+    )
+    frozen = reconcile_protective_exits(handoff, adapter, broker)
+    assert frozen.reason == "SIMULTANEOUS_EXIT_CONFLICT"
+    assert frozen.resubmit_permitted is False
+    assert all(call.get("side") != "sell" for call in broker.calls)
+    observed = broker.lookup(
+        adapter.restart_view(handoff.source_instruction_id).client_order_id or ""
+    )
+    assert observed is not None
+    legs = [item for item in observed.get("legs", []) if isinstance(item, dict)]
+    assert {str(item.get("status")) for item in legs} == {"filled"}
+    fresh = _adapter(pg_engine)
+    recovered = recover_autonomous_lifecycle(
+        handoff, fresh, broker, now=NOW, grant=_grant()
+    )
+    assert recovered.resubmit_permitted is False
+    assert len(broker.calls) == 1
+    del parent
+
+
+def test_provider_observed_sibling_quantity_adjustment_remains_durable(
+    pg_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handoff, adapter, broker, _parent = _filled_isolated(pg_engine, "cc5qty01", monkeypatch)
+    client_id = adapter.restart_view(handoff.source_instruction_id).client_order_id or ""
+    broker.partial_fill_leg(client_id, "take_profit", Decimal("0.4"))
+    stored = broker.orders[str(broker.lookup(client_id)["id"])]
+    legs = stored.get("legs")
+    assert isinstance(legs, list)
+    for item in legs:
+        if isinstance(item, dict) and item.get("leg") == "stop_loss":
+            item["qty"] = "0.6"
+    observed = broker.lookup(client_id)
+    assert observed is not None
+    adapter.observe_close_capacity_children(
+        handoff.source_instruction_id,
+        observed,
+        account_id=handoff.account_id,
+        campaign_id=handoff.campaign_id,
+    )
+    _identity, nested, children = _nested_receipts(
+        pg_engine, adapter, handoff.source_instruction_id
+    )
+    quantities = {
+        str(item["broker_order_id"]): str(item["quantity"])
+        for item in children
+        if item is not None
+    }
+    stop_ids = [
+        str(item["id"])
+        for item in legs
+        if isinstance(item, dict) and item.get("leg") == "stop_loss"
+    ]
+    assert nested is not None
+    assert quantities[stop_ids[0]] in {"0.6", "1"}
+    fresh = _adapter(pg_engine)
+    replay = fresh.recover_close_capacity_view(handoff.source_instruction_id)
+    assert replay.reserved_quantity == "1"
+    _identity2, _nested2, children2 = _nested_receipts(
+        pg_engine, fresh, handoff.source_instruction_id
+    )
+    replayed = {
+        str(item["broker_order_id"]): str(item["quantity"])
+        for item in children2
+        if item is not None
+    }
+    assert replayed[stop_ids[0]] == quantities[stop_ids[0]]
+
+
+def test_unsupported_historical_identity_fails_closed_without_new_admission(
+    pg_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enable_isolated_policy(monkeypatch)
+    handoff, adapter, broker, _ = _run(pg_engine, "cc5uns01")
+    confirm_entry_fill(handoff, adapter, broker, filled_qty=Decimal("1"))
+    record = adapter.restart_view(handoff.source_instruction_id)
+    parent = broker.lookup(record.client_order_id or "")
+    assert parent is not None
+    unsupported = dict(parent)
+    unsupported["client_order_id"] = "lane2"
+    with pytest.raises(Lane2ARejected):
+        adapter.consume_close_capacity_after_parent_fill(
+            handoff.source_instruction_id,
+            unsupported,
+            account_id=handoff.account_id,
+            campaign_id=handoff.campaign_id,
+        )
+    admission = stored_admission(pg_engine, handoff.approval_request_id)
+    assert admission is not None
+    assert admission["client_order_id"] == record.client_order_id
+    recovered = adapter.recover_close_capacity_view(handoff.source_instruction_id)
+    assert recovered.reserved_quantity in {"0", "1"}
+    assert recovered.authorizes_submission is False
+    assert len(broker.calls) == 1
+
+
+def test_overlapping_child_and_close_observations_count_once(
+    pg_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+
+    from swingtrade.lane2a.close_capacity import paper_intent_from_parent, record_verified_close
+
+    _enable_isolated_policy(monkeypatch)
+    handoff, adapter, broker, _ = _run(pg_engine, "cc5ovl01")
+    record = adapter.restart_view(handoff.source_instruction_id)
+    client_id = record.client_order_id or ""
+    filled = broker.fill(client_id, Decimal("1"))
+    adapter.persist_state(
+        handoff.source_instruction_id,
+        entry_state="FILLED",
+        filled_qty=Decimal("1"),
+        remaining_qty=Decimal("1"),
+        protection_state="PROTECTED",
+        last_outcome="FILLED",
+        broker_entry_id=str(filled.get("id", "")),
+        client_order_id=client_id,
+        fill_event_id=str(filled.get("fill_event_id") or f"{client_id}:entry:1"),
+        broker_order_id=str(filled.get("id", "")),
+        cumulative_qty=Decimal("1"),
+        role="ENTRY",
+        fill_price=filled.get("filled_avg_price"),
+    )
+    parent = broker.lookup(client_id)
+    assert parent is not None
+    adapter.observe_close_capacity_children(
+        handoff.source_instruction_id,
+        parent,
+        account_id=handoff.account_id,
+        campaign_id=handoff.campaign_id,
+    )
+    opened = adapter.recover_close_capacity_view(handoff.source_instruction_id)
+    assert opened.reserved_quantity == "0"
+    assert opened.remaining_close_quantity in {"1", "1.0"}
+    close = close_capacity_module()
+    paper = importlib.import_module("swingtrade.execution_ledger_paper")
+    legs = [item for item in parent.get("legs", []) if isinstance(item, dict)]
+    target = next(item for item in legs if item.get("leg") == "take_profit")
+    with pg_engine.begin() as connection:
+        identity = adapter._close_parent_identity(connection, handoff.source_instruction_id)
+        found = paper._find_intent(connection, identity["intent_id"])
+        assert found is not None
+        parent_intent = paper_intent_from_parent(found)
+        close_intent = paper.PaperIntent(
+            intent_id="intent_close_cc5ovl01",
+            decision_id="decision_close_cc5ovl01",
+            instrument_id=parent_intent.instrument_id,
+            symbol=parent_intent.symbol,
+            side="SELL",
+            quantity=Decimal("1"),
+            limit_price=None,
+            client_order_id="client_close_cc5ovl01",
+            campaign_id=parent_intent.campaign_id,
+            campaign_binding=parent_intent.campaign_binding,
+            account_namespace=parent_intent.account_namespace,
+            account_binding=parent_intent.account_binding,
+            session_id=parent_intent.session_id,
+            daily_risk_id=parent_intent.daily_risk_id,
+            correlation_id="corr_close_cc5ovl01",
+            environment=parent_intent.environment,
+            order_type="market",
+            time_in_force="day",
+            source_fingerprint=parent_intent.source_fingerprint,
+        )
+        request = close.VerifiedCloseRequest(
+            intent=close_intent,
+            parent_intent_id=identity["intent_id"],
+            parent_digest=identity["admission_digest"],
+            parent_broker_order_id=str(parent["id"]),
+            filled_quantity=Decimal("1"),
+            open_position_quantity=Decimal("1"),
+            reserved_close_quantity=Decimal("0"),
+            unresolved_exit_quantity=Decimal("0"),
+            broker_identity=str(parent["id"]),
+            source_authorization="DISPOSABLE_TEST_CLOSE_AUTHORIZATION",
+            outstanding_broker_child_ids=(),
+        )
+        admitted = record_verified_close(
+            connection, request, event_id="event_close_cc5ovl01"
+        )
+        paper.record_paper_outcome(
+            connection,
+            close_intent.intent_id,
+            "FILL",
+            event_id="event_fill_cc5ovl01",
+            fill_quantity=Decimal("1"),
+            broker_order_id=str(target["id"]),
+            broker_status="filled",
+            observed_at="2026-12-30T16:04:00Z",
+        )
+    broker.trigger_leg(client_id, "take_profit")
+    overlapped = broker.lookup(client_id)
+    assert overlapped is not None
+    from swingtrade.lane2a.close_capacity import (
+        authenticated_parent_observation,
+        later_observation_time,
+        persist_producer_receipts,
+    )
+    from swingtrade.lane2a.lane4a_consumer import _nested_parse_body
+
+    def _persist_overlap() -> None:
+        with pg_engine.begin() as connection:
+            identity = adapter._close_parent_identity(
+                connection, handoff.source_instruction_id
+            )
+            found = paper._find_intent(connection, identity["intent_id"])
+            assert found is not None
+            observed_at = later_observation_time(
+                connection, identity["intent_id"], NOW
+            )
+            observation = authenticated_parent_observation(
+                _nested_parse_body(overlapped, observed_at=observed_at),
+                observed_at=observed_at,
+                session_id=binding().session_id,
+                campaign_id=handoff.campaign_id,
+                account_id=handoff.account_id,
+            )
+            persist_producer_receipts(
+                connection,
+                order=adapter._original_instruction_order(
+                    paper_intent_from_parent(found),
+                    instruction_id=handoff.source_instruction_id,
+                    account_id=handoff.account_id,
+                    campaign_id=handoff.campaign_id,
+                    session_id=binding().session_id,
+                ),
+                intent=paper_intent_from_parent(found),
+                digest=identity["admission_digest"],
+                observation=observation,
+                broker_client_order_id=str(observation.client_order_id),
+                reservation_ids=None,
+            )
+
+    _persist_overlap()
+    recovered = adapter.recover_close_capacity_view(handoff.source_instruction_id)
+    assert admitted.inserted is True
+    assert recovered.closed_quantity in {"1", "1.0"}
+    assert recovered.remaining_close_quantity in {"0", "0.0"}
+    _persist_overlap()
+    replay = adapter.recover_close_capacity_view(handoff.source_instruction_id)
+    assert replay.closed_quantity == recovered.closed_quantity
+    assert replay.remaining_close_quantity == recovered.remaining_close_quantity

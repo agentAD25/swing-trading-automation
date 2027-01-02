@@ -23,9 +23,13 @@ Lane 3 remote `cursor/lane3-statsedge-signal-eligibility`
 `3338c639571af828b62974bd4769a5364022c85e` still assigns `rows = ()`
 and then a typed tuple, at lines 368 and 397 of that blob
 `38d5c413e97aeca312150654963415c600ff164d`. PR #203 remains
-`96a85f56d163a8525f6c621ac5d5297498619bb4`. No independently certified
-Lane 3 correction was available to consume.
+`96a85f56d163a8525f6c621ac5d5297498619bb4` and still carries eligibility
+blob `f6200ba620fec969f3a26a371f916c777fa8e0d8`. No independently
+certified Lane 3 correction was available to consume.
 
 Lane 2A did not edit this file and did not suppress the required
 command. After Lane 3 corrects these two errors, Lane 2A will rerun
 the required clean command.
+
+Smallest action: Lane 3 publishes an independently certified correction
+of those two errors. Lane 2A can then consume that exact identity.

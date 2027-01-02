@@ -3,6 +3,38 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2027-01-01 — Lane 2A combined v7/v8 protected-lifecycle successor
+
+### Scope
+
+Reconcile certified Lane 4 `70e010a`, complete combined production-path
+acceptance on disposable PostgreSQL, correct Lane 2A-owned bind defects,
+and rehearse the Windows 5.1 source-bound path. Do not reopen Lane 2,
+Lane 4, or Lane 4A. Do not edit Lane 3 source. This entry does not submit
+a PAPER order, does not mutate operational PostgreSQL, and does not
+authorize `LIVE`.
+
+### Evidence
+
+- Parent `6864f7064097f7b820dd1fe6a2aa546505c5996f` /
+  `37432ae9f07170d9c9202c80bbeafbc614a7e41e`. That packet does not
+  transfer.
+- Lane 4 `70e010a` / `19dba9a4` independent verifier
+  `fc072e00-946c-414d-83cc-ad76766fed17` returned
+  `INDEPENDENT_EXACT_TREE_PASS`. `24b2b7` PASS does not transfer.
+  Diff `24b2b7..70e010a` is docs-only. Close blob `420c6b68` and writer
+  blob `fd70733c` are unchanged.
+- Lane 4A v8 verifier `4eb5b6e1-0e7e-456d-b46d-2fe046928aca` remains
+  the inspected certification artifact.
+- Combined path used certified Lane 2 serializer/dispatcher under
+  isolated policy. Production dispatch remained default-denied.
+- Producer reload now rebinds against the current close-capacity module.
+  Certified Lane 4 writer is bound before close-capacity.7 load.
+- Required suites: 236 passed, 0 failed, 0 skipped. Ruff passed.
+  Windows PowerShell 5.1 rehearsal passed as attest-only.
+- Clean strict mypy still reports two Lane 3 errors.
+- Combined certification is not claimed.
+
 ## 2027-01-01 — Lane 2A consumes certified producer 63d0f19 and close-capacity.7
 
 ### Scope

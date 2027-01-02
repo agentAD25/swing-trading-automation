@@ -38,6 +38,7 @@ def serialize_entry(handoff: ApprovedTradeHandoff, client_id: str, model: str) -
         request["order_class"] = "bracket"
         request["take_profit"] = {"limit_price": canonical_decimal(target.price)}
         request["stop_loss"] = {"stop_price": canonical_decimal(handoff.stop_loss_price)}
+        request["extended_hours"] = False
     elif model == "OTO":
         request["order_class"] = "oto"
         if handoff.stop_loss_price is not None:

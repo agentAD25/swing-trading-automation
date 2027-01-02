@@ -8,6 +8,7 @@ not a fill. Ambiguous broker outcomes are never resubmitted.
 from __future__ import annotations
 
 import hashlib
+import importlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -932,7 +933,45 @@ def _reconcile(
     )
 
 
+def _native_bracket_request(
+    handoff: ApprovedTradeHandoff, client_id: str
+) -> dict[str, object]:
+    """Serialize a native bracket through the certified Lane 2 serializer."""
+
+    from swingtrade.lane2a.close_capacity import producer_module
+
+    try:
+        producer_module()
+        serialize = importlib.import_module("swingtrade.alpaca_paper_broker_serialize")
+        grant = importlib.import_module("swingtrade.alpaca_paper_grant")
+    except (ImportError, Lane2ARejected):
+        return serialize_entry(handoff, client_id, "BRACKET")
+    if not handoff.take_profit_targets or handoff.stop_loss_price is None:
+        raise Lane2ARejected("PROTECTION_INCOMPLETE")
+    try:
+        return dict(
+            serialize.serialize_bracket(
+                symbol=handoff.instrument,
+                quantity=handoff.quantity,
+                side=handoff.side,
+                client_order_id=client_id,
+                take_profit_limit=handoff.take_profit_targets[0].price,
+                stop_price=handoff.stop_loss_price,
+                entry_type="limit",
+                limit_price=handoff.entry_limit_price,
+                time_in_force=handoff.time_in_force.lower(),
+                host=handoff.host,
+            )
+        )
+    except grant.GrantError as error:
+        if str(error) == "PROTECTIVE_ROUTES_DISABLED":
+            return serialize_entry(handoff, client_id, "BRACKET")
+        raise Lane2ARejected(str(error)) from error
+
+
 def _entry_request(handoff: ApprovedTradeHandoff, client_id: str, model: str) -> dict[str, object]:
+    if model == "BRACKET":
+        return _native_bracket_request(handoff, client_id)
     return serialize_entry(handoff, client_id, model)
 
 

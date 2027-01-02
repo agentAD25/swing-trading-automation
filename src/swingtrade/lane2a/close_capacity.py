@@ -18,9 +18,11 @@ from swingtrade.lane2a.errors import Lane2ARejected
 
 CLOSE_CAPACITY_CONTRACT = "lane4.close_capacity.7"
 PRODUCER_CONTRACT = "lane2.close_capacity.v5.producer.1"
-LANE4_OBSERVED_COMMIT = "24b2b7fafe19b20f49a6dff450ab9236dfc3b87f"
-LANE4_OBSERVED_TREE = "9c9886a75f37a5f4498b3d0330a34f4d8da67ba3"
+LANE4_OBSERVED_COMMIT = "70e010a2ca2e1f8d01701b1ac2b9e372d9a53a77"
+LANE4_OBSERVED_TREE = "19dba9a4bea1ee8cacda9c989d2299544d259b10"
 LANE4_CLOSE_BLOB = "420c6b68af97f677d1a0c666c77aa9b59a9722e6"
+LANE4_WRITER_BLOB = "fd70733ce925f45e12df45fb2daea26f14adff9a"
+LANE4_ECONOMICS_CONTRACT = "lane4.execution_economics.2"
 LANE2_PRODUCER_COMMIT = "63d0f19f49c4ec0162b9642cefa58944501da8ed"
 LANE2_PRODUCER_TREE = "64f8b83a1a00d212d6e0e520212e5dbf9f708f19"
 LANE2_PRODUCER_CLOSE_BLOB = "420c6b68af97f677d1a0c666c77aa9b59a9722e6"
@@ -28,14 +30,60 @@ LANE4_PRODUCER_CERTIFIED_PARENT = "22ebe0859ad02b70e761a130b2130b9915c3cb01"
 _NATIVE_GROUP_CLASSES = frozenset({"oco", "bracket"})
 
 
+def _lane4_root() -> str:
+    import os
+
+    return os.environ.get("LANE4_SOURCE_ROOT", r"D:\SwingTrade\lane4-70e010a-readonly")
+
+
+def _bind_lane4_writer_modules() -> Any:
+    from pathlib import Path
+
+    root = Path(_lane4_root())
+    writer_path = root / "src" / "swingtrade" / "execution_ledger_paper.py"
+    economics_path = root / "src" / "swingtrade" / "execution_ledger_paper_economics.py"
+    if not writer_path.is_file() or not economics_path.is_file():
+        raise Lane2ARejected("CLOSE_CAPACITY_CONTRACT_MISMATCH")
+    writer = _bind_module("swingtrade.execution_ledger_paper", str(writer_path))
+    economics = _bind_module(
+        "swingtrade.execution_ledger_paper_economics",
+        str(economics_path),
+    )
+    if getattr(economics, "CONTRACT_VERSION", None) != LANE4_ECONOMICS_CONTRACT:
+        raise Lane2ARejected("CLOSE_CAPACITY_CONTRACT_MISMATCH")
+    return writer
+
+
+def _bind_close_capacity_module() -> Any:
+    import sys
+    from pathlib import Path
+
+    writer = _bind_lane4_writer_modules()
+    close_path = Path(_lane4_root()) / "src" / "swingtrade" / "execution_ledger_paper_close.py"
+    if not close_path.is_file():
+        raise Lane2ARejected("CLOSE_CAPACITY_CONTRACT_MISMATCH")
+    close = _bind_module(
+        "swingtrade.execution_ledger_paper_close",
+        str(close_path),
+    )
+    if getattr(close, "PaperIntent", None) is not getattr(writer, "PaperIntent", None):
+        close = _bind_module(
+            "swingtrade.execution_ledger_paper_close",
+            str(close_path),
+            reload=True,
+        )
+        sys.modules["swingtrade.execution_ledger_paper_close"] = close
+    return close
+
+
 def close_capacity_module() -> Any:
-    close = importlib.import_module("swingtrade.execution_ledger_paper_close")
+    close = _bind_close_capacity_module()
     if getattr(close, "CONTRACT_VERSION", None) != CLOSE_CAPACITY_CONTRACT:
         raise Lane2ARejected("CLOSE_CAPACITY_CONTRACT_MISMATCH")
     return close
 
 
-def _bind_module(module_name: str, path: str) -> Any:
+def _bind_module(module_name: str, path: str, *, reload: bool = False) -> Any:
     import importlib.util
     import sys
     from pathlib import Path
@@ -43,7 +91,11 @@ def _bind_module(module_name: str, path: str) -> Any:
     existing = sys.modules.get(module_name)
     file_name = Path(path)
     existing_file = Path(getattr(existing, "__file__", "") or "")
-    if existing is not None and existing_file.resolve() == file_name.resolve():
+    if (
+        not reload
+        and existing is not None
+        and existing_file.resolve() == file_name.resolve()
+    ):
         return existing
     spec = importlib.util.spec_from_file_location(module_name, file_name)
     if spec is None or spec.loader is None:
@@ -55,9 +107,23 @@ def _bind_module(module_name: str, path: str) -> Any:
 
 
 def bind_lane2_producer_modules(root: str) -> None:
+    import sys
     from pathlib import Path
 
-    src = Path(root) / "src" / "swingtrade"
+    src_root = Path(root) / "src"
+    src = src_root / "swingtrade"
+    if str(src_root) not in sys.path:
+        sys.path.append(str(src_root))
+    import swingtrade
+
+    package_root = str(src)
+    package_paths = [str(item) for item in swingtrade.__path__]
+    if package_root not in package_paths:
+        swingtrade.__path__.append(package_root)
+    _bind_module(
+        "swingtrade.alpaca_paper_broker_identity",
+        str(src / "alpaca_paper_broker_identity.py"),
+    )
     _bind_module(
         "swingtrade.alpaca_paper_broker_read",
         str(src / "alpaca_paper_broker_read.py"),
@@ -78,14 +144,31 @@ def bind_lane2_producer_modules(root: str) -> None:
 
 def producer_module() -> Any:
     import os
+    import sys
 
-    bind_lane2_producer_modules(
-        os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-63d0f19-readonly")
-    )
+    close = close_capacity_module()
+    root = os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-63d0f19-readonly")
+    bind_lane2_producer_modules(root)
     try:
         producer = importlib.import_module("swingtrade.alpaca_paper_close_capacity_producer")
     except ImportError as error:
         raise Lane2ARejected("LANE2_PRODUCER_UNAVAILABLE") from error
+    policy = getattr(producer, "close_capacity_policy_accepted", None)
+    paper = sys.modules.get("swingtrade.execution_ledger_paper")
+    stale_policy = callable(policy) and getattr(policy, "__globals__", None) is not close.__dict__
+    stale_writer = paper is not None and getattr(producer, "PaperIntent", None) is not getattr(
+        paper, "PaperIntent", None
+    )
+    if stale_policy or stale_writer:
+        producer_path = (
+            os.path.join(root, "src", "swingtrade", "alpaca_paper_close_capacity_producer.py")
+        )
+        producer = _bind_module(
+            "swingtrade.alpaca_paper_close_capacity_producer",
+            producer_path,
+            reload=True,
+        )
+        sys.modules["swingtrade.alpaca_paper_close_capacity_producer"] = producer
     if getattr(producer, "PRODUCER_CONTRACT", None) != PRODUCER_CONTRACT:
         raise Lane2ARejected("LANE2_PRODUCER_CONTRACT_MISMATCH")
     return producer
