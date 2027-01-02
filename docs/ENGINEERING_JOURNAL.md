@@ -3,6 +3,9 @@
 Append-only record of material repository work. Correct prior entries with a
 new entry rather than rewriting history.
 
+## 2027-01-01 — Lane 1 combined-tree in-tree close-capacity binding
+Combined candidate tests showed that Lane 2A overlay `_bind_module` replaced in-tree `alpaca_paper_broker_serialize` when overlay checkouts existed, so later isolated-protection monkeypatches did not reach `_require_protection_terms`. Combined trees that contain certified Lane 2 `63d0f19` and Lane 4 `70e010a2` as ancestors now bind those modules in-tree. Isolated Lane 2A overlay behavior is unchanged. `test_production_entrypoint_not_wired` now ignores the Lane 3A fail-closed `lane2a_handoff` adapter. Production flags remain false. No provider, operational PostgreSQL, scheduler, policy, or LIVE.
+
 ## 2027-01-01 — Lane 1 isolated merge of certified Lane 3A 0293cf99
 Lane 1 history-preserving merge of independently certified Lane 3A PR #203 `0293cf99` / `78a2f98a` (verifier `16c1f6d2` PASS) onto the isolated Monday candidate that already contains certified Lane 2A `e55fd6e`, Lane 2 `63d0f19`, Lane 4 close-capacity.7 `70e010a2`, Lane 4A v8 `b63e698`, canonical `05a40c4`, eligibility blob `1666b033`, and the guarded 0005 overlay. Genuine commissioning REJECT evidence is preserved. ADR-0024 remains Proposed. Conflicts were CURRENT_STATE and ENGINEERING_JOURNAL. Unique records were kept. This descendant is not canonical, is not pushed, and does not transfer parent PASSes. No provider, operational PostgreSQL, scheduler, policy, or LIVE. Independent verification of this descendant is not claimed in this paragraph.
 

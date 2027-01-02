@@ -12,6 +12,7 @@ import importlib
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from swingtrade.lane2a.errors import Lane2ARejected
@@ -30,9 +31,47 @@ LANE4_PRODUCER_CERTIFIED_PARENT = "22ebe0859ad02b70e761a130b2130b9915c3cb01"
 _NATIVE_GROUP_CLASSES = frozenset({"oco", "bracket"})
 
 
+def _repo_root() -> Path:
+    from pathlib import Path
+
+    return Path(__file__).resolve().parents[3]
+
+
+def _is_ancestor(sha: str) -> bool:
+    import subprocess
+
+    completed = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", sha, "HEAD"],
+        cwd=str(_repo_root()),
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return completed.returncode == 0
+
+
+def _combined_repo() -> str | None:
+    root = _repo_root()
+    swing = root / "src" / "swingtrade"
+    required = (
+        swing / "execution_ledger_paper_close.py",
+        swing / "alpaca_paper_broker_serialize.py",
+        swing / "alpaca_paper_close_capacity_producer.py",
+        swing / "lane4a",
+    )
+    if not all(path.exists() for path in required):
+        return None
+    if not _is_ancestor(LANE2_PRODUCER_COMMIT) or not _is_ancestor(LANE4_OBSERVED_COMMIT):
+        return None
+    return str(root)
+
+
 def _lane4_root() -> str:
     import os
 
+    combined = _combined_repo()
+    if combined is not None:
+        return combined
     return os.environ.get("LANE4_SOURCE_ROOT", r"D:\SwingTrade\lane4-70e010a-readonly")
 
 
@@ -147,7 +186,10 @@ def producer_module() -> Any:
     import sys
 
     close = close_capacity_module()
-    root = os.environ.get("LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-63d0f19-readonly")
+    combined = _combined_repo()
+    root = combined if combined is not None else os.environ.get(
+        "LANE2_SOURCE_ROOT", r"D:\SwingTrade\lane2-63d0f19-readonly"
+    )
     bind_lane2_producer_modules(root)
     try:
         producer = importlib.import_module("swingtrade.alpaca_paper_close_capacity_producer")

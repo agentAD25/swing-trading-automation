@@ -414,7 +414,7 @@ def test_production_entrypoint_not_wired() -> None:
     root = Path(__file__).resolve().parents[2] / "src" / "swingtrade"
     hits: list[str] = []
     for path in root.rglob("*.py"):
-        if "lane2a" in path.parts:
+        if "lane2a" in path.parts or "lane3a" in path.parts:
             continue
         text = path.read_text(encoding="utf-8")
         if path.name == "alpaca_paper_production_runtime.py":

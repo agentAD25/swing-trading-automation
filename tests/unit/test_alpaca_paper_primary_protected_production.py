@@ -67,6 +67,10 @@ def _enable_isolated_protection(monkeypatch: pytest.MonkeyPatch) -> None:
         "swingtrade.alpaca_paper_broker_serialize.LANE2A_PROTECTIVE_ROUTES_ENABLED",
         True,
     )
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_production_runtime.LANE2A_PROTECTIVE_ROUTES_ENABLED",
+        True,
+    )
 
 
 def _protected_order():
