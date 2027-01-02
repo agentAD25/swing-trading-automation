@@ -95,7 +95,7 @@ def _intake(port: MockGmailApiPort, **overrides: object) -> GmailReplyIntake:
 def _reply_mime(prepared: object, *, sender: str = SENDER, quoted: bool = False) -> bytes:
     body = approval_body(prepared)
     if quoted:
-        body = "> DECISION=APPROVE\n" + body
+        body = "> " + body.replace("\n", "\n> ")
     message = EmailMessage()
     message["From"] = sender
     message["To"] = REPLY_TO

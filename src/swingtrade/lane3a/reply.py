@@ -102,6 +102,7 @@ def parse_operator_reply(
 
     if type(raw_body) is not str:
         raise TradeCompletionRejected("MALFORMED_REPLY")
+    raw_body = raw_body.replace("\u00a0", " ").replace("\u2007", " ").replace("\u202f", " ")
     encoded = raw_body.encode("utf-8")
     if len(encoded) > MAX_REPLY_BYTES:
         raise TradeCompletionRejected("OVERSIZED_REPLY")
@@ -332,7 +333,6 @@ def _split_authored_and_quoted(raw_body: str) -> tuple[dict[str, str], dict[str,
     authored_lines: list[str] = []
     quoted_lines: list[str] = []
     in_quote = False
-    saw_authored_field = False
     pending_on = False
     for raw in raw_body.splitlines():
         line = raw.strip()
@@ -350,15 +350,13 @@ def _split_authored_and_quoted(raw_body: str) -> tuple[dict[str, str], dict[str,
             pending_on = True
             continue
         if boundary:
-            if not saw_authored_field:
-                raise TradeCompletionRejected("QUOTED_APPROVAL_IGNORED")
             in_quote = True
         if in_quote:
-            quoted_lines.append(line[1:].strip() if line.startswith(">") else line)
-            continue
+            if line.startswith(">") or "=" not in line:
+                quoted_lines.append(line[1:].strip() if line.startswith(">") else line)
+                continue
+            in_quote = False
         authored_lines.append(line)
-        if "=" in line:
-            saw_authored_field = True
     if pending_on:
         raise TradeCompletionRejected("AMBIGUOUS_REPLY_BOUNDARY")
     fields = _parse_fields(authored_lines, allow_prose=True)

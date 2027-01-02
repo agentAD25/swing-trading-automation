@@ -222,6 +222,21 @@ def test_quoted_original_content_is_ignored_when_unquoted_fields_present() -> No
     assert "REQUEST_ID=quoted" not in replies[0].body.split(">")[0]
 
 
+def test_bottom_posted_unquoted_fields_are_accepted() -> None:
+    port = MockGmailApiPort()
+    body = "On Friday someone wrote:\n> REQUEST_ID=quoted\n" + _body()
+    port.deliver(
+        ProviderMessage(
+            "in-bottom",
+            "thread-1",
+            ("INBOX",),
+            _reply(in_reply_to=REWRITTEN, body=body, multipart=True),
+        )
+    )
+    replies = _intake(port).fetch(OUTGOING, REQUEST)
+    assert len(replies) == 1
+
+
 def test_quoted_only_approval_is_rejected() -> None:
     port = MockGmailApiPort()
     quoted = "> " + _body().replace("\n", "\n> ")

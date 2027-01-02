@@ -315,14 +315,14 @@ def test_quoted_replay_wrong_campaign_and_source_overwrite_are_denied() -> None:
     )
     assert intake.prepared is not None
     send_bounded_request(intake.prepared, ctx)
-    quoted = "> DECISION=APPROVE\n" + approval_body(
+    quoted = "> " + approval_body(
         intake.prepared,
         SOURCE_CONTENT_DIGEST=intake.idea.source_content_digest,
         SOURCE_INSTRUCTION_ID=intake.idea.source_instruction_id,
         SYMBOL=intake.idea.instrument.value or "AAPL",
         SIDE=intake.idea.side.value or "BUY",
         ENTRY_LIMIT=intake.idea.entry.value or "10.00",
-    )
+    ).replace("\n", "\n> ")
     with pytest.raises(TradeCompletionRejected) as quoted_caught:
         accept_authenticated_reply(
             intake.prepared,
