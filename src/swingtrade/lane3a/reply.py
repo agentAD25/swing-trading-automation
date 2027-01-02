@@ -7,8 +7,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parseaddr
 
-from swingtrade.lane3a.conditional import OPTIONAL_REPLY_KEYS, collect_conditional_fields
+from swingtrade.lane3a.conditional import collect_conditional_fields
 from swingtrade.lane3a.errors import TradeCompletionRejected
+from swingtrade.lane3a.reply_fields import (
+    REQUIRED_REPLY_KEYS,
+    extract_reply_fields,
+    normalize_reply_text,
+)
 from swingtrade.lane3a.schema import TimeRule
 from swingtrade.lane3a.tokens import token_matches
 from swingtrade.lane3a.types import MAX_REPLY_BYTES
@@ -18,24 +23,7 @@ _FORWARD = re.compile(r"(?i)(-+\s*forwarded message\s*-+|begin forwarded message
 _ORIGINAL = re.compile(r"(?i)^-+\s*original message\s*-+")
 _ON_WROTE = re.compile(r"(?i)^on .+ wrote:\s*$")
 _ON_WROTE_START = re.compile(r"(?i)^on .+")
-_REQUIRED = (
-    "REQUEST_ID",
-    "SOURCE_INSTRUCTION_ID",
-    "SOURCE_CONTENT_DIGEST",
-    "COMPLETION_REVISION",
-    "SYMBOL",
-    "SIDE",
-    "ENTRY_LIMIT",
-    "STOP_LOSS",
-    "TARGET_1",
-    "QUANTITY",
-    "VALID_UNTIL",
-    "DECISION",
-    "NONCE",
-    "APPROVAL_TOKEN",
-    "CAMPAIGN_ID",
-)
-_ALLOWED_KEYS = frozenset((*_REQUIRED, *OPTIONAL_REPLY_KEYS))
+_REQUIRED = REQUIRED_REPLY_KEYS
 _ECONOMIC_REPLY_KEYS = frozenset(
     {
         "ENTRY_LIMIT",
@@ -102,7 +90,7 @@ def parse_operator_reply(
 
     if type(raw_body) is not str:
         raise TradeCompletionRejected("MALFORMED_REPLY")
-    raw_body = raw_body.replace("\u00a0", " ").replace("\u2007", " ").replace("\u202f", " ")
+    raw_body = normalize_reply_text(raw_body)
     encoded = raw_body.encode("utf-8")
     if len(encoded) > MAX_REPLY_BYTES:
         raise TradeCompletionRejected("OVERSIZED_REPLY")
@@ -369,25 +357,8 @@ def _split_authored_and_quoted(raw_body: str) -> tuple[dict[str, str], dict[str,
 def _parse_fields(
     lines: list[str], *, allow_prose: bool, quoted: bool = False
 ) -> dict[str, str]:
-    fields: dict[str, str] = {}
-    decisions = 0
-    for line in lines:
-        if "=" not in line:
-            if allow_prose:
-                continue
-            raise TradeCompletionRejected("MALFORMED_REPLY")
-        key, value = line.split("=", 1)
-        key = key.strip()
-        value = value.strip()
-        if key not in _ALLOWED_KEYS:
-            if quoted:
-                continue
-            raise TradeCompletionRejected("MALFORMED_REPLY")
-        if key in fields:
-            raise TradeCompletionRejected("CONTRADICTORY_INSTRUCTIONS")
-        if key == "DECISION":
-            decisions += 1
-        fields[key] = value
-    if decisions > 1:
-        raise TradeCompletionRejected("CONTRADICTORY_INSTRUCTIONS")
-    return fields
+    return extract_reply_fields(
+        "\n".join(lines),
+        allow_prose=allow_prose,
+        quoted=quoted,
+    )

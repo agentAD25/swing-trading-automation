@@ -24,6 +24,11 @@ correlation, source digest, campaign binding, revision, expiration, authorized
 sender evidence, replay prevention, and independent confirmation remain
 mandatory.
 
+The 2027-01-02 field-boundary repair makes the 15-field parser accept
+unambiguous `KEY=VALUE` fields even when Gmail or clipboard wrapping places
+more than one field on a physical line. That repair does not activate this
+Proposed ADR and does not change the active commissioning contract.
+
 ## Safety impact
 
 A simplified body cannot authorize a trade by subject, display name, receipt, or
