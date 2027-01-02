@@ -1,6 +1,6 @@
 # Lane 4 close-capacity and execution-economics contract
 
-- Contract version: `lane4.close_capacity.5` / `lane4.execution_economics.2`
+- Contract version: `lane4.close_capacity.7` / `lane4.execution_economics.2`
 - Status: proposed. Default denied.
 - Required Operator decision, not issued:
   `OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A`
@@ -29,10 +29,19 @@ A verified close requires an authenticated parent BUY, matching account
 and campaign identity, known broker identity, actual filled quantity,
 open position quantity, reserved close quantity, outstanding broker-child
 exits, unresolved quantity, source authorization, and the existing
-campaign advisory lock. UNKNOWN executions remain frozen. Grouped OCO
-reservation accounting requires durable child receipts bound to the parent
-fill, then a nested observation whose child identities match those receipts.
-Caller `coverage_verified=True`, provenance labels, and newly constructed
+campaign advisory lock. UNKNOWN executions remain frozen. Grouped native
+OCO or bracket reservation accounting requires durable child receipts bound
+to the parent fill, then a nested observation whose child identities match
+those receipts. Nested `oco` stores `coverage_group` equal to the parent
+broker order id. Nested `bracket` stores an empty coverage group and is
+looked up by parent broker order id. Two independent full-size SELL
+reservations are not shared coverage. Open position and remaining close
+quantity subtract authenticated protective child fills. A verified close
+is denied while any close reservation remains outstanding. Protective
+child fills and close-intent fills that share one broker order identity
+are counted once. Excess protective fills remain durable and fail closed
+on reconciliation. Caller
+`coverage_verified=True`, provenance labels, and newly constructed
 observation objects are not authentication. Reservation release requires a
 stored terminal observation that matches the durable child receipt and, when
 a close intent exists, the durable close-intent broker observation. A

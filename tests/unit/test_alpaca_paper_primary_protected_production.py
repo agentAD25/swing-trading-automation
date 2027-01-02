@@ -549,6 +549,10 @@ def test_protected_economics_change_signed_release_digest(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _enable_isolated_protection(monkeypatch)
+    monkeypatch.setattr(
+        "swingtrade.alpaca_paper_statsedge_consumer.economic_admission_accepted",
+        lambda: True,
+    )
     unprotected = approved_test_order(
         limit_price=Decimal("10"),
         campaign_id="camp",

@@ -3,7 +3,7 @@
 Lane 2 and Lane 2A consume these interfaces after Lane 1 integration.
 This handoff is not submission authority.
 
-- Close contract: `lane4.close_capacity.5`
+- Close contract: `lane4.close_capacity.7`
 - Economics contract: `lane4.execution_economics.2`
 - Schema: revision `0004_instruction_receipts`; Lane 4A v6 remains a separate
   guarded 0005 proposal and is not required for these 0004 receipts
@@ -47,8 +47,8 @@ parent broker status is `filled`.
    `authenticated_close_capacity_producer()`, and calls
    `record_child_broker_observation` for each child.
 3. `record_nested_broker_observation` binds those durable child receipts.
-4. `record_close_reservation` may group OCO quantity only after that nested
-   proof.
+4. `record_close_reservation` may group native OCO or bracket quantity only
+   after that nested proof.
 5. Verified close admission, child execution, fill-price observation.
 6. Child receipt updated to broker-authoritative terminal status.
 7. `record_broker_child_terminal_observation`.
@@ -115,9 +115,15 @@ record_nested_broker_observation(
 
 `order_class=oco` requires exactly two distinct child broker ids, matching
 durable child receipts, and `coverage_group` equal to the parent broker
-order identity. A coverage-group string alone is not native OCO proof.
-Caller `coverage_verified=True` is not proof. Nested, child, and terminal
-observation writes remain `LedgerRejected` until Option A is accepted.
+order identity. `order_class=bracket` requires exactly two distinct child
+broker ids and an empty nested `coverage_group`, matching the certified
+Lane 2 producer. A reservation may share coverage for that bracket only
+when `coverage_group` equals the parent broker order id, both child
+receipts are durable, and the nested receipt binds those children to the
+same parent, account, and environment. A coverage-group string alone is
+not native OCO or bracket proof. Caller `coverage_verified=True` is not
+proof. Nested, child, and terminal observation writes remain
+`LedgerRejected` until Option A is accepted.
 
 ## Verified risk-reducing close
 
@@ -135,8 +141,9 @@ record_verified_close_intent(
 
 Parent proof requires a stored BUY, matching account/campaign bindings,
 broker identity from the parent fill observation, actual filled quantity,
-and open position quantity equal to filled minus closed. UNKNOWN parent
-or child executions stay frozen. Default denied until Option A is accepted.
+and open position quantity equal to filled minus closed verified-close
+fills minus authenticated protective child fills. UNKNOWN parent or child
+executions stay frozen. Default denied until Option A is accepted.
 
 ## Durable reservation
 
@@ -163,8 +170,9 @@ shows no late fill.
 `CloseReservation` fields: `reservation_id`, `parent_intent_id`,
 `quantity`, `coverage_group`, `coverage_verified`, `broker_order_id`,
 `account_binding`. Grouped de-dupe occurs only after durable nested OCO
-proof whose child broker ids include the reservation `broker_order_id`
-and whose child receipts exist.
+or bracket proof whose child broker ids include the reservation
+`broker_order_id` and whose child receipts exist. Independent full-size
+SELL reservations still add and cannot share coverage.
 
 `BrokerChildTerminalObservation` fields: `observation_id`,
 `parent_intent_id`, `parent_digest`, `reservation_id`, `broker_order_id`,
@@ -219,8 +227,9 @@ Lane 2 must pass broker-observed parent and child identities from
 `observe_client_order` / `inspect_child_orders`. Current canonical main
 `alpaca_paper_verified_close` still consumes `lane4.close_capacity.2`
 and `ChildOrderView` still omits quantity. That wiring remains Lane 2
-work. Combined-path execution against `.5` is incomplete until Lane 2
-and Lane 2A pin this contract. Lane 2A nested-OCO rules remain: a caller
-coverage group is not native OCO proof. Replacement after `replaced` or a
-new child broker identity remains unsupported until Lane 2 supplies
-authenticated replacement lineage.
+work. Combined-path execution against `.7` is incomplete until Lane 2
+and Lane 2A pin this contract. Lane 2A must request shared coverage from
+durable nested `bracket` receipts; rewriting `bracket` to `oco` is not
+required. A caller coverage group is not native bracket or OCO proof.
+Replacement after `replaced` or a new child broker identity remains
+unsupported until Lane 2 supplies authenticated replacement lineage.

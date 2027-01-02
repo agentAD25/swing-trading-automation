@@ -56,7 +56,7 @@ from swingtrade.execution_ledger_paper import (
 from swingtrade.idempotency import canonical_json, idempotency_key
 from swingtrade.persistence import IdempotencyRow, canonical_decimal
 
-CONTRACT_VERSION = "lane4.close_capacity.5"
+CONTRACT_VERSION = "lane4.close_capacity.7"
 PROPOSED_DECISION = "OPERATOR_LANE4_NEW_EXPOSURE_ADMISSION_CEILING_OPTION_A"
 CLOSE_CAPACITY_POLICY_ACCEPTED = False
 CLOSE_CAPACITY_DISPOSABLE_TEST_CONTEXT = False
@@ -74,6 +74,7 @@ _DIGEST = re.compile(r"^[0-9a-f]{64}$")
 _BROKER = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 _SYMBOL = re.compile(r"^[A-Z][A-Z0-9.]{0,8}$")
 _ORDER_CLASSES = frozenset({"simple", "bracket", "oto", "oco"})
+_NATIVE_GROUP_CLASSES = frozenset({"oco", "bracket"})
 _OPERATIONAL_PROVENANCE = "BROKER_OBSERVATION"
 _DISPOSABLE_PROVENANCE = "DISPOSABLE_TEST_OBSERVATION"
 _AUTHENTICATED_PRODUCER: ContextVar[bool] = ContextVar(
@@ -340,6 +341,8 @@ def record_verified_close_intent(
             _require_close_fill_consistency(connection, request.parent_intent_id)
             _require_open_position(connection, request)
             _require_broker_children(connection, request)
+            if _reserved_quantity(connection, request.parent_intent_id) > 0:
+                raise LedgerConflict()
             _require_capacity(
                 connection,
                 parent,
@@ -413,7 +416,8 @@ def recover_close_capacity(
     closed = _closed_quantity(connection, parent_intent_id)
     reserved = _reserved_quantity(connection, parent_intent_id)
     unresolved = _unresolved_quantity(connection, parent_intent_id)
-    remaining = filled - closed - reserved - unresolved
+    protective = _protective_fill_quantity(connection, parent_intent_id)
+    remaining = filled - closed - reserved - unresolved - protective
     if remaining < 0:
         remaining = Decimal("0")
     daily, campaign = _new_exposure_counts(connection, parent)
@@ -444,6 +448,11 @@ def require_close_capacity_reconciled(
     """
 
     view = recover_close_capacity(connection, parent_intent_id, parent_digest)
+    filled = Decimal(view.parent_filled_quantity)
+    closed = Decimal(view.closed_quantity)
+    protective = _protective_fill_quantity(connection, parent_intent_id)
+    if closed + protective > filled:
+        raise LedgerConflict()
     if _load(connection, _freeze_key(parent_intent_id)) is not None:
         return view
     latest_by_child: dict[str, dict[str, Any]] = {}
@@ -565,7 +574,10 @@ def _require_unfrozen(connection: object, parent_intent_id: str) -> None:
 def _require_open_position(connection: object, request: VerifiedCloseRequest) -> None:
     filled = Decimal(_current_fill_quantity(connection, request.parent_intent_id) or "0")
     closed = _closed_quantity(connection, request.parent_intent_id)
-    open_quantity = filled - closed
+    protective = _protective_fill_quantity(connection, request.parent_intent_id)
+    open_quantity = filled - closed - protective
+    if open_quantity < 0:
+        raise LedgerConflict()
     if request.open_position_quantity != open_quantity:
         raise LedgerConflict()
     if request.intent.quantity > open_quantity:
@@ -604,19 +616,20 @@ def _require_capacity(
     closed = _closed_quantity(connection, parent_id)
     reserved = _reserved_quantity(connection, parent_id)
     unresolved = _unresolved_quantity(connection, parent_id)
+    protective = _protective_fill_quantity(connection, parent_id)
     if claimed_reserved is not None and claimed_reserved != reserved:
         raise LedgerConflict()
     if claimed_unresolved is not None and claimed_unresolved != unresolved:
         raise LedgerConflict()
     held = Decimal("0") if consume_reservation else reserved
-    remaining = filled - closed - held - unresolved
+    remaining = filled - closed - held - unresolved - protective
     if remaining < 0:
         raise LedgerConflict()
     if remaining <= 0 and close_quantity > 0:
         raise LedgerConflict()
     if close_quantity > remaining:
         raise LedgerConflict()
-    if closed + held + unresolved + close_quantity > filled:
+    if closed + held + unresolved + protective + close_quantity > filled:
         raise LedgerConflict()
 
 
@@ -626,6 +639,34 @@ def _closed_quantity(connection: object, parent_intent_id: str) -> Decimal:
         fill = _current_fill_quantity(connection, str(document["intent_id"]))
         if fill:
             total += Decimal(fill)
+    return total
+
+
+def _close_intent_broker_ids(connection: object, parent_intent_id: str) -> set[str]:
+    found: set[str] = set()
+    for document in _close_documents(connection, parent_intent_id):
+        latest = _latest_observation(connection, str(document["intent_id"]))
+        broker_id = str(latest.get("broker_order_id", ""))
+        if broker_id != "":
+            found.add(broker_id)
+    return found
+
+
+def _protective_fill_quantity(connection: object, parent_intent_id: str) -> Decimal:
+    seen: set[str] = set()
+    counted_elsewhere = _close_intent_broker_ids(connection, parent_intent_id)
+    total = Decimal("0")
+    for document in _range_documents(connection, f"v1:paper_cchh:{parent_intent_id}:"):
+        broker_id = str(document.get("broker_order_id", ""))
+        if broker_id == "" or broker_id in seen:
+            continue
+        latest = _latest_child(connection, parent_intent_id, broker_id)
+        if latest is None:
+            continue
+        seen.add(broker_id)
+        if broker_id in counted_elsewhere:
+            continue
+        total += Decimal(str(latest.get("fill_quantity", "0")))
     return total
 
 
@@ -1383,6 +1424,11 @@ def _nested_document(observation: NestedBrokerObservation) -> dict[str, Any]:
             raise LedgerRejected()
         if len(children) != 2:
             raise LedgerRejected()
+    elif observation.order_class == "bracket":
+        if observation.coverage_group != "":
+            raise LedgerRejected()
+        if len(children) != 2:
+            raise LedgerRejected()
     elif observation.coverage_group != "":
         raise LedgerRejected()
     return {
@@ -1484,10 +1530,14 @@ def _require_reservation_coverage(
         if reservation.coverage_verified:
             raise LedgerRejected()
         return False
-    evidence = _latest_nested(
+    evidence = _latest_native_coverage(
         connection, reservation.parent_intent_id, reservation.coverage_group
     )
-    if evidence is None or evidence.get("order_class") != "oco":
+    if evidence is None or str(evidence.get("order_class", "")) not in _NATIVE_GROUP_CLASSES:
+        raise LedgerConflict()
+    if str(evidence.get("parent_broker_order_id", "")) != reservation.coverage_group:
+        raise LedgerConflict()
+    if str(evidence.get("account_binding", "")) != reservation.account_binding:
         raise LedgerConflict()
     children = tuple(str(item) for item in evidence.get("child_broker_order_ids", ()))
     if reservation.broker_order_id not in children:
@@ -1507,8 +1557,12 @@ def _group_coverage_proven(
 ) -> bool:
     if group == "":
         return False
-    evidence = _latest_nested(connection, parent_intent_id, group)
-    if evidence is None or evidence.get("order_class") != "oco":
+    evidence = _latest_native_coverage(connection, parent_intent_id, group)
+    if evidence is None or str(evidence.get("order_class", "")) not in _NATIVE_GROUP_CLASSES:
+        return False
+    if str(evidence.get("parent_broker_order_id", "")) != group:
+        return False
+    if str(evidence.get("account_binding", "")) != str(document.get("account_binding", "")):
         return False
     children = tuple(str(item) for item in evidence.get("child_broker_order_ids", ()))
     if str(document.get("broker_order_id", "")) not in children:
@@ -1799,6 +1853,27 @@ def _latest_nested(
         for document in _range_documents(connection, f"v1:paper_cnst:{parent_intent_id}:")
         if document.get("kind") == "NESTED_BROKER_OBSERVATION"
         and str(document.get("coverage_group", "")) == coverage_group
+    ]
+    if not found:
+        return None
+    return max(found, key=lambda item: str(item.get("observed_at", "")))
+
+
+def _latest_native_coverage(
+    connection: object, parent_intent_id: str, coverage_group: str
+) -> dict[str, Any] | None:
+    if coverage_group == "":
+        return None
+    evidence = _latest_nested(connection, parent_intent_id, coverage_group)
+    if evidence is not None:
+        return evidence
+    found = [
+        document
+        for document in _range_documents(connection, f"v1:paper_cnst:{parent_intent_id}:")
+        if document.get("kind") == "NESTED_BROKER_OBSERVATION"
+        and str(document.get("order_class", "")) == "bracket"
+        and str(document.get("coverage_group", "")) == ""
+        and str(document.get("parent_broker_order_id", "")) == coverage_group
     ]
     if not found:
         return None

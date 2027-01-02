@@ -1,4 +1,4 @@
-"""Authenticated Lane 2 producer for Lane 4 close-capacity v5 receipts.
+"""Authenticated Lane 2 producer for Lane 4 close-capacity receipts.
 
 Receipts are persisted only after an authenticated broker parse. Entering
 the Lane 4 producer context, constructing a dataclass, or supplying a

@@ -69,17 +69,21 @@ fail-closes without a second POST.
 - Lane 3A PR #203 `96a85f56d163a8525f6c621ac5d5297498619bb4` /
   `186aeca3b7562f43a6e45ee80c3bd636ca145dce` still drops protection in
   `project_executable_instruction`; packet `stop_loss`/`targets` remain
-- Published Lane 4A v7 `b1785bfc851c13638013af5d8aac5573b48398d0` /
-  `a2afbf4fc17d930f05028082a5253b474e59628d` mints
-  `lane4a.broker_identity.1` (`lane2` + sha256[:32]). Combined persist
-  binds that stored broker id only after durable admission proof. Primary
-  Track A/B persist still requires `identities(order)`. Historical
-  `client_<24 hex>` remains rejected as a broker id.
-- Lane 2A PR #201 `dadd5fc25bbe3a5654cbf73ec538a43abc6e35a7` /
-  `6dbff5aec2771c8abda241bd592bcf9826c2ca62` remains uncertified. Combined
-  persist of stored v7 identities writes two child receipts. Consume then
+- Published Lane 4A v8 `b63e6981834bf96cbd8f38b5e9c8aff73ae3fb20` /
+  `bae54a0839b13f21490ebf4f4bdec9c87aaa22ae` consumes
+  `lane2.broker_client_order_id.1`. Stored admission bind from `50ee335`
+  is preserved. Historical `client_<24 hex>` remains rejected as a broker
+  id.
+- This successor consumes independently certified Lane 4
+  `lane4.close_capacity.7` `70e010a2ca2e1f8d01701b1ac2b9e372d9a53a77` /
+  `19dba9a4bea1ee8cacda9c989d2299544d259b10`. Nested bracket receipts
+  remain `bracket` with empty coverage group.
+- Lane 2A PR #201 `90d36f2a04e36a4582394a3fdfbe99b621613c75` /
+  `f902c470c638750b6d043992bf7e78e02e6ee911` still pins producer
+  `50ee335` and close-capacity.5. Overlay consume of this producer still
   returns `CLOSE_CAPACITY_CONFLICT` on the second unverified native
-  reservation. See `docs/lane2/LANE2A_PRODUCER_IDENTITY_HANDOFF.md`.
+  bracket reservation. See
+  `docs/lane2/LANE2A_NATIVE_BRACKET_COVERAGE_HANDOFF.md`.
 - Independent exact-tree verification of the published successor
 
 ## Safety
