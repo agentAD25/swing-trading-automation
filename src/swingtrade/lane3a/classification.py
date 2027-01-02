@@ -32,15 +32,42 @@ _AUTHENTIC = frozenset(
         SourceAuth.HEADER_REPORTED_ALIGNMENT.value,
     }
 )
-_NON_TRADE = frozenset(
+_HARD_NON_TRADE = frozenset(
     {
         SignalCategory.MARKET_COMMENTARY.value,
         SignalCategory.EDUCATIONAL_EXAMPLE.value,
-        SignalCategory.SUBSCRIPTION_PREVIEW.value,
         SignalCategory.COMPLETED_HISTORICAL_TRADE.value,
+    }
+)
+_INCOMPLETE_LANE3 = frozenset(
+    {
+        SignalCategory.SUBSCRIPTION_PREVIEW.value,
         SignalCategory.INSUFFICIENT_INFORMATION.value,
         SignalCategory.UNSUPPORTED_OR_AMBIGUOUS.value,
     }
+)
+_TRUE_CONFLICT = frozenset(
+    {
+        "MULTIPLE_SYMBOLS",
+        "CONFLICTING_ENTRY_PRICES",
+        "MULTIPLE_SYMBOLS+CONFLICTING_ENTRY_PRICES",
+        "CONFLICTING_ENTRY_PRICES+MULTIPLE_SYMBOLS",
+    }
+)
+_INSTRUMENT_LABEL = re.compile(
+    r"(?i)\b(?:instrument(?:\s+discussed)?|ticker|symbol)\s*:\s*\$?([A-Z]{1,5})\b"
+)
+_DOLLAR_TICKER = re.compile(r"\$([A-Z]{2,5})\b")
+_PAREN_TICKER = re.compile(r"\(([A-Z]{2,5})\)")
+_INCOMPLETE_PLAN = re.compile(
+    r"(?i)\b(?:incomplete\s+trade(?:\s+plan)?|trade\s+plan|preview|"
+    r"exact\s+economics\s+(?:are\s+)?withheld|economics\s+withheld|"
+    r"free\s+pick|position\s+sizing|entry\s+rule|protective\s+stop|"
+    r"members[- ]only)\b"
+)
+_FILE_EXTENSIONS = frozenset({"PDF", "CSV", "XLS", "XLSX", "DOCX", "HTML", "XML"})
+_TICKER_STOPWORDS = frozenset(
+    {"THE", "AND", "FOR", "WITH", "FROM", "THIS", "THAT", "WTI", "USD", "CEO", "ETF"}
 )
 
 
@@ -76,6 +103,8 @@ class TradeIdeaObservation:
     current: bool
     expired: bool
     conflicting_prices: bool
+    incomplete_plan: bool = False
+    lane3_ambiguity: str = ""
 
 
 @dataclass(frozen=True)
@@ -133,6 +162,10 @@ def observation_from_candidate(
         or candidate.trade_horizon == "COMPLETED"
     )
     mentioned = candidate.mentioned_symbols or ((candidate.symbol,) if candidate.symbol else ())
+    unique_mentioned = tuple(dict.fromkeys(item for item in mentioned if item))
+    instrument = candidate.trade_instrument or candidate.symbol
+    if not instrument and len(unique_mentioned) == 1:
+        instrument = unique_mentioned[0]
     return TradeIdeaObservation(
         source_instruction_id=source_instruction_id,
         source_content_digest=source_content_digest,
@@ -142,8 +175,8 @@ def observation_from_candidate(
         authenticated=authentic,
         category=candidate.category,
         completeness=candidate.completeness,
-        instrument=candidate.trade_instrument or candidate.symbol,
-        mentioned_symbols=tuple(mentioned),
+        instrument=instrument,
+        mentioned_symbols=unique_mentioned,
         side=_side_from_direction(candidate.direction),
         entry_text=candidate.entry_text,
         stop_text=candidate.stop_text,
@@ -162,8 +195,105 @@ def observation_from_candidate(
         in {Completeness.UNSAFE_TO_EXTRACT.value, Completeness.BODY_UNAVAILABLE.value},
         current=current,
         expired=expired,
-        conflicting_prices=bool(candidate.ambiguity),
+        conflicting_prices=_true_price_conflict(candidate.ambiguity),
+        incomplete_plan=False,
+        lane3_ambiguity=candidate.ambiguity,
     )
+
+
+def observation_from_authenticated_source(
+    candidate: SignalCandidate,
+    *,
+    sanitized_text: str,
+    source_instruction_id: str,
+    source_content_digest: str,
+    source_fingerprint: str,
+    source_received_at: datetime,
+    source_signal_at: datetime | None = None,
+    quantity_text: str = "",
+    order_type_text: str = "",
+    time_in_force_text: str = "",
+    valid_until_text: str = "",
+    duplicate: bool = False,
+    quoted_or_forwarded: bool = False,
+    current: bool = True,
+    expired: bool = False,
+) -> TradeIdeaObservation:
+    """Project Lane 3 output and recover incomplete-plan facts. Parser unchanged."""
+
+    observed = observation_from_candidate(
+        candidate,
+        source_instruction_id=source_instruction_id,
+        source_content_digest=source_content_digest,
+        source_fingerprint=source_fingerprint,
+        source_received_at=source_received_at,
+        source_signal_at=source_signal_at,
+        quantity_text=quantity_text,
+        order_type_text=order_type_text,
+        time_in_force_text=time_in_force_text,
+        valid_until_text=valid_until_text,
+        duplicate=duplicate,
+        quoted_or_forwarded=quoted_or_forwarded,
+        current=current,
+        expired=expired,
+    )
+    recovered = recover_incomplete_instruments(sanitized_text)
+    mentioned = tuple(dict.fromkeys((*observed.mentioned_symbols, *recovered)))
+    instrument = observed.instrument
+    if not instrument and len(mentioned) == 1:
+        instrument = mentioned[0]
+    incomplete_plan = bool(_INCOMPLETE_PLAN.search(sanitized_text))
+    return TradeIdeaObservation(
+        source_instruction_id=observed.source_instruction_id,
+        source_content_digest=observed.source_content_digest,
+        source_fingerprint=observed.source_fingerprint,
+        source_received_at=observed.source_received_at,
+        source_signal_at=observed.source_signal_at,
+        authenticated=observed.authenticated,
+        category=observed.category,
+        completeness=observed.completeness,
+        instrument=instrument,
+        mentioned_symbols=mentioned,
+        side=observed.side,
+        entry_text=observed.entry_text,
+        stop_text=observed.stop_text,
+        target_text=observed.target_text,
+        timing_text=observed.timing_text,
+        quantity_text=observed.quantity_text,
+        order_type_text=observed.order_type_text,
+        time_in_force_text=observed.time_in_force_text,
+        valid_until_text=observed.valid_until_text,
+        amendment=observed.amendment,
+        cancellation=observed.cancellation,
+        historical=observed.historical,
+        quoted_or_forwarded=observed.quoted_or_forwarded,
+        duplicate=observed.duplicate,
+        malformed=observed.malformed,
+        current=observed.current,
+        expired=observed.expired,
+        conflicting_prices=observed.conflicting_prices,
+        incomplete_plan=incomplete_plan,
+        lane3_ambiguity=observed.lane3_ambiguity,
+    )
+
+
+def recover_incomplete_instruments(sanitized_text: str) -> tuple[str, ...]:
+    """Recover explicit incomplete-plan instruments. Historical prices stay unused."""
+
+    found: list[str] = []
+    for pattern in (_INSTRUMENT_LABEL, _DOLLAR_TICKER, _PAREN_TICKER):
+        for match in pattern.finditer(sanitized_text):
+            token = match.group(1).upper()
+            if (
+                token in _TICKER_STOPWORDS
+                or token in _FILE_EXTENSIONS
+                or not token.isalpha()
+                or not match.group(1).isupper()
+            ):
+                continue
+            if token not in found:
+                found.append(token)
+    return tuple(found)
 
 
 def classify_trade_idea(observation: TradeIdeaObservation) -> ClassifiedTradeIdea:
@@ -194,19 +324,23 @@ def classify_trade_idea(observation: TradeIdeaObservation) -> ClassifiedTradeIde
         )
     if observation.historical or observation.expired or not observation.current:
         return _closed(observation, IdeaClassification.REJECTED_STALE, ("HISTORICAL_OR_EXPIRED",))
-    if observation.category in _NON_TRADE or observation.category == "":
-        return _closed(observation, IdeaClassification.NOT_A_TRADE, ("NO_GENUINE_TRADE",))
     if observation.amendment or observation.cancellation:
         return _closed(
             observation,
             IdeaClassification.REJECTED_AMENDMENT_OR_CANCEL,
             ("AMENDMENT_OR_CANCELLATION",),
         )
+    if observation.completeness == Completeness.COMPLETE_FOR_REVIEW.value:
+        return _complete_primary_candidate(observation)
+    if not _eligible_incomplete_candidate(observation):
+        return _closed(observation, IdeaClassification.NOT_A_TRADE, ("NO_GENUINE_TRADE",))
     symbols = tuple(dict.fromkeys(item for item in observation.mentioned_symbols if item))
     if len(symbols) > 1:
         conflicts.append("MULTIPLE_INSTRUMENTS")
-    if observation.conflicting_prices:
+    if observation.conflicting_prices or _true_price_conflict(observation.lane3_ambiguity):
         conflicts.append("CONFLICTING_PRICES")
+    if "MULTIPLE_SYMBOLS" in observation.lane3_ambiguity:
+        conflicts.append("MULTIPLE_INSTRUMENTS")
     instrument = _source_or_unresolved(observation.instrument)
     side = _source_or_unresolved(observation.side)
     entry = _price_field(observation.entry_text)
@@ -291,6 +425,71 @@ def classify_trade_idea(observation: TradeIdeaObservation) -> ClassifiedTradeIde
         source_signal_at=observation.source_signal_at,
         authenticated=True,
     )
+
+
+def _eligible_incomplete_candidate(observation: TradeIdeaObservation) -> bool:
+    if observation.category in {
+        SignalCategory.NEW_ENTRY_CANDIDATE.value,
+        SignalCategory.CONDITIONAL_ENTRY.value,
+    }:
+        return True
+    if observation.category in _INCOMPLETE_LANE3 and (
+        observation.incomplete_plan
+        or observation.instrument
+        or observation.mentioned_symbols
+        or observation.completeness == Completeness.INCOMPLETE.value
+    ):
+        return True
+    if observation.category in _HARD_NON_TRADE or observation.category == "":
+        return bool(
+            observation.incomplete_plan
+            and (observation.instrument or observation.mentioned_symbols)
+        )
+    return False
+
+
+def _complete_primary_candidate(observation: TradeIdeaObservation) -> ClassifiedTradeIdea:
+    instrument = _source_or_unresolved(observation.instrument)
+    side = _source_or_unresolved(observation.side)
+    entry = _price_field(observation.entry_text)
+    stop = _price_field(observation.stop_text)
+    targets = _price_field(observation.target_text)
+    quantity = _source_or_unresolved(observation.quantity_text)
+    order_type = _source_or_unresolved(observation.order_type_text)
+    time_in_force = _source_or_unresolved(observation.time_in_force_text)
+    valid_until = _source_or_unresolved(observation.valid_until_text)
+    timing = _source_or_unresolved(observation.timing_text)
+    return ClassifiedTradeIdea(
+        classification=IdeaClassification.COMPLETE_INSTRUCTION_CANDIDATE.value,
+        executable=False,
+        economic_dispatch=False,
+        order_intent="NONE",
+        source_instruction_id=observation.source_instruction_id,
+        source_content_digest=observation.source_content_digest,
+        source_fingerprint=observation.source_fingerprint,
+        instrument=instrument,
+        side=side,
+        entry=entry,
+        stop=stop,
+        targets=targets,
+        quantity=quantity,
+        order_type=order_type,
+        time_in_force=time_in_force,
+        valid_until=valid_until,
+        timing=timing,
+        missing_fields=(),
+        conflicts=(),
+        reasons=("COMPLETE_PRIMARY_LANE3_PATH", "COMPLETE_BUT_NOT_ECONOMICALLY_AUTHORIZED"),
+        source_received_at=observation.source_received_at,
+        source_signal_at=observation.source_signal_at,
+        authenticated=True,
+    )
+
+
+def _true_price_conflict(ambiguity: str) -> bool:
+    if ambiguity in _TRUE_CONFLICT:
+        return True
+    return "CONFLICTING_ENTRY_PRICES" in ambiguity or "MULTIPLE_SYMBOLS" in ambiguity
 
 
 def merge_operator_value(

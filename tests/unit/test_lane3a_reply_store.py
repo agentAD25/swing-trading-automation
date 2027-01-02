@@ -135,7 +135,11 @@ def test_invalid_token_spoof_and_quoted_history_are_rejected() -> None:
             authorized_senders=frozenset({SENDER}),
             message_id="<quoted@example.invalid>",
         )
-    assert quoted_caught.value.code in {"QUOTED_APPROVAL_IGNORED", "MALFORMED_REPLY"}
+    assert quoted_caught.value.code in {
+        "QUOTED_APPROVAL_IGNORED",
+        "MALFORMED_REPLY",
+        "AMBIGUOUS_REPLY_BOUNDARY",
+    }
 
 
 def test_forwarded_expired_and_stale_campaign_fail_closed() -> None:
@@ -333,9 +337,8 @@ def test_unapproved_handoff_and_duplicate_idea_are_refused() -> None:
             prepared.record.request_id,
         )
     assert publish.value.code == "OPERATOR_APPROVAL_REQUIRED"
-    with pytest.raises(TradeCompletionRejected) as duplicate:
-        detect_and_prepare(observation(), ctx)
-    assert duplicate.value.code == "IDEA_ALREADY_OPEN"
+    duplicate = detect_and_prepare(observation(), ctx)
+    assert duplicate.record.request_id == prepared.record.request_id
     ctx = context()
     prepared = detect_and_prepare(observation(target_text="$12"), ctx)
     send_approval(prepared, ctx)

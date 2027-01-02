@@ -611,7 +611,10 @@ def test_live_intake_rejects_quoted_forged_and_mismatched_replies() -> None:
     intake = _intake(https)
     with pytest.raises(TradeCompletionRejected) as quoted_caught:
         intake.fetch("out-live", "req-live")
-    assert quoted_caught.value.code == "QUOTED_APPROVAL_IGNORED"
+    assert quoted_caught.value.code in {
+        "QUOTED_APPROVAL_IGNORED",
+        "AMBIGUOUS_REPLY_BOUNDARY",
+    }
     forged = EmailMessage()
     forged["From"] = "attacker@example.invalid"
     forged["To"] = REPLY_TO

@@ -58,11 +58,16 @@ class FileReplyCheckpoint:
         payload = json.loads(self.path.read_text(encoding="utf-8"))
         if type(payload) is not dict:
             raise TradeCompletionRejected("REPLY_CHECKPOINT_INVALID")
+        ignored = payload.get("ignored_classifications", {})
+        if type(ignored) is not dict:
+            ignored = {}
         return ReplyCheckpoint(
             seen_provider_ids=set(payload.get("seen_provider_ids", [])),
             consumed_reply_ids=set(payload.get("consumed_reply_ids", [])),
             gets_used=int(payload.get("gets_used", 0)),
             lists_used=int(payload.get("lists_used", 0)),
+            ignored_classifications={str(key): str(value) for key, value in ignored.items()},
+            delivered_rfc_message_id=str(payload.get("delivered_rfc_message_id", "")),
         )
 
     def save(self, checkpoint: ReplyCheckpoint) -> None:
@@ -71,6 +76,8 @@ class FileReplyCheckpoint:
             "consumed_reply_ids": sorted(checkpoint.consumed_reply_ids),
             "gets_used": checkpoint.gets_used,
             "lists_used": checkpoint.lists_used,
+            "ignored_classifications": dict(sorted(checkpoint.ignored_classifications.items())),
+            "delivered_rfc_message_id": checkpoint.delivered_rfc_message_id,
         }
         self.path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
 
