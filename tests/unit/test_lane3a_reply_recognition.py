@@ -9,7 +9,11 @@ from email.parser import BytesParser
 import pytest
 
 from swingtrade.lane3a.errors import TradeCompletionRejected
-from swingtrade.lane3a.gate import disable_offline_test_workflow, enable_offline_test_workflow
+from swingtrade.lane3a.gate import (
+    disable_offline_test_workflow,
+    enable_offline_simplified_reply,
+    enable_offline_test_workflow,
+)
 from swingtrade.lane3a.gmail_api import MockGmailApiPort, ProviderMessage
 from swingtrade.lane3a.gmail_grant import DISCOVERY_QUERY, CapabilityGrant, SourceIdentity
 from swingtrade.lane3a.gmail_intake import GmailReplyIntake, ReplyCheckpoint
@@ -351,6 +355,7 @@ def test_extract_text_body_handles_gmail_mime_variants() -> None:
 
 
 def test_simplified_future_reply_binds_stored_correlation() -> None:
+    enable_offline_simplified_reply()
     parsed = parse_simplified_operator_reply(
         "ENTRY_LIMIT=10.00\nSTOP_LOSS=9.00\nTARGET_1=12.00\nQUANTITY=1\nDECISION=APPROVE\n",
         from_header=f"Operator <{RECIPIENT}>",
@@ -375,6 +380,7 @@ def test_simplified_future_reply_binds_stored_correlation() -> None:
 
 
 def test_simplified_reject_does_not_require_invented_economics() -> None:
+    enable_offline_simplified_reply()
     parsed = parse_simplified_operator_reply(
         "DECISION=REJECT\n",
         from_header=f"Operator <{RECIPIENT}>",

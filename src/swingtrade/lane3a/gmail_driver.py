@@ -59,6 +59,7 @@ from swingtrade.lane3a.gmail_operational import (
 from swingtrade.lane3a.gmail_send import GmailSendAdapter
 from swingtrade.lane3a.gmail_tokens import Lane3ATokenProvider
 from swingtrade.lane3a.reply import parse_operator_reply
+from swingtrade.lane3a.reply_fields import extract_template_field
 from swingtrade.lane3a.types import SendOutcome
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -761,11 +762,7 @@ def _zero_reply_status(classifications: dict[str, str]) -> str:
 
 
 def _body_field(body: str, key: str) -> str:
-    prefix = key + "="
-    for line in body.splitlines():
-        if line.startswith(prefix):
-            return line.split("=", 1)[1].strip()
-    return ""
+    return extract_template_field(body, key)
 
 
 def _correlate_reply(

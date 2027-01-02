@@ -29,6 +29,12 @@ unambiguous `KEY=VALUE` fields even when Gmail or clipboard wrapping places
 more than one field on a physical line. That repair does not activate this
 Proposed ADR and does not change the active commissioning contract.
 
+Genuine commissioning recovery of `1a2d3d1cf07d7331` later recorded a
+REJECT-only 15-field acceptance. Offline engineering now includes a
+simplified parser, a missing-economics template, and fail-closed binding
+when stored request authority is absent. `SIMPLIFIED_OPERATOR_REPLY_CONTRACT_ENABLED`
+remains False. Commissioning stays on the 15-field contract.
+
 ## Safety impact
 
 A simplified body cannot authorize a trade by subject, display name, receipt, or

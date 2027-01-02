@@ -9,6 +9,7 @@ from email.utils import parseaddr
 
 from swingtrade.lane3a.conditional import collect_conditional_fields
 from swingtrade.lane3a.errors import TradeCompletionRejected
+from swingtrade.lane3a.gate import simplified_reply_enabled
 from swingtrade.lane3a.reply_fields import (
     REQUIRED_REPLY_KEYS,
     extract_reply_fields,
@@ -235,6 +236,16 @@ def parse_simplified_operator_reply(
 
     if type(raw_body) is not str:
         raise TradeCompletionRejected("MALFORMED_REPLY")
+    raw_body = normalize_reply_text(raw_body)
+    if not simplified_reply_enabled():
+        raise TradeCompletionRejected("SIMPLIFIED_REPLY_CONTRACT_DISABLED")
+    if not receiver_auth_ok:
+        raise TradeCompletionRejected("SENDER_UNAUTHENTICATED")
+    sender = authenticated_sender.strip().lower()
+    if sender not in {item.lower() for item in authorized_senders}:
+        raise TradeCompletionRejected("SENDER_SPOOFED")
+    if request_id == "" or nonce == "" or approval_token == "" or campaign_id == "":
+        raise TradeCompletionRejected("REQUEST_BINDING_UNAVAILABLE")
     fields, _quoted_fields = _split_authored_and_quoted(raw_body)
     _reject_placeholders(fields)
     extra = [key for key in fields if key not in _ECONOMIC_REPLY_KEYS]
@@ -253,10 +264,31 @@ def parse_simplified_operator_reply(
     target_1 = fields.get("TARGET_1", "")
     quantity = fields.get("QUANTITY", "")
     if decision == "REJECT":
-        entry_limit = entry_limit or stored_entry_limit
-        stop_loss = stop_loss or stored_stop_loss
-        target_1 = target_1 or stored_target_1
-        quantity = quantity or stored_quantity
+        return OperatorReply(
+            request_id=request_id,
+            source_instruction_id=source_instruction_id,
+            source_content_digest=source_content_digest,
+            completion_revision=completion_revision,
+            symbol=symbol,
+            side=side,
+            entry_limit=entry_limit or stored_entry_limit,
+            stop_loss=stop_loss or stored_stop_loss,
+            targets=(target_1 or stored_target_1,) if (target_1 or stored_target_1) else (),
+            quantity=quantity or stored_quantity,
+            valid_until=valid_until,
+            decision="REJECT",
+            nonce=nonce,
+            approval_token=approval_token,
+            campaign_id=campaign_id,
+            order_type=fields.get("ORDER_TYPE", "LIMIT"),
+            time_in_force=fields.get("TIME_IN_FORCE", "DAY"),
+            sender=sender,
+            message_id=message_id,
+        )
+    entry_limit = entry_limit or stored_entry_limit
+    stop_loss = stop_loss or stored_stop_loss
+    target_1 = target_1 or stored_target_1
+    quantity = quantity or stored_quantity
     reconstructed = "\n".join(
         [
             f"REQUEST_ID={request_id}",

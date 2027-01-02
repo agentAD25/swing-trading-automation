@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from swingtrade.alpaca_paper_lifecycle import consume_executable_statsedge
@@ -21,9 +21,14 @@ from swingtrade.lane3a.composer import ApprovalEmail, compose_approval_request
 from swingtrade.lane3a.config import load_mail_identities
 from swingtrade.lane3a.decimals import canonical_decimal, parse_decimal
 from swingtrade.lane3a.errors import TradeCompletionRejected
-from swingtrade.lane3a.gate import workflow_enabled
+from swingtrade.lane3a.gate import simplified_reply_enabled, workflow_enabled
 from swingtrade.lane3a.projection import project_executable_instruction, render_forward_packet
-from swingtrade.lane3a.reply import OperatorReply, parse_operator_reply, verify_reply_binding
+from swingtrade.lane3a.reply import (
+    OperatorReply,
+    parse_operator_reply,
+    parse_simplified_operator_reply,
+    verify_reply_binding,
+)
 from swingtrade.lane3a.schema import CompletedInstruction, ProfitTarget, complete_instruction
 from swingtrade.lane3a.store import ApprovalRecord, InMemoryApprovalStore
 from swingtrade.lane3a.tokens import (
@@ -265,14 +270,15 @@ def ingest_reply(
     else:
         raise TradeCompletionRejected("ILLEGAL_TRANSITION")
     try:
-        reply = parse_operator_reply(
-            raw_body,
+        reply = _parse_bound_reply(
+            prepared,
+            context,
+            current,
+            raw_body=raw_body,
             from_header=from_header,
             authenticated_sender=authenticated_sender,
             receiver_auth_ok=receiver_auth_ok,
-            authorized_senders=context.authorized_senders,
             message_id=message_id,
-            source_received_at=prepared.idea.source_received_at,
         )
         verify_reply_binding(
             reply,
@@ -721,6 +727,57 @@ def _require_economic_authorization(current: ApprovalRecord, context: WorkflowCo
         raise TradeCompletionRejected("ATTENDED_CONFIRMATION_REQUIRED")
     if context.require_lane4_durability and not getattr(context.store, "postgresql_durable", False):
         raise TradeCompletionRejected("LANE4_DURABILITY_REQUIRED")
+
+
+def _parse_bound_reply(
+    prepared: PreparedApproval,
+    context: WorkflowContext,
+    current: ApprovalRecord,
+    *,
+    raw_body: str,
+    from_header: str,
+    authenticated_sender: str,
+    receiver_auth_ok: bool,
+    message_id: str,
+) -> OperatorReply:
+    if simplified_reply_enabled() and context.campaign_id != "LANE3A_COMMISSIONING":
+        valid_until = prepared.idea.valid_until.value
+        if valid_until in {"", "NONE", "UNRESOLVED"}:
+            valid_until = datetime.fromtimestamp(current.expires_at, tz=UTC).isoformat()
+        target = prepared.idea.targets.value
+        if "," in target:
+            target = target.split(",", 1)[0]
+        return parse_simplified_operator_reply(
+            raw_body,
+            from_header=from_header,
+            authenticated_sender=authenticated_sender,
+            receiver_auth_ok=receiver_auth_ok,
+            authorized_senders=context.authorized_senders,
+            message_id=message_id,
+            request_id=current.request_id,
+            source_instruction_id=prepared.idea.source_instruction_id,
+            source_content_digest=current.source_content_digest,
+            completion_revision=current.completion_revision,
+            symbol=prepared.idea.instrument.value,
+            side=prepared.idea.side.value,
+            valid_until=valid_until,
+            nonce=current.nonce,
+            approval_token=current.token,
+            campaign_id=context.campaign_id,
+            stored_entry_limit=prepared.idea.entry.value,
+            stored_stop_loss=prepared.idea.stop.value,
+            stored_target_1=target,
+            stored_quantity=prepared.idea.quantity.value,
+        )
+    return parse_operator_reply(
+        raw_body,
+        from_header=from_header,
+        authenticated_sender=authenticated_sender,
+        receiver_auth_ok=receiver_auth_ok,
+        authorized_senders=context.authorized_senders,
+        message_id=message_id,
+        source_received_at=prepared.idea.source_received_at,
+    )
 
 
 def _require_workflow() -> None:

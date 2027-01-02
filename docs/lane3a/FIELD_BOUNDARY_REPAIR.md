@@ -44,3 +44,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "D:\SwingTrade\lane3a-commis
 Limits: one GET of `1a2d3d1cf07d7331`, zero LIST, zero SEND, REJECT only, no
 counter reset, no automatic retry. Commissioning nonce and token remain
 unsuitable for economic authorization.
+
+The Operator later executed that command. Sanitized recovery evidence records
+`SUCCESSFUL_ACCEPTANCE_ONLY_RECORDING` with fifteen recognized fields. Do not
+repeat the Gmail read. Ordinary Lane 3A source now uses the same extractor.

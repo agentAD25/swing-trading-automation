@@ -83,6 +83,60 @@ def normalize_reply_text(raw_body: str) -> str:
     return text.replace("\t", " ")
 
 
+def extract_template_field(body: str, key: str) -> str:
+    """Read one named field from an outbound request template.
+
+    Request templates contain labels that are not Operator-reply keys.
+    Boundaries still require an exact KEY= token. Values stop at the next
+    KEY= token or line ending.
+    """
+
+    if key == "" or not key.replace("_", "").isalnum():
+        raise TradeCompletionRejected("MALFORMED_REPLY")
+    text = normalize_reply_text(body)
+    index = 0
+    length = len(text)
+    found = ""
+    matches = 0
+    while index < length:
+        while index < length and text[index] in {" ", "\n"}:
+            index += 1
+        if index >= length:
+            break
+        matched = _match_template_key(text, index)
+        if matched is None:
+            newline = text.find("\n", index)
+            index = length if newline < 0 else newline + 1
+            continue
+        index += len(matched)
+        while index < length and text[index] == " ":
+            index += 1
+        if index >= length or text[index] != "=":
+            raise TradeCompletionRejected("AMBIGUOUS_FIELD_BOUNDARY")
+        index += 1
+        while index < length and text[index] == " ":
+            index += 1
+        value_start = index
+        while index < length and text[index] not in {" ", "\n"}:
+            index += 1
+        value = text[value_start:index]
+        if matched == key:
+            matches += 1
+            found = value
+        if index < length and text[index] == " ":
+            lookahead = index
+            while lookahead < length and text[lookahead] == " ":
+                lookahead += 1
+            if lookahead < length and text[lookahead] != "\n":
+                next_key = _match_template_key(text, lookahead)
+                if next_key is None:
+                    newline = text.find("\n", lookahead)
+                    index = length if newline < 0 else newline
+    if matches > 1:
+        raise TradeCompletionRejected("CONTRADICTORY_INSTRUCTIONS")
+    return found
+
+
 def extract_reply_fields(
     authored_text: str,
     *,
@@ -166,6 +220,18 @@ def _match_allowed_key(text: str, index: int) -> str | None:
             cursor += 1
         if cursor < len(text) and text[cursor] == "=":
             return key
+    return None
+
+
+def _match_template_key(text: str, index: int) -> str | None:
+    match = _UNKNOWN_KEY.match(text, index)
+    if match is None:
+        return None
+    cursor = match.end()
+    while cursor < len(text) and text[cursor] == " ":
+        cursor += 1
+    if cursor < len(text) and text[cursor] == "=":
+        return match.group(0)
     return None
 
 

@@ -103,3 +103,35 @@ def compose_approval_request(
         outgoing_message_id=outgoing_message_id(request_id, completion_revision, digest),
         body_digest=digest,
     )
+
+
+_ECONOMIC_MISSING = (
+    ("entry_limit_price", "ENTRY_LIMIT"),
+    ("stop_loss_price", "STOP_LOSS"),
+    ("take_profit_targets", "TARGET_1"),
+    ("quantity", "QUANTITY"),
+    ("order_type", "ORDER_TYPE"),
+    ("time_in_force", "TIME_IN_FORCE"),
+    ("valid_until", "VALID_UNTIL"),
+)
+
+
+def compose_simplified_reply_template(idea: ClassifiedTradeIdea) -> str:
+    """Future Operator body. Technical identifiers stay in durable request state."""
+
+    if idea.classification != "TRADE_IDEA_NEEDS_COMPLETION":
+        raise TradeCompletionRejected("APPROVAL_REQUEST_NOT_APPLICABLE")
+    lines = [
+        "Reply with only the missing economic fields and an explicit decision.",
+        "A rejection may be only DECISION=REJECT.",
+        "Quoted historical approval text is not a new approval.",
+    ]
+    missing = set(idea.missing_fields)
+    requested = [label for field, label in _ECONOMIC_MISSING if field in missing]
+    if not requested:
+        requested = ["DECISION"]
+    for label in requested:
+        if label != "DECISION":
+            lines.append(f"{label}=[required]")
+    lines.append("DECISION=APPROVE|REJECT")
+    return "\n".join(lines) + "\n"

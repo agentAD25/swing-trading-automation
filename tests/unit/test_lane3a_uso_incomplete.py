@@ -62,6 +62,7 @@ def test_december_28_uso_preview_needs_completion_without_invented_economics() -
     assert idea.entry.present() is False
     assert idea.stop.present() is False
     assert idea.targets.present() is False
+    assert idea.quantity.present() is False
     assert "136.02" not in idea.entry.value
     assert "75.59" not in idea.stop.value
     assert "80.93" not in idea.targets.value
@@ -69,6 +70,7 @@ def test_december_28_uso_preview_needs_completion_without_invented_economics() -
     assert "entry_limit_price" in idea.missing_fields
     assert "stop_loss_price" in idea.missing_fields
     assert "take_profit_targets" in idea.missing_fields
+    assert "quantity" in idea.missing_fields
 
 
 def test_dollar_uso_preview_is_incomplete_not_not_a_trade() -> None:
